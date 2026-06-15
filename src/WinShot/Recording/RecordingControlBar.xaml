@@ -70,6 +70,7 @@
             </Ellipse>
             <TextBlock x:Name="ElapsedText" Text="00:00" Foreground="White" FontSize="13"
                        FontFamily="Consolas" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <Button x:Name="BtnPause" Style="{StaticResource ActionButton}" Content="Pause" Click="OnPauseToggle"/>
             <Button x:Name="BtnStop" Style="{StaticResource StopButton}" Content="Stop" Click="OnStop"/>
             <Button x:Name="BtnCancel" Style="{StaticResource ActionButton}" Content="Cancel" Click="OnCancel"/>
         </StackPanel>
