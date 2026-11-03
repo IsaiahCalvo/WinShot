@@ -302,6 +302,35 @@ public class ThemedWindowTests
             Assert.False(window.HandleKey(Key.C, ModifierKeys.Control));
             Assert.False(window.HandleKey(Key.C, ModifierKeys.None));
 
+            // Ctrl+A takes every tile (switching to selection mode to do it), and Escape then
+            // backs out of the selection rather than closing History with it.
+            Assert.True(window.HandleKey(Key.A, ModifierKeys.Control));
+            Assert.Equal(SelectionMode.Extended, list.SelectionMode);
+            Assert.Equal(items.Count, list.SelectedItems.Count);
+            Assert.True(window.HandleKey(Key.Escape, ModifierKeys.None));
+            Assert.Equal(SelectionMode.Single, list.SelectionMode);
+            Assert.True(window.IsVisible, "Escape in selection mode should leave History open");
+
+            // Search narrows the grid by what a capture is called, where it came from and what
+            // kind it is; Escape clears it before it would close History.
+            // ApplySearch is called directly rather than waiting out the typing delay: pumping
+            // the dispatcher here lets the window's own on-show reload replace the fixtures.
+            var search = (TextBox)window.FindName("SearchBox");
+            var applySearch = typeof(HistoryWindow).GetMethod("ApplySearch", NP)!;
+            search.Text = "video";
+            applySearch.Invoke(window, null);
+            Assert.Equal(1, list.Items.Count);
+            Assert.Same(items[1], list.Items[0]);
+            Assert.True(window.HandleKey(Key.Escape, ModifierKeys.None));
+            Assert.Equal(string.Empty, search.Text);
+            Assert.Equal(items.Count, list.Items.Count);
+            Assert.True(window.IsVisible, "Escape with a search should clear it, not close History");
+            search.Text = "no-such-capture";
+            applySearch.Invoke(window, null);
+            Assert.Equal(0, list.Items.Count);
+            search.Clear();
+            Assert.Equal(items.Count, list.Items.Count);
+
             // Rotate, Rename, Print and Open-with are only on the tile's context menu, and that
             // menu hangs off the card inside the item template - so the Menu key, which looks up
             // from the focused CONTAINER, found nothing until the grid opened it explicitly.
