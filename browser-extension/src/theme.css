@@ -1,0 +1,22 @@
+:root {
+  color-scheme: dark;
+  --canvas: #101216;
+  --panel: #12151b;
+  --surface: #20252e;
+  --hover: #202a37;
+  --text: #f7f8fa;
+  --muted: #aab2c0;
+  --border: #ffffff24;
+  --focus: #268eff;
+  --control-radius: 7px;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+summary:focus-visible, a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button { transition: background-color 140ms ease-out, border-color 140ms ease-out; }
+}

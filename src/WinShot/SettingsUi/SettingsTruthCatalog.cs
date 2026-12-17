@@ -24,6 +24,7 @@ internal static class SettingsTruthCatalog
             "HotkeySelfTimer",
             "HotkeyLoadClipboard",
             "HotkeyMeasure",
+            "HotkeyPickColor",
             "MeasureTolerance",
             "RecordingFps",
             "GifFps",
@@ -121,6 +122,7 @@ internal static class SettingsTruthCatalog
     [
         "all-in-one",
         "measure",
+        "pick-color",
         "capture-area",
         "capture-previous",
         "capture-fullscreen",

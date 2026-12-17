@@ -15,9 +15,9 @@ namespace WinShot.Core;
 /// </summary>
 internal static class WindowMotion
 {
-    /// <summary>Grows the shell from 92 % and fades it in. No-op with animations off, except
+    /// <summary>Grows the shell from its entrance scale and fades it in. No-op with animations off, except
     /// to put the shell at rest — a shell left at Opacity 0 is an invisible window.</summary>
-    public static void PlayEntrance(FrameworkElement? root, ScaleTransform? scale)
+    public static void PlayEntrance(FrameworkElement? root, ScaleTransform? scale, double startScale = 0.92)
     {
         if (root is null || scale is null)
             return;
@@ -33,13 +33,26 @@ internal static class WindowMotion
         IEasingFunction ease = EaseFrom(root, "EaseOutCubic", EasingMode.EaseOut);
 
         root.Opacity = 0;
-        scale.ScaleX = scale.ScaleY = 0.92;
+        scale.ScaleX = scale.ScaleY = startScale;
         var fadeIn = new DoubleAnimation(1, duration) { EasingFunction = ease };
         CacheWhileMoving(root, fadeIn);
         root.BeginAnimation(UIElement.OpacityProperty, fadeIn);
         var grow = new DoubleAnimation(1, duration) { EasingFunction = ease };
         scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
         scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
+    }
+
+    internal static void AttachDialogEntrance(Window window)
+    {
+        if (!Motion.AnimationsEnabled() || window.Content is not FrameworkElement content)
+            return;
+
+        const double startScale = 0.98;
+        var scale = new ScaleTransform(startScale, startScale);
+        content.RenderTransform = scale;
+        content.RenderTransformOrigin = new Point(0.5, 0.5);
+        content.Opacity = 0;
+        window.Loaded += (_, _) => PlayEntrance(content, scale, startScale);
     }
 
     /// <summary>

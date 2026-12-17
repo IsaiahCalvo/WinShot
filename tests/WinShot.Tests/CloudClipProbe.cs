@@ -3,41 +3,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using WpfPath = System.Windows.Shapes.Path;
 using WinShot.Editor;
 using Xunit;
 
 namespace WinShot.Tests;
 
-/// <summary>
-/// A revision cloud's crowns bulge OUTSIDE the rectangle they are built from — that is what a
-/// cloud IS — but the Path carrying them gets an explicit Width/Height (ResizeBoxShape rebuilds
-/// the geometry from those on every resize, and AnnotationTransform.LocalBounds reads them as
-/// the authored box, so they are load-bearing), and WPF layout-clips a Stretch.None Shape to
-/// that slot. Same mechanism that clipped this editor's props host to nothing.
-///
-/// Measured before the fix, on a 320x180 bump-2 cloud: geometry spanned
-/// (-12.85,-12.85,345.7,205.7) while painted ink was exactly (0,0,320,180) — crown rise 0.0 DIP
-/// at stroke 1, 4 AND 12. The crowns rendered as flat-topped stubs; a cloud drew as a rectangle.
-///
-/// Two cures were compared on the raster rather than argued about:
-///   Stretch.Fill    — the reflex, and WRONG: crown rise stayed 0.0, and it scales the geometry,
-///                     which Survey forbids outright (cloudAnnotationGeometry.js:10-18, "never a
-///                     scale() transform" — it squashes the scallops, non-uniformly at that).
-///   no Width/Height — restored the crowns (rise 15.0) but handed the authored box back to the
-///                     ink box, so every resize would compound the bulge.
-/// What shipped is neither: CloudPath.ForRectangle/ForEllipse now inset the ring the crowns are
-/// built from by half a scallop plus half the pen, so the ink lands ON the slot with the crowns
-/// intact and the box stays authoritative. This test is what stops that regressing.
-/// </summary>
+/// <summary>Checks actual offscreen ink beyond the authored dimensions of each box cloud.</summary>
 public class CloudClipProbe
 {
-    /// <summary>
-    /// Both SIZED cloud shapes, because they share the whole trap: a rectangle and an ellipse
-    /// cloud are the same Path with the same explicit Width/Height and the same layout clip,
-    /// differing only in which walk CloudPath.ForBox picks. Ellipse only became reachable when
-    /// the five places that rebuilt a cloud's geometry stopped each spelling out "rectangle".
-    /// </summary>
     [Theory]
     [InlineData(AnnotationData.TypeRectangle, 1.0)]
     [InlineData(AnnotationData.TypeRectangle, 4.0)]
@@ -54,15 +27,8 @@ public class CloudClipProbe
 
         var thread = new Thread(() =>
         {
-            var shape = new WpfPath
-            {
-                Data = CloudPath.ForBox(type, new Rect(0, 0, W, H), 2, strokeWidth),
-                Stroke = Brushes.Black,
-                StrokeThickness = strokeWidth,
-                Fill = Brushes.Transparent,
-                Width = W,
-                Height = H,
-            };
+            var shape = (BoxCloudShape)AnnotationFactory.CreateBoxShape(type, new Rect(0, 0, W, H),
+                Colors.Black, Colors.Transparent, strokeWidth, LineBorderStyle.Cloud);
             geom = shape.Data.Bounds;
 
             // Give it plenty of room so nothing but the shape's own layout can clip it.
@@ -117,7 +83,7 @@ public class CloudClipProbe
             }
             crownDepth = hi > lo ? hi - lo : 0;
 
-            string dir = Environment.GetEnvironmentVariable("WINSHOT_RENDER_OUTPUT");
+            string? dir = Environment.GetEnvironmentVariable("WINSHOT_RENDER_OUTPUT");
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
@@ -132,13 +98,8 @@ public class CloudClipProbe
         thread.Start();
         thread.Join();
 
-        // CloudInBox insets the crowns so their INK fills the authored box. So the painted
-        // ink must reach all four edges of 0,0,W,H — if the crowns were being layout-clipped
-        // the edges would be flat and the rise below would be zero.
-        const double slack = 2.0;   // antialiasing
-        Assert.True(Math.Abs(ink.Left) <= slack && Math.Abs(ink.Top) <= slack
-                    && Math.Abs(ink.Right - W) <= slack && Math.Abs(ink.Bottom - H) <= slack,
-            $"the cloud's ink does not fill its authored box: {note}");
+        Assert.True(ink.Left < -2 && ink.Top < -2 && ink.Right > W + 2 && ink.Bottom > H + 2,
+            $"the cloud's crowns do not extend outside its authored box: {note}");
 
         // And the crowns must actually BE crowns: a clipped cloud also fills its box, as a
         // rectangle with flat edges, so filling the box is not on its own proof of anything.

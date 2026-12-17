@@ -25,10 +25,12 @@ public partial class EditorWindow : Window
     internal sealed class PointerArgs
     {
         public PointerArgs(Point canvas, Point viewport, MouseButton button = MouseButton.Left,
-            int clickCount = 1, object? source = null, IReadOnlyList<Point>? canvasSamples = null)
+            int clickCount = 1, object? source = null, IReadOnlyList<Point>? canvasSamples = null,
+            TabletDeviceType? tabletDevice = null)
         {
             Canvas = canvas; Viewport = viewport; ChangedButton = button; ClickCount = clickCount; OriginalSource = source;
             CanvasSamples = canvasSamples is { Count: > 0 } ? canvasSamples : new[] { canvas };
+            TabletDevice = tabletDevice;
         }
         public Point Canvas { get; }
 
@@ -43,13 +45,14 @@ public partial class EditorWindow : Window
         public MouseButton ChangedButton { get; }
         public int ClickCount { get; }
         public object? OriginalSource { get; }
+        public TabletDeviceType? TabletDevice { get; }
         public bool Handled { get; set; }
         public Point GetPosition(IInputElement relativeTo) => relativeTo is Canvas ? Canvas : Viewport;
     }
 
     private PointerArgs Wrap(MouseEventArgs e, MouseButton button, int clickCount) =>
         new(e.GetPosition(AnnotationCanvas), e.GetPosition(Viewport), button, clickCount, e.OriginalSource,
-            CoalescedSamples(e));
+            CoalescedSamples(e), e.StylusDevice?.TabletDevice.Type);
 
     /// <summary>Stylus/touch packets behind this move, if any - WPF's coalesced events.</summary>
     private IReadOnlyList<Point>? CoalescedSamples(MouseEventArgs e)
@@ -84,9 +87,11 @@ public partial class EditorWindow : Window
 
     internal void PointerDown(PointerArgs e)
     {
+        QueueCanvasBoundsRefresh();
         if (_sourceOperationActive) return;
         if (IsRotationPillSource(e.OriginalSource)) return; // the pill is its own control
         if (IsQuickBarSource(e.OriginalSource)) return; // so is the selection quick bar
+        CloseQuickBarLineCard(restoreFocus: false);
         if (IsTextBarSource(e.OriginalSource)) return;  // and Text select's Copy bar
         // Survey keeps the fit mode across annotation clicks; only an explicit zoom
         // (ZoomAt -> ViewFitMode.Free, Survey's MANUAL) stops the view tracking the viewport.
@@ -130,15 +135,26 @@ public partial class EditorWindow : Window
 
         // Resize handles take priority over selection/draw so grabbing a thumb on a
         // selected annotation (or a pending crop rect) starts a resize rather than a move.
-        if (_handleKind != HandleKind.None)
+        if (_polyDraft is null && _handleKind != HandleKind.None)
         {
             int handle = HitTestHandle(pos);
             if (handle >= 0)
             {
-                BeginResize(handle, pos);
+                if (!BeginPolyHandle(handle, pos, e.TabletDevice is null && Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)))
+                    BeginResize(handle, pos);
                 e.Handled = true;
                 return;
             }
+        }
+        if (_polyDraft is null && e.ClickCount == 2 && e.TabletDevice != TabletDeviceType.Touch && InsertPolyCornerAtEdge(pos))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (_focusedPolyVertex >= 0)
+        {
+            _focusedPolyVertex = -1;
+            UpdateSelectionVisual();
         }
 
         // Polygon / polyline are CLICK-TO-PLACE, not drag-out, so they never reach
@@ -147,7 +163,7 @@ public partial class EditorWindow : Window
         if (PolyDraft.IsPolyTool(_tool))
         {
             CommitText();
-            if (PolyPointerDown(pos, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), e.ClickCount))
+            if (PolyPointerDown(pos, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), e.TabletDevice))
             {
                 e.Handled = true;
                 return;
@@ -165,6 +181,9 @@ public partial class EditorWindow : Window
     internal void PointerMove(PointerArgs e)
     {
         if (_sourceOperationActive) return;
+        if (_dragging || _activeHandle >= 0 || _movingSelection || _movingCalloutBox ||
+            _counterDrag is not null || _draggingCurveHandle || _polyDraft is not null)
+            QueueCanvasBoundsRefresh();
         if (_counterDrag is not null)
         {
             ApplyCounterDragMove(e.GetPosition(AnnotationCanvas));
@@ -230,11 +249,10 @@ public partial class EditorWindow : Window
         }
         if (_marqueeSelecting)
         {
-            // Survey measures the 5 px threshold on the point AFTER clamping to the page box
-            // (useSVGInteraction.js:1150-1159), so a drag that leaves the image adds no distance.
-            var marqueePos = ClampToSurface(e.GetPosition(AnnotationCanvas));
+            var marqueePos = e.GetPosition(AnnotationCanvas);
             // Survey latches `active` once the drag clears MIN_DRAG_PX and never clears it
             // (useSVGInteraction.js:1159), and draws no band below the threshold.
+            _marqueeEnd = marqueePos;
             _marqueeArmed |= MarqueeSelection.IsDrag(_marqueeStart, marqueePos);
             if (_lassoSelect) { AddLassoPoint(marqueePos); return; }
             if (_marqueeArmed) ShowMarquee(marqueePos);
@@ -267,13 +285,9 @@ public partial class EditorWindow : Window
                 return;
             }
             var posMove = e.GetPosition(AnnotationCanvas);
-            // Page-edge rule 3 (docs/PAGE-EDGE-RULES.md): the move stops at the image edge
-            // on every frame, the whole selection as one piece (Survey w59 clampMoveDelta),
-            // so nothing sails off the image and snaps back on release, and a mark already
-            // hanging over an edge is never pulled back in.
             _moveRaw += posMove - _moveLast;
             _moveLast = posMove;
-            var d = ClampMoveToSurface(SelectionList().ToArray(), _moveTotal, SnappedMove(_moveRaw)) - _moveTotal;
+            var d = SnappedMove(_moveRaw) - _moveTotal;
             if (d.X != 0 || d.Y != 0)
             {
                 foreach (UIElement el in SelectionList())
@@ -342,16 +356,11 @@ public partial class EditorWindow : Window
                 Canvas.SetTop(_activeShape, r.Y);
                 _activeShape.Width = Math.Max(1, r.Width);
                 _activeShape.Height = Math.Max(1, r.Height);
-                if (_activeShape is Path cloudPath && _lineStyle == LineBorderStyle.Cloud)
-                    cloudPath.Data = CloudPath.ForBox(CloudBoxType(_tool),
-                        new Rect(0, 0, cloudPath.Width, cloudPath.Height),
-                        _cloudIntensity, cloudPath.StrokeThickness);
+                if (_activeShape is BoxCloudShape cloud)
+                    cloud.Rebuild(CloudBoxType(_tool), _cloudIntensity);
                 break;
-            case EditorTool.Freehand or EditorTool.Highlighter when _activeShape is Polyline stroke:
-                // Survey appends every coalesced sample clearing the 0.2 page-px dedupe and
-                // draws a plain constant-width polyline preview (SVGAnnotationLayer.jsx:5021-5040).
-                foreach (var sample in e.CanvasSamples)
-                    AppendInkSample(stroke, sample);
+            case EditorTool.Freehand or EditorTool.Highlighter when _activeShape is Path { Tag: PaperInk.LiveStroke live }:
+                live.Append(e.CanvasSamples);
                 break;
             case EditorTool.Eraser:
                 // Same 0.2 gate the ink tools use (FabricEraserCanvas.jsx:2197-2205), over
@@ -388,6 +397,7 @@ public partial class EditorWindow : Window
 
     internal void PointerUp(PointerArgs e)
     {
+        QueueCanvasBoundsRefresh();
         if (_sourceOperationActive) return;
         if (_counterDrag is not null && e.ChangedButton == MouseButton.Left)
         {
@@ -497,7 +507,6 @@ public partial class EditorWindow : Window
             case EditorTool.Text:
                 HideDragRect();
                 ResetDragRectStyle();
-                if (!inImageAt(_dragStart)) return;
                 // Survey decides click-vs-drag on pointer UP with the same 10 screen px test
                 // (PDFViewer.jsx:31502 `isDrag = dx > 10 || dy > 10`).
                 if (!TextDragExceedsThreshold(pos))
@@ -550,14 +559,12 @@ public partial class EditorWindow : Window
                 }
                 return;
             case EditorTool.Freehand or EditorTool.Highlighter:
-                if (shape is Polyline stroke && stroke.Points.Count >= 1)
+                if (shape is Path { Tag: PaperInk.LiveStroke live } stroke)
                 {
-                    // Survey appends the release sample on pointerup before committing
-                    // (SVGAnnotationLayer.jsx:1342-1348), then commits the raw samples
-                    // (0.2 live dedupe, then 0.35 compaction that always keeps the true
-                    // last point) and lets the swept-disk outline do the rest.
-                    AppendInkSample(stroke, pos);
-                    var pts = PaperInk.Compact(stroke.Points);
+                    live.Append(e.CanvasSamples);
+                    // Keep even a sub-pixel release that the motion filter discarded.
+                    if (pos != live.Points[^1]) live.Points.Add(pos);
+                    var pts = live.Points;
                     AnnotationCanvas.Children.Remove(stroke);
                     bool highlighter = _tool == EditorTool.Highlighter;
                     double width = highlighter
@@ -612,7 +619,7 @@ public partial class EditorWindow : Window
                     // The dragged rectangle was only ever the SEARCH area: what lands is one
                     // mark per word, so photos and graphics inside it stay visible.
                     AnnotationCanvas.Children.Remove(mark);
-                    _ = RedactTextInRegionAsync(area);
+                    RunEditorAction(() => RedactTextInRegionAsync(area));
                     return;
                 }
                 UpdateRedactionPreview(mark, area, force: true);
@@ -716,7 +723,7 @@ public partial class EditorWindow : Window
         {
             // Survey: click places a default box; drag sizes the box. A click that
             // just committed an open editor must not immediately open another.
-            if (!hadOpenText && inImage)
+            if (!hadOpenText)
             {
                 _dragStart = pos;
                 _dragging = true;
@@ -730,7 +737,7 @@ public partial class EditorWindow : Window
         {
             // Survey places a counter by press-drag-release, not by click
             // (PDFViewer.jsx:31727-31790); PointerUp commits it.
-            if (inImage) BeginStepPlacement(pos);
+            BeginStepPlacement(pos);
             e.Handled = true;
             return;
         }
@@ -817,17 +824,8 @@ public partial class EditorWindow : Window
             case EditorTool.Ellipse:
                 if (_lineStyle == LineBorderStyle.Cloud)
                 {
-                    // A cloud is not a dash over the shape, it REPLACES it, so the preview is
-                    // a Path for both tools. One branch, because the only difference between a
-                    // rectangle cloud and an ellipse one is which walk CloudPath.ForBox picks.
-                    _activeShape = new Path
-                    {
-                        Stroke = brush,
-                        StrokeThickness = strokeWidth,
-                        Fill = fillBrush,
-                        Data = CloudPath.ForBox(CloudBoxType(_tool), new Rect(0, 0, 1, 1),
-                            _cloudIntensity, strokeWidth),
-                    };
+                    _activeShape = AnnotationFactory.CreateBoxShape(CloudBoxType(_tool),
+                        new Rect(pos.X, pos.Y, 1, 1), stroke, fill, strokeWidth, _lineStyle, _cloudIntensity);
                 }
                 else
                 {
@@ -843,14 +841,9 @@ public partial class EditorWindow : Window
                 break;
             case EditorTool.Freehand:
             case EditorTool.Highlighter:
-                // Survey's in-flight ink is a plain constant-width <polyline> with round caps
-                // and joins (SVGAnnotationLayer.jsx:5021-5040); the swept-disk fill only shows
-                // up at commit, so nothing is rebuilt per move. The pen paints the picker's RAW
-                // colour - buildFreehandCommitJSON never composes pen with strokeOpacity
-                // (annotationCreationCommit.js:288-292) - and the highlighter paints the fixed
-                // rgba(255,193,7,.3) multiplied against the page, exactly as the commit will.
+                var live = new PaperInk.LiveStroke(pos);
                 bool blend = _tool == EditorTool.Highlighter;
-                _activeShape = new Polyline
+                _activeShape = new Path
                 {
                     Stroke = blend
                         ? HighlighterPreviewBrush()
@@ -861,7 +854,8 @@ public partial class EditorWindow : Window
                     StrokeLineJoin = PenLineJoin.Round,
                     StrokeStartLineCap = PenLineCap.Round,
                     StrokeEndLineCap = PenLineCap.Round,
-                    Points = new PointCollection { pos },
+                    Data = live.Geometry,
+                    Tag = live,
                 };
                 break;
             case EditorTool.Callout:
@@ -884,19 +878,6 @@ public partial class EditorWindow : Window
 
         if (_activeShape is not null)
             AnnotationCanvas.Children.Add(_activeShape);
-    }
-
-    private bool inImageAt(Point pos) =>
-        pos.X >= 0 && pos.Y >= 0 && pos.X <= _source.Width && pos.Y <= _source.Height;
-
-    /// <summary>
-    /// Survey's live dedupe: keep a sample only once it is >= 0.2 page px from the last kept
-    /// one (SVGAnnotationLayer.jsx:737-740) - inclusive, matching Math.hypot(...) >= 0.2.
-    /// </summary>
-    private static void AppendInkSample(Polyline stroke, Point sample)
-    {
-        if (stroke.Points.Count == 0 || (sample - stroke.Points[^1]).Length >= PaperInk.LiveMinDistance)
-            stroke.Points.Add(sample);
     }
 
     /// <summary>
@@ -958,6 +939,7 @@ public partial class EditorWindow : Window
     private void AbortDrag()
     {
         if (!_dragging) return;
+        QueueCanvasBoundsRefresh();
         CommitInterruptedEraser();
         _dragging = false;
         _eraserPoints.Clear();
@@ -1131,7 +1113,32 @@ public partial class EditorWindow : Window
 
     private bool _marqueeSelecting;
     private bool _marqueeArmed;
-    private Point _marqueeStart;
+    private Point _marqueeStart, _marqueeEnd;
+    private MarqueeMode? _marqueeOverride;
+
+    // Survey useSVGInteraction: Space flips the selection rule for this gesture only.
+    internal bool HandleMarqueeKey(Key key, bool repeat)
+    {
+        if (!_marqueeSelecting || key is not (Key.Space or Key.Escape)) return false;
+        if (key == Key.Escape)
+        {
+            _marqueeSelecting = _marqueeArmed = _marqueeShift = _marqueeAlt = false;
+            HideDragRect();
+            ResetDragRectStyle();
+            HideLasso();
+            Viewport.ReleaseMouseCapture();
+        }
+        else if (!repeat)
+        {
+            var mode = _marqueeOverride ?? (_lassoSelect
+                ? LassoModeFromTrail(_lassoPoints, _zoom)
+                : MarqueeSelection.ModeFor(_marqueeStart, _marqueeEnd));
+            _marqueeOverride = mode == MarqueeMode.Window ? MarqueeMode.Crossing : MarqueeMode.Window;
+            if (_lassoSelect) DrawLasso();
+            else if (_marqueeArmed) ShowMarquee(_marqueeEnd);
+        }
+        return true;
+    }
     // Survey freezes the modifiers on the marquee state at pointer-down (useSVGInteraction.js:1118,
     // :1123) and the release reads only those, so a mid-drag Shift/Alt cannot change the outcome.
     private bool _marqueeShift;
@@ -1155,7 +1162,8 @@ public partial class EditorWindow : Window
     {
         if (tm.Locked == true) return false;
         if (tm.Type is not (AnnotationData.TypeStep or AnnotationData.TypeLine
-                or AnnotationData.TypeArrow or AnnotationData.TypeCurvedArrow)) return false;
+                or AnnotationData.TypeArrow or AnnotationData.TypeCurvedArrow
+                or AnnotationData.TypePolygon or AnnotationData.TypePolyline)) return false;
         if (Environment.TickCount64 - _editModeLeftAt < EditModeCooldownMs) return false;
         Select(fe);
         _bboxEditTarget = fe;
@@ -1166,14 +1174,18 @@ public partial class EditorWindow : Window
     private void SelectMouseDown(Point pos, PointerArgs e)
     {
         CommitText();
-        var hit = HitTestAnnotation(pos);
+        UIElement? hit = Keyboard.Modifiers == ModifierKeys.None
+            && TryGetEditablePoly(out Path poly, out AnnotationData meta)
+            && HitPolyEdge(poly, meta, pos) is not null
+                ? poly : HitTestAnnotation(pos);
         if (hit is null)
         {
             // Survey does NOT deselect at pointer-down (useSVGInteraction.js:1131-1132) — the
             // release decides, so a Shift-marquee can add to the existing selection.
             _marqueeSelecting = true;
             _marqueeArmed = false;
-            _marqueeStart = pos;
+            _marqueeStart = _marqueeEnd = pos;
+            _marqueeOverride = null;
             // PointerArgs carries no modifier state, so read the keyboard here.
             _marqueeShift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
             _marqueeAlt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
@@ -1266,11 +1278,8 @@ public partial class EditorWindow : Window
     /// </summary>
     private void ShowMarquee(Point pos)
     {
-        // Survey clamps the live end point to the page viewBox (useSVGInteraction.js:1148-1151)
-        // so the band never leaves the image, and strokes it at 1 screen px.
-        pos = ClampToSurface(pos);
         DragRect.StrokeThickness = 1 / _zoom;
-        bool window = MarqueeSelection.ModeFor(_marqueeStart, pos) == MarqueeMode.Window;
+        bool window = (_marqueeOverride ?? MarqueeSelection.ModeFor(_marqueeStart, pos)) == MarqueeMode.Window;
         DragRect.Stroke = new SolidColorBrush(window
             ? Color.FromArgb(0xCC, 0x00, 0x64, 0xFF)
             : Color.FromArgb(0xCC, 0x00, 0xC8, 0x64));
@@ -1352,16 +1361,17 @@ public partial class EditorWindow : Window
             if (!shift) Select(null);
             return;
         }
-        pos = ClampToSurface(pos);
         var box = MarqueeSelection.RectFor(_marqueeStart, pos);
-        MarqueeMode mode = MarqueeSelection.ModeFor(_marqueeStart, pos);
+        MarqueeMode mode = _marqueeOverride ?? MarqueeSelection.ModeFor(_marqueeStart, pos);
         var hits = new List<UIElement>();
         if (_lassoSelect) hits = LassoHits(pos);
         else foreach (UIElement child in AnnotationCanvas.Children)
         {
             if (child is TextBox) continue;
             if (child is not FrameworkElement fe || fe.Tag is not AnnotationData) continue;
-            if (MarqueeSelection.Catches(box, GetCanvasBounds(fe), mode, CanvasGeometryOf(fe)))
+            Rect bounds = GetCanvasBounds(fe);
+            if (!box.IntersectsWith(bounds)) continue;
+            if (MarqueeSelection.Catches(box, bounds, mode, mode == MarqueeMode.Crossing ? CanvasGeometryOf(fe) : null))
                 hits.Add(fe);
         }
 
@@ -1394,28 +1404,53 @@ public partial class EditorWindow : Window
     /// </summary>
     private static Geometry? CanvasGeometryOf(FrameworkElement fe)
     {
-        if (fe is not Shape shape || shape.RenderedGeometry is not { } geo || geo.IsEmpty()) return null;
-        double t = Math.Max(1, shape.StrokeThickness);
-        // Survey's doesRectIntersectEllipse honours hasVisiblePaint(fill): an unfilled shape
-        // is tested as a ring, a filled one as a disk (geometryHitTest.js:2135).
-        Geometry probe = HasVisiblePaint(shape.Fill)
-            ? geo.GetFlattenedPathGeometry()
-            : geo.GetWidenedPathGeometry(new Pen(Brushes.Black, t));
-        return ToCanvasSpace(fe, probe);
+        if (fe is not Shape shape) return null;
+        var (fill, stroke) = PaintedCanvasGeometry(shape);
+        if (fill is null) return stroke ?? Geometry.Empty;
+        if (stroke is null) return fill;
+        return new CombinedGeometry(GeometryCombineMode.Union, fill, stroke);
+    }
+
+    private static (Geometry? Fill, Geometry? Stroke) PaintedCanvasGeometry(Shape shape)
+    {
+        if (shape.RenderedGeometry is not { } geo || geo.IsEmpty()) return (null, null);
+        Geometry? fill = HasVisiblePaint(shape.Fill) ? ToCanvasSpace(shape, geo) : null;
+        if (!HasVisiblePaint(shape.Stroke) || shape.StrokeThickness <= 0) return (fill, null);
+        var pen = new Pen(Brushes.Black, shape.StrokeThickness)
+        {
+            DashCap = shape.StrokeDashCap, StartLineCap = shape.StrokeStartLineCap, EndLineCap = shape.StrokeEndLineCap,
+            LineJoin = shape.StrokeLineJoin, MiterLimit = shape.StrokeMiterLimit,
+        };
+        if (shape.StrokeDashArray is { Count: > 0 } dashes)
+            pen.DashStyle = new DashStyle(dashes, shape.StrokeDashOffset);
+        var widened = geo.GetWidenedPathGeometry(pen, PaperInk.Tolerance, ToleranceType.Absolute);
+        return (fill, ToCanvasSpace(shape, widened));
     }
 
     private static bool HasVisiblePaint(Brush? brush) =>
-        brush is not null && brush is not SolidColorBrush { Color.A: 0 };
+        brush is { Opacity: > 0 } && brush is not SolidColorBrush { Color.A: 0 }
+        && (brush is not GradientBrush gradient || gradient.GradientStops.Any(stop => stop.Color.A > 0));
 
     /// <summary>Clones <paramref name="geo"/> with the element→canvas transform baked in.</summary>
     private static Geometry ToCanvasSpace(FrameworkElement fe, Geometry geo)
     {
-        var clone = geo.Clone();
-        var toCanvas = new TranslateTransform(
-            double.IsNaN(Canvas.GetLeft(fe)) ? 0 : Canvas.GetLeft(fe),
-            double.IsNaN(Canvas.GetTop(fe)) ? 0 : Canvas.GetTop(fe));
-        clone.Transform = new MatrixTransform(
-            Matrix.Multiply((fe.RenderTransform ?? Transform.Identity).Value, toCanvas.Value));
+        Matrix toCanvas;
+        if (VisualTreeHelper.GetParent(fe) is Canvas parent)
+        {
+            GeneralTransform transform = fe.TransformToAncestor(parent);
+            Point origin = transform.Transform(default);
+            Vector x = transform.Transform(new Point(1, 0)) - origin;
+            Vector y = transform.Transform(new Point(0, 1)) - origin;
+            toCanvas = new Matrix(x.X, x.Y, y.X, y.Y, origin.X, origin.Y);
+        }
+        else
+        {
+            toCanvas = (fe.RenderTransform ?? Transform.Identity).Value;
+            toCanvas.Translate(double.IsNaN(Canvas.GetLeft(fe)) ? 0 : Canvas.GetLeft(fe),
+                double.IsNaN(Canvas.GetTop(fe)) ? 0 : Canvas.GetTop(fe));
+        }
+        Geometry clone = geo.Clone();
+        clone.Transform = new MatrixTransform((geo.Transform ?? Transform.Identity).Value * toCanvas);
         return clone;
     }
 
@@ -1670,9 +1705,15 @@ public partial class EditorWindow : Window
     /// </summary>
     private void RefreshHighlighterFill(Path ink, Color color)
     {
+        // Ink geometry uses screenshot coordinates. Render only its rounded pixel
+        // box, so a small highlight on a tall capture still samples a small region.
+        Rect bounds = ink.Data?.Bounds ?? Rect.Empty;
+        if (bounds.IsEmpty) return;
+        var region = new Rect(new Point(Math.Floor(bounds.Left), Math.Floor(bounds.Top)),
+            new Point(Math.Ceiling(bounds.Right) + 1, Math.Ceiling(bounds.Bottom) + 1));
         using var backdrop = HighlighterBlend.BackdropUnder(
-            CanvasHost, BaseTiles, AnnotationCanvas, ink, _source.Width, _source.Height);
-        HighlighterBlend.ApplyLiveFill(ink, backdrop, color);
+            CanvasHost, BaseTiles, AnnotationCanvas, ink, region, SourceBounds);
+        HighlighterBlend.ApplyLiveFill(ink, backdrop, color, region.Location);
     }
 
     /// <summary>
@@ -1688,9 +1729,12 @@ public partial class EditorWindow : Window
     {
         // The stroke is not on the canvas yet, so nothing is hidden: this renders the page
         // plus every committed annotation, which is exactly what the new ink will sit on.
+        var visible = new Rect(Viewport.TranslatePoint(new Point(), AnnotationCanvas),
+            Viewport.TranslatePoint(new Point(Viewport.ActualWidth, Viewport.ActualHeight), AnnotationCanvas));
+        visible.Inflate(AnnotationMargin, AnnotationMargin);
         using var backdrop = HighlighterBlend.BackdropUnder(
-            CanvasHost, BaseTiles, AnnotationCanvas, target: null!, _source.Width, _source.Height);
-        return HighlighterBlend.PreviewBrush(backdrop, AnnotationStyle.HighlighterColor);
+            CanvasHost, BaseTiles, AnnotationCanvas, target: null, _canvasBounds, SourceBounds);
+        return HighlighterBlend.PreviewBrush(backdrop, AnnotationStyle.HighlighterColor, _canvasBounds, visible);
     }
 
     /// <summary>
@@ -1710,6 +1754,7 @@ public partial class EditorWindow : Window
 
     private void AbortMove()
     {
+        if (_movingCalloutBox || _movingSelection) QueueCanvasBoundsRefresh();
         if (_movingCalloutBox)
         {
             _movingCalloutBox = false;
@@ -1812,6 +1857,7 @@ public partial class EditorWindow : Window
 
     private void Select(UIElement? element)
     {
+        if (!ReferenceEquals(_selected, element)) _focusedPolyVertex = -1;
         // Selecting a different element (or deselecting) ends any in-progress opacity drag,
         // committing it as one undo entry before the selection moves on.
         if (_opacityElement is not null && !ReferenceEquals(_opacityElement, element))
@@ -1845,6 +1891,7 @@ public partial class EditorWindow : Window
 
     private void SelectMany(IReadOnlyList<UIElement> elements)
     {
+        _focusedPolyVertex = -1;
         if (_opacityElement is not null)
             CommitOpacityGesture();
         LeaveBboxEditMode(null);
@@ -1863,6 +1910,7 @@ public partial class EditorWindow : Window
 
     private void ToggleSelection(UIElement element)
     {
+        _focusedPolyVertex = -1;
         if (_opacityElement is not null && !ReferenceEquals(_opacityElement, element))
             CommitOpacityGesture();
         if (_selection.Contains(element))
@@ -1998,27 +2046,6 @@ public partial class EditorWindow : Window
         bool locked = _selection.Count <= 1
             && (_selected as FrameworkElement)?.Tag is AnnotationData { Locked: true };
         PlaceLockBadge(locked ? b : null, selAngle);
-    }
-
-    /// <summary>
-    /// Page-edge rule 3 (PageEdgeMove): the total move to apply to <paramref name="elements"/>
-    /// when <paramref name="wanted"/> is asked for and <paramref name="applied"/> is already
-    /// on them - stopped at the image edge, the selection as one rigid piece, and never
-    /// pulling a mark that already hangs over an edge back in.
-    /// </summary>
-    private Vector ClampMoveToSurface(IReadOnlyList<UIElement> elements, Vector applied, Vector wanted)
-    {
-        Rect union = Rect.Empty;
-        foreach (UIElement el in elements)
-        {
-            if (!AnnotationCanvas.Children.Contains(el)) continue;
-            Rect b = GetCanvasBounds(el);
-            if (b.IsEmpty) continue;
-            union = union.IsEmpty ? b : Rect.Union(union, b);
-        }
-        if (union.IsEmpty) return wanted;
-        union.Offset(-applied.X, -applied.Y); // back to where the move started
-        return PageEdgeMove.ClampDelta(union, wanted, _source.Width, _source.Height);
     }
 
     /// <summary>Bounds of an annotation in canvas coordinates, including its own render transform.</summary>

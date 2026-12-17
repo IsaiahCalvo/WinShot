@@ -1,14 +1,12 @@
 using System.IO;
-using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace WinShot.Editor;
 
 /// <summary>
 /// Survey handleCursors.js resizeArrowCursor (Drawboard, 2026-10-26): a resize grabber shows a
-/// black double arrow with a white edge turned to the EXACT direction it pulls, the grabber's
+/// white double arrow with a dark edge turned to the exact direction it pulls, the grabber's
 /// own direction plus the mark's turn, instead of the nearest of the four fixed system resize
 /// cursors. A double arrow looks the same turned half a circle, so the angle folds into
 /// [0, 180) and rounds to a whole degree; one cursor per degree and screen scale is cached.
@@ -17,7 +15,8 @@ internal static class ResizeArrowCursors
 {
     private const double CursorDip = 18; // Survey CURSOR_SIZE
     private static readonly Geometry Arrow =
-        Geometry.Parse("M3 15H27M3 15L8.5 10M3 15L8.5 20M27 15L21.5 10M27 15L21.5 20");
+        Geometry.Parse("M2 15L10 7V12.8H20V7L28 15L20 23V17.2H10V23Z").GetAsFrozen() as Geometry
+        ?? throw new InvalidOperationException();
     private static readonly Dictionary<(int, int), Cursor?> Cache = new();
 
     /// <summary>The direction each box grabber pulls, in screen degrees with y down.
@@ -35,36 +34,29 @@ internal static class ResizeArrowCursors
     {
         int folded = Fold(angleDegrees);
         int scaleKey = (int)Math.Round(dpiScale * 100);
-        if (Cache.TryGetValue((folded, scaleKey), out Cursor? hit)) return hit;
-        Cursor? made;
-        try { made = Build(folded, dpiScale); }
-        catch { made = null; }
-        Cache[(folded, scaleKey)] = made;
-        return made;
+        lock (Cache)
+        {
+            if (Cache.TryGetValue((folded, scaleKey), out Cursor? hit)) return hit;
+            try
+            {
+                using var image = BuildArrowBitmap(folded, scaleKey / 100d);
+                return Cache[(folded, scaleKey)] = NativeCursor.Create(image, image.Width / 2, image.Height / 2);
+            }
+            catch { return null; }
+        }
     }
 
-    private static Cursor Build(int angle, double dpiScale)
+    internal static System.Drawing.Bitmap BuildArrowBitmap(int angle, double dpiScale)
     {
         int px = Math.Clamp((int)Math.Round(CursorDip * Math.Max(1, dpiScale)), 16, 128);
         var visual = new DrawingVisual();
         using (DrawingContext dc = visual.RenderOpen())
         {
-            dc.PushTransform(new ScaleTransform(px / 30.0, px / 30.0));
             dc.PushTransform(new RotateTransform(angle, 15, 15));
-            Pen Stroke(Brush b, double w) => new(b, w)
-            {
-                StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round,
-            };
-            dc.DrawGeometry(null, Stroke(Brushes.White, 6), Arrow);
-            dc.DrawGeometry(null, Stroke(Brushes.Black, 2.5), Arrow);
+            var outline = new Pen(Brushes.Black, 2) { LineJoin = PenLineJoin.Round };
+            dc.DrawGeometry(Brushes.White, outline, Arrow);
         }
-        var bmp = new RenderTargetBitmap(px, px, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(visual);
-        var straight = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
-        int stride = px * 4;
-        var pixels = new byte[stride * px];
-        straight.CopyPixels(pixels, stride, 0);
-        return new Cursor(new MemoryStream(CurFile(pixels, px, px / 2)));
+        return NativeCursor.Rasterize(visual, 30, px);
     }
 
     /// <summary>A one-image .cur file: 32-bit BGRA DIB, bottom-up, with an empty AND mask.</summary>

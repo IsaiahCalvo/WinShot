@@ -192,4 +192,13 @@ public class TimelineViewTests
             Assert.Equal(view, view.Panned(bad, Duration));
         }
     }
+
+    [Fact]
+    public void ShortClip_UsesTheEntireStripAndNeverZoomsPastTheEnd()
+    {
+        var view = TimelineView.Full(.2);
+        Assert.Equal(1, view.ToFraction(.2));
+        Assert.Equal(.2, view.ToSeconds(1));
+        Assert.Equal(view, view.Zoomed(2, .1, .2));
+    }
 }

@@ -13,6 +13,13 @@ internal static class SelectorForeground
     private const uint SwpNoActivate = 0x0010;
     private static readonly IntPtr HwndTopmost = new(-1);
 
+    public static void KeepAboveOnCreate(WF.Form form)
+    {
+        // WinForms reapplies Form.TopMost when it creates the handle, and that call can
+        // activate the window even when ShowWithoutActivation is true.
+        form.HandleCreated += (_, _) => RaiseWithoutActivation(form.Handle);
+    }
+
     /// <summary>
     /// True when the window under the cursor is not one of the selector's own surfaces -
     /// i.e. something is sitting ABOVE the overlay and will swallow clicks inside its rect.
@@ -31,7 +38,7 @@ internal static class SelectorForeground
 
     /// <summary>
     /// Re-raises the selector surfaces to the top of the topmost band when something has
-    /// covered them. Form.TopMost only wins the band at the moment it is set: a window that
+    /// covered them. Raising a window only wins the band at that moment: a window that
     /// raises itself afterwards (a crash dialog, an always-on-top utility) lands above the
     /// overlay and eats every click inside its rect. The hover highlight keeps tracking
     /// regardless because it runs off the cursor-follow timer, so the selector looks alive
@@ -39,18 +46,49 @@ internal static class SelectorForeground
     /// it works. Cheap: one WindowFromPoint per tick, SetWindowPos only when actually
     /// covered. Surfaces are re-raised in order, so pass the toolbar last.
     /// </summary>
-    public static void KeepOnTop(IReadOnlyList<IntPtr> surfaces, SD.Point cursor)
+    public static void KeepOnTop(IReadOnlyList<IntPtr> surfaces, SD.Point cursor,
+        SelectorCrosshairOverlay? guides = null)
     {
         IntPtr under = WindowEnumerator.TopLevelWindowFromPoint(cursor);
         if (!IsCovered(under, surfaces))
+        {
+            // A pane can itself be on top after activation. WindowFromPoint looks
+            // through the click-through strips, so check their actual stacking order.
+            if (guides is { Visible: true } && GuidesBuried(surfaces, guides))
+                guides.RaiseAbove();
             return;
+        }
 
         for (int i = 0; i < surfaces.Count; i++)
         {
-            if (surfaces[i] != IntPtr.Zero)
-                SetWindowPos(surfaces[i], HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+            var window = surfaces[i];
+            if (window != IntPtr.Zero && window != guides?.Vertical && window != guides?.Horizontal)
+                RaiseWithoutActivation(window);
         }
+        // Move both strips from their owning thread, after the opaque panes.
+        guides?.RaiseAbove();
     }
+
+    private static bool GuidesBuried(IReadOnlyList<IntPtr> surfaces, SelectorCrosshairOverlay guides)
+    {
+        bool vertical = false, horizontal = false;
+        nint window = GetTopWindow(0);
+        // Bound the walk in case another process is changing the order concurrently.
+        for (int i = 0; window != 0 && i < 128; i++, window = GetWindow(window, 2)) // GW_HWNDNEXT
+        {
+            if (window == guides.Vertical) vertical = true;
+            else if (window == guides.Horizontal) horizontal = true;
+            else if (!IsCovered(window, surfaces)) return true;
+            if (vertical && horizontal) return false;
+        }
+        return false;
+    }
+
+    [DllImport("user32.dll")] private static extern nint GetTopWindow(nint parent);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint direction);
+
+    private static void RaiseWithoutActivation(IntPtr handle) =>
+        SetWindowPos(handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
 
     public static void Restore(WF.Form form)
     {

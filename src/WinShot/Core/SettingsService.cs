@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WinShot.Core;
 
@@ -71,6 +72,7 @@ public class Settings
     // first, because nothing in the app ever read an image out of the clipboard.
     public string HotkeyLoadClipboard { get; set; } = "";
     public string HotkeyMeasure { get; set; } = "Ctrl+Shift+9";
+    public string HotkeyPickColor { get; set; } = "Alt+C";
 
     /// <summary>How far a pixel may drift from the one under the cursor and still count as
     /// the same object, 0-255. PowerToys' tuned default for the summed-L1 metric; the mouse
@@ -265,6 +267,10 @@ public class Settings
     }
 }
 
+[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSerializable(typeof(Settings))]
+internal partial class SettingsJsonContext : JsonSerializerContext { }
+
 public class SettingsService
 {
     /// <summary>Test seam: redirects the settings folder so tests can NEVER touch the real
@@ -276,8 +282,6 @@ public class SettingsService
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "WinShot");
 
     private static string FilePath => Path.Combine(Dir, "settings.json");
-
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public Settings Current { get; private set; } = new();
 
@@ -374,7 +378,7 @@ public class SettingsService
             string text = File.ReadAllText(path);
             if (string.IsNullOrWhiteSpace(text))
                 return false;
-            Settings? loaded = JsonSerializer.Deserialize<Settings>(text);
+            Settings? loaded = JsonSerializer.Deserialize(text, SettingsJsonContext.Default.Settings);
             if (loaded is null)
                 return false;
             // A property initializer does NOT survive a literal null in the file: System.Text.Json
@@ -426,7 +430,7 @@ public class SettingsService
         {
             saved = GuardSave();
             if (saved)
-                WriteAtomically(JsonSerializer.Serialize(Current, JsonOptions));
+                WriteAtomically(JsonSerializer.Serialize(Current, SettingsJsonContext.Default.Settings));
         }
         catch (Exception ex)
         {
@@ -439,7 +443,7 @@ public class SettingsService
     /// <inheritdoc cref="Save"/>
     public async Task<bool> SaveAsync()
     {
-        string json = JsonSerializer.Serialize(Current, JsonOptions);
+        string json = JsonSerializer.Serialize(Current, SettingsJsonContext.Default.Settings);
         bool saved = false;
         try
         {

@@ -7,7 +7,7 @@ using SDI = System.Drawing.Imaging;
 
 namespace WinShot.Tests;
 
-public class OcrServiceTests
+public class OcrServiceTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     [Fact]
     public async Task ExtractAsync_ReturnsQrCodePayload()
@@ -120,7 +120,8 @@ public class OcrServiceTests
 
         Assert.True(string.IsNullOrWhiteSpace(result.Text));
         Assert.Empty(result.QrCodes);
-        Assert.True(sw.ElapsedMilliseconds < 1500, $"no-text answer took {sw.ElapsedMilliseconds} ms");
+        output.WriteLine($"Solid circle took {sw.ElapsedMilliseconds} ms");
+        Assert.True(sw.ElapsedMilliseconds < 500, $"no-text answer took {sw.ElapsedMilliseconds} ms");
     }
 
     /// <summary>

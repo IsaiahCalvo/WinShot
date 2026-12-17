@@ -81,9 +81,19 @@ public class QuickAccessOverlayInteractionTests
             Assert.True(save.IconLoaded);
             Assert.InRange(copy.Bounds.Left + copy.Bounds.Width / 2, overlay.ClientSize.Width / 2 - 1, overlay.ClientSize.Width / 2 + 1);
             Assert.InRange(copy.Bounds.Top + copy.Bounds.Height / 2, overlay.ClientSize.Height / 2 - 1, overlay.ClientSize.Height / 2 + 1);
-            Assert.Equal(new SD.Size(78, 27), copy.Bounds.Size);
-            Assert.Equal(new SD.Size(14, 14), copy.IconSize);
+            double scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(PrivateRect(overlay, "_placedWorkingArea"));
+            int height = (int)Math.Round(27 * scale);
+            int glyph = Math.Max(14, (int)Math.Round(height * 0.52));
+            Assert.Equal(new SD.Size((int)Math.Round(78 * scale), height), copy.Bounds.Size);
+            Assert.Equal(new SD.Size(glyph, glyph), copy.IconSize);
             Assert.Equal(7f, copy.LabelFontSize);
+
+            // The actual HWND must confirm the original layout on a scaled display.
+            var field = typeof(FastQuickActionsWindow).GetField("_preview", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object? firstFrame = field.GetValue(overlay);
+            Assert.NotNull(firstFrame);
+            _ = overlay.Handle;
+            Assert.Same(firstFrame, field.GetValue(overlay));
         });
     }
 
@@ -888,7 +898,7 @@ public class QuickAccessOverlayInteractionTests
     }
 
     [Fact]
-    public void TheCardSlidesInFromOffScreenAndLandsExactlyOnItsSlot()
+    public void TheCardStartsFullyOnScreenAndLandsExactlyOnItsSlot()
     {
         RunSta(() =>
         {
@@ -904,6 +914,7 @@ public class QuickAccessOverlayInteractionTests
             // The move happens before the first paint, so by the time Show returns the card
             // is already off its slot rather than sitting on it.
             SD.Point duringEntrance = overlay.Location;
+            Assert.True(WF.Screen.PrimaryScreen!.WorkingArea.Contains(overlay.Bounds));
 
             PumpUntil(() => Motion.Holders == 0, 4000);
             SD.Point settled = overlay.Location;
@@ -1646,8 +1657,13 @@ public class QuickAccessOverlayInteractionTests
 
             using var pin = new WinShot.Pin.FastPinWindow(card.CloneImage(), settings);
             pin.CreateControl();
+            // Pins normally follow the pointer. GrowFrom deliberately declines a
+            // cross-monitor flight, so put this animation fixture on the card's screen.
+            var area = WF.Screen.FromRectangle(origin).WorkingArea;
+            pin.Location = new SD.Point(area.Left + (area.Width - pin.Width) / 2,
+                area.Top + (area.Height - pin.Height) / 2);
             SD.Rectangle settled = pin.Bounds;
-            pin.GrowFrom(origin);
+            Assert.True(pin.GrowFrom(origin));
 
             pin.Show();
             Assert.Equal(origin, pin.Bounds);
@@ -1722,11 +1738,8 @@ public class QuickAccessOverlayInteractionTests
                 Invoke(landed, "PositionFromSettings");
                 landed.LocationChanged -= Track;
 
-                // The settled location alone proves nothing — a replay ends where it began.
-                // Watch the way through: the entrance starts from outside the anchored edge,
-                // so a replayed one is the only thing that puts the card off the working area.
-                // (Not an equality against one slot: OpenWindows is static and another test
-                // class's card landing mid-run legitimately restacks this one.)
+                // With animations disabled, repositioning cannot start a new slide.
+                Assert.False(EnterMotionRunning(landed));
                 Assert.All(moves, bounds => Assert.True(
                     area.Contains(bounds),
                     $"a landed card must not leave the working area on a reposition, but went to {bounds}"));
@@ -1776,10 +1789,7 @@ public class QuickAccessOverlayInteractionTests
             PumpUntil(() => EnterMotionRunning(arriving), 2000);
             Assert.True(EnterMotionRunning(arriving), "the second card never started its entrance");
 
-            // A frame in, not at t=0. The second card's entrance origin is exactly the first
-            // card's slot — one card-height plus a gutter below its own — so at t=0 the card
-            // is already standing on the slot the close is about to hand it, there is nothing
-            // left to animate, and the re-aim correctly just lets it stay there.
+            // Re-aim after the first frame has moved the card.
             SD.Point origin = arriving.Location;
             PumpUntil(() => arriving.Location != origin, 1000);
             Assert.NotEqual(origin, arriving.Location);
@@ -1791,10 +1801,7 @@ public class QuickAccessOverlayInteractionTests
             landed.CloseWithoutMotion();
             WF.Application.DoEvents();
             Assert.True(EnterMotionRunning(arriving), "the restack killed the entrance instead of re-aiming it");
-            // Re-aimed from where the slide had reached, not rewound to its origin. Handing
-            // the entrance back with a fresh EnterOrigin teleported the card a full card-
-            // height away from the slot it was already approaching and replayed the whole
-            // 280 ms — motion that reads as "the card left and came back".
+            // Re-aim from the current position without restarting the slide.
             Assert.True(
                 Math.Abs(arriving.Location.Y - onlySlot.Y) <= before + 2,
                 $"the re-aimed entrance jumped back from {before} px to " +

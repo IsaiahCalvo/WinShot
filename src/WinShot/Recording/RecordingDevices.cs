@@ -1,4 +1,3 @@
-using ScreenRecorderLib;
 using WinShot.Core;
 
 namespace WinShot.Recording;
@@ -17,16 +16,10 @@ public readonly record struct RecordingDevice(string DeviceName, string Label);
 public static class RecordingDevices
 {
     public static IReadOnlyList<RecordingDevice> Microphones() =>
-        Enumerate(
-            () => Recorder.GetSystemAudioDevices(AudioDeviceSource.InputDevices)
-                ?.Select(d => new RecordingDevice(d.DeviceName ?? "", d.FriendlyName ?? d.DeviceName ?? "")),
-            "microphone");
+        Enumerate(NativeAudioCapture.EnumerateInputDevices, "microphone");
 
     public static IReadOnlyList<RecordingDevice> Cameras() =>
-        Enumerate(
-            () => Recorder.GetSystemVideoCaptureDevices()
-                ?.Select(d => new RecordingDevice(d.DeviceName ?? "", d.FriendlyName ?? d.DeviceName ?? "")),
-            "webcam");
+        Enumerate(NativeWebcamCapture.EnumerateVideoCaptureDevices, "webcam");
 
     private static IReadOnlyList<RecordingDevice> Enumerate(
         Func<IEnumerable<RecordingDevice>?> query, string what)

@@ -17,8 +17,6 @@ public sealed class FastQuickActionsWindow : WF.Form
     // The idle surface is only the capture thumbnail. Hover reveals four restrained corner
     // actions and one centered primary Copy control; OCR and Background stay in the menu.
     private const int CsDropShadow = 0x00020000;
-    private const int WmNclbuttondown = 0x00A1;
-    private static readonly IntPtr HtCaption = new(2);
     // Long enough to read three words, short enough not to be in the way. It is the floor,
     // not the whole story: StatusHoldMs stretches it for the longer lines the failure paths
     // now put here (see FlashStatus).
@@ -43,15 +41,21 @@ public sealed class FastQuickActionsWindow : WF.Form
     private readonly bool _mediaCanEdit;
     private readonly TimeSpan? _mediaDuration;
     private readonly long _mediaSizeBytes;
-    private readonly Task? _releaseAfterTask;
+    [ThreadStatic] private static FastQuickActionsWindow? _spare;
+    private bool _standby;
+    private SD.Point? _firstSlot;
+    private bool _parked;
+    private Task? _releaseAfterTask;
     private readonly bool _requestMemoryCleanupOnClose;
     private readonly bool _loadPreview;
+    private readonly QuickAccessOverlayTheme _theme;
     private readonly QuickAccessOverlayVisuals _visuals;
     private readonly WF.Timer _tooltipTimer = new() { Interval = 300 };
     private readonly QuickActionsContextMenu _overflowMenu = new();
     private readonly List<ActionButton> _buttons = new();
-    private QuickAccessTooltipWindow? _tooltipWindow;
+    private LayeredCardTooltip? _tooltipWindow;
     private SD.Rectangle _placedWorkingArea;
+    private SD.Rectangle? _targetWorkingArea;
     private IDisposable? _enterMotion;
     private bool _enterMotionRunning;
     private FrameTimer? _exitMotionTimer;
@@ -62,13 +66,14 @@ public sealed class FastQuickActionsWindow : WF.Form
     private long _autoCloseDueTick;
     private int _autoCloseRemainingMs;
     private SD.Rectangle _cardRect;
+    private SD.Bitmap? _cardEdge;
     private SD.Rectangle _thumbRect;   // fixed-ratio, center-cropped capture preview
     private int _cornerRadius;
     // The inset every drawn element on the card shares, kept off the layout record so the
     // status flash lays out inside the same margin the corner buttons do.
     private int _controlPadding;
     private int _iconSize;
-    private int _dpi = 96;
+    private int _dpi;
     private readonly object _previewSync = new();
     private SD.Bitmap? _preview;
     private SD.Bitmap? _blurredPreview;
@@ -76,8 +81,12 @@ public sealed class FastQuickActionsWindow : WF.Form
     private Task? _previewTask;
     private Task? _copyTask;
     private Task<string>? _dragFileTask;
-    private string? _tempDragPath;
+    private Task<string?>? _historyPathTask;
+    private Task? _dragReleased;
+    private SD.Point _enterTarget;
+    private bool _settleOnRelease;
     private DragPreview? _dragPreview;
+    private bool _dragPrepared;
     private string? _historyPath;
     private int _imageVersion;
     private string? _flashMessage;
@@ -89,12 +98,14 @@ public sealed class FastQuickActionsWindow : WF.Form
     private bool _hovering;
     private double _hoverAmount;
     private IntPtr _keyHook;
-    private KeyboardHookProc? _keyHookProc;
+    private HookProc? _keyHookProc;
+    private HookProc? _dragMouseProc;
     private IDisposable? _hoverMotion;
     private int _hoverButton = -1;
     private int _pressedButton = -1;
     private int _focusedButton = -1;
     private bool _dragArmed;
+    private bool _dragging;
     private bool _closed;
     private IDisposable? _copiedDwell;
     private bool _exitMotionStarted;
@@ -132,8 +143,9 @@ public sealed class FastQuickActionsWindow : WF.Form
         SD.Bitmap image,
         SettingsService settings,
         string? historyPath = null,
-        Task<string?>? historyPathTask = null)
-        : this(image, settings, historyPath, historyPathTask, releaseAfterTask: null, themeOverride: null)
+        Task<string?>? historyPathTask = null,
+        SD.Rectangle? targetWorkingArea = null)
+        : this(image, settings, historyPath, historyPathTask, releaseAfterTask: null, themeOverride: null, targetWorkingArea: targetWorkingArea)
     {
     }
 
@@ -162,7 +174,8 @@ public sealed class FastQuickActionsWindow : WF.Form
         SD.Bitmap thumbnail,
         SettingsService settings,
         bool canEdit,
-        TimeSpan? duration = null)
+        TimeSpan? duration = null,
+        SD.Rectangle? targetWorkingArea = null)
         => new(
             thumbnail,
             settings,
@@ -172,7 +185,8 @@ public sealed class FastQuickActionsWindow : WF.Form
             themeOverride: null,
             mediaFilePath: filePath,
             mediaCanEdit: canEdit,
-            mediaDuration: duration);
+            mediaDuration: duration,
+            targetWorkingArea: targetWorkingArea);
 
     private FastQuickActionsWindow(
         SD.Bitmap image,
@@ -185,8 +199,12 @@ public sealed class FastQuickActionsWindow : WF.Form
         QuickAccessOverlayTheme? themeOverride = null,
         string? mediaFilePath = null,
         bool mediaCanEdit = true,
-        TimeSpan? mediaDuration = null)
+        TimeSpan? mediaDuration = null,
+        bool standby = false,
+        SD.Rectangle? targetWorkingArea = null)
     {
+        _targetWorkingArea = targetWorkingArea;
+        _standby = standby;
         _image = image;
         _settings = settings;
         _mediaFilePath = mediaFilePath;
@@ -194,10 +212,12 @@ public sealed class FastQuickActionsWindow : WF.Form
         _mediaDuration = mediaDuration;
         _mediaSizeBytes = MediaFileLength(mediaFilePath);
         _historyPath = historyPath;
+        _historyPathTask = historyPathTask;
         _releaseAfterTask = releaseAfterTask;
         _requestMemoryCleanupOnClose = requestMemoryCleanupOnClose;
         _loadPreview = loadPreview;
-        _visuals = QuickAccessOverlayThemePalette.For(themeOverride ?? QuickAccessOverlayThemePalette.Current);
+        _theme = themeOverride ?? QuickAccessOverlayThemePalette.Current;
+        _visuals = QuickAccessOverlayThemePalette.For(_theme);
 
         AutoScaleMode = WF.AutoScaleMode.None;
         BackColor = _visuals.CardFill;
@@ -210,7 +230,6 @@ public sealed class FastQuickActionsWindow : WF.Form
         DoubleBuffered = true;
         FormBorderStyle = WF.FormBorderStyle.None;
         KeyPreview = true;
-        ShowInTaskbar = false;
         StartPosition = WF.FormStartPosition.Manual;
         TopMost = true;
         SetStyle(
@@ -220,15 +239,11 @@ public sealed class FastQuickActionsWindow : WF.Form
             WF.ControlStyles.UserPaint,
             true);
 
+        _placedWorkingArea = BirthWorkingArea();
+        _dpi = (int)Math.Round(96 * RecordingMonitorDpi.ScaleFor(_placedWorkingArea));
         BuildLayout(image, _dpi);
         RenderFirstPreview();
-        // A hidden stack is waiting to be wanted again; the next capture is that moment.
-        // Revived BEFORE this card takes its own slot: PositionFromSettings only counts
-        // visible cards, so placing this one first and reviving after put the oldest
-        // restored card and the brand-new card in exactly the same rectangle.
-        foreach (FastQuickActionsWindow card in OpenWindows.ToArray().Where(w => w._temporarilyHidden))
-            card.ComeBack();
-        PositionFromSettings();
+        PlaceNewCard();
         BuildOverflowMenu();
         _tooltipTimer.Tick += (_, _) => ShowActionTooltip();
 
@@ -245,11 +260,6 @@ public sealed class FastQuickActionsWindow : WF.Form
         };
         MouseLeave += (_, _) => SetHovering(false);
         KeyDown += OnOverlayKeyDown;
-        Shown += (_, _) =>
-        {
-            QueuePreviewLoad();
-            BeginInvoke(new Action(WarmOverflowMenu));
-        };
         FormClosed += (_, _) =>
         {
             _closed = true;
@@ -268,10 +278,26 @@ public sealed class FastQuickActionsWindow : WF.Form
             DisposeImageWhenUnused();
             ReflowOpenWindowsAnimated();
         };
+        if (!standby) RegisterCapture();
+    }
+
+    private void PlaceNewCard()
+    {
+        // Restore hidden cards before counting the new capture's stack offset.
+        if (!_standby && OpenWindows.Count > 0)
+        {
+            foreach (var card in OpenWindows.ToArray())
+                if (card._temporarilyHidden) card.ComeBack();
+        }
+        PositionFromSettings();
+    }
+
+    private void RegisterCapture()
+    {
         OpenWindows.Add(this);
 
-        if (historyPathTask is not null)
-            _ = WatchHistoryPathAsync(historyPathTask);
+        if (_historyPathTask is not null)
+            _ = WatchHistoryPathAsync(_historyPathTask);
 
         StartAutoCloseTimer();
     }
@@ -287,10 +313,7 @@ public sealed class FastQuickActionsWindow : WF.Form
             WF.CloseReason.WindowsShutDown;
         if (!_allowImmediateClose &&
             !systemClose &&
-            // Motion's own reading of the setting, not SystemParameters directly: one
-            // definition of "animations are off" across the entrance, the hover fade, the
-            // step-aside pair, the restack and this.
-            WinShot.Core.Motion.AnimationsEnabled() &&
+            Motion.CaptureFeedbackEnabled &&
             Visible &&
             IsHandleCreated &&
             !IsDisposed)
@@ -308,6 +331,9 @@ public sealed class FastQuickActionsWindow : WF.Form
         {
             var cp = base.CreateParams;
             cp.ClassStyle |= CsDropShadow;
+            // A tool window needs no hidden taskbar owner. Remove WS_EX_APPWINDOW
+            // as well so Windows never adds the card to the taskbar or Alt+Tab.
+            cp.ExStyle = (cp.ExStyle & ~0x40000) | 0x80;
             return cp;
         }
     }
@@ -326,12 +352,8 @@ public sealed class FastQuickActionsWindow : WF.Form
             RenderFirstPreview();
             PositionFromSettings();
         }
-        // Only here: the cap divides the monitor's device-pixel working height by this
-        // card's device height plus the scaled gutter, and until the handle exists both of
-        // those are still the 96-dpi values. Trimming in the constructor counted a 132 px
-        // step on a 264 px stack and let twice the cards in, which is exactly the pile-up
-        // on one rectangle the cap is there to prevent.
-        TrimStackToCapacity();
+        // Trim only after Windows confirms the actual monitor DPI.
+        if (!_standby) TrimStackToCapacity();
         QueueRegionUpdate();
     }
 
@@ -339,8 +361,112 @@ public sealed class FastQuickActionsWindow : WF.Form
         SD.Bitmap image,
         SettingsService settings,
         Task<string?> historyPathTask,
-        Task releaseAfterTask)
-        => new(image, settings, historyPath: null, historyPathTask, releaseAfterTask, themeOverride: null);
+        Task releaseAfterTask,
+        SD.Rectangle? targetWorkingArea = null)
+    {
+        var card = _spare;
+        if (card is null)
+            return new(image, settings, historyPath: null, historyPathTask, releaseAfterTask,
+                themeOverride: null, targetWorkingArea: targetWorkingArea);
+
+        _spare = null;
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        dispatcher.BeginInvoke(() => PrepareSpare(settings), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        if (card.IsDisposed || card._settings != settings ||
+            card._theme != QuickAccessOverlayThemePalette.Current)
+        {
+            card.Dispose();
+            return new(image, settings, historyPath: null, historyPathTask, releaseAfterTask,
+                themeOverride: null, targetWorkingArea: targetWorkingArea);
+        }
+
+        card._targetWorkingArea = targetWorkingArea;
+        card.BindCapture(image, historyPathTask, releaseAfterTask);
+        card._standby = false;
+        card.PlaceNewCard();
+        card.RegisterCapture();
+        card.TrimStackToCapacity();
+        return card;
+    }
+
+    private void BindCapture(SD.Bitmap image, Task<string?> historyPathTask, Task releaseAfterTask)
+    {
+        _image.Dispose();
+        _image = image;
+        _historyPathTask = historyPathTask;
+        _releaseAfterTask = releaseAfterTask;
+        var area = BirthWorkingArea();
+        if (area != _placedWorkingArea)
+        {
+            // Settle any WM_DPICHANGED suggested bounds on the hidden handle
+            // before applying our own pixel layout for the new monitor.
+            _placedWorkingArea = area;
+            Location = area.Location;
+        }
+        int dpi = (int)Math.Round(96 * RecordingMonitorDpi.ScaleFor(area));
+        var layout = QuickAccessOverlayLayout.Calculate(image.Size, _settings.Current.OverlaySizePercent, dpi);
+        if (dpi != _dpi || layout.ClientSize != ClientSize)
+        {
+            _dpi = dpi;
+            BuildLayout(image, dpi);
+        }
+        RenderFirstPreview();
+        PrepareDragGhost();
+    }
+
+    // Keep one unused form per UI thread. A live capture never goes back into
+    // this slot: its events, image, history and drag lifetime stay independent.
+    internal static void Warm(SettingsService settings)
+    {
+        if (_spare is not null) return;
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        dispatcher.ShutdownStarted += (_, _) =>
+        {
+            _spare?.Dispose();
+            _spare = null;
+        };
+        PrepareSpare(settings);
+        if (_spare is not { } card) return;
+        // Exercise the same binding and rendering code as a real capture.
+        // Keep the sample out of the card stack, auto-close and history.
+        card.BindCapture(new SD.Bitmap(32, 32), Task.FromResult<string?>(null), Task.CompletedTask);
+        card.TrimStackToCapacity();
+        using var frame = new SD.Bitmap(card.Width, card.Height);
+        using (var graphics = SD.Graphics.FromImage(frame))
+        using (var args = new WF.PaintEventArgs(graphics, card.ClientRectangle))
+            card.OnPaint(args);
+        card.BeginEnterMotion();
+        card.StopEnterMotion();
+        card.PositionFromSettings();
+        _ = card.WatchHistoryPathAsync(Task.FromResult<string?>(null));
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+        try { ImageSaver.SaveFastPng(frame, path); }
+        finally { File.Delete(path); }
+    }
+
+    private static void PrepareSpare(SettingsService settings)
+    {
+        if (_spare is not null) return;
+        var sample = new SD.Bitmap(32, 32);
+        FastQuickActionsWindow? card = null;
+        try
+        {
+            card = new FastQuickActionsWindow(sample, settings, null, null, null, standby: true);
+            card.PrepareDragGhost();
+            // ShowWindow and the native shadow can take a frame. Do this at
+            // idle with an empty region: no pixels are visible or hit-testable.
+            card.Region = new SD.Region(SD.Rectangle.Empty);
+            card.Show();
+            card._parked = true;
+            _spare = card;
+        }
+        catch (Exception ex)
+        {
+            if (card is null) sample.Dispose();
+            else card.Dispose();
+            Log.Error("Quick Access prewarm failed", ex);
+        }
+    }
 
     public static string? PopRecentlyClosed()
     {
@@ -378,18 +504,33 @@ public sealed class FastQuickActionsWindow : WF.Form
         QueueRegionUpdate();
     }
 
-    protected override void OnShown(EventArgs e)
+    protected override void SetVisibleCore(bool value)
     {
-        base.OnShown(e);
-        // The first-run bubble sits in this same corner and outlives the first capture; on a
-        // 150 % primary the card lands wholly inside it and covers its "Got it" button. A
-        // capture has now happened, which is all the bubble was asking for, so it retires.
-        Core.FirstRunWelcomeWindow.DismissLive();
-        QueueRegionUpdate();
+        if (!_parked || !value)
+        {
+            _parked = false;
+            base.SetVisibleCore(value);
+            return;
+        }
+
+        // The HWND is already shown, but clipped to nothing. Reveal the real
+        // capture on the first Show, then use the normal hide/restore path.
+        _parked = false;
+        ApplyCardRegion();
+        Invalidate();
+        OnVisibleChanged(EventArgs.Empty);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
     {
+        if (_standby) return;
+        if (Visible)
+        {
+            // The explicit target belongs to the first show only. Reopening
+            // uses the placed monitor, or a live fallback after undocking.
+            _targetWorkingArea = null;
+            PrepareDragGhost();
+        }
         base.OnVisibleChanged(e);
         if (Visible)
         {
@@ -400,7 +541,7 @@ public sealed class FastQuickActionsWindow : WF.Form
             if (!_returningFromStepAside)
                 BeginEnterMotion();
             SetShortcutHook(_hovering);
-            QueueRegionUpdate();
+            if (Region is null) QueueRegionUpdate();
             QueuePreviewLoad();
         }
     }
@@ -414,8 +555,9 @@ public sealed class FastQuickActionsWindow : WF.Form
         {
             BeginInvoke(new Action(() =>
             {
-                if (_closed || IsDisposed || PreviewPipelineClosed())
+                if (_standby || _closed || IsDisposed || PreviewPipelineClosed())
                     return;
+                Core.FirstRunWelcomeWindow.DismissLive();
                 // Not "once ever": RenderFirstPreview drops the blurred pair every time it
                 // runs, and only this pass makes another one. So re-run whenever the last
                 // one has finished and left no blur behind — never while one is in flight,
@@ -658,7 +800,7 @@ public sealed class FastQuickActionsWindow : WF.Form
 
         // The hover chrome stays out of the way while a message is up — the cursor is
         // usually still over the card from the menu click that triggered it.
-        bool chrome = !flashing && hover > 0d;
+        bool chrome = !flashing && !_dragging && hover > 0d;
         if (chrome)
         {
             using var scrim = new SD.SolidBrush(Fade(_visuals.HoverTint, hover));
@@ -685,6 +827,12 @@ public sealed class FastQuickActionsWindow : WF.Form
             }
         }
 
+        if (_dragging)
+        {
+            using var dim = new SD.SolidBrush(SD.Color.FromArgb(48, SD.Color.Black));
+            using var path = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
+            g.FillPath(dim, path);
+        }
         DrawCardEdge(g);
     }
 
@@ -695,34 +843,32 @@ public sealed class FastQuickActionsWindow : WF.Form
     /// </summary>
     private void DrawCardEdge(SD.Graphics g)
     {
-        // PopupChrome's recipe, the same one the app's other popups use: it strokes half a
-        // pixel inside so both edges take the same share of the line. An integer path put
-        // more ink on the left than the right.
-        GraphicsState state = g.Save();
+        // Leave one solid pixel between the native region and the hairline.
+        _cardEdge ??= PopupChrome.RenderHairline(new SD.Size(_cardRect.Width - 2, _cardRect.Height - 2),
+            _cornerRadius - 1, _visuals.CardEdge);
+        DrawHairline(g, _cardEdge, _cardRect.X + 1, _cardRect.Y + 1, 1d);
+    }
+
+    private static void DrawHairline(SD.Graphics g, SD.Bitmap border, int x, int y, double alpha)
+    {
+        var state = g.Save();
         try
         {
-            // One pixel inside the card, not on its boundary: the fill's own edge pixel is
-            // not fully covered, so a stroke laid on the boundary picks up more of the line
-            // on one side than the other. Inset, every side sits on solid fill and reads the
-            // same. Measured — see CardKeepsAHairlineEdgeOverANearBlackCapture.
-            g.TranslateTransform(_cardRect.X + 1, _cardRect.Y + 1);
+            // The bitmap already encodes coverage. A second filtering pass
+            // spreads the first row and column over their neighbours.
+            g.SmoothingMode = SmoothingMode.None;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            PopupChrome.DrawBorder(
-                g,
-                new SD.Size(Math.Max(1, _cardRect.Width - 2), Math.Max(1, _cardRect.Height - 2)),
-                Math.Max(1, _cornerRadius - 1),
-                _visuals.CardEdge);
+            DrawGlyph(g, border, x, y, alpha);
         }
-        finally
-        {
-            g.Restore(state);
-        }
+        finally { g.Restore(state); }
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            if (_standby) _image.Dispose();
             bool removed = OpenWindows.Remove(this);
             _closed = true;
             ClosePreviewPipeline();
@@ -744,6 +890,7 @@ public sealed class FastQuickActionsWindow : WF.Form
             _dragPreview?.Dispose();
             _dragPreview = null;
             _overflowMenu.Dispose();
+            _cardEdge?.Dispose();
             foreach (var button in _buttons)
                 button.Dispose();
             if (removed)
@@ -757,6 +904,8 @@ public sealed class FastQuickActionsWindow : WF.Form
         var size = CaptureService.GetBitmapSize(image);
         var layout = QuickAccessOverlayLayout.Calculate(size, _settings.Current.OverlaySizePercent, dpi);
         ClientSize = layout.ClientSize;
+        _cardEdge?.Dispose();
+        _cardEdge = null;
         _cardRect = layout.CardBounds;
         _thumbRect = layout.ThumbnailBounds;
         _cornerRadius = layout.CornerRadius;
@@ -1288,6 +1437,8 @@ public sealed class FastQuickActionsWindow : WF.Form
         SD.Color face = pressed ? _visuals.ControlPressed : hot ? _visuals.ControlHover : _visuals.ControlFace;
         SD.Color glyph = Fade(_visuals.Glyph, alpha);
 
+        GraphicsState state = g.Save();
+        g.PixelOffsetMode = PixelOffsetMode.Half;
         var shadowBounds = button.Bounds;
         shadowBounds.Offset(0, Math.Max(1, button.Bounds.Height / 18));
         using (var shadowPath = CreateButtonPath(shadowBounds, button.Shape, button.CornerRadius))
@@ -1298,9 +1449,11 @@ public sealed class FastQuickActionsWindow : WF.Form
         {
             using var fill = new SD.SolidBrush(Fade(face, alpha));
             g.FillPath(fill, path);
-            using var pen = new SD.Pen(Fade(_visuals.ControlBorder, alpha), 1);
-            g.DrawPath(pen, path);
         }
+        g.Restore(state);
+        button.Border ??= PopupChrome.RenderHairline(button.Bounds.Size, button.Bounds.Height / 2f,
+            _visuals.ControlBorder);
+        DrawHairline(g, button.Border, button.Bounds.X, button.Bounds.Y, alpha);
 
         if (button.Label is not null && button.LabelFont is not null)
         {
@@ -1441,6 +1594,8 @@ public sealed class FastQuickActionsWindow : WF.Form
     {
         if (BirthWorkingAreaProvider is { } provider)
             return provider();
+        if (_settings.Current.OverlayMoveToActiveScreen && _targetWorkingArea is { Width: > 0, Height: > 0 } target)
+            return target;
         WF.Screen screen = _settings.Current.OverlayMoveToActiveScreen
             ? WF.Screen.FromPoint(WF.Cursor.Position)
             : WF.Screen.PrimaryScreen ?? WF.Screen.FromPoint(WF.Cursor.Position);
@@ -1493,15 +1648,23 @@ public sealed class FastQuickActionsWindow : WF.Form
             .Where(w => !ReferenceEquals(w, this) && w.Visible && !w._exitMotionStarted && !w._offScreen && area.IntersectsWith(w.Bounds))
             // Each card's own gutter, the way ReflowOpenWindows sums it. Summing every
             // other card's height with THIS card's gutter agrees only while the whole
-            // column shares a DPI — a card that has not run OnHandleCreated yet still
-            // carries 96, and placement and reflow then put the same column a few px apart.
+            // column shares a DPI.
             .Sum(w => w.Height + QuickAccessOverlayLayout.StackGutter(w._dpi));
-        Location = QuickAccessOverlayLayout.Place(
-            area,
-            Size,
-            _settings.Current.OverlayPosition,
-            offset,
-            _dpi);
+        var slot = QuickAccessOverlayLayout.Place(
+            area, Size, _settings.Current.OverlayPosition, offset, _dpi);
+        // Position the hidden standby handle at frame zero. A second move
+        // after ShowWindow would synchronously reposition the shadow, too.
+        if ((_standby || _parked) && Motion.AnimationsEnabled())
+        {
+            _firstSlot = slot;
+            Location = QuickAccessOverlayMotion.EnterOrigin(area, new SD.Rectangle(slot, Size),
+                _settings.Current.OverlayPosition, QuickAccessOverlayLayout.StackGutter(_dpi));
+        }
+        else
+        {
+            _firstSlot = null;
+            Location = slot;
+        }
         // The card is re-laid-out and re-placed once it learns its monitor's DPI, and that
         // can land after the window is already visible — which would drop the card straight
         // onto its slot and eat the entrance. Re-aim the slide at the new slot instead.
@@ -1510,22 +1673,20 @@ public sealed class FastQuickActionsWindow : WF.Form
     }
 
     /// <summary>
-    /// The card slides in from outside the edge it is anchored to and settles with a small
-    /// overshoot — the eye follows it to the corner, so you always know where the capture
-    /// went. Dismissal was already choreographed; arrival was a hard cut.
+    /// Slide a short distance inside the chosen monitor. A restack starts
+    /// from the current position so it does not rewind an entrance in flight.
     /// </summary>
-    /// <param name="from">
-    /// Where the slide starts. Null for a real arrival — off the anchored edge. A restack
-    /// that re-aims an entrance in flight passes the card's CURRENT position instead: from
-    /// the origin it would rewind the card a full card-height and replay the whole 280 ms,
-    /// which reads as "the card left and came back" over a card that only changed slot.
-    /// </param>
     private void BeginEnterMotion(SD.Point? from = null)
     {
         if (_exitMotionStarted || _closed || IsDisposed || !IsHandleCreated)
             return;
 
-        SD.Point target = Location;
+        SD.Point target = _firstSlot ?? Location;
+        if (_firstSlot.HasValue)
+        {
+            from = Location;
+            _firstSlot = null;
+        }
         // The working area the card was actually placed against, not one re-derived from
         // Bounds: with monitors stacked above the laptop, Screen.FromRectangle can answer
         // with a different monitor than the one PositionFromSettings chose, and the card
@@ -1542,11 +1703,12 @@ public sealed class FastQuickActionsWindow : WF.Form
         if (start == target)
             return;
 
-        MoveWithoutActivation(start);
+        if (Location != start) MoveWithoutActivation(start);
         // The flag, not the handle, is what "an entrance is in flight" reads: with animation
         // turned off Motion.Run applies the end state and calls onDone INLINE, before the
         // caller ever gets a handle to assign — so the handle field stayed non-null forever
         // and every later reposition re-ran the whole entrance.
+        _enterTarget = target;
         _enterMotionRunning = true;
         _enterMotion = Motion.Run(
             QuickAccessOverlayMotion.EnterDurationMs,
@@ -1596,6 +1758,7 @@ public sealed class FastQuickActionsWindow : WF.Form
 
         int capacity = QuickAccessOverlayLayout.StackCapacity(
             area, Size, _settings.Current.OverlayPosition, _dpi);
+        if (_standby || OpenWindows.Count <= capacity) return;
         var stacked = StackedCards().Where(w => w._placedWorkingArea == area).ToList();
         for (int i = 0; i < stacked.Count - capacity; i++)
             stacked[i].Close();
@@ -1629,8 +1792,9 @@ public sealed class FastQuickActionsWindow : WF.Form
             Bounds,
             _settings.Current.OverlayPosition);
         double startingOpacity = Opacity;
-        long started = Stopwatch.GetTimestamp();
-
+        // Closing can finish synchronous work before the message loop paints again.
+        // Start the flight on its first delivered frame so that work cannot eat the slide.
+        var flight = new Stopwatch();
         _exitMotionTimer = new FrameTimer();
         _exitMotionClock = WinShot.Core.Motion.Acquire();
         _exitMotionTimer.Tick += (_, _) =>
@@ -1641,8 +1805,9 @@ public sealed class FastQuickActionsWindow : WF.Form
                 return;
             }
 
+            if (!flight.IsRunning) flight.Start();
             double progress = Math.Clamp(
-                Stopwatch.GetElapsedTime(started).TotalMilliseconds / QuickAccessOverlayMotion.ExitDurationMs,
+                flight.Elapsed.TotalMilliseconds / QuickAccessOverlayMotion.ExitDurationMs,
                 0d,
                 1d);
             MoveWithoutActivation(QuickAccessOverlayMotion.Interpolate(
@@ -1702,9 +1867,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         // same handover PositionFromSettings does when the card learns its monitor's DPI.
         if (_enterMotionRunning)
         {
-            // From where the slide has actually reached, not from its origin: re-aiming is a
-            // course correction, and a card that teleports back outside the edge to redo the
-            // run says something happened that did not.
+            // Continue from the current frame to avoid a jump.
             SD.Point current = Location;
             Location = target;
             BeginEnterMotion(current);
@@ -1778,11 +1941,16 @@ public sealed class FastQuickActionsWindow : WF.Form
     private void BuildOverflowMenu()
     {
         _overflowMenu.AccessibleName = "More capture actions";
-        AddMenuRows(_overflowMenu, QuickActionsMenu.Rows(
-            mediaFile: _mediaFilePath is not null,
-            canEdit: _mediaCanEdit,
-            canShare: TryIsShareSupported(),
-            canBlip: TryIsBlipInstalled()));
+        _overflowMenu.SuspendLayout();
+        try
+        {
+            AddMenuRows(_overflowMenu, QuickActionsMenu.Rows(
+                mediaFile: _mediaFilePath is not null,
+                canEdit: _mediaCanEdit,
+                canShare: TryIsShareSupported(),
+                canBlip: TryIsBlipInstalled()));
+        }
+        finally { _overflowMenu.ResumeLayout(false); }
         // The pre-show measurement can be a few pixels off; correct once the real size
         // is known, so the menu never ends up sitting over the thumbnail.
         _overflowMenu.Opened += (_, _) =>
@@ -1864,7 +2032,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         }
         catch (Exception ex)
         {
-            // The share contract is unavailable on some Server SKUs; the row just drops out.
+            // The share contract is unavailable on some Server editions; the row just drops out.
             Log.Error("Windows share support probe failed", ex);
             return (_shareSupported = false).Value;
         }
@@ -1897,23 +2065,6 @@ public sealed class FastQuickActionsWindow : WF.Form
                 item.DropDown = submenu;
             }
             menu.Items.Add(item);
-        }
-    }
-
-    /// <summary>
-    /// Builds the menu's window and row layout while the card is sitting idle. Doing it
-    /// on the right-click instead is what made the menu take a beat to appear.
-    /// </summary>
-    private void WarmOverflowMenu()
-    {
-        if (_closed || IsDisposed) return;
-        try
-        {
-            _overflowMenu.Warm();
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to warm the quick-actions menu", ex);
         }
     }
 
@@ -2099,11 +2250,12 @@ public sealed class FastQuickActionsWindow : WF.Form
     {
         while (true)
         {
-            Task? pending =
-                _previewTask is { IsCompleted: false } render ? render : null;
+            // Edits may replace or dispose the bitmap. Let outstanding readers
+            // finish, including a lazy CF_BITMAP request in the modal drag loop.
+            Task? pending = PendingImageUseTask();
             if (pending is null)
                 break;
-            await pending;
+            await pending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
             if (_closed || IsDisposed) return false;
         }
         return !_closed && !IsDisposed;
@@ -2340,41 +2492,20 @@ public sealed class FastQuickActionsWindow : WF.Form
         _previewTask = LoadPreviewAsync();
         Invalidate();
 
-        _dragFileTask = null;
-        string? stale = _tempDragPath;
-        _tempDragPath = null;
-        string? history = _historyPath;
-        var copy = CaptureService.CloneBitmap(_image);
-        _ = Task.Run(() =>
-        {
-            using (copy)
-            {
-                try
-                {
-                    if (stale is not null && File.Exists(stale))
-                        File.Delete(stale);
-                    if (history is not null && File.Exists(history))
-                        ImageSaver.Save(copy, history);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("Failed to rewrite the capture file after an image edit", ex);
-                }
-            }
-        });
+        // One writer for the edited pixels. Never return the old history path
+        // while the replacement is still being written.
+        _dragFileTask = PrepareDragFileAsync();
     }
 
     private async void ResizeImage()
     {
         try
         {
-            SD.Size size;
-            using (var dialog = new ResizeImageDialog(_image.Size))
-            {
-                if (dialog.ShowDialog(this) != WF.DialogResult.OK || dialog.Result is not { } chosen)
-                    return;
-                size = chosen;
-            }
+            var dialog = new WinShot.Editor.ResizeDialog(_image.Width, _image.Height);
+            new System.Windows.Interop.WindowInteropHelper(dialog).Owner = Handle;
+            if (dialog.ShowDialog() != true)
+                return;
+            var size = new SD.Size(dialog.ResultWidth, dialog.ResultHeight);
             if (size == _image.Size)
                 return;
             if (!await WaitForRenderIdleAsync()) return;
@@ -2528,7 +2659,6 @@ public sealed class FastQuickActionsWindow : WF.Form
                 return;
             }
         }
-        _allowImmediateClose = true;
         Close();
     }
 
@@ -2604,7 +2734,7 @@ public sealed class FastQuickActionsWindow : WF.Form
 
     private void QueueRegionUpdate()
     {
-        if (!Visible || Width <= 0 || Height <= 0 || _regionUpdateQueued)
+        if (_standby || _parked || !Visible || Width <= 0 || Height <= 0 || _regionUpdateQueued)
             return;
 
         _regionUpdateQueued = true;
@@ -2614,12 +2744,29 @@ public sealed class FastQuickActionsWindow : WF.Form
             if (IsDisposed || Width <= 0 || Height <= 0)
                 return;
 
-            // Clip the window to the rounded card so the margin around it is transparent
-            // (and click-through), and so MouseEnter/Leave fire on the card's real shape.
-            using var cardPath = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
-            Region?.Dispose();
-            Region = new SD.Region(cardPath);
+            ApplyCardRegion();
         }));
+    }
+
+    private void ApplyCardRegion()
+    {
+        // Converting the four GDI+ arcs to an HRGN rounds them differently. Mirror
+        // the same pixel-centre test on each row so the inset edge is never cut.
+        int r = _cornerRadius;
+        var mask = new SD.Region(_cardRect);
+        for (int y = 0; y < r; y++)
+        {
+            double dy = r - y - 0.5;
+            int inset = (int)Math.Round(r - Math.Sqrt(r * r - dy * dy));
+            if (inset == 0) break;
+            int bottom = _cardRect.Bottom - 1 - y;
+            int right = _cardRect.Right - inset;
+            mask.Exclude(new SD.Rectangle(_cardRect.Left, _cardRect.Top + y, inset, 1));
+            mask.Exclude(new SD.Rectangle(right, _cardRect.Top + y, inset, 1));
+            mask.Exclude(new SD.Rectangle(_cardRect.Left, bottom, inset, 1));
+            mask.Exclude(new SD.Rectangle(right, bottom, inset, 1));
+        }
+        Region = mask; // WinForms owns this and disposes the previous region.
     }
 
     private async Task WatchHistoryPathAsync(Task<string?> task)
@@ -2679,7 +2826,9 @@ public sealed class FastQuickActionsWindow : WF.Form
 
     private Task? PendingImageUseTask()
     {
-        var tasks = new List<Task>(3);
+        var tasks = new List<Task>(5);
+        if (_dragFileTask is { IsCompleted: false } file) tasks.Add(file);
+        if (_dragReleased is { IsCompleted: false } drag) tasks.Add(drag);
         if (_previewTask is { IsCompleted: false } previewTask) tasks.Add(previewTask);
         if (_releaseAfterTask is { IsCompleted: false } releaseTask) tasks.Add(releaseTask);
         if (_copyTask is { IsCompleted: false } copyTask) tasks.Add(copyTask);
@@ -2737,6 +2886,9 @@ public sealed class FastQuickActionsWindow : WF.Form
                 oldBlurred = _blurredPreview;
                 _preview = preview;
                 _blurredPreview = blurred;
+                // During OLE the visible ghost is detached. Invalidate only
+                // the cached preparation so the next drag gets the new pixels.
+                _dragPrepared = false;
             }
         }
 
@@ -2747,6 +2899,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         }
 
         DisposePreviewPair(oldPreview, oldBlurred);
+        if ((_dragArmed || Visible) && !_dragging) PrepareDragGhost();
         if (!_closed && !IsDisposed)
             Invalidate();
     }
@@ -2770,6 +2923,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         if (!_loadPreview || _closed || IsDisposed)
             return;
 
+        _dragPrepared = false;
         SD.Bitmap? preview = null;
         try
         {
@@ -2858,17 +3012,32 @@ public sealed class FastQuickActionsWindow : WF.Form
         var preview = new SD.Bitmap(width, height, PixelFormat.Format32bppPArgb);
         lock (image)
         {
-            using var g = SD.Graphics.FromImage(preview);
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.CompositingQuality = CompositingQuality.HighSpeed;
-            g.InterpolationMode = fast ? InterpolationMode.HighQualityBilinear : InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.SmoothingMode = SmoothingMode.None;
             double scale = Math.Max(width / (double)Math.Max(1, image.Width), height / (double)Math.Max(1, image.Height));
             float sourceWidth = (float)(width / scale);
             float sourceHeight = (float)(height / scale);
             float sourceX = (image.Width - sourceWidth) / 2f;
             float sourceY = (image.Height - sourceHeight) / 2f;
+            // GDI+ converts the entire ARGB source even for a tiny bilinear draw.
+            // Sample the locked rows directly for the synchronous first frame.
+            var format = image.PixelFormat;
+            if (fast && format is PixelFormat.Format32bppArgb or PixelFormat.Format32bppPArgb or PixelFormat.Format32bppRgb)
+            {
+                var src = image.LockBits(new SD.Rectangle(SD.Point.Empty, image.Size), ImageLockMode.ReadOnly, format);
+                try
+                {
+                    var dst = preview.LockBits(new SD.Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, preview.PixelFormat);
+                    try { BitmapRows.ScalePreview(src, dst, sourceX, sourceY, sourceWidth, sourceHeight); }
+                    finally { preview.UnlockBits(dst); }
+                    return preview;
+                }
+                finally { image.UnlockBits(src); }
+            }
+            using var g = SD.Graphics.FromImage(preview);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.InterpolationMode = fast ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.SmoothingMode = SmoothingMode.None;
             g.DrawImage(
                 image,
                 new SD.Rectangle(0, 0, width, height),
@@ -2986,8 +3155,17 @@ public sealed class FastQuickActionsWindow : WF.Form
         }
     }
 
+    private bool _doublePress;
+    private bool _lastClickOnBody;
+
     private void OnOverlayMouseDown(object? sender, WF.MouseEventArgs e)
     {
+        if (_exitMotionStarted || _closed) return;
+        // WinForms reports WM_LBUTTONDBLCLK on the second DOWN. Its corresponding
+        // WM_LBUTTONUP normally carries Clicks == 1. Defer the action until release
+        // so the normal drag threshold can still claim either press.
+        _doublePress = e.Button == WF.MouseButtons.Left && e.Clicks == 2;
+        if (e.Button != WF.MouseButtons.Left) _lastClickOnBody = false;
         // Before the menu, not only on the left button. The menu's rows advertise a whole
         // shortcut column — Ctrl+S, Ctrl+W, Ctrl+E, P, O — and the hover hook claims almost
         // none of them: they run through the card's own KeyDown, which needs focus. Opening
@@ -3008,21 +3186,30 @@ public sealed class FastQuickActionsWindow : WF.Form
         // so a drag that happened to start over Copy did nothing at all — the user had to
         // aim for the bare image between them. Now the press only decides what a release
         // without travel does: run the button it started on, or nothing on the body.
-        int buttonIndex = _hovering ? HitTestButton(e.Location) : -1;
-        if (buttonIndex >= 0 || _cardRect.Contains(e.Location))
+        if (_dragging || !ClientRectangle.Contains(e.Location)) return;
+        if (_enterMotionRunning)
         {
-            SetPressed(buttonIndex);
-            _dragArmed = true;
-            _dragStart = e.Location;
-            return;
+            StopEnterMotion();
+            _settleOnRelease = true;
         }
-
-        ReleaseCapture();
-        SendMessage(Handle, WmNclbuttondown, HtCaption, IntPtr.Zero);
+        SetPressed(_hovering ? HitTestButton(e.Location) : -1);
+        _ = EnsureDragFileAsync();
+        _dragArmed = true;
+        _dragStart = e.Location;
+        PrepareDragGhost();
     }
 
-    private async void OnOverlayMouseMove(object? sender, WF.MouseEventArgs e)
+    private void SettleAfterPress()
     {
+        if (!_settleOnRelease) return;
+        _settleOnRelease = false;
+        if (!_closed && !_exitMotionStarted && IsHandleCreated)
+            MoveWithoutActivation(_enterTarget);
+    }
+
+    private void OnOverlayMouseMove(object? sender, WF.MouseEventArgs e)
+    {
+        if (_dragging) return;
         DismissStatusFlashOnPointerMove();
         if (!_hovering)
             SetHovering(true);
@@ -3037,68 +3224,88 @@ public sealed class FastQuickActionsWindow : WF.Form
             return;
 
         _dragArmed = false;
+        _lastClickOnBody = false;
         // The drag owns the press now: the button it started on must not run on release,
         // and its hover tooltip must not open over the ghost — the tooltip timer keeps
         // ticking inside DoDragDrop's modal pump.
         SetPressed(-1);
         SetHover(-1);
-        DragPreview? ghost = null;
+        bool keepOpen = IsAltDown();
+        WF.DragDropEffects result = WF.DragDropEffects.None;
+        DragPreview? ghost = ShowDragGhost(PointToScreen(e.Location));
+        // The modal pump can close the card. Keep the ghost alive until OLE returns.
+        if (ghost is not null) _dragPreview = null;
+        double previousOpacity = Opacity;
+        nint mouseHook = 0;
+        void Track(object? sender, EventArgs args) => ghost?.MoveToCursor();
+        nint OnMouse(int code, nint message, nint data)
+        {
+            // MSLLHOOKSTRUCT begins with POINT. Read only those two integers.
+            if (code >= 0 && message == 0x0200)
+                ghost?.MoveTo(new SD.Point(Marshal.ReadInt32(data), Marshal.ReadInt32(data, 4)));
+            return CallNextHookEx(0, code, message, data);
+        }
         try
         {
-            string path = await EnsureDragFileAsync();
-            // OLE marshals CF_BITMAP off this object while DoDragDrop pumps messages, and it
-            // takes none of the locks CreatePreviewBitmap does — a thumbnail render still in
-            // flight is the "Object is currently in use elsewhere" crash all over again.
-            if (!await WaitForRenderIdleAsync()) return;
-
-            bool keepOpen = IsAltDown();
-            WF.DataObject data = CreateDragData(path, _image);
-            ghost = ShowDragGhost();
-
-            // OLE raises GiveFeedback on every mouse move, so the ghost tracks the cursor 1:1.
-            void OnFeedback(object? sender, WF.GiveFeedbackEventArgs args) => ghost?.MoveToCursor();
-            GiveFeedback += OnFeedback;
-            WF.DragDropEffects result;
-            try
+            using var data = CreateDeferredDragData();
+            GiveFeedback += Track;
+            QueryContinueDrag += Track;
+            using var follow = new WF.Timer { Interval = 16 };
+            follow.Tick += Track;
+            follow.Start();
+            _dragging = true;
+            Opacity = 0.35;
+            if (ghost is not null)
             {
-                result = DoDragDrop(data, WF.DragDropEffects.Copy);
+                _dragMouseProc = OnMouse;
+                mouseHook = SetWindowsHookExW(14 /* WH_MOUSE_LL */, _dragMouseProc, GetModuleHandleW(null), 0);
+                if (mouseHook == 0) _dragMouseProc = null; // OLE callbacks and timer still track.
             }
-            finally
-            {
-                GiveFeedback -= OnFeedback;
-            }
-
-            if (result != WF.DragDropEffects.None && _settings.Current.OverlayCloseAfterDragging && !keepOpen)
-                Close();
+            Invalidate();
+            Update();
+            result = DoDragDrop(data, WF.DragDropEffects.Copy);
         }
         catch (Exception ex)
         {
-            _dragFileTask = null;
-            // The drop target gets nothing and shows nothing, so this surface is the only
-            // place the user can learn the drag did not carry a file.
             Log.Error("Thumbnail drag-out failed", ex);
-            // The ghost is gone and the drop never happened; without this the whole failure
-            // is one line in a log the user will never read.
-            ReportActionFailure("Couldn't drag the capture out", ex);
+            if (!_closed && !IsDisposed)
+                ReportActionFailure("Couldn't drag the capture out", ex);
         }
         finally
         {
+            if (mouseHook != 0) UnhookWindowsHookEx(mouseHook);
+            _dragMouseProc = null;
+            _dragging = false;
+            GiveFeedback -= Track;
+            QueryContinueDrag -= Track;
             ghost?.Hide();
+            if (_closed || IsDisposed)
+                ghost?.Dispose();
+            else
+            {
+                if (ghost is not null) _dragPreview = ghost;
+                // A sharper preview may have arrived while OLE held the ghost.
+                if (!_dragPrepared && !_exitMotionStarted && !Disposing) PrepareDragGhost();
+                if (!_exitMotionStarted && !Disposing) Opacity = previousOpacity;
+                Invalidate();
+                SettleAfterPress();
+            }
         }
+
+        if (!_closed && !IsDisposed && result != WF.DragDropEffects.None &&
+            _settings.Current.OverlayCloseAfterDragging && !keepOpen)
+            Close();
     }
 
-    /// <summary>
-    /// The drag payload. The file is what mail clients want — they attach it rather than
-    /// pasting it inline — but a lot of chat and canvas apps take CF_BITMAP and not
-    /// CF_HDROP, and used to refuse the drop outright. Both go on the object.
-    ///
-    /// The bitmap is a clone the DataObject owns. OLE fetches CF_BITMAP lazily, at the drop
-    /// — which can be long after the card that started the drag has gone: the auto-close
-    /// timer and the stack cap both run <see cref="Close"/> on a WF.Timer that keeps
-    /// ticking inside DoDragDrop's own modal pump, and FormClosed disposes the card's
-    /// _image. Handing OLE the live bitmap meant every one of those fetches threw and the
-    /// drop delivered nothing, on exactly the CF_BITMAP-only targets this format exists for.
-    /// </summary>
+    internal DeferredDragData CreateDeferredDragData()
+    {
+        var data = new DeferredDragData(EnsureDragFileAsync(), _mediaFilePath is null ? _image : null);
+        _dragReleased = data.Released;
+        return data;
+    }
+
+    // Standalone callers own and may immediately dispose their input. The live
+    // card instead lends its bitmap to CreateDeferredDragData until drag end.
     internal static WF.DataObject CreateDragData(string path, SD.Bitmap image)
     {
         var data = new WF.DataObject();
@@ -3113,19 +3320,32 @@ public sealed class FastQuickActionsWindow : WF.Form
     /// Losing it is cosmetic; the drag itself still has to work, so a failure is logged
     /// and the drag continues.
     /// </summary>
-    private DragPreview? ShowDragGhost()
+    internal void PrepareDragGhost()
     {
+        if (_dragPrepared || _closed || IsDisposed || _dragging) return;
         try
         {
-            double dpiScale = _dpi / 96d;
-            // The same lock CreatePreviewBitmap takes: the background thumbnail render
-            // reads _image directly, and GDI+ locks an image for a whole operation.
-            System.Windows.Media.Imaging.BitmapSource thumbnail;
-            lock (_image)
-                thumbnail = DragPreview.CreateThumbnail(_image, dpiScale);
+            lock (_previewSync)
+            {
+                if (_preview is null) return;
+                _dragPreview ??= new DragPreview();
+                _dragPreview.Prepare(_preview, _dpi / 96d);
+                _dragPrepared = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not prepare the drag thumbnail", ex);
+        }
+    }
 
-            _dragPreview ??= new DragPreview();
-            _dragPreview.Show(thumbnail, dpiScale);
+    internal DragPreview? ShowDragGhost(SD.Point? mousePosition = null)
+    {
+        PrepareDragGhost();
+        if (!_dragPrepared || _dragPreview is null) return null;
+        try
+        {
+            _dragPreview.ShowPrepared(mousePosition);
             return _dragPreview;
         }
         catch (Exception ex)
@@ -3139,26 +3359,28 @@ public sealed class FastQuickActionsWindow : WF.Form
     {
         if (e.Button != WF.MouseButtons.Left) return;
         // Still armed means the pointer never travelled far enough to start a drag.
+        SettleAfterPress();
         bool clicked = _dragArmed;
         int pressedButton = _pressedButton;
         _dragArmed = false;
         SetPressed(-1);
 
+        bool body = clicked && !_exitMotionStarted && pressedButton < 0 &&
+            _cardRect.Contains(_dragStart) && _cardRect.Contains(e.Location) &&
+            HitTestButton(_dragStart) < 0 && HitTestButton(e.Location) < 0;
+        bool secondClick = _doublePress || e.Clicks == 2;
+        bool edit = body && secondClick && _lastClickOnBody;
+        _lastClickOnBody = body && !edit;
+        _doublePress = false;
         if (pressedButton >= 0)
         {
             // A click is a press and release on the same button. A release after a drag,
             // or on a button the press never started on, runs nothing.
-            if (clicked && pressedButton < _buttons.Count && _buttons[pressedButton].Bounds.Contains(e.Location))
+            if (clicked && !secondClick && pressedButton < _buttons.Count && _buttons[pressedButton].Bounds.Contains(e.Location))
                 _buttons[pressedButton].Action();
             return;
         }
-        bool onTheBody = clicked;
-
-        // The thumbnail is the biggest target on the card and did nothing at all. Double
-        // rather than single click, so the drag gesture stays unambiguous.
-        if (!onTheBody || e.Clicks != 2 || !_cardRect.Contains(e.Location) || (_hovering && HitTestButton(e.Location) >= 0))
-            return;
-        RequestEdit();
+        if (edit && CanEdit) RequestEdit();
     }
 
     /// <summary>
@@ -3218,7 +3440,7 @@ public sealed class FastQuickActionsWindow : WF.Form
             return;
 
         ActionButton button = _buttons[_hoverButton];
-        var tooltip = new QuickAccessTooltipWindow(button.TooltipText, _visuals, _dpi);
+        var tooltip = new LayeredCardTooltip(button.TooltipText, _visuals, _dpi);
         _tooltipWindow = tooltip;
         tooltip.FormClosed += (_, _) =>
         {
@@ -3231,7 +3453,7 @@ public sealed class FastQuickActionsWindow : WF.Form
     private void HideActionTooltip()
     {
         _tooltipTimer.Stop();
-        QuickAccessTooltipWindow? tooltip = _tooltipWindow;
+        LayeredCardTooltip? tooltip = _tooltipWindow;
         _tooltipWindow = null;
         if (tooltip is null || tooltip.IsDisposed)
             return;
@@ -3240,33 +3462,105 @@ public sealed class FastQuickActionsWindow : WF.Form
         tooltip.Dispose();
     }
 
-    private Task<string> EnsureDragFileAsync()
+    // The card tooltip floats over the thumbnail. Keep the alpha coverage of its
+    // hairline through composition instead of cutting the corners with a region.
+    internal sealed class LayeredCardTooltip : AlphaOverlayWindow
     {
-        if (_historyPath is not null && File.Exists(_historyPath))
-            return Task.FromResult(_historyPath);
-        if (_tempDragPath is not null && File.Exists(_tempDragPath))
-            return Task.FromResult(_tempDragPath);
+        private readonly int _dpi;
+        private readonly SD.Bitmap _frame;
 
-        string dir = TempFileJanitor.WinShotTempDirectory;
-        string path = FileNamer.NextUniquePath(_settings, dir, "png");
-        _dragFileTask ??= CreateDragFileAsync(dir, path);
-        return _dragFileTask;
+        internal LayeredCardTooltip(string text, QuickAccessOverlayVisuals visuals, int dpi)
+        {
+            AccessibleName = text;
+            AutoScaleMode = WF.AutoScaleMode.None;
+            _dpi = Math.Clamp(dpi, 96, 480);
+            _frame = Render(text, visuals, _dpi);
+            ClientSize = _frame.Size;
+        }
+
+        internal static SD.Bitmap Render(string text, QuickAccessOverlayVisuals visuals, int dpi)
+        {
+            using var font = ThemePalette.ScaledUiFont(ThemePalette.PinnedTooltipPt, dpi / 96d);
+            var layout = QuickAccessTooltipLayout.Calculate(text, font, dpi);
+            var frame = PopupChrome.RenderHairline(layout.Size, layout.CornerRadius,
+                visuals.TooltipBorder, visuals.TooltipFill);
+            frame.SetResolution(dpi, dpi);
+            using var g = SD.Graphics.FromImage(frame);
+
+            // GDI TextRenderer clears destination alpha under the glyphs.
+            g.TextRenderingHint = SD.Text.TextRenderingHint.AntiAliasGridFit;
+            using var ink = new SD.SolidBrush(visuals.TooltipText);
+            using var format = new SD.StringFormat(SD.StringFormat.GenericTypographic)
+            {
+                Alignment = SD.StringAlignment.Center,
+                LineAlignment = SD.StringAlignment.Center,
+                FormatFlags = SD.StringFormatFlags.NoWrap,
+            };
+            g.DrawString(text, font, ink, new SD.RectangleF(0, 0, frame.Width, frame.Height), format);
+            return frame;
+        }
+
+        internal void ShowNear(WF.Form owner, SD.Rectangle anchor, SD.Rectangle card)
+        {
+            Location = QuickAccessTooltipLayout.Place(WF.Screen.FromRectangle(card).WorkingArea,
+                _frame.Size, anchor, card, _dpi);
+            _ = Handle;
+            if (Present(_frame, Location)) Show(owner);
+            else Dispose();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _frame.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
-    private async Task<string> CreateDragFileAsync(string dir, string path)
+    private Task<string> EnsureDragFileAsync()
     {
-        var copy = CaptureService.CloneBitmap(_image);
-        await Task.Run(() =>
+        if (_mediaFilePath is not null)
+            return Task.FromResult(_mediaFilePath);
+        if (_dragFileTask is { IsFaulted: true } or { IsCanceled: true })
+            _dragFileTask = null;
+        return _dragFileTask ??= PrepareDragFileAsync();
+    }
+
+    private Task<string> PrepareDragFileAsync()
+    {
+        var image = _image;
+        bool edited = _imageVersion != 0;
+        string? path = _historyPath;
+        // No continuation on the UI thread: a target can synchronously ask for
+        // the file in DragEnter before the first feedback callback.
+        return Task.Run(async () =>
         {
-            using (copy)
+            if (path is null && _historyPathTask is not null)
             {
-                Directory.CreateDirectory(dir);
-                TempFileJanitor.DeleteOldFiles(dir, DateTimeOffset.UtcNow, TimeSpan.FromDays(1), maxFilesToDelete: 50);
-                ImageSaver.Save(copy, path);
+                try { path = await _historyPathTask.ConfigureAwait(false); }
+                catch (Exception ex) { Log.Error("History unavailable for drag", ex); }
             }
+            bool hasHistory = path is not null && File.Exists(path);
+            if (hasHistory && !edited) return path!;
+
+            using var copy = CaptureService.CloneBitmap(image);
+            if (hasHistory)
+            {
+                try
+                {
+                    ImageSaver.SaveFastPng(copy, path!);
+                    return path!;
+                }
+                catch (Exception ex) { Log.Error("Failed to update the edited capture in history", ex); }
+            }
+
+            string dir = TempFileJanitor.WinShotTempDirectory;
+            Directory.CreateDirectory(dir);
+            string file = FileNamer.NextUniquePath(_settings, dir, "png");
+            ImageSaver.SaveFastPng(copy, file);
+            _ = Task.Run(() => TempFileJanitor.DeleteOldFiles(
+                dir, DateTimeOffset.UtcNow, TimeSpan.FromDays(1), maxFilesToDelete: 50));
+            return file;
         });
-        _tempDragPath = path;
-        return path;
     }
 
     private async void CopyAsync(bool keepOpen)
@@ -3601,7 +3895,7 @@ public sealed class FastQuickActionsWindow : WF.Form
     private const int VkControl = 0x11;
     private const int VkMenu = 0x12;
 
-    private delegate IntPtr KeyboardHookProc(int code, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct KeyboardHookStruct
@@ -3614,7 +3908,7 @@ public sealed class FastQuickActionsWindow : WF.Form
     }
 
     [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookExW(int idHook, KeyboardHookProc callback, IntPtr module, uint threadId);
+    private static extern IntPtr SetWindowsHookExW(int idHook, HookProc callback, IntPtr module, uint threadId);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnhookWindowsHookEx(IntPtr hook);
@@ -3630,12 +3924,6 @@ public sealed class FastQuickActionsWindow : WF.Form
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
-
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern int GetDpiForWindow(IntPtr hWnd);
@@ -3683,10 +3971,12 @@ public sealed class FastQuickActionsWindow : WF.Form
         public string? Label { get; set; }
         public SD.Font? LabelFont { get; init; }
         public SD.Bitmap? Icon { get; } = icon;
+        public SD.Bitmap? Border { get; set; }
 
         public void Dispose()
         {
             LabelFont?.Dispose();
+            Border?.Dispose();
             // Icon is NOT disposed: glyphs are shared out of the process-wide IconCache.
         }
     }

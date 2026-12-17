@@ -1,4 +1,8 @@
-using System.IO;
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+using WinShot.Core;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -17,7 +21,7 @@ public static class BitmapEffects
     /// deterministic so undo/redo replays the exact same pixels; callers draw the
     /// seed from a per-application random source.
     /// </summary>
-    public static void PixelateRandomized(SD.Bitmap bmp, SD.Rectangle region, int seed, int cellSize = 12)
+    public static unsafe void PixelateRandomized(SD.Bitmap bmp, SD.Rectangle region, int seed, int cellSize = 12)
     {
         region.Intersect(new SD.Rectangle(0, 0, bmp.Width, bmp.Height));
         if (region.Width < 2 || region.Height < 2) return;
@@ -34,18 +38,24 @@ public static class BitmapEffects
         }
 
         var rng = new Random(seed);
-        for (int y = 0; y < sh; y++)
+        var data = small.LockBits(new SD.Rectangle(0, 0, sw, sh),
+            SD.Imaging.ImageLockMode.ReadWrite, SD.Imaging.PixelFormat.Format32bppArgb);
+        try
         {
-            for (int x = 0; x < sw; x++)
+            for (int y = 0; y < sh; y++)
             {
-                var c = small.GetPixel(x, y);
-                int shift = rng.Next(-26, 27); // shared luminance jitter per cell
-                int r = Math.Clamp(c.R + shift + rng.Next(-12, 13), 0, 255);
-                int g = Math.Clamp(c.G + shift + rng.Next(-12, 13), 0, 255);
-                int b = Math.Clamp(c.B + shift + rng.Next(-12, 13), 0, 255);
-                small.SetPixel(x, y, SD.Color.FromArgb(c.A, r, g, b));
+                byte* p = (byte*)data.Scan0 + (nint)y * data.Stride;
+                for (int x = 0; x < sw; x++, p += 4)
+                {
+                    int shift = rng.Next(-26, 27);
+                    // Keep the seeded draws in R, G, B order despite BGRA storage.
+                    p[2] = (byte)Math.Clamp(p[2] + shift + rng.Next(-12, 13), 0, 255);
+                    p[1] = (byte)Math.Clamp(p[1] + shift + rng.Next(-12, 13), 0, 255);
+                    p[0] = (byte)Math.Clamp(p[0] + shift + rng.Next(-12, 13), 0, 255);
+                }
             }
         }
+        finally { small.UnlockBits(data); }
 
         using var gd = SD.Graphics.FromImage(bmp);
         gd.InterpolationMode = D2.InterpolationMode.NearestNeighbor;
@@ -59,113 +69,161 @@ public static class BitmapEffects
     /// box blur approximate a Gaussian, giving a smooth blur (distinct from the
     /// hard-edged mosaic produced by <see cref="PixelateRandomized"/>).
     /// </summary>
-    public static void Blur(SD.Bitmap bmp, SD.Rectangle region, int radius = 6)
+    public static unsafe void Blur(SD.Bitmap bmp, SD.Rectangle region, int radius = 6)
     {
         region.Intersect(new SD.Rectangle(0, 0, bmp.Width, bmp.Height));
-        if (region.Width < 2 || region.Height < 2 || radius < 1) return;
-
         int w = region.Width, h = region.Height;
+        if (w < 2 || h < 2 || radius < 1) return;
+
+        int bytes = checked(w * h * 4);
+        int workers = Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 8),
+            Math.Min(h, Math.Min(w, Math.Max(1, bytes / (256 * 1024)))));
         var data = bmp.LockBits(region, SD.Imaging.ImageLockMode.ReadWrite, SD.Imaging.PixelFormat.Format32bppArgb);
         try
         {
-            int stride = data.Stride;
-            int bytes = stride * h;
-            byte[] buffer = new byte[bytes];
-            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buffer, 0, bytes);
-
-            // Split into BGRA channel planes, blur each, recombine.
-            var src = new byte[4][];
-            var tmp = new byte[4][];
-            for (int c = 0; c < 4; c++) { src[c] = new byte[w * h]; tmp[c] = new byte[w * h]; }
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
+            byte[] scratch = ArrayPool<byte>.Shared.Rent(bytes);
+            try
+            {
+                fixed (byte* buffer = scratch)
                 {
-                    int p = y * stride + x * 4;
-                    int i = y * w + x;
-                    src[0][i] = buffer[p];
-                    src[1][i] = buffer[p + 1];
-                    src[2][i] = buffer[p + 2];
-                    src[3][i] = buffer[p + 3];
-                }
+                    nint temp = (nint)buffer;
+                    nint pixels = data.Scan0;
+                    int stride = data.Stride;
+                    // Each phase owns disjoint rows or columns. All workers finish
+                    // reading the input before the next phase writes back to it.
+                    void Horizontal(int i) => BlurRows((byte*)pixels, stride, (byte*)temp, w,
+                        i * h / workers, (i + 1) * h / workers, Math.Min(radius, w - 1));
+                    void Vertical(int i) => BlurColumns((byte*)temp, (byte*)pixels, stride, w, h,
+                        i * w / workers, (i + 1) * w / workers, Math.Min(radius, h - 1));
 
-            for (int pass = 0; pass < 3; pass++)
-                for (int c = 0; c < 4; c++)
-                {
-                    BoxBlurH(src[c], tmp[c], w, h, radius);
-                    BoxBlurV(tmp[c], src[c], w, h, radius);
+                    for (int pass = 0; pass < 3; pass++)
+                    {
+                        if (workers == 1) { Horizontal(0); Vertical(0); }
+                        else
+                        {
+                            Parallel.For(0, workers, Horizontal);
+                            Parallel.For(0, workers, Vertical);
+                        }
+                    }
                 }
-
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    int p = y * stride + x * 4;
-                    int i = y * w + x;
-                    buffer[p] = src[0][i];
-                    buffer[p + 1] = src[1][i];
-                    buffer[p + 2] = src[2][i];
-                    buffer[p + 3] = src[3][i];
-                }
-            System.Runtime.InteropServices.Marshal.Copy(buffer, 0, data.Scan0, bytes);
+            }
+            finally { ArrayPool<byte>.Shared.Return(scratch); }
         }
-        finally
+        finally { bmp.UnlockBits(data); }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe Vector128<int> Channels(byte* p) =>
+        Sse41.IsSupported ? Sse41.ConvertToVector128Int32(p) :
+        Vector128.Create((int)p[0], p[1], p[2], p[3]);
+
+    // ceil(2^24 / n) rounds up by less than one unit. For n <= 256,
+    // 255*n*n < 2^24, so the error cannot carry even a remainder of n-1
+    // into the next integer. Products fit in 32 unsigned bits.
+    private static uint Reciprocal(int n) => n <= 256 ? ((1u << 24) + (uint)n - 1) / (uint)n : 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe void StoreMean(byte* dst, Vector128<int> sum, int count, uint scale)
+    {
+        if (scale == 0)
         {
-            bmp.UnlockBits(data);
+            // Large custom radii use a wider reciprocal. The maximum sum fits
+            // in an int for GDI+ bitmap dimensions.
+            ulong reciprocal = ((1UL << 48) + (uint)count - 1) / (uint)count;
+            for (int c = 0; c < 4; c++)
+                dst[c] = (byte)(((ulong)sum[c] * reciprocal) >> 48);
+            return;
+        }
+
+        var average = ((sum.AsUInt32() * scale) >> 24).AsInt32();
+        if (Sse2.IsSupported)
+        {
+            var words = Sse2.PackSignedSaturate(average, average);
+            *(uint*)dst = Sse2.PackUnsignedSaturate(words, words).AsUInt32().ToScalar();
+        }
+        else
+        {
+            for (int c = 0; c < 4; c++) dst[c] = (byte)average[c];
         }
     }
 
-    private static void BoxBlurH(byte[] src, byte[] dst, int w, int h, int r)
+    private static unsafe void BlurRows(byte* source, int stride, byte* scratch,
+        int w, int start, int end, int r)
     {
-        for (int y = 0; y < h; y++)
+        uint interior = Reciprocal(2 * r + 1);
+        for (int y = start; y < end; y++)
         {
-            int row = y * w;
-            int right = Math.Min(r, w - 1);
-            int sum = 0;
-            for (int k = 0; k <= right; k++) sum += src[row + k];
-            int count = right + 1;
+            byte* row = source + (nint)y * stride;
+            byte* dst = scratch + y * w * 4;
+            var sum = Vector128<int>.Zero;
+            for (int k = 0; k <= r; k++) sum += Channels(row + k * 4);
+            int count = r + 1;
             for (int x = 0; x < w; x++)
             {
-                dst[row + x] = (byte)(sum / count);
-                int addIdx = x + 1 + r;
-                int remIdx = x - r;
-                if (addIdx < w) { sum += src[row + addIdx]; count++; }
-                if (remIdx >= 0) { sum -= src[row + remIdx]; count--; }
+                StoreMean(dst + x * 4, sum, count, count == 2 * r + 1 ? interior : Reciprocal(count));
+                if (x + r + 1 < w) { sum += Channels(row + (x + r + 1) * 4); count++; }
+                if (x >= r) { sum -= Channels(row + (x - r) * 4); count--; }
             }
         }
     }
 
-    private static void BoxBlurV(byte[] src, byte[] dst, int w, int h, int r)
+    private static unsafe void BlurColumns(byte* scratch, byte* target, int stride, int w, int h,
+        int start, int end, int r)
     {
-        for (int x = 0; x < w; x++)
+        int width = end - start;
+        var sums = ArrayPool<Vector128<int>>.Shared.Rent(width);
+        try
         {
-            int bottom = Math.Min(r, h - 1);
-            int sum = 0;
-            for (int k = 0; k <= bottom; k++) sum += src[k * w + x];
-            int count = bottom + 1;
+            Array.Clear(sums, 0, width);
+            scratch += start * 4;
+            for (int k = 0; k <= r; k++)
+                for (int x = 0; x < width; x++)
+                    sums[x] += Channels(scratch + (k * w + x) * 4);
+
+            int count = r + 1;
             for (int y = 0; y < h; y++)
             {
-                dst[y * w + x] = (byte)(sum / count);
-                int addIdx = y + 1 + r;
-                int remIdx = y - r;
-                if (addIdx < h) { sum += src[addIdx * w + x]; count++; }
-                if (remIdx >= 0) { sum -= src[remIdx * w + x]; count--; }
+                byte* dst = target + (nint)y * stride + start * 4;
+                byte* add = y + r + 1 < h ? scratch + (y + r + 1) * w * 4 : null;
+                byte* remove = y >= r ? scratch + (y - r) * w * 4 : null;
+                uint scale = Reciprocal(count);
+                for (int x = 0; x < width; x++)
+                {
+                    var sum = sums[x];
+                    StoreMean(dst + x * 4, sum, count, scale);
+                    if (add != null) sum += Channels(add + x * 4);
+                    if (remove != null) sum -= Channels(remove + x * 4);
+                    sums[x] = sum;
+                }
+                if (add != null) count++;
+                if (remove != null) count--;
             }
         }
+        finally { ArrayPool<Vector128<int>>.Shared.Return(sums); }
     }
 
     /// <summary>Returns a new bitmap resampled to the given pixel size (high-quality bicubic).</summary>
     public static SD.Bitmap Resize(SD.Bitmap source, int width, int height)
     {
         var dst = new SD.Bitmap(width, height, SD.Imaging.PixelFormat.Format32bppArgb);
-        using var g = SD.Graphics.FromImage(dst);
-        g.InterpolationMode = D2.InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = D2.PixelOffsetMode.Half;
-        g.SmoothingMode = D2.SmoothingMode.HighQuality;
-        g.CompositingMode = D2.CompositingMode.SourceCopy;
-        g.DrawImage(source,
-            new SD.Rectangle(0, 0, width, height),
-            new SD.Rectangle(0, 0, source.Width, source.Height),
-            SD.GraphicsUnit.Pixel);
-        return dst;
+        try
+        {
+            using var g = SD.Graphics.FromImage(dst);
+            g.InterpolationMode = D2.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = D2.PixelOffsetMode.Half;
+            g.SmoothingMode = D2.SmoothingMode.HighQuality;
+            g.CompositingMode = D2.CompositingMode.SourceCopy;
+            g.DrawImage(source,
+                new SD.Rectangle(0, 0, width, height),
+                new SD.Rectangle(0, 0, source.Width, source.Height),
+                SD.GraphicsUnit.Pixel);
+            return dst;
+        }
+        catch
+        {
+            dst.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Copies a previously cloned region back into the bitmap (blur undo).</summary>
@@ -184,29 +242,109 @@ public static class BitmapEffects
     /// export resolution identical to the source regardless of monitor DPI.
     /// </summary>
     public static SD.Bitmap RenderVisual(Visual visual, int pixelWidth, int pixelHeight)
+        => RenderVisual(visual, new Rect(0, 0, pixelWidth, pixelHeight));
+
+    internal static SD.Bitmap RenderVisual(Visual visual, Rect region, Rect? screenshot = null)
+        => CopyRenderedPixels(RenderTarget(visual, region, screenshot), Int32Rect.Empty);
+
+    internal static RenderTargetBitmap RenderTarget(Visual visual, Rect region, Rect? screenshot = null,
+        RenderTargetBitmap? reuse = null, IReadOnlyList<BitmapSource>? sourceTiles = null)
     {
+        int pixelWidth = (int)region.Width, pixelHeight = (int)region.Height;
         var brush = new VisualBrush(visual)
         {
             // Absolute viewbox pins the mapping 1:1 even if the visual's
             // content bounds ever differ from its layout size.
             ViewboxUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect(0, 0, pixelWidth, pixelHeight),
+            Viewbox = region,
         };
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
-            dc.DrawRectangle(brush, null, new Rect(0, 0, pixelWidth, pixelHeight));
+        {
+            var output = new Rect(0, 0, pixelWidth, pixelHeight);
+            // CanvasHost paints its own clipped padding in the VisualBrush.
+            // Extend only an explicit host background. Hidden padding must stay clear.
+            if (screenshot is Rect source && !source.Contains(region) &&
+                visual is System.Windows.Controls.Panel { Background: { } background })
+            {
+                source.Offset(-region.X, -region.Y);
+                dc.DrawGeometry(background, null, new CombinedGeometry(GeometryCombineMode.Exclude,
+                    new RectangleGeometry(output), new RectangleGeometry(source)));
+            }
+            if (sourceTiles is not null)
+            {
+                // The editor's Image elements snap to monitor pixels. Draw their
+                // bitmap sources directly on the export pixel grid instead.
+                double top = -region.Y;
+                foreach (BitmapSource tile in sourceTiles)
+                {
+                    var placement = new Rect(-region.X, top, tile.PixelWidth, tile.PixelHeight);
+                    if (output.IntersectsWith(placement)) dc.DrawImage(tile, placement);
+                    top += tile.PixelHeight;
+                }
+            }
+            dc.DrawRectangle(brush, null, output);
+        }
 
-        var rtb = new RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96, PixelFormats.Pbgra32);
+        reuse?.Clear();
+        var rtb = reuse ?? new RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96, PixelFormats.Pbgra32);
         rtb.Render(dv);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(rtb));
-        using var ms = new MemoryStream();
-        encoder.Save(ms);
-        ms.Position = 0;
-
-        // Bitmap(stream) keeps the stream pinned; copy once more to detach.
-        using var decoded = new SD.Bitmap(ms);
-        return new SD.Bitmap(decoded);
+        return rtb;
     }
+
+    internal static unsafe SD.Bitmap CopyRenderedPixels(RenderTargetBitmap target, Int32Rect crop)
+    {
+        int width = crop.IsEmpty ? target.PixelWidth : crop.Width;
+        int height = crop.IsEmpty ? target.PixelHeight : crop.Height;
+        var result = new SD.Bitmap(width, height, SD.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            var data = result.LockBits(new SD.Rectangle(0, 0, width, height),
+                SD.Imaging.ImageLockMode.WriteOnly, result.PixelFormat);
+            try
+            {
+                target.CopyPixels(crop, data.Scan0, checked(data.Stride * height), data.Stride);
+                // Opaque and clear Pbgra32 pixels are already straight ARGB.
+                // Skip whole runs of them on screenshots and sparse ink.
+                for (int y = 0; y < height; y++)
+                {
+                    var row = new Span<uint>((byte*)data.Scan0 + y * data.Stride, width);
+                    int first = row.IndexOfAnyInRange(0x01000000u, 0xfeffffffu);
+                    if (first < 0) continue;
+                    var table = StraightChannel.Value;
+                    for (int x = first; x < width; x++)
+                    {
+                        uint pixel = row[x];
+                        if (pixel == 0 || pixel >= 0xff000000u) continue;
+                        uint a = (pixel >> 24) << 8;
+                        row[x] = (pixel & 0xff000000u) | table[a | (pixel & 255)] |
+                            ((uint)table[a | ((pixel >> 8) & 255)] << 8) |
+                            ((uint)table[a | ((pixel >> 16) & 255)] << 16);
+                    }
+                }
+            }
+            finally { result.UnlockBits(data); }
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    // WIC unpremultiplication followed by the GDI+ detached copy has its own
+    // rounding, especially at low alpha. Evaluate all channel/alpha pairs once
+    // instead of converting and redrawing a second full bitmap on every export.
+    private static readonly Lazy<byte[]> StraightChannel = new(() =>
+    {
+        var samples = new uint[256 * 256];
+        for (uint a = 0; a <= 255; a++)
+            for (uint c = 0; c <= 255; c++)
+                samples[a * 256 + c] = (a << 24) | Math.Min(a, c) * 0x010101u;
+        var source = BitmapSource.Create(256, 256, 96, 96, PixelFormats.Pbgra32, null, samples, 1024);
+        using var converted = CaptureService.CopyToDetachedArgb(source);
+        CaptureService.ToBitmapSource(converted).CopyPixels(samples, 1024, 0);
+        return Array.ConvertAll(samples, pixel => (byte)pixel);
+    });
 }

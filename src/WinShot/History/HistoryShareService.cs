@@ -4,10 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using WinShot.Core;
-using Windows.Storage;
-using WinDataPackageOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation;
-using WinDataRequestedEventArgs = Windows.ApplicationModel.DataTransfer.DataRequestedEventArgs;
-using WinDataTransferManager = Windows.ApplicationModel.DataTransfer.DataTransferManager;
+using static WinShot.Core.NativeWinRt;
 
 namespace WinShot.History;
 
@@ -97,49 +94,130 @@ internal static class HistoryShareService
         }
     }
 
-    public static bool IsWindowsShareSupported() => WinDataTransferManager.IsSupported();
+    private const string TransferManager = "Windows.ApplicationModel.DataTransfer.DataTransferManager";
+
+    public static bool IsWindowsShareSupported()
+    {
+        try
+        {
+            using var factory = Factory(TransferManager, "C54EC2EC-9F97-4D63-9868-395E271AD8F5");
+            return factory.Get<byte>(6) != 0;
+        }
+        catch (COMException) { return false; }
+    }
 
     public static void ShowWindowsShare(Window owner, IReadOnlyList<string> paths, Action<Exception> onFailed)
         => ShowWindowsShare(new WindowInteropHelper(owner).EnsureHandle(), paths, onFailed);
 
     /// <summary>The share sheet for a plain HWND — the quick-actions card is a WinForms form.</summary>
-    public static void ShowWindowsShare(IntPtr hwnd, IReadOnlyList<string> paths, Action<Exception> onFailed)
+    public static unsafe void ShowWindowsShare(IntPtr hwnd, IReadOnlyList<string> paths, Action<Exception> onFailed)
     {
-        var interop = WinDataTransferManager.As<IDataTransferManagerInterop>();
-        IntPtr result = interop.GetForWindow(hwnd, DataTransferManagerId);
-        var manager = WinRT.MarshalInterface<WinDataTransferManager>.FromAbi(result);
-
-        Windows.Foundation.TypedEventHandler<WinDataTransferManager, WinDataRequestedEventArgs>? handler = null;
-        handler = async (_, args) =>
+        using var interop = Factory(TransferManager, "3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8");
+        Guid iid = DataTransferManagerId;
+        nint ptr;
+        Check(((delegate* unmanaged[Stdcall]<nint, nint, Guid*, nint*, int>)interop[3])(interop.Ptr, hwnd, &iid, &ptr));
+        using var manager = new ComPtr(ptr);
+        var handler = new ShareHandler(paths, onFailed);
+        using var callback = new ComPtr(Marshal.GetComInterfaceForObject(handler, typeof(IDataRequestedHandler)));
+        long token;
+        Check(((delegate* unmanaged[Stdcall]<nint, nint, long*, int>)manager[6])(manager.Ptr, callback.Ptr, &token));
+        handler.Token = token;
+        try { interop.Set(4, hwnd); }
+        catch
         {
-            if (handler is not null)
-                manager.DataRequested -= handler;
+            manager.Set(7, token);
+            throw;
+        }
+    }
 
-            var deferral = args.Request.GetDeferral();
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    private sealed class ShareHandler(IReadOnlyList<string> paths, Action<Exception> onFailed) : IDataRequestedHandler
+    {
+        internal long Token;
+
+        public int Invoke(nint sender, nint args)
+        {
+            // The event source lends these references until Invoke returns.
+            Marshal.AddRef(sender);
+            using var manager = new ComPtr(sender);
+            Marshal.AddRef(args);
+            using var arguments = new ComPtr(args);
+            manager.Set(7, Token);
+            _ = PrepareAsync(arguments.Object(6));
+            return 0;
+        }
+
+        private async Task PrepareAsync(ComPtr request)
+        {
+            using (request)
             try
             {
-                var data = args.Request.Data;
-                data.Properties.Title = paths.Count == 1 ? "Share WinShot capture" : $"Share {paths.Count:N0} WinShot captures";
-                data.Properties.Description = "Local files from WinShot History";
-                data.RequestedOperation = WinDataPackageOperation.Copy;
-                var files = new List<StorageFile>(paths.Count);
-                foreach (string path in paths)
-                    files.Add(await StorageFile.GetFileFromPathAsync(path));
-                data.SetStorageItems(files);
+                using var deferral = request.Object(10);
+                try
+                {
+                    using var data = request.Object(6);
+                    using var properties = data.Object(7);
+                    properties.SetText(7, paths.Count == 1 ? "Share WinShot capture" : $"Share {paths.Count:N0} WinShot captures");
+                    properties.SetText(9, "Local files from WinShot History");
+                    data.Set(9, 1); // DataPackageOperation.Copy
+                    await SetFilesAsync(data, paths);
+                }
+                catch (Exception ex)
+                {
+                    request.SetText(9, "WinShot could not prepare these files for sharing.");
+                    onFailed(ex);
+                }
+                finally { deferral.Call(6); }
             }
-            catch (Exception ex)
-            {
-                onFailed(ex);
-                args.Request.FailWithDisplayText("WinShot could not prepare these files for sharing.");
-            }
-            finally
-            {
-                deferral.Complete();
-            }
-        };
+            catch (Exception ex) { Log.Error("Windows share request failed", ex); }
+        }
+    }
 
-        manager.DataRequested += handler;
-        interop.ShowShareUIForWindow(hwnd);
+    private static async Task SetFilesAsync(ComPtr data, IReadOnlyList<string> paths)
+    {
+        var items = new List<ComPtr>(paths.Count);
+        try
+        {
+            foreach (string path in paths)
+            {
+                using var file = await FileAsync(path);
+                items.Add(file.Query("4207A996-CA2F-42F7-BDE8-8B10457A7F30")); // IStorageItem
+            }
+            // SetStorageItemsReadOnly enumerates the input and retains the items.
+            data.SetHandler<IStorageItemIterable>(22, new Items(items));
+        }
+        finally { foreach (var item in items) item.Dispose(); }
+    }
+
+    // WinRT consumes IIterable<IStorageItem>. These two COM callable wrappers
+    // include the three IInspectable methods before the collection methods.
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    private sealed class Items(List<ComPtr> files) : IStorageItemIterable, IStorageItemIterator
+    {
+        private int _index;
+        public void GetIids(out uint count, out nint ids) { count = 0; ids = 0; }
+        public nint GetRuntimeClassName() => 0;
+        public int GetTrustLevel() => 0;
+        public nint First() => Marshal.GetComInterfaceForObject(new Items(files), typeof(IStorageItemIterator));
+        public byte HasCurrent() => (byte)(_index < files.Count ? 1 : 0);
+        public byte MoveNext() { _index++; return HasCurrent(); }
+        public nint Current()
+        {
+            nint value = files[_index].Ptr;
+            Marshal.AddRef(value);
+            return value;
+        }
+
+        public uint GetMany(uint capacity, nint destination)
+        {
+            int count = 0;
+            while (count < capacity && _index < files.Count)
+            {
+                Marshal.WriteIntPtr(destination, count++ * IntPtr.Size, Current());
+                _index++;
+            }
+            return (uint)count;
+        }
     }
 
     private static IEnumerable<string> BlipSearchDirectories(string? pathValue, string? localAppData)
@@ -152,13 +230,34 @@ internal static class HistoryShareService
         if (!string.IsNullOrWhiteSpace(localAppData))
             yield return Path.Combine(localAppData, "Microsoft", "WindowsApps");
     }
+}
 
-    [ComImport]
-    [Guid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IDataTransferManagerInterop
-    {
-        IntPtr GetForWindow(IntPtr appWindow, [In] ref Guid riid);
-        void ShowShareUIForWindow(IntPtr appWindow);
-    }
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[ComVisible(true), Guid("BB8B8418-65D1-544B-B083-6D172F568C73"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IStorageItemIterable
+{
+    void GetIids(out uint count, out nint ids);
+    nint GetRuntimeClassName();
+    int GetTrustLevel();
+    nint First();
+}
+
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[ComVisible(true), Guid("05B487C2-3830-5D3C-98DA-25FA11542DBD"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IStorageItemIterator
+{
+    void GetIids(out uint count, out nint ids);
+    nint GetRuntimeClassName();
+    int GetTrustLevel();
+    nint Current();
+    byte HasCurrent();
+    byte MoveNext();
+    uint GetMany(uint capacity, nint destination);
+}
+
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[ComVisible(true), Guid("EC6F9CC8-46D0-5E0E-B4D2-7D7773AE37A0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IDataRequestedHandler
+{
+    [PreserveSig] int Invoke(nint sender, nint args);
 }

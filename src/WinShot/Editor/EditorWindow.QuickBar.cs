@@ -33,10 +33,12 @@ public partial class EditorWindow
     private Border? _quickBar;
     private StackPanel? _quickBarColourGroup;
     private Button? _quickBarPaintBtn;
-    private Ellipse? _quickBarPaintDisc;
-    private Button? _quickBarWidthBtn;
-    private TextBlock? _quickBarWidthText;
-    private Button? _quickBarStyleBtn;
+    private readonly List<(Button Button, Grid Face, Color Color)> _quickBarColorDots = new();
+    private Ellipse? _quickBarPaintOuter;
+    private Ellipse? _quickBarPaintInner;
+    private Button? _quickBarLineBtn;
+    private LineBorderStyle? _quickBarIconStyle;
+    private (Color? Stroke, Color Fill, bool Dots)? _quickBarLastPaint;
     private Button? _quickBarDuplicateBtn;
     private Button? _quickBarDeleteBtn;
     private Button? _quickBarMoreBtn;
@@ -49,6 +51,11 @@ public partial class EditorWindow
     {
         _quickBar = BuildQuickBar();
         OverlayCanvas.Children.Add(_quickBar);
+        PreviewMouseDown += (_, e) =>
+        {
+            if (_quickBarLineCard?.Visibility == Visibility.Visible && !IsQuickBarSource(e.OriginalSource))
+                CloseQuickBarLineCard(restoreFocus: false);
+        };
         // Zoom and scroll move the selection on screen without changing it.
         ViewTranslate.Changed += (_, _) => QueueQuickBarUpdate();
         ViewScale.Changed += (_, _) => QueueQuickBarUpdate();
@@ -66,55 +73,61 @@ public partial class EditorWindow
         };
     }
 
-    private bool IsQuickBarSource(object? source) =>
-        _quickBar is not null && source is DependencyObject d && (ReferenceEquals(_quickBar, d) || _quickBar.IsAncestorOf(d));
+    private bool IsQuickBarSource(object? source) => source is DependencyObject d
+        && (Inside(_quickBar, d) || Inside(_quickBarLineCard, d));
+
+    private static bool Inside(Visual? root, DependencyObject node) =>
+        root is not null && node is Visual visual && (ReferenceEquals(root, visual) || root.IsAncestorOf(visual));
 
     private Border BuildQuickBar()
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-        _quickBarColourGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _quickBarColourGroup = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(3, 0, 3, 0),
+        };
         foreach (Color c in QuickBarColours)
         {
             Color colour = c;
-            var disc = new Grid { Width = 16, Height = 16 };
-            disc.Children.Add(new Ellipse { Fill = new SolidColorBrush(colour) });
-            disc.Children.Add(new Ellipse { Stroke = new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF)), StrokeThickness = 1 });
+            var disc = new Grid { Width = 22, Height = 22 };
             string name = AnnotationStyle.ToRgbHex(colour) switch
             {
                 "#FF0000" => "Red",
                 "#0000FF" => "Blue",
                 _ => "Black",
             };
-            var btn = QuickBarButton(disc, name, () => SetCurrentColor(colour));
+            var btn = QuickBarButton(disc, name, () =>
+            {
+                CloseQuickBarLineCard();
+                StrokeWellBtn.IsChecked = true;
+                _color = colour;
+                RestyleSelected(color: colour, thickness: null, fill: null);
+                SyncColorWellIndicator();
+            });
+            btn.Width = btn.Height = 22;
+            btn.Margin = new Thickness(2, 0, 2, 0);
+            _quickBarColorDots.Add((btn, disc, c));
             _quickBarColourGroup.Children.Add(btn);
         }
-        _quickBarPaintDisc = new Ellipse { Width = 18, Height = 18, StrokeThickness = 1, Stroke = new SolidColorBrush(Color.FromArgb(0x60, 0xFF, 0xFF, 0xFF)) };
-        _quickBarPaintBtn = QuickBarButton(_quickBarPaintDisc, "More colors", OpenQuickBarColourPicker);
+        var paint = new Grid { Width = 22, Height = 22 };
+        _quickBarPaintOuter = new Ellipse { Width = 18, Height = 18, StrokeThickness = 3 };
+        _quickBarPaintInner = new Ellipse { Width = 9, Height = 9 };
+        paint.Children.Add(_quickBarPaintOuter);
+        paint.Children.Add(_quickBarPaintInner);
+        _quickBarPaintBtn = QuickBarButton(paint, "Color", OpenQuickBarColourPicker);
+        _quickBarPaintBtn.Width = _quickBarPaintBtn.Height = 22;
+        _quickBarPaintBtn.Margin = new Thickness(2, 0, 2, 0);
         _quickBarColourGroup.Children.Add(_quickBarPaintBtn);
         row.Children.Add(_quickBarColourGroup);
 
         _quickBarDividerA = Divider();
         row.Children.Add(_quickBarDividerA);
 
-        _quickBarWidthText = new TextBlock
-        {
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        var widthContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        widthContent.Children.Add(new Rectangle { Width = 14, Height = 3, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center, Fill = (Brush)FindResource("ChromeTextBrush") });
-        widthContent.Children.Add(_quickBarWidthText);
-        _quickBarWidthBtn = QuickBarButton(widthContent, "Line width", OpenQuickBarWidthMenu);
-        _quickBarWidthBtn.Width = double.NaN;
-        _quickBarWidthBtn.Padding = new Thickness(6, 0, 6, 0);
-        row.Children.Add(_quickBarWidthBtn);
-
-        var styleGlyph = new Line { X1 = 0, Y1 = 8, X2 = 16, Y2 = 8, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 2, 1.5 }, Stroke = (Brush)FindResource("ChromeTextBrush") };
-        _quickBarStyleBtn = QuickBarButton(new Grid { Width = 16, Height = 16, Children = { styleGlyph } }, "Line style", OpenQuickBarStyleMenu);
-        row.Children.Add(_quickBarStyleBtn);
+        _quickBarLineBtn = QuickBarButton(LineStyleSample(LineBorderStyle.Solid, 20), "Line", ToggleQuickBarLineCard);
+        _quickBarLineBtn.Focusable = true;
+        row.Children.Add(_quickBarLineBtn);
 
         _quickBarDividerB = Divider();
         row.Children.Add(_quickBarDividerB);
@@ -124,6 +137,7 @@ public partial class EditorWindow
         _quickBarMoreBtn = QuickBarButton(Icon("SurveyIcon.More"), "More", OpenQuickBarMoreMenu);
         row.Children.Add(_quickBarDuplicateBtn);
         row.Children.Add(_quickBarDeleteBtn);
+        row.Children.Add(Divider());
         row.Children.Add(_quickBarMoreBtn);
 
         var bar = new Border
@@ -132,7 +146,7 @@ public partial class EditorWindow
             Padding = new Thickness(2, 0, 2, 0),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            Background = (Brush)FindResource("ChromeBgBrush"),
+            Background = (Brush)FindResource("ChromePopoverBrush"),
             BorderBrush = (Brush)FindResource("ChromeHairlineBrush"),
             Visibility = Visibility.Collapsed,
             Child = row,
@@ -144,7 +158,7 @@ public partial class EditorWindow
         bar.MouseDown += (_, e) => e.Handled = true;
         return bar;
 
-        Rectangle Divider() => new() { Style = (Style)FindResource("ToolbarDivider"), Margin = new Thickness(4, 0, 4, 0) };
+        Rectangle Divider() => new() { Style = (Style)FindResource("ToolbarDivider"), Height = 18, Margin = new Thickness(3, 0, 3, 0) };
         UIElement Icon(string key) => new ContentControl { Content = FindResource(key), IsHitTestVisible = false };
     }
 
@@ -153,6 +167,8 @@ public partial class EditorWindow
         var btn = new Button
         {
             Style = (Style)FindResource("CompactToolIconButton"),
+            Width = 32,
+            Height = 32,
             Content = content,
             ToolTip = name,
             Focusable = false,
@@ -171,14 +187,14 @@ public partial class EditorWindow
     {
         if (_quickBarQueued || _closed || _quickBar is null) return;
         _quickBarQueued = true;
-        Dispatcher.BeginInvoke(() =>
+        PostEditorUpdate(() =>
         {
             _quickBarQueued = false;
             UpdateQuickBar();
         }, DispatcherPriority.Background);
     }
 
-    private IReadOnlyList<string?> SelectedTypes() =>
+    private string?[] SelectedTypes() =>
         SelectionList()
             .Where(el => AnnotationCanvas.Children.Contains(el))
             .Select(el => (el as FrameworkElement)?.Tag is AnnotationData m ? m.Type : null)
@@ -193,9 +209,11 @@ public partial class EditorWindow
     private void UpdateQuickBar()
     {
         if (_quickBar is null || _closed) return;
+        string?[] types = Array.Empty<string?>();
         QuickBarPlan? plan = _tool == EditorTool.Select && _activeText is null && !_sourceOperationActive
                              && !_adjustingCrop && !SelectionGestureActive()
-            ? SelectionQuickBarLayout.Plan(SelectedTypes(), SelectionLocked())
+                             && _annotationMenu?.IsOpen != true
+            ? SelectionQuickBarLayout.Plan(types = SelectedTypes(), SelectionLocked())
             : null;
         if (plan is not QuickBarPlan p)
         {
@@ -204,13 +222,12 @@ public partial class EditorWindow
         }
 
         _quickBarColourGroup!.Visibility = p.Colour ? Visibility.Visible : Visibility.Collapsed;
-        _quickBarWidthBtn!.Visibility = p.Width ? Visibility.Visible : Visibility.Collapsed;
-        _quickBarStyleBtn!.Visibility = p.Style ? Visibility.Visible : Visibility.Collapsed;
+        _quickBarLineBtn!.Visibility = p.Width || p.Style ? Visibility.Visible : Visibility.Collapsed;
         _quickBarDividerA!.Visibility = p.Colour && (p.Width || p.Style) ? Visibility.Visible : Visibility.Collapsed;
         _quickBarDividerB!.Visibility = p.Colour || p.Width || p.Style ? Visibility.Visible : Visibility.Collapsed;
         _quickBarDeleteBtn!.Visibility = p.Delete ? Visibility.Visible : Visibility.Collapsed;
-        _quickBarPaintDisc!.Fill = new SolidColorBrush(CurrentStrokeBrush());
-        _quickBarWidthText!.Text = Math.Round(ActiveSize()).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        SyncQuickBarPaint(p.Colour, types);
+        SyncQuickBarLine();
 
         Rect? frame = QuickBarSelectionFrame();
         if (frame is not Rect sel)
@@ -223,29 +240,25 @@ public partial class EditorWindow
         _quickBar.Visibility = Visibility.Visible;
         _quickBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Size size = _quickBar.DesiredSize;
-        // Survey's viewerBounds: the visible viewer area UNDER the tool bars. WinShot's sub-row
-        // overlays the top of the canvas (as Survey's does), so a bar placed against the
-        // viewport's own top edge slid under the row and was cut in half.
-        double top0 = 0;
-        if (EditorGroupBar is { IsVisible: true } row && row.ActualHeight > 0)
-        {
-            try { top0 = Math.Max(0, row.TransformToVisual(OverlayCanvas).TransformBounds(new Rect(row.RenderSize)).Bottom); }
-            catch (InvalidOperationException) { }
-        }
-        var bounds = new Rect(0, top0, Viewport.ActualWidth, Math.Max(0, Viewport.ActualHeight - top0));
+        var bounds = new Rect(Viewport.RenderSize);
         var pos = SelectionQuickBarLayout.Position(sel, keepOut, preferBelow, bounds, size.Width, size.Height);
-        if (pos is not var (left, top, _))
+        if (pos is not var (left, top, side))
         {
             HideQuickBar();
             return;
         }
         Canvas.SetLeft(_quickBar, left);
         Canvas.SetTop(_quickBar, top);
+        _quickBarSide = side;
+        _quickBarBounds = bounds;
+        if (_quickBarLineCard?.Visibility == Visibility.Visible) PositionQuickBarLineCard();
     }
 
     private void HideQuickBar()
     {
-        if (_quickBar is not null) _quickBar.Visibility = Visibility.Collapsed;
+        if (_quickBar is not null)
+            _quickBar.Visibility = _annotationMenu?.IsOpen == true ? Visibility.Hidden : Visibility.Collapsed;
+        CloseQuickBarLineCard(restoreFocus: false);
     }
 
     /// <summary>The selection's on-screen box, handles included, in viewport pixels.</summary>
@@ -304,61 +317,15 @@ public partial class EditorWindow
 
     private void OpenQuickBarColourPicker()
     {
+        CloseQuickBarLineCard();
         if (_quickBarPaintBtn is null) return;
         _colorPickerHomeTarget ??= ColorPickerPopup.PlacementTarget;
         ColorPickerPopup.PlacementTarget = _quickBarPaintBtn;
-        OnCustomSwatchClick(this, new RoutedEventArgs());
-    }
-
-    private void OpenQuickBarWidthMenu()
-    {
-        if (_quickBarWidthBtn is null) return;
-        var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenu") };
-        var itemStyle = (Style)FindResource("DarkMenuItem");
-        int current = (int)Math.Round(ActiveSize());
-        foreach (int w in QuickBarWidths)
-        {
-            int width = w;
-            var bar = new Rectangle
-            {
-                Width = 40,
-                Height = Math.Max(1, Math.Min(8, width)),
-                RadiusX = 1,
-                RadiusY = 1,
-                VerticalAlignment = VerticalAlignment.Center,
-                Fill = (Brush)FindResource("ChromeTextBrush"),
-            };
-            var header = new StackPanel { Orientation = Orientation.Horizontal };
-            header.Children.Add(new Grid { Width = 48, Height = 16, Children = { bar } });
-            header.Children.Add(new TextBlock { Text = width.ToString(System.Globalization.CultureInfo.InvariantCulture), VerticalAlignment = VerticalAlignment.Center });
-            var mi = new MenuItem { Header = header, Style = itemStyle, IsCheckable = true, IsChecked = width == current };
-            mi.Click += (_, _) => ApplySize(width);
-            menu.Items.Add(mi);
-        }
-        OpenQuickBarMenu(menu, _quickBarWidthBtn);
-    }
-
-    private void OpenQuickBarStyleMenu()
-    {
-        if (_quickBarStyleBtn is null) return;
-        var menu = new ContextMenu { Style = (Style)FindResource("DarkContextMenu") };
-        var itemStyle = (Style)FindResource("DarkMenuItem");
-        bool cloud = SelectionQuickBarLayout.AllowsCloud(SelectedTypes());
-        var styles = new List<(LineBorderStyle Style, string Label)>
-        {
-            (LineBorderStyle.Solid, "Solid"),
-            (LineBorderStyle.Dashed, "Dashed"),
-            (LineBorderStyle.Dotted, "Dotted"),
-        };
-        if (cloud) styles.Add((LineBorderStyle.Cloud, "Cloud"));
-        foreach (var (style, label) in styles)
-        {
-            LineBorderStyle s = style;
-            var mi = new MenuItem { Header = label, Style = itemStyle, IsCheckable = true, IsChecked = _lineStyle == s };
-            mi.Click += (_, _) => ApplyQuickBarLineStyle(s);
-            menu.Items.Add(mi);
-        }
-        OpenQuickBarMenu(menu, _quickBarStyleBtn);
+        StrokeWellBtn.IsChecked = true;
+        BuildColorPickerPalette();
+        SyncColorPickerInputs(CurrentStrokeBrush());
+        PickerGridModeBtn.IsChecked = true;
+        ColorPickerPopup.IsOpen = true;
     }
 
     /// <summary>The same write the toolbar's LINE STYLE dropdown makes, with the dropdown kept in step.</summary>
@@ -385,8 +352,9 @@ public partial class EditorWindow
     private void OpenQuickBarMoreMenu()
     {
         if (_quickBarMoreBtn is null) return;
-        _annotationMenu ??= BuildAnnotationMenu();
-        OpenQuickBarMenu(_annotationMenu, _quickBarMoreBtn);
+        ContextMenu menu = GetAnnotationMenu();
+        OpenQuickBarMenu(menu, _quickBarMoreBtn);
+        HideQuickBar();
     }
 
     private static void OpenQuickBarMenu(ContextMenu menu, UIElement anchor)

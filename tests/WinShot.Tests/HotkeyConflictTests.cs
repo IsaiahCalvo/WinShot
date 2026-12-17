@@ -141,11 +141,11 @@ public class HotkeyConflictTests
         using var manager = new HotkeyManager();
         int calls = 0;
         AddHotkeyHandlerForTest(manager, id: 1, () => calls++);
-        using var capture = HotkeyInputCapture.Begin();
-
-        DispatchHotkeyForTest(manager, id: 1);
-
+        using (HotkeyInputCapture.Begin())
+            DispatchHotkeyForTest(manager, id: 1);
         Assert.Equal(0, calls);
+        DispatchHotkeyForTest(manager, id: 1);
+        Assert.Equal(1, calls);
     });
 
     private static void AddHotkeyHandlerForTest(HotkeyManager manager, int id, Action handler)
@@ -158,11 +158,13 @@ public class HotkeyConflictTests
 
     private static void DispatchHotkeyForTest(HotkeyManager manager, int id)
     {
-        var method = typeof(HotkeyManager).GetMethod("WndProc", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new MissingMethodException(nameof(HotkeyManager), "WndProc");
-        object?[] args = [IntPtr.Zero, 0x0312, new IntPtr(id), IntPtr.Zero, false];
-        method.Invoke(manager, args);
+        var field = typeof(HotkeyManager).GetField("_source", BindingFlags.Instance | BindingFlags.NonPublic);
+        var window = Assert.IsAssignableFrom<System.Windows.Forms.NativeWindow>(field?.GetValue(manager));
+        SendMessageW(window.Handle, 0x0312, new IntPtr(id), IntPtr.Zero);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessageW(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
     private static void PumpDispatcher()
     {

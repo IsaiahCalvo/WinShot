@@ -73,7 +73,7 @@ public sealed record RecordingDisplaySource(string DeviceName, SD.Rectangle Boun
 /// <summary>
 /// Lays the displays a selection touches onto one canvas that mirrors their real
 /// arrangement (canvas origin = top-left of the union of their bounds), so
-/// ScreenRecorderLib can record any rectangle — single display, cross-display, or a
+/// the recorder can capture any rectangle — single display, cross-display, or a
 /// chosen subset of displays — with one crop.
 /// </summary>
 public readonly record struct RecordingDisplayComposition(

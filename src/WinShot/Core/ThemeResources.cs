@@ -8,12 +8,9 @@ public static class ThemeResources
 {
     /// <summary>Where the one shared dictionary lives; tests load it standalone from here.</summary>
     public const string ThemePath = "pack://application:,,,/WinShot;component/Theme/Theme.xaml";
-    private static bool _loaded;
 
     public static void EnsureLoaded()
     {
-        if (_loaded) return;
-
         var app = Application.Current;
         if (app is null) return;
 
@@ -23,29 +20,21 @@ public static class ThemeResources
             return;
         }
 
-        if (_loaded) return;
-
-        ResourceDictionary? theme = Find(app.Resources);
-
-        if (theme is null)
-        {
-            theme = new ResourceDictionary { Source = new Uri(ThemePath, UriKind.Absolute) };
-            app.Resources.MergedDictionaries.Add(theme);
-        }
-
-        ApplyAnimationPreference(theme);
-
-        _loaded = true;
+        if (app is App winShot) winShot.InstallInstantTooltips();
+        EnsureLoaded(app.Resources);
     }
 
-    /// <summary>
-    /// The dictionary App.xaml already merged, or null. Finding it is the whole job:
-    /// failing to find it makes EnsureLoaded ADD a second copy, zero that copy, and leave
-    /// every window resolving against the original — animation-off would quietly stop
-    /// working on the WPF side with nothing to show for it. The search is recursive because
-    /// the merge is already nested one level (App.xaml wraps it in a ResourceDictionary)
-    /// and nothing stops it being nested deeper.
-    /// </summary>
+    internal static void EnsureLoaded(ResourceDictionary resources)
+    {
+        // Set the preference before the first window can seal a template.
+        if (Find(resources) is not null) return;
+
+        var theme = new ResourceDictionary { Source = new Uri(ThemePath, UriKind.Absolute) };
+        ApplyAnimationPreference(theme);
+        resources.MergedDictionaries.Add(theme);
+    }
+
+    /// <summary>Hosts may also merge the shared theme inside another dictionary.</summary>
     internal static ResourceDictionary? Find(ResourceDictionary owner)
     {
         foreach (ResourceDictionary merged in owner.MergedDictionaries)
@@ -80,9 +69,9 @@ public static class ThemeResources
     ///
     /// Reaching those means realising the dictionary's Styles and templates. On a machine
     /// with animation ON this method returns before touching a single key; on one with it
-    /// off, inflating ~146 deferred values once at startup is what the setting costs.
+    /// off, inflating ~146 deferred values at first use is what the setting costs.
     ///
-    /// App.OnStartup calls EnsureLoaded before the first window exists, so the actions are
+    /// The first themed UI calls EnsureLoaded before the first window exists, so the actions are
     /// normally still unsealed and can be repointed. A sealed one (a style already applied
     /// to a live control) cannot be, so the zeroing is done in place wherever the storyboard
     /// itself is editable: that reaches sealed holders too, since they keep the instance.
@@ -118,10 +107,10 @@ public static class ThemeResources
                 // what the two passes above are for. It is the storyboards declared inline in
                 // a WINDOW's XAML that this reaches: HistoryWindow's overlay-action fades are
                 // not dictionary keys, so nothing above walks them, and they kept animating
-                // with the setting off. A window is parsed long after OnStartup runs this, so
+                // with the setting off. A window is parsed after EnsureLoaded runs this, so
                 // its {StaticResource MotionQuick} picks up the zeroed value.
                 // ...except the shimmer loop period. Its surfaces gate themselves on
-                // Motion.AnimationsEnabled, read live rather than once at startup, so turning
+                // Motion.AnimationsEnabled, read live rather than at first use, so turning
                 // animation back on mid-session starts a RepeatBehavior="Forever" storyboard —
                 // and a zeroed Duration on a Forever storyboard is a spinning clock, not a
                 // still gradient. The two halves have to agree about when the preference is
@@ -186,7 +175,7 @@ public static class ThemeResources
                         // Nothing can be done here: the action belongs to a template that is
                         // already in use, and the storyboard it holds came out of the
                         // dictionary frozen, so neither the holder nor the timeline can be
-                        // edited. The only cure is running earlier, which App.OnStartup now
+                        // edited. The only cure is running earlier, which loading before XAML
                         // guarantees — log rather than fail silently if that ever regresses.
                         Log.Error("Animation preference reached a sealed template; EnsureLoaded ran too late");
                         continue;

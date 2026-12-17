@@ -34,16 +34,14 @@ public sealed class FastSelfTimerWindow : WF.Form
 
     private int S(int logical) => (int)Math.Round(logical * _scale);
 
-    public FastSelfTimerWindow(int seconds)
+    private readonly MonitorPlacement _target;
+
+    public FastSelfTimerWindow(int seconds, SD.Rectangle? targetRegion = null)
     {
         _remaining = SelfTimerOptions.ClampDelaySeconds(seconds);
         _totalSeconds = _remaining;
-        SD.Rectangle timerScreen = WF.Screen.FromPoint(WF.Cursor.Position).Bounds;
-        _scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(timerScreen);
-        // Create on the target monitor so the OnShown move never fires a WM_DPICHANGED
-        // rescale on top of the pre-applied _scale (see FastRecordingControlBar).
-        Location = new SD.Point(timerScreen.X, timerScreen.Y);
-
+        _target = MonitorPlacement.ForRegion(targetRegion);
+        _scale = _target.Scale;
         AutoScaleMode = WF.AutoScaleMode.None;
         BackColor = Back;
         ClientSize = new SD.Size(S(150), S(150));
@@ -52,6 +50,7 @@ public sealed class FastSelfTimerWindow : WF.Form
         Opacity = 0.9;
         ShowInTaskbar = false;
         StartPosition = WF.FormStartPosition.Manual;
+        PositionCenterScreen();
         TopMost = true;
 
         SetStyle(
@@ -83,13 +82,13 @@ public sealed class FastSelfTimerWindow : WF.Form
 
     /// <summary>Counts down, then completes with true; completes with false if Escape
     /// cancelled it, so the caller skips the capture.</summary>
-    public static Task<bool> RunAsync(int seconds)
+    public static Task<bool> RunAsync(int seconds, SD.Rectangle? targetRegion = null)
     {
         if (!SelfTimerOptions.ShouldRunDelay(seconds))
             return Task.FromResult(true);
 
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var win = new FastSelfTimerWindow(SelfTimerOptions.ClampDelaySeconds(seconds));
+        var win = new FastSelfTimerWindow(SelfTimerOptions.ClampDelaySeconds(seconds), targetRegion);
         win.Closed += async (_, _) =>
         {
             bool elapsed = !win.Cancelled;
@@ -232,13 +231,7 @@ public sealed class FastSelfTimerWindow : WF.Form
             WinShot.Core.CountdownRing.DigitScale(_secondFraction));
     }
 
-    private void PositionCenterScreen()
-    {
-        SD.Rectangle area = WF.Screen.FromPoint(WF.Cursor.Position).WorkingArea;
-        Location = new SD.Point(
-            area.Left + Math.Max(0, (area.Width - Width) / 2),
-            area.Top + Math.Max(0, (area.Height - Height) / 2));
-    }
+    private void PositionCenterScreen() => Location = _target.CenterPixels(Size);
 
     private void MakeClickThrough()
     {

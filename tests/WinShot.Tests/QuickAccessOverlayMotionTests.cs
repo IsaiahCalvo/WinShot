@@ -6,71 +6,30 @@ namespace WinShot.Tests;
 
 public class QuickAccessOverlayMotionTests
 {
+    [Fact]
+    public void QuickAccessArrivesInOneTenthOfASecond() =>
+        Assert.Equal(100, QuickAccessOverlayMotion.EnterDurationMs);
+
     private const int Gutter = 12;
 
     [Theory]
-    [InlineData("bottom-right")]
-    [InlineData("bottom-left")]
-    [InlineData("bottom")]
-    public void ACardAnchoredToTheBottomStartsBelowItsSlotAndOutsideTheWorkingArea(string position)
+    [InlineData("bottom-right", 0, Gutter)]
+    [InlineData("bottom-left", 0, Gutter)]
+    [InlineData("bottom", 0, Gutter)]
+    [InlineData("top", 0, -Gutter)]
+    [InlineData("left", -Gutter, 0)]
+    [InlineData("right", Gutter, 0)]
+    public void EveryAnchorStartsFullyGrabbableAndClearOfItsNeighbor(string position, int dx, int dy)
     {
-        var workingArea = new SD.Rectangle(-1920, -120, 1920, 1040);
-        var bounds = new SD.Rectangle(-220, 780, 192, 120);
-
-        SD.Point origin = QuickAccessOverlayMotion.EnterOrigin(workingArea, bounds, position, Gutter);
-
-        Assert.Equal(bounds.Left, origin.X);
-        Assert.True(origin.Y > bounds.Top, "It has to arrive from below its slot.");
-        // Almost entirely past the edge — only the top hairline of the card is on screen.
-        Assert.True(origin.Y + bounds.Height > workingArea.Bottom);
-    }
-
-    [Theory]
-    [InlineData("bottom-right")]
-    [InlineData("top")]
-    public void TravelIsOneCardAndOneGutterHoweverDeepTheCardSitsInTheStack(string position)
-    {
-        var workingArea = new SD.Rectangle(-1920, -120, 1920, 1040);
-        // Fourth slot down (bottom) / fourth slot in (top): far from either edge.
-        var bounds = new SD.Rectangle(-220, 400, 192, 120);
-        int expected = bounds.Height + Gutter;
-
-        SD.Point origin = QuickAccessOverlayMotion.EnterOrigin(workingArea, bounds, position, Gutter);
-
-        Assert.Equal(expected, Math.Abs(origin.Y - bounds.Top));
-    }
-
-    [Theory]
-    [InlineData("bottom-right", 850)]
-    [InlineData("top", -200)]
-    public void TheCardNearestTheEdgeNeverRunsFurtherThanTheEdge(string position, int slotTop)
-    {
-        var workingArea = new SD.Rectangle(-1920, -120, 1920, 1040);
-        var bounds = new SD.Rectangle(-220, slotTop, 192, 120);
-
-        SD.Point origin = QuickAccessOverlayMotion.EnterOrigin(workingArea, bounds, position, Gutter);
-
-        Assert.InRange(origin.Y, workingArea.Top - bounds.Height, workingArea.Bottom);
-        Assert.True(Math.Abs(origin.Y - bounds.Top) < bounds.Height + Gutter);
-    }
-
-    [Theory]
-    [InlineData("left", true)]
-    [InlineData("right", false)]
-    public void ASideAnchoredCardStartsOffThatSameEdge(string position, bool offLeft)
-    {
-        var workingArea = new SD.Rectangle(-1920, -120, 1920, 1040);
-        var bounds = new SD.Rectangle(-1904, 340, 192, 120);
-
-        SD.Point origin = QuickAccessOverlayMotion.EnterOrigin(workingArea, bounds, position, Gutter);
-
-        // Side anchors slide in horizontally while they stack vertically, so their travel
-        // never grew with depth and they keep starting clear of their own edge.
-        Assert.Equal(bounds.Top, origin.Y);
-        if (offLeft)
-            Assert.True(origin.X + bounds.Width <= workingArea.Left);
-        else
-            Assert.True(origin.X >= workingArea.Right);
+        var area = new SD.Rectangle(-1920, -120, 1920, 1040);
+        var size = new SD.Size(192, 120);
+        for (int i = 0; i < 4; i++)
+        {
+            var slot = QuickAccessOverlayLayout.Place(area, size, position, i * (size.Height + Gutter), 96);
+            var origin = QuickAccessOverlayMotion.EnterOrigin(area, new SD.Rectangle(slot, size), position, Gutter);
+            Assert.Equal(new SD.Point(slot.X + dx, slot.Y + dy), origin);
+            Assert.True(area.Contains(new SD.Rectangle(origin, size)));
+        }
     }
 
     [Fact]
@@ -151,16 +110,8 @@ public class QuickAccessOverlayMotionTests
         Assert.Equal(8, QuickAccessOverlayMotion.FrameIntervalMs);
     }
 
-    /// <summary>
-    /// Why BeginEnterMotion, BeginExitMotion and ReflowOpenWindowsAnimated all read the
-    /// working area the card was PLACED against rather than re-deriving one from Bounds.
-    /// Screen.FromRectangle picks the monitor holding most of the rectangle, and a card at
-    /// its entrance origin is almost entirely off its own monitor — on Isaiah's rig, where
-    /// the monitors sit above the laptop, that answer is the screen below and the card
-    /// restacks onto the wrong display.
-    /// </summary>
     [Fact]
-    public void TheEntranceOriginSitsMostlyOutsideTheMonitorTheCardWasPlacedAgainst()
+    public void ArrivalStaysOnTheChosenMonitorAboveTheLaptop()
     {
         // The monitor above the laptop: its working area ENDS where the laptop's begins.
         var above = new SD.Rectangle(0, -1440, 2560, 1400);
@@ -170,12 +121,7 @@ public class QuickAccessOverlayMotionTests
         SD.Point origin = QuickAccessOverlayMotion.EnterOrigin(
             above, new SD.Rectangle(slot, size), "bottom-right", QuickAccessOverlayLayout.StackGutter(144));
 
-        SD.Rectangle starting = new(origin, size);
-        SD.Rectangle inside = SD.Rectangle.Intersect(above, starting);
-        long insideArea = (long)inside.Width * inside.Height;
-        long total = (long)starting.Width * starting.Height;
-        Assert.True(insideArea * 2 < total,
-            $"entrance origin {starting} keeps {insideArea}/{total} px on {above}");
+        Assert.True(above.Contains(new SD.Rectangle(origin, size)));
     }
 
     [Theory]

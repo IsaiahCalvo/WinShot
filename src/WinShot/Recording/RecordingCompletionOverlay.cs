@@ -12,7 +12,8 @@ namespace WinShot.Recording;
 /// </summary>
 public static class RecordingCompletionOverlay
 {
-    public static async void Show(string filePath, SettingsService settings, Action? onEdit)
+    public static async void Show(string filePath, SettingsService settings, Action? onEdit,
+        SD.Rectangle? targetWorkingArea = null)
     {
         try
         {
@@ -22,7 +23,8 @@ public static class RecordingCompletionOverlay
                 thumbnail,
                 settings,
                 canEdit: onEdit is not null,
-                duration: duration);
+                duration: duration,
+                targetWorkingArea: targetWorkingArea);
             if (onEdit is not null)
             {
                 overlay.EditRequested += o =>

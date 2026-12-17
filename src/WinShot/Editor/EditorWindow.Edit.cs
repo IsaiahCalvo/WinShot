@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -47,10 +47,12 @@ public partial class EditorWindow : Window
         if (_sourceOperationActive) return;
         CommitText();
         CommitPendingCurve();
-        var dialog = new ResizeDialog(_source.Width, _source.Height) { Owner = this };
+        RefreshCanvasBounds();
+        int canvasWidth = (int)_canvasBounds.Width, canvasHeight = (int)_canvasBounds.Height;
+        var dialog = new ResizeDialog(canvasWidth, canvasHeight) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         int w = dialog.ResultWidth, h = dialog.ResultHeight;
-        if (w == _source.Width && h == _source.Height) return;
+        if (w == canvasWidth && h == canvasHeight) return;
         ApplySourceTransform(src => BitmapEffects.Resize(src, w, h));
     }
 
@@ -63,7 +65,9 @@ public partial class EditorWindow : Window
     /// they are flattened into the image first; undo restores both the previous bitmap
     /// and the live annotations in one step.
     /// </summary>
-    private async void ApplySourceTransform(Func<SD.Bitmap, SD.Bitmap> transform)
+    private void ApplySourceTransform(Func<SD.Bitmap, SD.Bitmap> transform) => RunEditorAction(() => ApplySourceTransformAsync(transform));
+
+    private async Task ApplySourceTransformAsync(Func<SD.Bitmap, SD.Bitmap> transform)
     {
         if (_sourceOperationActive) return;
         using IDisposable sourceOperation = _sourceLifetime.Acquire();
@@ -232,19 +236,27 @@ public partial class EditorWindow : Window
         if (select) Select(element);
     }
 
-    private async void OnUndo(object sender, RoutedEventArgs e) => await UndoAsync();
-    private async void OnRedo(object sender, RoutedEventArgs e) => await RedoAsync();
+    private void OnUndo(object sender, RoutedEventArgs e) => RunEditorAction(UndoAsync);
+    private void OnRedo(object sender, RoutedEventArgs e) => RunEditorAction(RedoAsync);
 
     private async Task UndoAsync()
     {
-        if (_sourceOperationActive || _dragging || _movingSelection || _draggingCurveHandle) return;
+        if (_sourceOperationActive || _dragging || _movingSelection || _draggingCurveHandle || _activeHandle >= 0) return;
+        if (StepBackPolyDraft()) return;
         CommitText();
         CommitPendingCurve();
         ClearCropPreview();
         Select(null); // the undone action may remove or reshape the selected element
         if (_undoStack.Count == 0) return;
         var action = PopUndo();
-        await action.UndoAsync();
+        try { await action.UndoAsync(); }
+        catch
+        {
+            if (_closed) action.Discard();
+            else _undoStack.Add(action);
+            throw;
+        }
+        if (_closed) { action.Discard(); return; }
         RenumberCounters();
         _redoStack.Push(action);
         UpdateUndoRedoButtons();
@@ -252,12 +264,19 @@ public partial class EditorWindow : Window
 
     private async Task RedoAsync()
     {
-        if (_sourceOperationActive || _dragging || _movingSelection || _draggingCurveHandle) return;
+        if (_sourceOperationActive || _dragging || _movingSelection || _draggingCurveHandle || _activeHandle >= 0) return;
         CommitPendingCurve(); // a pending curve is a new edit: it clears redo, like any other
         if (_redoStack.Count == 0) return;
         Select(null);
         var action = _redoStack.Pop();
-        await action.RedoAsync();
+        try { await action.RedoAsync(); }
+        catch
+        {
+            if (_closed) action.Discard();
+            else _redoStack.Push(action);
+            throw;
+        }
+        if (_closed) { action.Discard(); return; }
         RenumberCounters();
         PushUndo(action);
         UpdateUndoRedoButtons();
@@ -265,7 +284,8 @@ public partial class EditorWindow : Window
 
     private void UpdateUndoRedoButtons()
     {
-        BtnUndo.IsEnabled = _undoStack.Count > 0;
+        QueueCanvasBoundsRefresh();
+        BtnUndo.IsEnabled = _polyDraft is not null || _undoStack.Count > 0;
         BtnRedo.IsEnabled = _redoStack.Count > 0;
         // Every undoable mutation funnels through here (Push / UndoAsync / RedoAsync), so
         // this is where a highlighter's backdrop can have changed underneath it.
@@ -275,6 +295,14 @@ public partial class EditorWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (HandleMarqueeKey(e.Key, e.IsRepeat)) { e.Handled = true; return; }
+        if (RouteQuickBarKey(e)) return;
+        if (_handleKind == HandleKind.Vertex && _activeHandle >= 0)
+        {
+            if (e.Key == Key.Escape) { AbortResize(); Viewport.ReleaseMouseCapture(); }
+            e.Handled = true;
+            return;
+        }
         // A live brush drag owns Escape: nothing changes (Survey brushAdjustGesture.js).
         if (_brushAdjust is not null && e.Key == Key.Escape) { EndBrushAdjust(commit: false); e.Handled = true; return; }
         // Survey listens for the counter drag's Shift / Escape on the WINDOW in the capture
@@ -349,8 +377,8 @@ public partial class EditorWindow : Window
         {
             switch (shortcut)
             {
-                case EditorShortcutCommand.Undo: _ = UndoAsync(); break;
-                case EditorShortcutCommand.Redo: _ = RedoAsync(); break;
+                case EditorShortcutCommand.Undo: RunEditorAction(UndoAsync); break;
+                case EditorShortcutCommand.Redo: RunEditorAction(RedoAsync); break;
                 case EditorShortcutCommand.FitAndCenter: FitToView(); PersistZoomPreference(); break;
                 case EditorShortcutCommand.FitWidth: FitToWidth(); PersistZoomPreference(); break;
                 case EditorShortcutCommand.FitHeight: FitToHeight(); PersistZoomPreference(); break;
@@ -446,7 +474,8 @@ public partial class EditorWindow : Window
         // Survey treats Backspace as an exact synonym for Delete (SVGAnnotationLayer.jsx:839).
         if (e.Key is Key.Delete or Key.Back)
         {
-            if (_selected is not null) { DeleteSelected(); e.Handled = true; }
+            if (DeleteFocusedPolyCorner()) e.Handled = true;
+            else if (_selected is not null) { DeleteSelected(); e.Handled = true; }
         }
         else if (e.Key == Key.Escape)
         {
@@ -512,7 +541,9 @@ public partial class EditorWindow : Window
     // ------------------------------------------------------ image annotations
 
     /// <summary>"Add image…" toolbar button: inserts picked files at the viewport center.</summary>
-    private async void OnAddImage(object sender, RoutedEventArgs e)
+    private void OnAddImage(object sender, RoutedEventArgs e) => RunEditorAction(OnAddImageAsync);
+
+    private async Task OnAddImageAsync()
     {
         if (_sourceOperationActive) return;
         CommitText();
@@ -549,7 +580,9 @@ public partial class EditorWindow : Window
         e.Handled = true;
     }
 
-    private async void OnEditorDrop(object sender, DragEventArgs e)
+    private void OnEditorDrop(object sender, DragEventArgs e) => RunEditorAction(() => OnEditorDropAsync(sender, e));
+
+    private async Task OnEditorDropAsync(object sender, DragEventArgs e)
     {
         if (_sourceOperationActive) return;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
@@ -577,6 +610,7 @@ public partial class EditorWindow : Window
         foreach (string file in files.ToList())
         {
             var src = await Task.Run(() => ProjectSerializer.LoadImageFile(file));
+            if (_closed) return;
             if (src is null) continue; // not an image; already logged
             if (!IsVisible) return;
             last = InsertImageAnnotation(src, new Point(dropPoint.X + placed * 24, dropPoint.Y + placed * 24));
@@ -621,7 +655,7 @@ public partial class EditorWindow : Window
 
     /// <summary>
     /// Flattens at identity transform: RenderVisual snapshots CanvasHost in its
-    /// own coordinate space at the source bitmap's pixel size, so the viewport's
+    /// own coordinate space at one pixel per source unit, so the viewport's
     /// zoom/pan (applied on the EditorSurface ancestor) never affects the output,
     /// and the selection/crop chrome lives on InteractionCanvas outside CanvasHost.
     /// </summary>
@@ -634,8 +668,82 @@ public partial class EditorWindow : Window
         // before those pixels are read, so whatever was skipped is paid for here — a flatten
         // that baked a stale redaction would ship the thing it was drawn to hide.
         FlushRedactionRefresh();
-        CanvasHost.UpdateLayout();
-        return HighlighterBlend.Flatten(CanvasHost, BaseTiles, AnnotationCanvas, _source.Width, _source.Height);
+        RefreshCanvasBounds();
+        return RenderCanvas(_canvasBounds);
+    }
+
+    private SD.Bitmap RenderCanvas(Rect region)
+    {
+        Visibility padding = CanvasPadding.Visibility;
+        bool expanded = !SourceBounds.Contains(region);
+        bool paintMargin = expanded && CanvasFillColor(_canvasFillMode).A != 0;
+        List<(Path Ink, Brush Preview)>? previews = null;
+        var tiles = BaseTiles.Children.OfType<Image>().Select(image => image.Source).OfType<BitmapSource>().ToArray();
+        try
+        {
+            // Omit the editor checkerboard and bypass the renderer's legacy white matte.
+            if (!paintMargin) CanvasPadding.Visibility = Visibility.Hidden;
+            if (expanded)
+            {
+                // Live highlighters contain a sample of the backdrop, including any
+                // checkerboard. Give the compositor the original ink to multiply once.
+                foreach (var ink in AnnotationCanvas.Children.OfType<Path>())
+                {
+                    if (ink.Tag is not AnnotationData { Type: AnnotationData.TypeHighlighter, Color: string hex } ||
+                        !TryParseColor(hex, out var color)) continue;
+                    (previews ??= []).Add((ink, ink.Fill));
+                    ink.Fill = new SolidColorBrush(color);
+                }
+                if (previews != null) CanvasPadding.Visibility = Visibility.Hidden;
+            }
+            var image = HighlighterBlend.Flatten(CanvasHost, BaseTiles, AnnotationCanvas, region, null,
+                tiles.Length > 0 ? tiles : null);
+            try
+            {
+                if (previews != null)
+                {
+                    if (paintMargin)
+                    {
+                        foreach (var (ink, preview) in previews) ink.Fill = preview;
+                        CanvasPadding.Visibility = padding;
+                    }
+                    RenderHighlightMargins(image, region);
+                }
+                return image;
+            }
+            catch { image.Dispose(); throw; }
+        }
+        finally
+        {
+            if (previews != null)
+                foreach (var (ink, preview) in previews) ink.Fill = preview;
+            CanvasPadding.Visibility = padding;
+        }
+    }
+
+    private void RenderHighlightMargins(SD.Bitmap image, Rect region)
+    {
+        // The highlighter compositor assumes an opaque destination. Render the
+        // exterior strips directly so translucent strokes retain their alpha.
+        using var graphics = SD.Graphics.FromImage(image);
+        graphics.CompositingMode = SD.Drawing2D.CompositingMode.SourceCopy;
+        void Draw(Rect strip)
+        {
+            if (strip.Width <= 0 || strip.Height <= 0) return;
+            using var pixels = BitmapEffects.RenderVisual(CanvasHost, strip);
+            graphics.DrawImageUnscaled(pixels, (int)(strip.X - region.X), (int)(strip.Y - region.Y));
+        }
+        Visibility previous = BaseTiles.Visibility;
+        try
+        {
+            BaseTiles.Visibility = Visibility.Hidden;
+            CanvasHost.UpdateLayout();
+            Draw(new Rect(region.Left, region.Top, region.Width, -region.Top));
+            Draw(new Rect(region.Left, _sourceHeight, region.Width, region.Bottom - _sourceHeight));
+            Draw(new Rect(region.Left, 0, -region.Left, _sourceHeight));
+            Draw(new Rect(_sourceWidth, 0, region.Right - _sourceWidth, _sourceHeight));
+        }
+        finally { BaseTiles.Visibility = previous; }
     }
 
     // ------------------------------------------------- drag-out ("Drag & Drop")
@@ -660,8 +768,13 @@ public partial class EditorWindow : Window
         try
         {
             var flat = Flatten();
-            _dragThumbnail = DragPreview.CreateThumbnail(flat, VisualTreeHelper.GetDpi(this).DpiScaleX);
+            try { _dragThumbnail = DragPreview.CreateThumbnail(flat, VisualTreeHelper.GetDpi(this).DpiScaleX); }
+            catch { flat.Dispose(); throw; }
             _dragFileTask = WriteDragFileAsync(flat);
+            // Mouse-down can end without crossing the drag threshold, in which
+            // case there is no MouseMove awaiter to observe a failed encode.
+            _ = _dragFileTask.ContinueWith(fault => Log.Error("Drag-out encode failed", fault.Exception!),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             _dragPreview ??= new DragPreview();
         }
         catch (Exception ex)
@@ -676,7 +789,9 @@ public partial class EditorWindow : Window
     /// Press-and-drag the bottom-bar pill to drop the flattened image into another app as a real
     /// PNG file (FileDrop), so mail clients attach it instead of pasting it inline.
     /// </summary>
-    private async void OnDragOutMouseMove(object sender, MouseEventArgs e)
+    private void OnDragOutMouseMove(object sender, MouseEventArgs e) => RunEditorAction(() => OnDragOutMouseMoveAsync(sender, e));
+
+    private async Task OnDragOutMouseMoveAsync(object sender, MouseEventArgs e)
     {
         if (!_dragOutArmed || e.LeftButton != MouseButtonState.Pressed) return;
 
@@ -717,7 +832,7 @@ public partial class EditorWindow : Window
         }
         finally
         {
-            preview?.Hide();
+            if (!_closed) preview?.Hide();
             _dragThumbnail = null;
             _dragFileTask = null;
         }
@@ -726,21 +841,25 @@ public partial class EditorWindow : Window
     /// <summary>Writes <paramref name="flat"/> off-thread into the temp folder, then disposes it.</summary>
     private async Task<string> WriteDragFileAsync(SD.Bitmap flat)
     {
-        string dir = TempFileJanitor.WinShotTempDirectory;
-        string path = FileNamer.NextUniquePath(_settings, dir, "png");
-        await Task.Run(() =>
+        using (flat)
         {
-            using (flat)
+            string dir = TempFileJanitor.WinShotTempDirectory;
+            string path = FileNamer.NextUniquePath(_settings, dir, "png");
+            await Task.Run(() =>
             {
                 System.IO.Directory.CreateDirectory(dir);
                 TempFileJanitor.DeleteOldFiles(dir, DateTimeOffset.UtcNow, TimeSpan.FromDays(1), maxFilesToDelete: 50);
                 ImageSaver.Save(flat, path);
-            }
-        });
-        return path;
+            }).ConfigureAwait(false);
+            return path;
+        }
     }
 
-    private async void OnCopy(object sender, RoutedEventArgs e)
+    private DispatcherTimer? _copyFeedback;
+
+    private void OnCopy(object sender, RoutedEventArgs e) => RunEditorAction(OnCopyAsync);
+
+    private async Task OnCopyAsync()
     {
         if (_sourceOperationActive) return;
         try
@@ -750,14 +869,15 @@ public partial class EditorWindow : Window
             if (!IsVisible) return;
             // BtnCopy is a round glyph button — flash a checkmark, then restore the copy glyph.
             BtnCopy.Content = "";
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
-            timer.Tick += (_, _) => { timer.Stop(); if (!_closed) BtnCopy.Content = ""; };
-            timer.Start();
+            _copyFeedback?.Stop();
+            _copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+            _copyFeedback.Tick += (_, _) => { _copyFeedback?.Stop(); if (!_closed) BtnCopy.Content = ""; };
+            _copyFeedback.Start();
         }
         catch (Exception ex)
         {
             Log.Error("Editor copy failed", ex);
-            ThemedMessageDialog.Show(this, "Couldn't copy",
+            if (!_closed) ThemedMessageDialog.Show(this, "Couldn't copy",
                 "WinShot could not copy the edited image. Try again or use Save as…");
         }
     }
@@ -779,7 +899,9 @@ public partial class EditorWindow : Window
         }
     }
 
-    private async void OnSave(object sender, RoutedEventArgs e)
+    private void OnSave(object sender, RoutedEventArgs e) => RunEditorAction(OnSaveAsync);
+
+    private async Task OnSaveAsync()
     {
         if (_sourceOperationActive) return;
         try
@@ -863,8 +985,10 @@ public partial class EditorWindow : Window
             throw;
         }
 
+        if (_closed || Dispatcher.HasShutdownStarted) return;
         await Dispatcher.InvokeAsync(() =>
         {
+            if (_closed) return;
             _projectPath = path;
             Title = $"WinShot Editor — {System.IO.Path.GetFileName(path)}";
         });
@@ -964,7 +1088,9 @@ public partial class EditorWindow : Window
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
     /// <summary>Copy the flattened image, then close — screenshot-editor Done.</summary>
-    private async void OnDone(object sender, RoutedEventArgs e)
+    private void OnDone(object sender, RoutedEventArgs e) => RunEditorAction(OnDoneAsync);
+
+    private async Task OnDoneAsync()
     {
         if (_sourceOperationActive)
         {
@@ -980,11 +1106,11 @@ public partial class EditorWindow : Window
         catch (Exception ex)
         {
             Log.Error("Editor done-copy failed", ex);
-            ThemedMessageDialog.Show(this, "Couldn't copy",
+            if (!_closed) ThemedMessageDialog.Show(this, "Couldn't copy",
                 "WinShot could not copy the edited image. The editor will stay open so you can save or try again.");
             return;
         }
-        Close();
+        if (!_closed) Close();
     }
 
     /// <summary>
@@ -1049,7 +1175,9 @@ public partial class EditorWindow : Window
     /// "after" screenshot over a "before" at half opacity is how the difference gets found;
     /// this is how it gets shown to somebody else.
     /// </summary>
-    private async void OnExportGif(object sender, RoutedEventArgs e)
+    private void OnExportGif(object sender, RoutedEventArgs e) => RunEditorAction(OnExportGifAsync);
+
+    private async Task OnExportGifAsync()
     {
         if (_sourceOperationActive || _gifExportRunning) return;
         CommitText();
@@ -1087,6 +1215,11 @@ public partial class EditorWindow : Window
             // "Before" is the canvas with the added images hidden — not the raw source:
             // arrows and labels drawn on top belong in BOTH frames, or the animation is a
             // flip between two different pictures rather than a comparison.
+            CommitText();
+            CommitPendingCurve();
+            FlushRedactionRefresh();
+            RefreshCanvasBounds();
+            Rect frameBounds = _canvasBounds;
             var restore = new List<(UIElement Element, Visibility Was)>();
             foreach (UIElement overlay in overlays)
             {
@@ -1095,14 +1228,14 @@ public partial class EditorWindow : Window
             }
             try
             {
-                before = Flatten();
+                before = RenderCanvas(frameBounds);
             }
             finally
             {
                 foreach (var (element, was) in restore)
                     element.Visibility = was;
             }
-            after = Flatten();
+            after = RenderCanvas(frameBounds);
 
             SD.Bitmap frame1 = before, frame2 = after;
             await Task.Run(() =>

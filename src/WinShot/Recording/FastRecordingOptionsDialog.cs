@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using ScreenRecorderLib;
 using WinShot.Core;
 using SD = System.Drawing;
 using WF = System.Windows.Forms;
@@ -44,7 +43,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     private readonly WF.Label _webcamSizeHint;
 
     // DeviceName values parallel to the combo items (index 0 = "Default", which
-    // maps to the first real device). Populated lazily from ScreenRecorderLib.
+    // maps to the first real device). Populated lazily from RecordingDevices.
     private readonly List<string?> _micDeviceNames = new();
     private readonly List<string?> _webcamDeviceNames = new();
     private readonly WF.CheckBox _cursorCheck;
@@ -80,9 +79,11 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
     private int S(int logical) => (int)Math.Round(logical * _scale);
 
-    public FastRecordingOptionsDialog(Settings settings)
+    public FastRecordingOptionsDialog(Settings settings) : this(settings, MonitorPlacement.Active()) { }
+
+    private FastRecordingOptionsDialog(Settings settings, MonitorPlacement target)
     {
-        _scale = RecordingMonitorDpi.ScaleFor(WF.Screen.FromPoint(WF.Cursor.Position).Bounds);
+        _scale = target.Scale;
         AutoScaleMode = WF.AutoScaleMode.None;
         BackColor = Back;
         // Inherited by every combo, checkbox, number box and button below: none sets its own.
@@ -93,7 +94,8 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
-        StartPosition = WF.FormStartPosition.CenterScreen;
+        StartPosition = WF.FormStartPosition.Manual;
+        Location = target.WorkingArea.Location;
         TopMost = true;
 
         SetStyle(
@@ -204,6 +206,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         _format.SelectedIndexChanged += (_, _) => UpdateMp4DependentState();
         LoadDevices();
         ApplySettings(settings);
+        Location = target.CenterPixels(Size);
 
         MouseDown += (_, e) =>
         {
@@ -248,7 +251,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     }
 
     /// <summary>
-    /// Populates the microphone and webcam device pickers from ScreenRecorderLib.
+    /// Populates the microphone and webcam device pickers from RecordingDevices.
     /// Item 0 of each combo is "Default" (mapped to a null DeviceName so the
     /// recorder uses the system default); real devices follow. Best-effort: if
     /// enumeration fails the combos simply show "Default" only.
@@ -259,23 +262,10 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         _micDeviceNames.Clear();
         _micDeviceCombo.Items.Add("Default");
         _micDeviceNames.Add(null);
-        try
+        foreach (var device in RecordingDevices.Microphones())
         {
-            var inputs = Recorder.GetSystemAudioDevices(AudioDeviceSource.InputDevices);
-            if (inputs is not null)
-            {
-                foreach (var device in inputs)
-                {
-                    if (string.IsNullOrEmpty(device.DeviceName))
-                        continue;
-                    _micDeviceCombo.Items.Add(Truncate(device.FriendlyName ?? device.DeviceName));
-                    _micDeviceNames.Add(device.DeviceName);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to enumerate microphone devices", ex);
+            _micDeviceCombo.Items.Add(Truncate(device.Label));
+            _micDeviceNames.Add(device.DeviceName);
         }
         // When exactly one real device exists, default to it; otherwise leave on
         // "Default" so the recorder picks the system default microphone.
@@ -283,23 +273,10 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
         _webcamDeviceCombo.Items.Clear();
         _webcamDeviceNames.Clear();
-        try
+        foreach (var camera in RecordingDevices.Cameras())
         {
-            var cameras = Recorder.GetSystemVideoCaptureDevices();
-            if (cameras is not null)
-            {
-                foreach (var camera in cameras)
-                {
-                    if (string.IsNullOrEmpty(camera.DeviceName))
-                        continue;
-                    _webcamDeviceCombo.Items.Add(Truncate(camera.FriendlyName ?? camera.DeviceName));
-                    _webcamDeviceNames.Add(camera.DeviceName);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to enumerate webcam devices", ex);
+            _webcamDeviceCombo.Items.Add(Truncate(camera.Label));
+            _webcamDeviceNames.Add(camera.DeviceName);
         }
         if (_webcamDeviceCombo.Items.Count == 0)
         {
@@ -326,11 +303,12 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
     public static FastRecordingOptionsDialog Create(Settings settings)
     {
+        var target = MonitorPlacement.Active();
         var dialog = Interlocked.Exchange(ref _cached, null);
         // A cached dialog keeps the layout scale of the monitor it was built for;
         // rebuild when the cursor has moved to a monitor with a different scale.
         if (dialog is { IsDisposed: false } &&
-            Math.Abs(dialog._scale - RecordingMonitorDpi.ScaleFor(WF.Screen.FromPoint(WF.Cursor.Position).Bounds)) > 0.01)
+            dialog._scale != target.Scale)
         {
             dialog.Dispose();
             dialog = null;
@@ -345,11 +323,11 @@ public sealed class FastRecordingOptionsDialog : WF.Form
             dialog.ApplySettings(settings);
             dialog.Opacity = 1;
             dialog.ShowInTaskbar = false;
-            dialog.CenterOnCurrentScreen();
+            dialog.Location = target.CenterPixels(dialog.Size);
             return dialog;
         }
 
-        return new FastRecordingOptionsDialog(settings);
+        return new FastRecordingOptionsDialog(settings, target);
     }
 
     public static void Return(FastRecordingOptionsDialog dialog)
@@ -576,14 +554,6 @@ public sealed class FastRecordingOptionsDialog : WF.Form
             _ => 0,
         };
         UpdateMp4DependentState();
-    }
-
-    private void CenterOnCurrentScreen()
-    {
-        SD.Rectangle area = WF.Screen.FromPoint(WF.Cursor.Position).WorkingArea;
-        Location = new SD.Point(
-            area.Left + Math.Max(0, (area.Width - Width) / 2),
-            area.Top + Math.Max(0, (area.Height - Height) / 2));
     }
 
     // Row predicates own which options apply (MP4 vs GIF, mic on, webcam on);

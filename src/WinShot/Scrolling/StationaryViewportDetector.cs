@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using SD = System.Drawing;
@@ -379,19 +380,41 @@ internal static class StationaryViewportCompositor
             SD.GraphicsUnit.Pixel);
     }
 
-    internal static SD.Color DominantColor(SD.Bitmap bitmap)
+    internal static unsafe SD.Color DominantColor(SD.Bitmap bitmap)
     {
-        var histogram = new Dictionary<int, int>();
-        for (int y = 0; y < bitmap.Height; y += 4)
-        for (int x = 0; x < bitmap.Width; x += 4)
+        int width = bitmap.Width, height = bitmap.Height;
+        // Preserve first-seen order for ties, just like Dictionary.MaxBy.
+        const int bins = 1 << 15;
+        int[] scratch = ArrayPool<int>.Shared.Rent(bins * 2);
+        int winner = 0;
+        try
         {
-            SD.Color color = bitmap.GetPixel(x, y);
-            int key = ((color.R >> 3) << 10) | ((color.G >> 3) << 5) | (color.B >> 3);
-            histogram[key] = histogram.GetValueOrDefault(key) + 1;
+            Array.Clear(scratch, 0, bins);
+            int end = bins;
+            var format = bitmap.PixelFormat == PixelFormat.Format32bppRgb
+                ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+            var data = bitmap.LockBits(new SD.Rectangle(0, 0, width, height),
+                ImageLockMode.ReadOnly, format);
+            try
+            {
+                for (int y = 0; y < height; y += 4)
+                {
+                    uint* row = (uint*)((byte*)data.Scan0 + (nint)y * data.Stride);
+                    for (int x = 0; x < width; x += 4)
+                    {
+                        uint p = row[x];
+                        int key = (int)(((p >> 9) & 0x7c00) | ((p >> 6) & 0x3e0) | ((p >> 3) & 31));
+                        if (scratch[key]++ == 0) scratch[end++] = key;
+                    }
+                }
+            }
+            finally { bitmap.UnlockBits(data); }
+
+            winner = scratch[bins];
+            for (int i = bins + 1; i < end; i++)
+                if (scratch[scratch[i]] > scratch[winner]) winner = scratch[i];
         }
-        if (histogram.Count == 0)
-            return SD.Color.Transparent;
-        int winner = histogram.MaxBy(pair => pair.Value).Key;
+        finally { ArrayPool<int>.Shared.Return(scratch); }
         return SD.Color.FromArgb(255,
             ((winner >> 10) & 31) * 8 + 4,
             ((winner >> 5) & 31) * 8 + 4,

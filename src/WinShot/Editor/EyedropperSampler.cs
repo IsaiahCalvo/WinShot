@@ -1,3 +1,4 @@
+using System.Drawing.Imaging;
 using System.Windows;
 using System.Windows.Media;
 using SD = System.Drawing;
@@ -22,7 +23,7 @@ public static class EyedropperSampler
     {
         int x = Math.Clamp((int)Math.Floor(point.X), 0, source.Width - 1);
         int y = Math.Clamp((int)Math.Floor(point.Y), 0, source.Height - 1);
-        SD.Color pixel = source.GetPixel(x, y);
+        SD.Color pixel = ReadPixel(source, x, y);
         return Color.FromRgb(pixel.R, pixel.G, pixel.B);
     }
 
@@ -33,7 +34,23 @@ public static class EyedropperSampler
         ArgumentNullException.ThrowIfNull(source);
         int x = Math.Clamp(point.X, 0, source.Width - 1);
         int y = Math.Clamp(point.Y, 0, source.Height - 1);
-        return source.GetPixel(x, y);
+        return ReadPixel(source, x, y);
+    }
+
+    // Mouse moves can sample thousands of times. Reuse the descriptor on
+    // this thread, never a locked bitmap or a pointer into the previous frame.
+    [ThreadStatic] private static BitmapData? _pixelData;
+
+    private static unsafe SD.Color ReadPixel(SD.Bitmap source, int x, int y)
+    {
+        var data = source.LockBits(new SD.Rectangle(x, y, 1, 1),
+            ImageLockMode.ReadOnly, SD.Imaging.PixelFormat.Format32bppArgb, _pixelData ??= new BitmapData());
+        try { return SD.Color.FromArgb(*(int*)data.Scan0); }
+        finally
+        {
+            source.UnlockBits(data);
+            data.Scan0 = 0;
+        }
     }
 
     /// <summary>
@@ -41,33 +58,37 @@ public static class EyedropperSampler
     /// antialiased logo, where any single pixel is the wrong answer. Averaged in linear steps
     /// over the raw channel values, which is what a colour picker reports.
     /// </summary>
-    public static SD.Color Average(SD.Bitmap source, SD.Rectangle region)
+    public static unsafe SD.Color Average(SD.Bitmap source, SD.Rectangle region)
     {
         ArgumentNullException.ThrowIfNull(source);
         SD.Rectangle clipped = SD.Rectangle.Intersect(region, new SD.Rectangle(0, 0, source.Width, source.Height));
         if (clipped.Width < 1 || clipped.Height < 1)
             return SampleAt(source, new SD.Point(region.X, region.Y));
 
-        // Sample on a grid rather than every pixel: a full-screen region is millions of
-        // GetPixel calls, and the mean of a 64x64 grid is the same colour to the eye.
+        // Keep the same sampling grid regardless of the pixel format.
         const int MaxSamples = 64;
         int stepX = Math.Max(1, clipped.Width / MaxSamples);
         int stepY = Math.Max(1, clipped.Height / MaxSamples);
         long r = 0, g = 0, b = 0, count = 0;
-        for (int y = clipped.Top; y < clipped.Bottom; y += stepY)
+        var format = source.PixelFormat == SD.Imaging.PixelFormat.Format32bppRgb
+            ? SD.Imaging.PixelFormat.Format32bppRgb : SD.Imaging.PixelFormat.Format32bppArgb;
+        var data = source.LockBits(clipped, ImageLockMode.ReadOnly, format);
+        try
         {
-            for (int x = clipped.Left; x < clipped.Right; x += stepX)
+            for (int y = 0; y < clipped.Height; y += stepY)
             {
-                SD.Color pixel = source.GetPixel(x, y);
-                r += pixel.R;
-                g += pixel.G;
-                b += pixel.B;
-                count++;
+                byte* row = (byte*)data.Scan0 + (nint)y * data.Stride;
+                for (int x = 0; x < clipped.Width; x += stepX)
+                {
+                    byte* p = row + x * 4;
+                    r += p[2];
+                    g += p[1];
+                    b += p[0];
+                    count++;
+                }
             }
         }
-
-        if (count == 0)
-            return SampleAt(source, new SD.Point(clipped.X, clipped.Y));
+        finally { source.UnlockBits(data); }
         return SD.Color.FromArgb((int)(r / count), (int)(g / count), (int)(b / count));
     }
 
@@ -76,7 +97,7 @@ public static class EyedropperSampler
     /// having to land the pointer on a glyph stroke. Darkness is measured by luminance, not by
     /// channel sum, so a saturated blue does not beat a mid grey.
     /// </summary>
-    public static SD.Color Darkest(SD.Bitmap source, SD.Point centre, int box)
+    public static unsafe SD.Color Darkest(SD.Bitmap source, SD.Point centre, int box)
     {
         ArgumentNullException.ThrowIfNull(source);
         int half = Math.Max(1, box) / 2;
@@ -86,26 +107,28 @@ public static class EyedropperSampler
         if (region.Width < 1 || region.Height < 1)
             return SampleAt(source, centre);
 
-        SD.Color darkest = source.GetPixel(region.Left, region.Top);
-        double best = Luminance(darkest);
-        for (int y = region.Top; y < region.Bottom; y++)
+        var data = source.LockBits(region, ImageLockMode.ReadOnly, SD.Imaging.PixelFormat.Format32bppArgb);
+        try
         {
-            for (int x = region.Left; x < region.Right; x++)
+            int darkest = 0;
+            double best = double.PositiveInfinity;
+            for (int y = 0; y < region.Height; y++)
             {
-                SD.Color pixel = source.GetPixel(x, y);
-                double luminance = Luminance(pixel);
-                if (luminance < best)
+                byte* p = (byte*)data.Scan0 + (nint)y * data.Stride;
+                for (int x = 0; x < region.Width; x++, p += 4)
                 {
-                    best = luminance;
-                    darkest = pixel;
+                    double luminance = (0.2126 * p[2]) + (0.7152 * p[1]) + (0.0722 * p[0]);
+                    if (luminance < best)
+                    {
+                        best = luminance;
+                        darkest = *(int*)p;
+                    }
                 }
             }
+            return SD.Color.FromArgb(darkest);
         }
-        return darkest;
+        finally { source.UnlockBits(data); }
     }
-
-    private static double Luminance(SD.Color color) =>
-        (0.2126 * color.R) + (0.7152 * color.G) + (0.0722 * color.B);
 
     public static EyedropperPreview Preview(SD.Bitmap source, Point point, double zoom)
     {
@@ -143,5 +166,9 @@ public static class EyedropperSampler
     private static double PreviewScale(double zoom) =>
         double.IsFinite(zoom) && zoom > 0 ? 1 / zoom : 1;
 
-    private static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+    private static string ToHex(Color color) => ToHex(color.R, color.G, color.B);
+
+    internal static string ToHex(SD.Color color) => ToHex(color.R, color.G, color.B);
+
+    private static string ToHex(byte red, byte green, byte blue) => $"#{red:X2}{green:X2}{blue:X2}";
 }

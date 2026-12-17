@@ -42,7 +42,6 @@ public partial class SettingsWindow : Window
         LoadFromSettings();
         ConfigureAccessibility();
         ApplyHighContrastPalette();
-        PopulateAbout();
         WireInlineHotkeyConflictChecks();
         WireLiveApply();
         UpdateTitleForSection(SectionList?.SelectedIndex ?? 0);
@@ -68,6 +67,19 @@ public partial class SettingsWindow : Window
 
         int index = SectionList.SelectedIndex;
         if (index < 0) index = 0;
+        if (_settings != null)
+        {
+            using var _ = SuspendLiveApply();
+            if (index == 3 && !_devicesLoaded)
+                PopulateDevices(_settings.Current);
+            if (index == 6 && !_languagesLoaded)
+                PopulateLanguages(_settings.Current);
+            if (index == 7 && !_aboutLoaded)
+            {
+                PopulateAbout();
+                _aboutLoaded = true;
+            }
+        }
         CrossFade(sections, index);
         UpdateTitleForSection(index);
         // About has nothing to restore, and a live button whose only outcome is a dead-end
@@ -235,7 +247,8 @@ public partial class SettingsWindow : Window
         long showMs = 0;
         long activateMs = 0;
 
-        if (_instance is null)
+        bool created = _instance is null;
+        if (created)
         {
             var step = Stopwatch.StartNew();
             CreateInstance(settings);
@@ -248,12 +261,16 @@ public partial class SettingsWindow : Window
         {
             var step = Stopwatch.StartNew();
             instance.ShowInTaskbar = true;
-            instance.ResetValidation();
-            resetMs = step.ElapsedMilliseconds;
-            step.Restart();
-            instance.LoadFromSettings();
-            loadMs = step.ElapsedMilliseconds;
-            step.Restart();
+            // Construction already populated the controls from this snapshot.
+            if (!created)
+            {
+                instance.ResetValidation();
+                resetMs = step.ElapsedMilliseconds;
+                step.Restart();
+                instance.LoadFromSettings();
+                loadMs = step.ElapsedMilliseconds;
+                step.Restart();
+            }
             instance.CenterOnWorkArea();
             centerMs = step.ElapsedMilliseconds;
             step.Restart();
@@ -294,6 +311,13 @@ public partial class SettingsWindow : Window
             SectionList.SelectedIndex = Array.IndexOf(Sections(), SectionAdvanced);
     }
 
+    internal void ShowColorPickerShortcut()
+    {
+        SectionList.SelectedIndex = Array.IndexOf(Sections(), SectionShortcuts);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
+            new Action(() => _shortcutBoxes["pick-color"].BringIntoView()));
+    }
+
     private static void CreateInstance(SettingsService settings)
     {
         _instance = new SettingsWindow(settings);
@@ -304,38 +328,7 @@ public partial class SettingsWindow : Window
         };
     }
 
-    private void CenterOnWorkArea()
-    {
-        var area = SystemParameters.WorkArea;
-
-        // WorkArea is in DIPs, so a 720-DIP window is taller than a 1080p work area at 150%
-        // scaling and centring pushes the title bar off the top of the screen. Shrink to fit
-        // first — the sections scroll anyway — then clamp so the window always starts on-screen.
-        if (Height > area.Height)
-            Height = Math.Max(MinHeight, area.Height);
-        if (Width > area.Width)
-            Width = Math.Max(MinWidth, area.Width);
-
-        double left = Math.Max(area.Left, area.Left + (area.Width - Width) / 2);
-        double top = Math.Max(area.Top, area.Top + (area.Height - Height) / 2);
-
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        if (IsVisible && hwnd != IntPtr.Zero &&
-            SetWindowPos(
-                hwnd,
-                IntPtr.Zero,
-                (int)Math.Round(left),
-                (int)Math.Round(top),
-                0,
-                0,
-                SetWindowPosNoSize | SetWindowPosNoZOrder | SetWindowPosNoActivate))
-        {
-            return;
-        }
-
-        Left = left;
-        Top = top;
-    }
+    private void CenterOnWorkArea() => MonitorPlacement.Active().CenterWindow(this);
 
     /// <summary>
     /// Ctrl+Tab and Ctrl+PageDown step to the next section, with Shift / PageUp going back,
@@ -405,7 +398,8 @@ public partial class SettingsWindow : Window
     {
         using (SuspendLiveApply())
         {
-            for (int i = 0; i < Sections().Length; i++)
+            int count = Sections().Length;
+            for (int i = 0; i < count; i++)
                 LoadSection(i, s);
         }
         UpdateTemplatePreview();
@@ -427,7 +421,6 @@ public partial class SettingsWindow : Window
             case 6: LoadAdvanced(s); break;
             // 7 = About: nothing to restore.
         }
-        UpdateTemplatePreview();
     }
 
     private void LoadGeneral(Settings s)
@@ -435,6 +428,8 @@ public partial class SettingsWindow : Window
         SaveFolderBox.Text = s.SaveFolder;
         StartupCheck.IsChecked = s.LaunchAtStartup;
         UpdatesCheck.IsChecked = s.CheckForUpdatesOnStartup;
+        if (UpdateService.IsStoreManaged)
+            UpdatesCheck.Visibility = Visibility.Collapsed;
         HideIconsCheck.IsChecked = s.HideDesktopIconsDuringCapture;
         PlaySoundsCheck.IsChecked = s.PlaySounds;
         SelectByTag(ShutterSoundCombo, CaptureSound.Normalize(s.ShutterSound), fallbackIndex: 0);
@@ -489,7 +484,8 @@ public partial class SettingsWindow : Window
         CountdownBox.Text = s.RecordingCountdownSeconds.ToString();
         SelectByTag(WebcamCombo, s.WebcamOverlayPosition, fallbackIndex: 0);
         WebcamSizeBox.Text = RecordingOptions.ClampWebcamSizePercent(s.WebcamOverlaySizePercent).ToString();
-        LoadDeviceCombo(WebcamDeviceCombo, RecordingDevices.Cameras(), "First camera found", s.RecordingWebcamDevice);
+        if (_devicesLoaded || SectionList.SelectedIndex == 3)
+            PopulateDevices(s);
 
         // Video
         SelectByTag(MaxResolutionCombo, s.RecordingMaxResolution, fallbackIndex: 0);
@@ -502,7 +498,6 @@ public partial class SettingsWindow : Window
                 _ => "70",
             },
             fallbackIndex: 1);
-        LoadDeviceCombo(MicrophoneDeviceCombo, RecordingDevices.Microphones(), "System default", s.RecordingMicrophoneDevice);
         RecordingFpsBox.Text = s.RecordingFps.ToString();
         RecordAudioCheck.IsChecked = s.RecordAudio;
         SystemAudioCheck.IsChecked = s.RecordSystemAudio;
@@ -569,8 +564,8 @@ public partial class SettingsWindow : Window
         // age cleanup. Write it here rather than relying on the event.
         UpdateHistoryRetentionHint(SliderIndexToRetentionDays(HistorySlider.Value));
         AllInOneRememberCheck.IsChecked = s.AllInOneRememberLast;
-        LoadOcrLanguages(s.OcrLanguage);
-        SelectByTag(OcrLanguageCombo, s.OcrLanguage, fallbackIndex: 0);
+        if (_languagesLoaded || SectionList.SelectedIndex == 6)
+            PopulateLanguages(s);
         OcrJoinLinesCheck.IsChecked = s.OcrJoinLines;
         OcrDetectLinksCheck.IsChecked = s.OcrDetectLinks;
         HistoryLimitBox.Text = s.HistoryLimit.ToString();
@@ -629,7 +624,26 @@ public partial class SettingsWindow : Window
             : "Age cleanup is separate from the local item limit shown in Capture History.";
     }
 
-    // ------------------------------------------------------------ About tab
+    // Discovery can block on drivers or installed language packs. Until the
+    // user opens the pane, keep the stored choices untouched by live saves.
+    private bool _aboutLoaded;
+    private bool _devicesLoaded;
+    private bool _languagesLoaded;
+
+    private void PopulateDevices(Settings s)
+    {
+        LoadDeviceCombo(WebcamDeviceCombo, RecordingDevices.Cameras(), "First camera found", s.RecordingWebcamDevice);
+        LoadDeviceCombo(MicrophoneDeviceCombo, RecordingDevices.Microphones(), "System default", s.RecordingMicrophoneDevice);
+        _devicesLoaded = true;
+    }
+
+    private void PopulateLanguages(Settings s)
+    {
+        LoadOcrLanguages(s.OcrLanguage);
+        WrapPickerLabels(OcrLanguageCombo);
+        SelectByTag(OcrLanguageCombo, s.OcrLanguage, fallbackIndex: 0);
+        _languagesLoaded = true;
+    }
 
     private void PopulateAbout()
     {
@@ -640,13 +654,18 @@ public partial class SettingsWindow : Window
         AboutOsValue.Text = Environment.OSVersion.VersionString;
         AboutInstallValue.Text = AppContext.BaseDirectory;
         AboutNoticesText.Text = ThirdPartyNotices.Read();
+        if (UpdateService.IsStoreManaged)
+        {
+            AboutReleaseNotesStatus.Text = UpdateService.StoreMessage;
+            AboutCheckUpdatesButton.Content = "Open Microsoft Store";
+        }
     }
 
     /// <summary>Fetches the latest release body for "What's new". Never blocks opening the
     /// pane, and says so plainly when GitHub cannot be reached.</summary>
     private async void LoadReleaseNotesAsync()
     {
-        if (_releaseNotesRequested) return;
+        if (UpdateService.IsStoreManaged || _releaseNotesRequested) return;
         _releaseNotesRequested = true;
         // The status line is the only thing on this pane, and a GitHub round-trip can stall for
         // seconds. Breathe it, the same way the Check-for-updates button breathes, so the label
@@ -757,6 +776,12 @@ public partial class SettingsWindow : Window
 
     private async void OnAboutCheckUpdates(object sender, RoutedEventArgs e)
     {
+        if (UpdateService.IsStoreManaged)
+        {
+            OpenExternal(UpdateService.StoreUpdatesUri);
+            return;
+        }
+
         AboutCheckUpdatesButton.IsEnabled = false;
         string original = (string)AboutCheckUpdatesButton.Content;
         AboutCheckUpdatesButton.Content = "Checking…";
@@ -902,7 +927,7 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void UpdateTemplatePreview()
     {
-        if (_settings is null || TemplatePreviewText is null || TemplateBox is null) return;
+        if (_liveApplySuspended > 0 || _settings is null || TemplatePreviewText is null || TemplateBox is null) return;
         try
         {
             string format = SelectedTag(FormatCombo, "png");
@@ -1078,12 +1103,12 @@ public partial class SettingsWindow : Window
         // Through the setter, never the property: it keeps WebcamOverlayCorner in step, so
         // switching the overlay off still remembers the corner to restore it to.
         s.SetWebcamOverlayPosition(SelectedTag(WebcamCombo, "off"));
-        s.RecordingWebcamDevice = SelectedTag(WebcamDeviceCombo, "");
+        if (_devicesLoaded) s.RecordingWebcamDevice = SelectedTag(WebcamDeviceCombo, "");
         s.RecordingMaxResolution = SelectedTag(MaxResolutionCombo, "original");
         s.RecordingVideoQuality = int.TryParse(SelectedTag(VideoQualityCombo, "70"), out int quality)
             ? RecordingOptions.ClampVideoQuality(quality)
             : RecordingOptions.DefaultVideoQuality;
-        s.RecordingMicrophoneDevice = SelectedTag(MicrophoneDeviceCombo, "");
+        if (_devicesLoaded) s.RecordingMicrophoneDevice = SelectedTag(MicrophoneDeviceCombo, "");
         s.RecordAudio = RecordAudioCheck.IsChecked == true;
         s.RecordSystemAudio = SystemAudioCheck.IsChecked == true;
         s.RecordAudioMono = RecordAudioMonoCheck.IsChecked == true;
@@ -1141,7 +1166,7 @@ public partial class SettingsWindow : Window
         s.AutoExpandCanvas = AutoExpandCanvasCheck.IsChecked == true;
         s.SmoothPencil = SmoothPencilCheck.IsChecked == true;
         s.InverseArrowDirection = InverseArrowCheck.IsChecked == true;
-        s.OcrLanguage = SelectedTag(OcrLanguageCombo, WinShot.Ocr.OcrService.AutoLanguage);
+        if (_languagesLoaded) s.OcrLanguage = SelectedTag(OcrLanguageCombo, WinShot.Ocr.OcrService.AutoLanguage);
         s.AskForNameAfterCapture = AskForNameCheck.IsChecked == true;
         s.NotifyStyleOcr = SelectedTag(NotifyOcrCombo, NotificationStyle.InApp);
         s.NotifyStyleCopy = SelectedTag(NotifyCopyCombo, NotificationStyle.InApp);
@@ -1291,7 +1316,10 @@ public partial class SettingsWindow : Window
     {
         var defaults = new Settings();
         PostCaptureMigration.Apply(defaults); // so the matrix reads as a fresh install would
+        if (index == 3) _devicesLoaded = true;
+        if (index == 6) _languagesLoaded = true;
         LoadSection(index, defaults);
+        UpdateTemplatePreview();
 
         // The dialog promised "reset every setting on this tab", so every setting on the tab
         // commits — not just the toggles. WriteToggleSettings covers checkboxes, combos and
@@ -1615,7 +1643,7 @@ public partial class SettingsWindow : Window
                 // Only clear marks we own (an error border with our conflict message).
                 box.ClearValue(BorderBrushProperty);
                 box.ToolTip = null;
-                InlineValidation.Clear(box);
+                ClearFieldWarning(box);
             }
         }
     }
@@ -1637,7 +1665,7 @@ public partial class SettingsWindow : Window
         {
             box.ClearValue(BorderBrushProperty);
             box.ToolTip = null;
-            InlineValidation.Clear(box);
+            ClearFieldWarning(box);
         }
     }
 
@@ -1667,9 +1695,29 @@ public partial class SettingsWindow : Window
             RecordingSubList.SelectedIndex = 0;
     }
 
-    private static void MarkInvalid(TextBox box, string message)
+    private void ClearFieldWarning(TextBox box)
+    {
+        if (box is HotkeyBox shortcut && _shortcutWarnings.TryGetValue(shortcut, out var warning))
+        {
+            warning.Visibility = Visibility.Collapsed;
+            warning.ToolTip = null;
+            AutomationProperties.SetHelpText(box, ShortcutHelp);
+        }
+        else
+            InlineValidation.Clear(box);
+    }
+
+    private void MarkInvalid(TextBox box, string message)
     {
         box.BorderBrush = ErrorBrush;
+        // A shortcut error belongs in its own row. An adorner below it covers the next keycap.
+        if (box is HotkeyBox shortcut && _shortcutWarnings.TryGetValue(shortcut, out var warning))
+        {
+            warning.Visibility = Visibility.Visible;
+            warning.ToolTip = message;
+            AutomationProperties.SetHelpText(box, message);
+            return;
+        }
         // Inline INSTEAD of a tooltip, which is what the audit asked for: the message is
         // already under the field, and a hover repeating it is redundant chrome. Show()
         // also puts the message on the field's UIA HelpText — WPF surfaced the tooltip
@@ -1679,7 +1727,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>Parses an int; unparseable input blocks the save, out-of-range input is clamped.</summary>
-    private static int ReadInt(TextBox box, int min, int max, ref bool valid)
+    private int ReadInt(TextBox box, int min, int max, ref bool valid)
     {
         if (!int.TryParse(box.Text.Trim(), out int value))
         {
@@ -1693,7 +1741,7 @@ public partial class SettingsWindow : Window
         return clamped;
     }
 
-    private static bool MarkHotkeyEntryIssues(HotkeyAssignmentValidator.Result result)
+    private bool MarkHotkeyEntryIssues(HotkeyAssignmentValidator.Result result)
     {
         bool valid = true;
         foreach (var issue in result.Issues.Where(issue => issue.Kind != HotkeyAssignmentIssueKind.UsedByAnotherApp))
@@ -1859,7 +1907,7 @@ public partial class SettingsWindow : Window
         {
             combo.Items.Add(new ComboBoxItem
             {
-                Content = device.Label.Length <= 40 ? device.Label : device.Label[..39] + "…",
+                Content = device.Label,
                 Tag = device.DeviceName,
             });
         }
@@ -1872,7 +1920,7 @@ public partial class SettingsWindow : Window
         {
             var missing = new ComboBoxItem
             {
-                Content = (keep.Length <= 40 ? keep : keep[..39] + "…") + " (not connected)",
+                Content = keep + " (not connected)",
                 Tag = keep,
             };
             // Dimmed, not disabled: it has to stay selectable, because it is the selected row —
@@ -1882,7 +1930,17 @@ public partial class SettingsWindow : Window
             combo.Items.Add(missing);
         }
 
+        WrapPickerLabels(combo);
         SelectByTag(combo, keep, fallbackIndex: 0);
+    }
+
+    // Explicit ComboBoxItem containers bypass ItemTemplate. Apply the same label
+    // to the list and the selected value, leaving the persisted tags untouched.
+    private static void WrapPickerLabels(ComboBox combo)
+    {
+        var template = (DataTemplate)combo.FindResource("DeviceLabel");
+        foreach (ComboBoxItem item in combo.Items)
+            item.ContentTemplate = template;
     }
 
     // Delegates to the shared helper so Settings and the boot-time self-heal write the
@@ -1890,21 +1948,8 @@ public partial class SettingsWindow : Window
     private static bool ApplyStartupRegistration(bool enabled)
         => StartupRegistration.Apply(enabled);
 
-    private const uint SetWindowPosNoSize = 0x0001;
-    private const uint SetWindowPosNoZOrder = 0x0004;
-    private const uint SetWindowPosNoActivate = 0x0010;
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool SetWindowPos(
-        IntPtr hwnd,
-        IntPtr hwndInsertAfter,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        uint flags);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);

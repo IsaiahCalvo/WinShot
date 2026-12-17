@@ -4,6 +4,8 @@
 
   const WATCHDOG_MS = 9000;
   const PICKER_Z = "2147483647";
+  const PICKER_ACCENT = "#0a84ff";
+  const PICKER_FILL = "rgba(10,132,255,.12)";
   let session = null;
   let frameHostSession = null;
   let pickerCleanup = null;
@@ -775,7 +777,7 @@
   function pickerChrome(text) {
     const outline = document.createElement("div");
     const tip = document.createElement("div");
-    outline.style.cssText = `position:fixed;display:none;pointer-events:none;z-index:${PICKER_Z};border:2px solid #0a84ff;background:rgba(10,132,255,.12);box-sizing:border-box`;
+    outline.style.cssText = `position:fixed;display:none;pointer-events:none;z-index:${PICKER_Z};border:2px solid ${PICKER_ACCENT};background:${PICKER_FILL};box-sizing:border-box`;
     tip.style.cssText = `position:fixed;left:12px;top:12px;pointer-events:none;z-index:${PICKER_Z};padding:7px 10px;border-radius:6px;background:#111;color:white;font:12px/1.35 system-ui,sans-serif;box-shadow:0 2px 10px #0006`;
     tip.textContent = text;
     outline.dataset.winshotPicker = "outline";
@@ -784,8 +786,25 @@
     return { outline, tip };
   }
 
+  function drawPickerOutline(outline, rect, scrollable = false) {
+    outline.style.display = "block";
+    outline.style.left = `${rect.left}px`;
+    outline.style.top = `${rect.top}px`;
+    outline.style.width = `${rect.width}px`;
+    outline.style.height = `${rect.height}px`;
+    outline.style.borderColor = scrollable ? "#f4bd00" : PICKER_ACCENT;
+    outline.style.backgroundColor = scrollable ? "rgba(244,189,0,.15)" : PICKER_FILL;
+  }
+
   function sendPickerResult(payload) {
     chrome.runtime.sendMessage({ type: "WINSHOT_PICK_RESULT", ...payload }).catch(() => {});
+  }
+
+  function enableHoverGlide(outline) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    outline.style.transitionProperty = "left, top, width, height";
+    outline.style.transitionDuration = "200ms";
+    outline.style.transitionTimingFunction = "cubic-bezier(.333333, .333333, .666667, .833333)";
   }
 
   function startElementPicker(mode = "element", frameInfo = null) {
@@ -800,6 +819,7 @@
         : "Click anywhere to capture this entire scrolling frame · Esc cancels";
     }
     const unswallow = swallowPageEvents();
+    enableHoverGlide(outline);
     let current = null;
 
     const chooseCandidate = (event) => {
@@ -816,24 +836,12 @@
     const move = (event) => {
       if (frameMode && window !== top) {
         // The whole frame is the target — outline the entire frame viewport.
-        outline.style.display = "block";
-        outline.style.left = "0px";
-        outline.style.top = "0px";
-        outline.style.width = `${innerWidth}px`;
-        outline.style.height = `${innerHeight}px`;
+        drawPickerOutline(outline, { left: 0, top: 0, width: innerWidth, height: innerHeight });
         return;
       }
       current = chooseCandidate(event);
       if (!current) return;
-      const rect = current.getBoundingClientRect();
-      const scrollable = isScrollable(current).any;
-      outline.style.display = "block";
-      outline.style.left = `${rect.left}px`;
-      outline.style.top = `${rect.top}px`;
-      outline.style.width = `${rect.width}px`;
-      outline.style.height = `${rect.height}px`;
-      outline.style.borderColor = scrollable ? "#f4bd00" : "#0a84ff";
-      outline.style.background = scrollable ? "rgba(244,189,0,.15)" : "rgba(10,132,255,.12)";
+      drawPickerOutline(outline, current.getBoundingClientRect(), isScrollable(current).any);
     };
     const click = (event) => {
       event.preventDefault();
@@ -903,13 +911,15 @@
     guideH.dataset.winshotPicker = "guide";
     guideV.dataset.winshotPicker = "guide";
     document.documentElement.append(dim, guideH, guideV);
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      dim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: "ease-in-out" });
+    enableHoverGlide(outline);
     const ownNodes = [outline, tip, dim, guideH, guideV];
     const unswallow = swallowPageEvents();
     let dragging = false;
     let start = null;
     let currentClient = null;
     let currentModifiers = { altKey: false, ctrlKey: false };
-    let hoverTarget = null;
     let autoTimer = 0;
 
     const elementUnderCursor = (event) => {
@@ -918,16 +928,8 @@
       return candidate instanceof Element ? candidate : null;
     };
     const showElementHighlight = (element) => {
-      const rect = element.getBoundingClientRect();
-      const scrollable = isScrollable(element).any;
-      outline.style.display = "block";
       outline.style.boxShadow = "none";
-      outline.style.left = `${rect.left}px`;
-      outline.style.top = `${rect.top}px`;
-      outline.style.width = `${rect.width}px`;
-      outline.style.height = `${rect.height}px`;
-      outline.style.borderColor = scrollable ? "#f4bd00" : "#1687ff";
-      outline.style.background = scrollable ? "rgba(244,189,0,.15)" : "rgba(22,135,255,.12)";
+      drawPickerOutline(outline, element.getBoundingClientRect(), isScrollable(element).any);
     };
 
     const documentPoint = (event) => ({ x: event.clientX + window.scrollX, y: event.clientY + window.scrollY });
@@ -953,20 +955,15 @@
       if (!dragging || !currentClient) return;
       const now = { x: currentClient.x + window.scrollX, y: currentClient.y + window.scrollY };
       const rect = selectionRect(now, currentModifiers);
-      outline.style.display = "block";
-      outline.style.borderColor = "#1687ff";
-      outline.style.background = "rgba(22,135,255,.12)";
       // The selection stays bright while everything around it dims.
       outline.style.boxShadow = "0 0 0 200000px rgba(0,0,0,.3)";
-      outline.style.left = `${rect.left - window.scrollX}px`;
-      outline.style.top = `${rect.top - window.scrollY}px`;
-      outline.style.width = `${rect.width}px`;
-      outline.style.height = `${rect.height}px`;
+      drawPickerOutline(outline, { ...rect, left: rect.left - scrollX, top: rect.top - scrollY });
     };
     const down = (event) => {
       if (event.button !== 0) return;
       event.preventDefault(); event.stopPropagation();
       dragging = true;
+      outline.style.transitionProperty = "none";
       guideH.style.display = "none";
       guideV.style.display = "none";
       dim.style.display = "none";
@@ -987,12 +984,11 @@
     const move = (event) => {
       if (!dragging) {
         if (event.ctrlKey) {
-          hoverTarget = elementUnderCursor(event);
+          const hoverTarget = elementUnderCursor(event);
           guideH.style.display = "none";
           guideV.style.display = "none";
           if (hoverTarget) showElementHighlight(hoverTarget);
         } else {
-          hoverTarget = null;
           outline.style.display = "none";
           guideH.style.display = "block";
           guideV.style.display = "block";
@@ -1017,7 +1013,7 @@
       if (rect.width < 4 || rect.height < 4) {
         // FireShot parity: Ctrl+click (no drag) captures the hovered element;
         // the capture engine scrolls a scrollable one fully on its own.
-        const element = event.ctrlKey ? (hoverTarget || elementUnderCursor(event)) : null;
+        const element = event.ctrlKey ? elementUnderCursor(event) : null;
         cleanup();
         if (element) {
           const before = element.getAttribute("data-winshot-target");

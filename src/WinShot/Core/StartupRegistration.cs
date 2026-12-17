@@ -32,6 +32,11 @@ public static class StartupRegistration
     {
         try
         {
+            // Settings runs Apply on a worker. Keep the blocking API independent
+            // of the caller's synchronization context for other callers too.
+            if (PackageIdentity.IsPackaged)
+                return Task.Run(() => ApplyPackagedAsync(enabled)).GetAwaiter().GetResult();
+
             bool taskOwnsAutostart = AutostartTaskExists();
             if (!enabled && taskOwnsAutostart)
                 DeleteAutostartTask();
@@ -62,7 +67,7 @@ public static class StartupRegistration
     /// </summary>
     public static void Reconcile(bool enabled)
     {
-        if (!enabled) return;
+        if (!enabled || PackageIdentity.IsPackaged) return;
 
         try
         {
@@ -92,6 +97,40 @@ public static class StartupRegistration
         {
             Log.Error("Failed to reconcile launch-at-startup registration", ex);
         }
+    }
+
+    // Windows.ApplicationModel.StartupTaskState (windows.applicationmodel.h)
+    private enum StartupState { Disabled, DisabledByUser, Enabled, DisabledByPolicy, EnabledByPolicy }
+
+    private static async Task<bool> ApplyPackagedAsync(bool enabled)
+    {
+        using var factory = NativeWinRt.Factory("Windows.ApplicationModel.StartupTask",
+            "ee5b60bd-a148-41a7-b26e-e8b88a1e62f8"); // IStartupTaskStatics
+        using var id = new NativeWinRt.HString("WinShotStartupTask");
+        using var task = await NativeWinRt.ResultAsync(factory.Object(7, id.Value)); // GetAsync
+        var state = task.Get<StartupState>(8); // IStartupTask.State
+        if (state is StartupState.DisabledByUser or StartupState.DisabledByPolicy)
+        {
+            Log.Info($"Windows controls WinShot startup ({state}).");
+            return false;
+        }
+
+        if (enabled)
+        {
+            if (state is StartupState.Enabled or StartupState.EnabledByPolicy) return true;
+            using var request = task.Object(6); // RequestEnableAsync
+            state = (StartupState)await NativeWinRt.StatusAsync(request);
+            if (state is StartupState.Enabled or StartupState.EnabledByPolicy) return true;
+        }
+        else if (state != StartupState.EnabledByPolicy)
+        {
+            task.Call(7); // Disable
+            state = task.Get<StartupState>(8);
+            if (state == StartupState.Disabled) return true;
+        }
+
+        Log.Info($"Windows declined the startup change ({state}).");
+        return false;
     }
 
     private static bool AutostartTaskExists() =>

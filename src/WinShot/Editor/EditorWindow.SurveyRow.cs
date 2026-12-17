@@ -66,12 +66,12 @@ public partial class EditorWindow
         foreach ((Color colour, string name) in QuickColourDots)
         {
             Color c = colour;
-            var face = new Grid { Width = 22, Height = 22 };
+            var face = new Grid { Width = ToolbarColorSwatch.Size, Height = ToolbarColorSwatch.Size };
             _colourDotFaces.Add((c, face));
             var btn = DotButton(face, name, () => SetCurrentColor(c));
             _colourDots.Children.Add(btn);
         }
-        _customDotFace = new Grid { Width = 22, Height = 22 };
+        _customDotFace = new Grid { Width = ToolbarColorSwatch.Size, Height = ToolbarColorSwatch.Size };
         _customDot = DotButton(_customDotFace, "Custom color", OpenCustomColourFromDot);
         _colourDots.Children.Add(_customDot);
         ColorPanel.Children.Insert(0, _colourDots);
@@ -97,7 +97,10 @@ public partial class EditorWindow
         {
             var sample = ParseCached<DataTemplate>(LineSampleTemplate);
             foreach (ComboBoxItem item in LineStyleBox.Items.OfType<ComboBoxItem>())
+            {
+                item.VerticalContentAlignment = VerticalAlignment.Stretch;
                 item.ContentTemplate = sample;
+            }
         }
 
         // Survey's arrowhead menu draws each row's arrow (StrokeSample 28 x 14, endHead).
@@ -105,7 +108,10 @@ public partial class EditorWindow
         {
             foreach (ComboBoxItem item in ArrowStyleBox.Items.OfType<ComboBoxItem>())
                 if (item.Tag is string tag && ArrowheadSample(tag) is { } head)
+                {
+                    item.VerticalContentAlignment = VerticalAlignment.Stretch;
                     item.ContentTemplate = head;
+                }
             ArrowStyleBox.DropDownOpened += (_, _) => SyncImportedArrowheads();
             MoveBothEndsIntoArrowMenu();
         }
@@ -133,7 +139,7 @@ public partial class EditorWindow
         ArrowBothEndsBtn.ToolTip = null;
         ArrowBothEndsBtn.Template = ParseCached<ControlTemplate>(BothEndsRowTemplate);
 
-        var rule = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4) };
+        var rule = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4), SnapsToDevicePixels = true };
         rule.SetResourceReference(Border.BackgroundProperty, "BorderBrush");
         rule.SetBinding(VisibilityProperty, new System.Windows.Data.Binding(nameof(Visibility)) { Source = ArrowBothEndsBtn });
         card.Children.Add(rule);
@@ -145,9 +151,9 @@ public partial class EditorWindow
         "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ToggleButton'>" +
         "<Border x:Name='Bg' Background='Transparent' CornerRadius='4' Padding='9,4' MinHeight='34'" +
         " TextElement.FontSize='{DynamicResource TextBody}' TextElement.FontWeight='SemiBold' TextElement.Foreground='{DynamicResource TextSecondaryBrush}'>" +
-        "<Grid VerticalAlignment='Center'>" +
+        "<Grid>" +
         "<Grid.ColumnDefinitions><ColumnDefinition Width='Auto'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>" +
-        "<Canvas Width='28' Height='14' VerticalAlignment='Center'>" +
+        SampleCanvas +
         "<Line X1='6' Y1='7' X2='22' Y2='7' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round' Stroke='{Binding (TextElement.Foreground), ElementName=Bg}'/>" +
         "<Path Data='M6,3 L1,7 L6,11 M22,3 L27,7 L22,11' StrokeThickness='1.5' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' Stroke='{Binding (TextElement.Foreground), ElementName=Bg}'/>" +
         "</Canvas>" +
@@ -181,6 +187,15 @@ public partial class EditorWindow
                     ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // Keep the card and pill edges on the pixel grid. Center the vector artwork once,
+    // independently of the text line's rounded height, even when 14 DIP is 17.5 pixels.
+    private const string SampleCanvas =
+        "<Canvas Width='28' Height='14' VerticalAlignment='Center' UseLayoutRounding='False' SnapsToDevicePixels='False'>";
+
+    // Compensate for the caption font's ascent without moving the stroke.
+    private const string SampleLabel =
+        "<TextBlock Text='{Binding}' Margin='4,-1.2,0,1.2' VerticalAlignment='Center'/>";
+
     /// <summary>
     /// A 28 x 14 arrow with the head <paramref name="tag"/> at its right end, then the word.
     /// Heads follow Survey's menu drawings (Icons.jsx arrowheadNone ... arrowheadBar) on a
@@ -206,30 +221,28 @@ public partial class EditorWindow
         const string ink = "{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}";
         var xaml = new System.Text.StringBuilder(
             "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>" +
-            "<StackPanel Orientation='Horizontal' VerticalAlignment='Center'>" +
-            "<Canvas Width='28' Height='14' VerticalAlignment='Center'>");
+            "<StackPanel Orientation='Horizontal'>" + SampleCanvas);
         xaml.Append(System.FormattableString.Invariant(
             $"<Line X1='1' Y1='7' X2='{h.shaftTo}' Y2='7' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round' Stroke='{ink}'/>"));
         if (h.stroked is not null)
             xaml.Append($"<Path Data='{h.stroked}' StrokeThickness='1.5' StrokeLineJoin='Round' StrokeStartLineCap='Round' StrokeEndLineCap='Round' Stroke='{ink}'/>");
         if (h.filled is not null)
             xaml.Append($"<Path Data='{h.filled}' StrokeThickness='1.5' StrokeLineJoin='Round' Stroke='{ink}' Fill='{ink}'/>");
-        xaml.Append("</Canvas><TextBlock Text='{Binding}' Margin='6,0,0,0' VerticalAlignment='Center'/></StackPanel></DataTemplate>");
+        xaml.Append("</Canvas>" + SampleLabel + "</StackPanel></DataTemplate>");
         return ParseCached<DataTemplate>(xaml.ToString());
     }
 
     /// <summary>A 28 x 14 stroke sample, then the style's name. Keyed on the item's own word.</summary>
     private const string LineSampleTemplate =
         "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>" +
-        "<StackPanel Orientation='Horizontal' VerticalAlignment='Center'>" +
-        "<Grid Width='28' Height='14' VerticalAlignment='Center'>" +
+        "<StackPanel Orientation='Horizontal'>" + SampleCanvas +
         "<Line x:Name='L' X1='1' Y1='7' X2='27' Y2='7' StrokeThickness='1.75' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeDashCap='Round'" +
         " Stroke='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}'/>" +
         "<Path x:Name='C' Visibility='Collapsed' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round'" +
-        " Data='M1,9 A3.25,3.25 0 0 1 7.5,9 A3.25,3.25 0 0 1 14,9 A3.25,3.25 0 0 1 20.5,9 A3.25,3.25 0 0 1 27,9'" +
+        " StrokeLineJoin='Round' Data='M1,8.625 A3.25,3.25 0 0 1 7.5,8.625 A3.25,3.25 0 0 1 14,8.625 A3.25,3.25 0 0 1 20.5,8.625 A3.25,3.25 0 0 1 27,8.625'" +
         " Stroke='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Control}}'/>" +
-        "</Grid>" +
-        "<TextBlock Text='{Binding}' Margin='6,0,0,0' VerticalAlignment='Center'/>" +
+        "</Canvas>" +
+        SampleLabel +
         "</StackPanel>" +
         "<DataTemplate.Triggers>" +
         "<DataTrigger Binding='{Binding}' Value='Dashed'><Setter TargetName='L' Property='StrokeDashArray' Value='2.4 1.6'/><Setter TargetName='L' Property='StrokeDashCap' Value='Flat'/></DataTrigger>" +
@@ -369,12 +382,9 @@ public partial class EditorWindow
     /// </summary>
     private void PaintDot(Grid face, Color colour, bool chosen, bool custom)
     {
-        face.Children.Clear();
-        var ringColour = SwatchRingColour(colour);
-        if (chosen)
-            face.Children.Add(new Ellipse { Width = 22, Height = 22, Stroke = new SolidColorBrush(ringColour), StrokeThickness = 1.5 });
         if (custom && !chosen)
         {
+            face.Children.Clear();
             var rainbow = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
             Color[] stops = { Color.FromRgb(0xF4, 0x3F, 0x5E), Color.FromRgb(0xF5, 0x9E, 0x0B), Color.FromRgb(0x22, 0xC5, 0x5E), Color.FromRgb(0x0E, 0xA5, 0xE9), Color.FromRgb(0x8B, 0x5C, 0xF6), Color.FromRgb(0xF4, 0x3F, 0x5E) };
             for (int i = 0; i < stops.Length; i++) rainbow.GradientStops.Add(new GradientStop(stops[i], i / (double)(stops.Length - 1)));
@@ -393,45 +403,6 @@ public partial class EditorWindow
             });
             return;
         }
-        var disc = new Ellipse { Width = 16, Height = 16, Fill = new SolidColorBrush(colour) };
-        if (!chosen && NeedsHairline(colour))
-        {
-            disc.Stroke = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-            disc.StrokeThickness = 1;
-        }
-        face.Children.Add(disc);
-        if (chosen)
-        {
-            face.Children.Add(new Path
-            {
-                Data = Geometry.Parse("M2.1,5.2 L4,7.1 L7.9,3.1"),
-                Stroke = new SolidColorBrush(Luminance(colour) > 0.45 ? Color.FromRgb(0x0B, 0x0D, 0x12) : Colors.White),
-                StrokeThickness = 1.1,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
-                Width = 10,
-                Height = 10,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
+        ToolbarColorSwatch.Draw(face, colour, chosen);
     }
-
-    private static double Luminance(Color c)
-    {
-        static double Lin(byte v) { double x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
-        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
-    }
-
-    /// <summary>Survey quickStylePresets.js: a disc too dark to show against the bar gets a light ring and a hairline.</summary>
-    private static bool NeedsHairline(Color c)
-    {
-        double l = Luminance(c), panel = 0.0107;
-        double contrast = (Math.Max(l, panel) + 0.05) / (Math.Min(l, panel) + 0.05);
-        return contrast < 1.6;
-    }
-
-    private static Color SwatchRingColour(Color c) =>
-        NeedsHairline(c) ? Color.FromRgb(0xD7, 0xDC, 0xE5) : c;
 }

@@ -1,20 +1,16 @@
-﻿using System.IO;
+﻿using System.Buffers;
+using System.Numerics;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Windows.Graphics.Imaging;
-using Windows.Media.Ocr;
+using static WinShot.Core.NativeWinRt;
 using WinShot.Core;
-using ZXing;
-using ZXing.Common;
-using ZXing.QrCode;
 using SD = System.Drawing;
 using SDI = System.Drawing.Imaging;
 
 namespace WinShot.Ocr;
 
 /// <summary>
-/// Combined result of one recognition pass: OCR text plus any decoded QR/DataMatrix/Aztec
+/// Combined result of one recognition pass: OCR text plus any decoded QR
 /// payloads found in the image. <paramref name="Lines"/> is the recognizer's raw output before
 /// <see cref="OcrTextFormatter"/> joined or broke it, kept so the result toast can offer the
 /// other answer after the user has seen the text -- joining is a preference you can only
@@ -28,19 +24,12 @@ public sealed record OcrCaptureResult(string Text, List<string> QrCodes, List<st
 
 /// <summary>
 /// Extracts text from a bitmap using the built-in Windows OCR engine
-/// (Windows.Media.Ocr) and decodes 2D barcodes via ZXing.Net.
+/// (Windows.Media.Ocr) and decodes QR codes.
 /// OCR requires an installed OCR-capable language pack.
 /// </summary>
-public static class OcrService
+public static partial class OcrService
 {
     private static readonly object EngineGate = new();
-    private static readonly List<BarcodeFormat> BarcodeFormats =
-    [
-        BarcodeFormat.QR_CODE,
-        BarcodeFormat.DATA_MATRIX,
-        BarcodeFormat.AZTEC,
-    ];
-
     private static OcrEngine? _engine;
     // Volatile because the unlocked fast path in GetEngine reads them: the engine is built
     // under EngineGate on whichever thread ran the capture, and the next capture can be on
@@ -127,120 +116,41 @@ public static class OcrService
     /// Throws <see cref="OcrUnavailableException"/> when no OCR language pack
     /// is available and the image contains no barcodes either.
     /// </summary>
-    public static async Task<OcrCaptureResult> ExtractAsync(SD.Bitmap bmp, bool joinLines)
-    {
-        var total = Stopwatch.StartNew();
-        long snapshotMs = 0;
-        long softwareBitmapMs = 0;
-        long recognizeMs = 0;
-        long barcodeMs = 0;
-        long deepBarcodeMs = 0;
-        OcrEngine? engine = GetEngine();
-
-        // The engine rejects images larger than MaxImageDimension (~2600 px), so
-        // oversized captures (e.g. a 4K fullscreen) are scaled down to fit. The
-        // barcode snapshot stays at native size otherwise — ZXing prefers it.
+    public static Task<OcrCaptureResult> ExtractAsync(SD.Bitmap bmp, bool joinLines) =>
+        Task.Run(async () =>
         {
-            double fitScale = Math.Min(1.0, OcrEngine.MaxImageDimension / (double)Math.Max(bmp.Width, bmp.Height));
+            var total = Stopwatch.StartNew();
+            var engine = GetEngine();
+            double fit = Math.Min(1.0, OcrEngine.MaxImageDimension / (double)Math.Max(bmp.Width, bmp.Height));
+            using var snapshot = SnapshotAtScale(bmp, fit);
+            long snapshotMs = total.ElapsedMilliseconds;
 
+            // Run the fast check on this same worker. A hit must be masked before
+            // finding text blocks, but a miss needs no extra thread-pool round trip.
             var step = Stopwatch.StartNew();
-            BgraSnapshot snapshot = await Task.Run(() => SnapshotAtScale(bmp, fitScale));
-            snapshotMs = step.ElapsedMilliseconds;
-            Task<(List<string> Results, long ElapsedMs)> fastBarcodeTask = Task.Run(() =>
-            {
-                var qr = Stopwatch.StartNew();
-                return (DecodeBarcodesFast(snapshot), qr.ElapsedMilliseconds);
-            });
+            var code = DecodeQr(snapshot, deep: false);
+            long barcodeMs = step.ElapsedMilliseconds;
+            step.Restart();
+            List<Reading> detected = engine is null ? [] :
+                await ReadDirectionsAsync(engine, snapshot, layout: false, code);
+            long recognizeMs = step.ElapsedMilliseconds;
+            var lines = detected.Select(line => line.Text).ToList();
+            string text = OcrTextFormatter.Format(lines, joinLines);
 
-            if (ShouldPreferBarcodeResult(snapshot))
+            long deepBarcodeMs = 0;
+            if (code is null && string.IsNullOrWhiteSpace(text))
             {
-                var standaloneCode = await fastBarcodeTask;
-                barcodeMs = standaloneCode.ElapsedMs;
-                if (standaloneCode.Results.Count > 0)
-                {
-                    LogOcrBreakdown(snapshot, snapshotMs, softwareBitmapMs, recognizeMs, barcodeMs, deepBarcodeMs, total.ElapsedMilliseconds);
-                    return new OcrCaptureResult(string.Empty, standaloneCode.Results);
-                }
+                step.Restart();
+                code = DecodeQr(snapshot, deep: true);
+                deepBarcodeMs = step.ElapsedMilliseconds;
+                barcodeMs += deepBarcodeMs;
             }
-
-            if (engine is null)
-            {
-                // No OCR available, but a barcode hit is still a useful result.
-                var qrOnly = await DecodeBarcodesWithFallbackAsync(snapshot, fastBarcodeTask);
-                barcodeMs = qrOnly.ElapsedMs;
-                deepBarcodeMs = qrOnly.DeepElapsedMs;
-                LogOcrBreakdown(snapshot, snapshotMs, softwareBitmapMs, recognizeMs, barcodeMs, deepBarcodeMs, total.ElapsedMilliseconds);
-                if (qrOnly.Results.Count > 0)
-                    return new OcrCaptureResult(string.Empty, qrOnly.Results);
-                // Goes straight onto the toast, whose body box holds three 244-DIP rows. The
-                // long form ran past that and lost its tail — and the tail is the whole point
-                // of this message, so it says where to go and stops.
+            LogOcrBreakdown(snapshot, snapshotMs, recognizeMs, barcodeMs, deepBarcodeMs, total.ElapsedMilliseconds);
+            if (engine is null && code is null)
                 throw new OcrUnavailableException(
                     "No OCR language pack is installed. Add one in Settings > Time & language.");
-            }
-
-            // Windows OCR misses glyphs under ~20 px tall, and screen text in a
-            // typical selection sits below that. Small captures are magnified
-            // before recognition; an empty read retries at double the scale
-            // until the engine's dimension cap is hit.
-            string text = string.Empty;
-            var lines = new List<string>();
-            double scale = InitialOcrScale(bmp.Width, bmp.Height);
-            double firstScale = scale;
-            BgraSnapshot? firstSnapshot = null;
-            while (true)
-            {
-                double snapScale = scale;
-                BgraSnapshot ocrSnapshot = Math.Abs(snapScale - fitScale) < 0.01
-                    ? snapshot
-                    : await Task.Run(() => SnapshotAtScale(bmp, snapScale));
-                snapshotMs += Math.Abs(snapScale - fitScale) < 0.01 ? 0 : step.ElapsedMilliseconds;
-                firstSnapshot ??= ocrSnapshot;
-
-                step.Restart();
-                int pad = OcrPad(bmp.Width, bmp.Height, snapScale);
-                BgraSnapshot input = await Task.Run(() => Padded(ocrSnapshot, pad, enhance: false));
-                softwareBitmapMs += step.ElapsedMilliseconds;
-                step.Restart();
-                lines = await RecognizeLinesAsync(engine, input);
-                recognizeMs += step.ElapsedMilliseconds;
-                text = OcrTextFormatter.Format(lines, joinLines);
-
-                if (!string.IsNullOrWhiteSpace(text))
-                    break;
-                if (!ShouldRetryLarger(bmp.Width, bmp.Height, scale, out double next))
-                    break;
-                scale = next;
-                step.Restart();
-            }
-
-            // Nothing yet: one more look at the first pass's image in high-contrast grey,
-            // light-on-dark turned to dark-on-light, before answering "no text".
-            if (string.IsNullOrWhiteSpace(text) && firstSnapshot is { } plain)
-            {
-                step.Restart();
-                int pad = OcrPad(bmp.Width, bmp.Height, firstScale);
-                BgraSnapshot enhanced = await Task.Run(() => Padded(plain, pad, enhance: true));
-                lines = await RecognizeLinesAsync(engine, enhanced);
-                recognizeMs += step.ElapsedMilliseconds;
-                text = OcrTextFormatter.Format(lines, joinLines);
-            }
-
-            var fastBarcode = await fastBarcodeTask;
-            barcodeMs = fastBarcode.ElapsedMs;
-            List<string> qrCodes = fastBarcode.Results;
-            if (qrCodes.Count == 0 && string.IsNullOrWhiteSpace(text))
-            {
-                var deepBarcode = await DecodeBarcodesDeepAsync(snapshot);
-                deepBarcodeMs = deepBarcode.ElapsedMs;
-                barcodeMs += deepBarcode.ElapsedMs;
-                qrCodes = deepBarcode.Results;
-            }
-
-            LogOcrBreakdown(snapshot, snapshotMs, softwareBitmapMs, recognizeMs, barcodeMs, deepBarcodeMs, total.ElapsedMilliseconds);
-            return new OcrCaptureResult(text, qrCodes, lines);
-        }
-    }
+            return new OcrCaptureResult(text, code is { } hit ? [hit.Text] : [], lines);
+        });
 
     /// <summary>
     /// Whether an empty read is worth one more pass at a bigger scale, and at what scale.
@@ -289,28 +199,8 @@ public static class OcrService
         OcrEngine? engine = GetEngine();
         if (engine is null) return Array.Empty<SD.Rectangle>();
 
-        double scale = InitialOcrScale(bmp.Width, bmp.Height);
-        BgraSnapshot snapshot = await Task.Run(() => SnapshotAtScale(bmp, scale));
-        int pad = OcrPad(bmp.Width, bmp.Height, scale);
-        BgraSnapshot input = Padded(snapshot, pad, enhance: false);
-        using SoftwareBitmap softwareBitmap = ToSoftwareBitmap(input);
-        OcrResult result = await engine.RecognizeAsync(softwareBitmap);
-
-        var boxes = new List<SD.Rectangle>();
-        var image = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
-        foreach (OcrLine line in result.Lines)
-        {
-            foreach (OcrWord word in line.Words)
-            {
-                SD.Rectangle box = ScaleWordBox(
-                    word.BoundingRect.X - pad, word.BoundingRect.Y - pad,
-                    word.BoundingRect.Width, word.BoundingRect.Height,
-                    scale, image);
-                if (box.Width > 0 && box.Height > 0)
-                    boxes.Add(box);
-            }
-        }
-        return boxes;
+        var words = await ReadWordsAsync(engine, bmp, layout: false);
+        return words.Select(word => word.Box).ToArray();
     }
 
     /// <summary>
@@ -330,32 +220,20 @@ public static class OcrService
             throw new OcrUnavailableException(
                 "No OCR language pack is installed. Add one in Settings > Time & language.");
 
-        double scale = LayoutOcrScale(bmp.Width, bmp.Height);
-        BgraSnapshot snapshot = await Task.Run(() => SnapshotAtScale(bmp, scale));
-        using SoftwareBitmap softwareBitmap = ToSoftwareBitmap(snapshot);
-        OcrResult result = await engine.RecognizeAsync(softwareBitmap);
-
-        var words = new List<OcrTextWord>();
-        var image = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
-        int lineIndex = 0;
-        foreach (OcrLine line in result.Lines)
-        {
-            bool any = false;
-            foreach (OcrWord word in line.Words)
-            {
-                if (string.IsNullOrWhiteSpace(word.Text)) continue;
-                SD.Rectangle box = ScaleWordBox(
-                    word.BoundingRect.X, word.BoundingRect.Y,
-                    word.BoundingRect.Width, word.BoundingRect.Height,
-                    scale, image);
-                if (box.Width <= 0 || box.Height <= 0) continue;
-                words.Add(new OcrTextWord(word.Text, box, lineIndex));
-                any = true;
-            }
-            if (any) lineIndex++;
-        }
-        return words;
+        return await ReadWordsAsync(engine, bmp, layout: true);
     }
+
+    private static Task<IReadOnlyList<OcrTextWord>> ReadWordsAsync(OcrEngine engine, SD.Bitmap bmp, bool layout) =>
+        Task.Run<IReadOnlyList<OcrTextWord>>(async () =>
+        {
+            var image = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
+            double fit = Math.Min(1, OcrEngine.MaxImageDimension / (double)Math.Max(image.Width, image.Height));
+            using var snapshot = SnapshotAtScale(bmp, fit);
+            var lines = await ReadDirectionsAsync(engine, snapshot, layout);
+            double sx = image.Width / (double)snapshot.Width, sy = image.Height / (double)snapshot.Height;
+            return lines.SelectMany((line, i) => line.Words.Select(w => new OcrTextWord(w.Text,
+                ScaleWordBox(w.Box.X * sx, w.Box.Y * sy, w.Box.Width * sx, w.Box.Height * sy, 1, image), i))).ToArray();
+        });
 
     /// <summary>
     /// Scale for a whole-picture word read. A full screenshot's text is small, and the engine
@@ -393,35 +271,15 @@ public static class OcrService
         return box;
     }
 
-    /// <summary>Snapshots <paramref name="bmp"/> rendered at <paramref name="scale"/>
-    /// with high-quality bicubic resampling (cheap ctor interpolation smears
-    /// glyph edges and hurts OCR accuracy).</summary>
-    private static BgraSnapshot SnapshotAtScale(SD.Bitmap bmp, double scale)
+    internal static BgraSnapshot SnapshotAtScale(SD.Bitmap bmp, double scale)
     {
-        if (Math.Abs(scale - 1.0) < 0.01)
-            return CaptureBgraSnapshot(bmp);
-
-        lock (bmp)
-        {
-            int targetW = Math.Max(1, (int)Math.Round(bmp.Width * scale));
-            int targetH = Math.Max(1, (int)Math.Round(bmp.Height * scale));
-            using var scaled = new SD.Bitmap(targetW, targetH, SDI.PixelFormat.Format32bppArgb);
-            using (var g = SD.Graphics.FromImage(scaled))
-            {
-                g.CompositingQuality = SD.Drawing2D.CompositingQuality.HighQuality;
-                g.InterpolationMode = SD.Drawing2D.InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = SD.Drawing2D.PixelOffsetMode.HighQuality;
-                g.SmoothingMode = SD.Drawing2D.SmoothingMode.HighQuality;
-                g.DrawImage(bmp, new SD.Rectangle(0, 0, targetW, targetH));
-            }
-            return CaptureBgraSnapshot(scaled);
-        }
+        if (!(scale > 0 && scale <= 1)) throw new ArgumentOutOfRangeException(nameof(scale));
+        return scale == 1 ? CaptureBgraSnapshot(bmp) : ReadSnapshot(bmp, scale);
     }
 
     private static void LogOcrBreakdown(
         BgraSnapshot snapshot,
         long snapshotMs,
-        long softwareBitmapMs,
         long recognizeMs,
         long barcodeMs,
         long deepBarcodeMs,
@@ -432,134 +290,22 @@ public static class OcrService
 
         Log.Info(
             "Perf ocr breakdown: " +
-            $"snapshot={snapshotMs} software={softwareBitmapMs} " +
+            $"snapshot={snapshotMs} " +
             $"recognize={recognizeMs} barcode={barcodeMs} " +
             $"deepBarcode={deepBarcodeMs} " +
             $"total={totalMs} ms size={snapshot.Width}x{snapshot.Height}");
     }
 
-    /// <summary>Decodes QR / DataMatrix / Aztec symbols. Never throws — returns
-    /// an empty list when nothing is found or decoding fails.</summary>
-    private static bool ShouldPreferBarcodeResult(BgraSnapshot snapshot)
-    {
-        int max = Math.Max(snapshot.Width, snapshot.Height);
-        int min = Math.Min(snapshot.Width, snapshot.Height);
-        double ratio = min / (double)max;
-        return max <= 640 && ratio >= 0.75;
-    }
-
-    private static async Task<(List<string> Results, long ElapsedMs, long DeepElapsedMs)> DecodeBarcodesWithFallbackAsync(
-        BgraSnapshot snapshot,
-        Task<(List<string> Results, long ElapsedMs)> fastBarcodeTask)
-    {
-        var fast = await fastBarcodeTask;
-        if (fast.Results.Count > 0)
-            return (fast.Results, fast.ElapsedMs, 0);
-
-        var deep = await DecodeBarcodesDeepAsync(snapshot);
-        return (deep.Results, fast.ElapsedMs + deep.ElapsedMs, deep.ElapsedMs);
-    }
-
-    private static Task<(List<string> Results, long ElapsedMs)> DecodeBarcodesDeepAsync(BgraSnapshot snapshot) =>
-        Task.Run(() =>
-        {
-            var sw = Stopwatch.StartNew();
-            return (DecodeBarcodesDeep(snapshot), sw.ElapsedMilliseconds);
-        });
-
-    /// <summary>Runs the slower deep code scan. Never throws.</summary>
-    private static List<string> DecodeBarcodesDeep(BgraSnapshot snapshot)
+    private static QrDetection? DecodeQr(BgraSnapshot snapshot, bool deep)
     {
         try
         {
-            const long DeepScanPixelLimit = 1_500_000;
-            return (long)snapshot.Width * snapshot.Height <= DeepScanPixelLimit
-                ? DecodeBarcodes(snapshot, tryHarder: true)
-                : new List<string>();
+            return deep ? NativeQrDecoder.DecodeDeep(snapshot) : NativeQrDecoder.DecodeFast(snapshot);
         }
         catch (Exception ex)
         {
-            Log.Error("Barcode decode failed", ex);
-            return new List<string>();
-        }
-    }
-
-    /// <summary>Decodes a likely single code quickly. Never throws.</summary>
-    private static List<string> DecodeBarcodesFast(BgraSnapshot snapshot)
-    {
-        try
-        {
-            return DecodeSingleBarcode(snapshot, tryHarder: false);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Barcode decode failed", ex);
-            return new List<string>();
-        }
-    }
-
-    private static List<string> DecodeBarcodes(BgraSnapshot snapshot, bool tryHarder)
-    {
-        var luminance = new RGBLuminanceSource(
-            snapshot.Pixels,
-            snapshot.Width,
-            snapshot.Height,
-            RGBLuminanceSource.BitmapFormat.BGRA32);
-        var reader = new BarcodeReaderGeneric();
-        reader.Options.TryHarder = tryHarder;
-        reader.Options.PossibleFormats = BarcodeFormats;
-
-        Result[]? results = reader.DecodeMultiple(luminance);
-        return results is null
-            ? new List<string>()
-            : results.Select(r => r.Text)
-                     .Where(t => !string.IsNullOrEmpty(t))
-                     .Distinct()
-                     .ToList();
-    }
-
-    private static List<string> DecodeSingleBarcode(BgraSnapshot snapshot, bool tryHarder)
-    {
-        if (!tryHarder)
-        {
-            List<string> qr = DecodeQrCode(snapshot);
-            if (qr.Count > 0)
-                return qr;
-        }
-
-        var luminance = new RGBLuminanceSource(
-            snapshot.Pixels,
-            snapshot.Width,
-            snapshot.Height,
-            RGBLuminanceSource.BitmapFormat.BGRA32);
-        var reader = new BarcodeReaderGeneric();
-        reader.Options.TryHarder = tryHarder;
-        reader.Options.PossibleFormats = BarcodeFormats;
-
-        Result? result = reader.Decode(luminance);
-        return result is null || string.IsNullOrEmpty(result.Text)
-            ? new List<string>()
-            : new List<string> { result.Text };
-    }
-
-    private static List<string> DecodeQrCode(BgraSnapshot snapshot)
-    {
-        try
-        {
-            var luminance = new RGBLuminanceSource(
-                snapshot.Pixels,
-                snapshot.Width,
-                snapshot.Height,
-                RGBLuminanceSource.BitmapFormat.BGRA32);
-            var binary = new BinaryBitmap(new HybridBinarizer(luminance));
-            Result result = new QRCodeReader().decode(binary);
-            return string.IsNullOrEmpty(result.Text)
-                ? new List<string>()
-                : new List<string> { result.Text };
-        }
-        catch
-        {
-            return new List<string>();
+            Log.Error("QR decode failed", ex);
+            return null;
         }
     }
 
@@ -586,13 +332,13 @@ public static class OcrService
             OcrEngine? engine = null;
             if (!string.Equals(wanted, AutoLanguage, StringComparison.OrdinalIgnoreCase))
             {
-                try { engine = OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language(wanted)); }
+                try { engine = OcrEngine.TryCreateFromLanguage(wanted); }
                 catch (Exception ex) { Log.Error($"OCR language '{wanted}' is not available; falling back", ex); }
             }
 
             _engine = engine
                 ?? OcrEngine.TryCreateFromUserProfileLanguages()
-                ?? OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language("en-US"));
+                ?? OcrEngine.TryCreateFromLanguage("en-US");
             _engineLanguage = wanted;
             _engineInitialized = true; // last: the fast path gates on it, so _engine and
                                        // _engineLanguage must both be published first
@@ -601,85 +347,260 @@ public static class OcrService
         }
     }
 
-    private static BgraSnapshot CaptureBgraSnapshot(SD.Bitmap bmp)
+    private static BgraSnapshot CaptureBgraSnapshot(SD.Bitmap bmp) => ReadSnapshot(bmp, 1);
+
+    private static BgraSnapshot ReadSnapshot(SD.Bitmap bmp, double scale)
     {
         lock (bmp)
         {
-            if (bmp.PixelFormat is not (
-                SDI.PixelFormat.Format32bppArgb or
-                SDI.PixelFormat.Format32bppPArgb or
-                SDI.PixelFormat.Format32bppRgb))
-            {
-                using var converted = new SD.Bitmap(bmp.Width, bmp.Height, SDI.PixelFormat.Format32bppArgb);
-                using (var g = SD.Graphics.FromImage(converted))
-                {
-                    g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighSpeed;
-                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
-                    g.DrawImageUnscaled(bmp, 0, 0);
-                }
-                return CaptureBgraSnapshot(converted);
-            }
-
             var rect = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
-            SDI.BitmapData data = bmp.LockBits(rect, SDI.ImageLockMode.ReadOnly, bmp.PixelFormat);
+            int w = Math.Max(1, (int)Math.Round(rect.Width * scale));
+            int h = Math.Max(1, (int)Math.Round(rect.Height * scale));
+            var format = bmp.PixelFormat switch
+            {
+                SDI.PixelFormat.Format32bppRgb => SDI.PixelFormat.Format32bppRgb,
+                SDI.PixelFormat.Format32bppPArgb => SDI.PixelFormat.Format32bppPArgb,
+                _ => SDI.PixelFormat.Format32bppArgb // LockBits converts indexed and 24-bit inputs.
+            };
+            var kind = format switch
+            {
+                SDI.PixelFormat.Format32bppRgb => AlphaKind.Ignored,
+                SDI.PixelFormat.Format32bppPArgb => AlphaKind.Premultiplied,
+                _ => AlphaKind.Straight,
+            };
+            var result = BgraSnapshot.Rent(w, h);
             try
             {
-                int rowBytes = bmp.Width * 4;
-                int stride = Math.Abs(data.Stride);
-                var pixels = new byte[rowBytes * bmp.Height];
-                for (int y = 0; y < bmp.Height; y++)
+                var data = bmp.LockBits(rect, SDI.ImageLockMode.ReadOnly, format);
+                try
                 {
-                    int sourceY = data.Stride >= 0 ? y : bmp.Height - 1 - y;
-                    Marshal.Copy(
-                        IntPtr.Add(data.Scan0, sourceY * stride),
-                        pixels,
-                        y * rowBytes,
-                        rowBytes);
+                    if (scale < 1)
+                        Downsample(data, result, kind);
+                    else if (data.Stride == w * 4)
+                        Marshal.Copy(data.Scan0, result.Pixels, 0, result.Bytes.Length);
+                    else
+                        for (int y = 0; y < h; y++)
+                            Marshal.Copy(data.Scan0 + y * data.Stride, result.Pixels, y * w * 4, w * 4);
                 }
-
-                MakeOpaque(pixels, bmp.PixelFormat switch
-                {
-                    SDI.PixelFormat.Format32bppRgb => AlphaKind.Ignored,
-                    SDI.PixelFormat.Format32bppPArgb => AlphaKind.Premultiplied,
-                    _ => AlphaKind.Straight,
-                });
-                return new BgraSnapshot(pixels, bmp.Width, bmp.Height);
+                finally { bmp.UnlockBits(data); }
+                if (scale == 1) MakeOpaque(result.Bytes, kind);
+                return result;
             }
-            finally
+            catch
             {
-                bmp.UnlockBits(data);
+                result.Dispose();
+                throw;
             }
         }
     }
 
-    private static SoftwareBitmap ToSoftwareBitmap(BgraSnapshot snapshot)
+    // Integrate each destination pixel's source area. Unlike point sampling,
+    // even a one-pixel stroke contributes when the reduction exceeds 2:1.
+    private static unsafe void Downsample(SDI.BitmapData data, BgraSnapshot target, AlphaKind kind)
     {
-        var softwareBitmap = new SoftwareBitmap(
-            BitmapPixelFormat.Bgra8,
-            snapshot.Width,
-            snapshot.Height,
-            BitmapAlphaMode.Premultiplied);
-        softwareBitmap.CopyFromBuffer(snapshot.Pixels.AsBuffer());
-        return softwareBitmap;
+        int width = target.Width, height = target.Height;
+        double dx = data.Width / (double)width, dy = data.Height / (double)height;
+        var columns = new (int Left, int Right, float First, float Last)[width];
+        for (int x = 0; x < width; x++)
+        {
+            double start = x * dx, end = (x + 1) * dx;
+            int left = (int)start, right = Math.Min(data.Width, (int)Math.Ceiling(end)) - 1;
+            columns[x] = (left, right, (float)(left + 1 - start), (float)(end - right));
+        }
+        float factor = (float)(1 / (dx * dy));
+        Parallel.For(0, height, y =>
+        {
+            double start = y * dy, end = (y + 1) * dy;
+            int top = (int)start, bottom = Math.Min(data.Height, (int)Math.Ceiling(end)) - 1;
+            for (int x = 0; x < width; x++)
+            {
+                var (left, right, first, last) = columns[x];
+                Vector4 sum = default;
+                for (int row = top; row <= bottom; row++)
+                {
+                    byte* p = (byte*)data.Scan0 + (long)row * data.Stride;
+                    Vector4 line = default;
+                    for (int i = left; i <= right; i++)
+                    {
+                        byte* pixel = p + i * 4;
+                        var rgb = new Vector4(pixel[0], pixel[1], pixel[2], 0);
+                        if (kind != AlphaKind.Ignored && pixel[3] != 255)
+                        {
+                            if (kind == AlphaKind.Straight) rgb *= pixel[3] / 255f;
+                            rgb += new Vector4(255 - pixel[3]);
+                        }
+                        line += rgb * (i == left ? first : i == right ? last : 1);
+                    }
+                    sum += line * (float)(row == top ? top + 1 - start : row == bottom ? end - bottom : 1);
+                }
+                var color = Vector4.Min(sum * factor + new Vector4(.5f), new Vector4(255));
+                int offset = (y * width + x) * 4;
+                target.Pixels[offset] = (byte)color.X;
+                target.Pixels[offset + 1] = (byte)color.Y;
+                target.Pixels[offset + 2] = (byte)color.Z;
+                target.Pixels[offset + 3] = 255;
+            }
+        });
     }
 
-    private sealed record BgraSnapshot(byte[] Pixels, int Width, int Height);
+    internal static uint MaxImageDimension => OcrEngine.MaxImageDimension;
+
+    private sealed class OcrEngine(ComPtr engine)
+    {
+        private static ComPtr Statics() => Factory("Windows.Media.Ocr.OcrEngine", "5BFFA85A-3384-3540-9940-699120D428A8");
+        private static readonly Lazy<uint> Limit = new(() =>
+        {
+            using var factory = Statics();
+            return factory.Get<uint>(6);
+        });
+        internal static uint MaxImageDimension => Limit.Value;
+
+        internal static IEnumerable<(string LanguageTag, string DisplayName)> AvailableRecognizerLanguages
+        {
+            get
+            {
+                using var factory = Statics();
+                using var languages = factory.Object(7);
+                int count = languages.Get<int>(7);
+                for (int i = 0; i < count; i++)
+                {
+                    using var language = languages.Indexed(6, i);
+                    yield return (language.Text(6), language.Text(7));
+                }
+            }
+        }
+
+        internal static OcrEngine? TryCreateFromUserProfileLanguages()
+        {
+            using var factory = Statics();
+            var value = factory.Object(10);
+            return value.Ptr == 0 ? null : new(value);
+        }
+
+        internal static OcrEngine? TryCreateFromLanguage(string tag)
+        {
+            using var languages = Factory("Windows.Globalization.Language", "9B0252AC-0C27-44F8-B792-9793FB66C63E");
+            using var name = new HString(tag);
+            using var language = languages.Object(6, name.Value);
+            using var factory = Statics();
+            var value = factory.Object(9, language.Ptr);
+            return value.Ptr == 0 ? null : new(value);
+        }
+
+        internal readonly record struct Word(string Text, SD.RectangleF BoundingRect);
+        internal readonly record struct Line(string Text, Word[] Words);
+
+        // A completion callback avoids rounding every fast OCR pass up to the
+        // Windows timer resolution. Never resume recognition on the COM callback.
+        [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+        private sealed class Completion : IOcrOperationCompleted
+        {
+            internal readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public int Invoke(nint operation, int status)
+            {
+                Ready.TrySetResult();
+                return 0;
+            }
+        }
+
+        // A second RecognizeAsync on the same Windows engine cancels the
+        // previous one. Allow resampling to overlap, but queue recognition.
+        private readonly SemaphoreSlim _recognition = new(1, 1);
+
+        internal async Task<(Line[] Lines, double? TextAngle)> RecognizeAsync(BgraSnapshot snapshot)
+        {
+            var bitmap = ToSoftwareBitmap(snapshot);
+            await _recognition.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var operation = engine.Object(6, bitmap.Ptr);
+                var completion = new Completion();
+                operation.SetHandler<IOcrOperationCompleted>(6, completion);
+                await completion.Ready.Task.ConfigureAwait(false);
+                using var result = operation.Object(8);
+                using var angle = result.Object(7);
+                using var lines = result.Object(6);
+                var output = new Line[lines.Get<int>(7)];
+                for (int i = 0; i < output.Length; i++)
+                {
+                    using var line = lines.Indexed(6, i);
+                    using var words = line.Object(6);
+                    var items = new Word[words.Get<int>(7)];
+                    for (int j = 0; j < items.Length; j++)
+                    {
+                        using var word = words.Indexed(6, j);
+                        items[j] = new(word.Text(7), word.Get<SD.RectangleF>(6));
+                    }
+                    output[i] = new(line.Text(7), items);
+                }
+                return (output, angle.Ptr == 0 ? null : angle.Get<double>(6));
+            }
+            finally
+            {
+                _recognition.Release();
+                bitmap.Close();
+            }
+        }
+    }
+
+    private static ComPtr ToSoftwareBitmap(BgraSnapshot snapshot) =>
+        CreateBgraBitmap(snapshot.Bytes, snapshot.Width, snapshot.Height);
+
+    // A rented array may contain a tail from a different capture. Only Bytes
+    // belongs to this image. Callers supplying their own pixels retain ownership.
+    internal sealed class BgraSnapshot(byte[] pixels, int width, int height) : IDisposable
+    {
+        public byte[] Pixels { get; } = pixels;
+        public int Width { get; } = width;
+        public int Height { get; private set; } = height;
+        internal Span<byte> Bytes => Pixels.AsSpan(0, checked(Width * Height * 4));
+        private bool _pooled;
+
+        internal static BgraSnapshot Rent(int width, int height) =>
+            new(ArrayPool<byte>.Shared.Rent(checked(width * height * 4)), width, height) { _pooled = true };
+
+        // Owned scratch follows the source lifetime convention. An external
+        // snapshot gets an independent exact-length array without a pool lease.
+        internal BgraSnapshot CreateCompatible() => _pooled ? Rent(Width, Height) :
+            new(GC.AllocateUninitializedArray<byte>(Bytes.Length), Width, Height);
+
+        internal void TrimRows(int trim)
+        {
+            Height -= 2 * trim;
+            Pixels.AsSpan(trim * Width * 4, Bytes.Length).CopyTo(Bytes);
+        }
+
+        public void Dispose()
+        {
+            if (!_pooled) return;
+            _pooled = false;
+            ArrayPool<byte>.Shared.Return(Pixels);
+        }
+    }
 
     internal enum AlphaKind { Ignored, Straight, Premultiplied }
 
     /// <summary>
-    /// Every pixel opaque, see-through ones laid over white. The engine is handed the bytes as
-    /// PREMULTIPLIED Bgra8, so a 32bppRgb capture (whose fourth byte is undefined, and 0 after
-    /// a BitBlt) read as fully transparent and came back with no text. That only happened on
-    /// the passes that skip the resample (a big selection), which is why OCR worked on some
-    /// selections and not others (Isaiah 2026-11-03: "it needs to be 100%").
+    /// Composite see-through pixels over white. Ignore the undefined alpha
+    /// byte in BitBlt RGB captures and keep all working pixels opaque.
     /// </summary>
-    internal static void MakeOpaque(byte[] bgra, AlphaKind kind)
+    internal static void MakeOpaque(Span<byte> bgra, AlphaKind kind)
     {
-        for (int i = 0; i + 3 < bgra.Length; i += 4)
+        int i = 0;
+        var alpha = new Vector<uint>(0xff000000);
+        if (Vector.IsHardwareAccelerated)
+        {
+            var pixels = MemoryMarshal.Cast<byte, uint>(bgra);
+            int p = 0;
+            for (; p <= pixels.Length - Vector<uint>.Count; p += Vector<uint>.Count)
+            {
+                var batch = new Vector<uint>(pixels[p..]);
+                if (kind == AlphaKind.Ignored) (batch | alpha).CopyTo(pixels[p..]);
+                else if ((batch & alpha) != alpha) break;
+            }
+            i = p * 4;
+        }
+        for (; i + 3 < bgra.Length; i += 4)
         {
             int a = bgra[i + 3];
             if (kind == AlphaKind.Ignored || a == 255) { bgra[i + 3] = 255; continue; }
@@ -740,9 +661,25 @@ public static class OcrService
     /// </summary>
     internal static byte[] Enhance(byte[] bgra, int width, int height)
     {
+        var output = new byte[checked(width * height * 4)];
+        EnhanceInto(bgra, width, height, output);
+        return output;
+    }
+
+    private static void EnhanceInto(byte[] bgra, int width, int height, byte[] output)
+    {
         var (eb, eg, er) = EdgeColour(bgra, width, height);
         bool darkGround = (er * 299 + eg * 587 + eb * 114) / 1000 < 128;
-        var grey = new byte[width * height];
+        var scratch = ArrayPool<byte>.Shared.Rent(width * height);
+        try
+        {
+            EnhancePixels(bgra, output, scratch.AsSpan(0, width * height), new Rgb(er, eg, eb), darkGround);
+        }
+        finally { ArrayPool<byte>.Shared.Return(scratch); }
+    }
+
+    private static void EnhancePixels(byte[] bgra, byte[] output, Span<byte> grey, Rgb background, bool darkGround)
+    {
         int lo = 255, hi = 0;
         for (int p = 0, i = 0; p < grey.Length; p++, i += 4)
         {
@@ -752,14 +689,26 @@ public static class OcrService
             if (v < lo) lo = v;
             if (v > hi) hi = v;
         }
+        // Equally bright foreground and background can still be far apart in RGB.
+        if (hi - lo < 30)
+        {
+            int peak = 0;
+            for (int p = 0; p < grey.Length; p++)
+                peak = Math.Max(peak, Contrast(bgra, p, background));
+            if (peak > (hi - lo) * 2)
+            {
+                lo = 255 - peak;
+                hi = 255;
+                for (int p = 0; p < grey.Length; p++)
+                    grey[p] = (byte)(255 - Contrast(bgra, p, background));
+            }
+        }
         int span = Math.Max(1, hi - lo);
-        var output = new byte[bgra.Length];
         for (int p = 0, i = 0; p < grey.Length; p++, i += 4)
         {
             byte v = (byte)Math.Clamp((grey[p] - lo) * 255 / span, 0, 255);
             output[i] = v; output[i + 1] = v; output[i + 2] = v; output[i + 3] = 255;
         }
-        return output;
     }
 
     /// <summary>The margin, in OCR pixels, put around a pass: about one tall glyph.</summary>
@@ -769,21 +718,6 @@ public static class OcrService
         // Never push the padded image past the engine's dimension cap.
         int room = (int)((OcrEngine.MaxImageDimension - Math.Max(width, height) * scale) / 2);
         return Math.Max(0, Math.Min(pad, room));
-    }
-
-    private static BgraSnapshot Padded(BgraSnapshot s, int pad, bool enhance)
-    {
-        byte[] pixels = enhance ? Enhance(s.Pixels, s.Width, s.Height) : s.Pixels;
-        if (pad <= 0) return enhance ? new BgraSnapshot(pixels, s.Width, s.Height) : s;
-        byte[] padded = Pad(pixels, s.Width, s.Height, pad, out int w, out int h);
-        return new BgraSnapshot(padded, w, h);
-    }
-
-    private static async Task<List<string>> RecognizeLinesAsync(OcrEngine engine, BgraSnapshot snapshot)
-    {
-        using SoftwareBitmap softwareBitmap = ToSoftwareBitmap(snapshot);
-        OcrResult result = await engine.RecognizeAsync(softwareBitmap);
-        return result.Lines.Select(l => l.Text).ToList();
     }
 }
 
@@ -798,3 +732,10 @@ public sealed class OcrUnavailableException(string message) : Exception(message)
 
 /// <summary>One recognised word: its text, its box in the read bitmap's pixels, and its line (0-based, reading order).</summary>
 public sealed record OcrTextWord(string Text, SD.Rectangle Box, int Line);
+
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[ComVisible(true), Guid("989C1371-444A-5E7E-B197-9EAAF9D2829A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IOcrOperationCompleted
+{
+    [PreserveSig] int Invoke(nint operation, int status);
+}

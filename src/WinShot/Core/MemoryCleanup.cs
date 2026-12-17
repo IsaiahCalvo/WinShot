@@ -1,104 +1,101 @@
 using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
+using System.Windows.Threading;
 
-namespace WinShot.Core;
-
-internal static class MemoryCleanup
+namespace WinShot
 {
-    private const long MinIntervalMs = 15_000;
-    private const int IdleDelayMs = 5_000;
-    private const long HighPrivateBytes = 220L * 1024 * 1024;
-    private const long HighWorkingSetBytes = 600L * 1024 * 1024;
-    private static long _lastCleanupTick;
-    private static long _lastRequestTick;
-    private static int _cleanupScheduled;
-
-    public static void Request()
+    public partial class App
     {
-        Interlocked.Exchange(ref _lastRequestTick, Environment.TickCount64);
-        if (Interlocked.Exchange(ref _cleanupScheduled, 1) == 1)
-            return;
-
-        _ = Task.Run(RunWhenDueAsync);
+        // Only read on the app dispatcher, which also owns the capture state.
+        internal bool CaptureBusyForCleanup => _captureInProgress || _delayedCountdownActive ||
+            _recording?.BlocksStartupRecovery == true;
     }
+}
 
-    private static async Task RunWhenDueAsync()
+namespace WinShot.Core
+{
+    internal static class MemoryCleanup
     {
-        try
+        private const int MinIntervalMs = 15_000;
+        private const int IdleDelayMs = 5_000;
+        private const long HighPrivateBytes = 75L * 1024 * 1024;
+        private const long HighWorkingSetBytes = 90L * 1024 * 1024;
+        private static readonly object Gate = new();
+        private static readonly Timer Timer = new(_ => QueueIdleCheck());
+        private static long _due;
+        private static long _nextAllowed;
+
+        public static void Request()
         {
-            while (true)
+            lock (Gate)
             {
-                long requestTick = Interlocked.Read(ref _lastRequestTick);
-                long lastCleanupTick = Interlocked.Read(ref _lastCleanupTick);
                 long now = Environment.TickCount64;
-                long cleanupDueTick = lastCleanupTick == 0 ? now : lastCleanupTick + MinIntervalMs;
-                long idleDueTick = requestTick + IdleDelayMs;
-                long dueTick = Math.Max(cleanupDueTick, idleDueTick);
-                if (dueTick > now)
-                    await Task.Delay((int)Math.Min(int.MaxValue, dueTick - now)).ConfigureAwait(false);
+                _due = Math.Max(_nextAllowed, now + IdleDelayMs);
+                Timer.Change(_due - now, Timeout.Infinite);
+            }
+        }
 
-                if (requestTick != Interlocked.Read(ref _lastRequestTick))
-                    continue;
+        private static void QueueIdleCheck()
+        {
+            if (System.Windows.Application.Current is not App app || app.Dispatcher.HasShutdownStarted)
+                return;
 
-                var snapshot = MemorySnapshot.Current();
-                if (snapshot.PrivateBytes >= HighPrivateBytes)
+            // An idle callback cannot race capture startup on the same dispatcher.
+            // Never wait on the finalizer thread here. It may need the UI thread.
+            app.Dispatcher.InvokeAsync(() =>
+            {
+                lock (Gate)
                 {
-                    GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                    GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-                    GC.WaitForPendingFinalizers();
-                    // ponytail: one compacting collect + finalizer drain is enough here; the
-                    // second full collect roughly doubled the pause for marginal extra reclaim.
+                    long now = Environment.TickCount64;
+                    if (_due == 0) return;
+                    long remaining = DelayUntilIdle(now, _due, app.CaptureBusyForCleanup);
+                    if (remaining > 0)
+                    {
+                        // A timer can fire a tick early, or a new close request
+                        // can arrive while this callback waits on the dispatcher.
+                        _due = now + remaining;
+                        Timer.Change(remaining, Timeout.Infinite);
+                        return;
+                    }
+                    _due = 0;
+                    _nextAllowed = now + MinIntervalMs;
                 }
-
-                if (snapshot.WorkingSetBytes >= HighWorkingSetBytes)
-                    TrimWorkingSet();
-
-                Interlocked.Exchange(ref _lastCleanupTick, Environment.TickCount64);
-
-                if (requestTick == Interlocked.Read(ref _lastRequestTick))
-                    return;
-            }
+                try
+                {
+                    using var process = Process.GetCurrentProcess();
+                    Reclaim(process.PrivateMemorySize64, process.WorkingSet64,
+                        Compact, () => EmptyWorkingSet(GetCurrentProcess()));
+                }
+                catch
+                {
+                    // Process counters and trimming are best effort.
+                }
+            }, DispatcherPriority.ApplicationIdle);
         }
-        finally
+
+        internal static long DelayUntilIdle(long now, long due, bool captureBusy) =>
+            Math.Max(due - now, captureBusy ? IdleDelayMs : 0);
+
+        internal static void Reclaim(long privateBytes, long workingSetBytes, Action collect, Action trim)
         {
-            Volatile.Write(ref _cleanupScheduled, 0);
-            if (Interlocked.Read(ref _lastRequestTick) > Interlocked.Read(ref _lastCleanupTick))
-                Request();
+            if (privateBytes >= HighPrivateBytes) collect();
+            if (workingSetBytes >= HighWorkingSetBytes) trim();
         }
-    }
 
-    private static void TrimWorkingSet()
-    {
-        try
+        // Release committed but unused GC segments as well as live pages.
+        // The idle/busy checks and throttle above keep full collections off
+        // the capture path. The standby editor and DXGI devices remain rooted.
+        internal static void Compact()
         {
-            EmptyWorkingSet(GetCurrentProcess());
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         }
-        catch
-        {
-            // Cleanup is best-effort and must never affect capture flow.
-        }
-    }
 
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentProcess();
 
-    [DllImport("psapi.dll")]
-    private static extern bool EmptyWorkingSet(IntPtr process);
-
-    private readonly record struct MemorySnapshot(long PrivateBytes, long WorkingSetBytes)
-    {
-        public static MemorySnapshot Current()
-        {
-            try
-            {
-                using var process = Process.GetCurrentProcess();
-                return new MemorySnapshot(process.PrivateMemorySize64, process.WorkingSet64);
-            }
-            catch
-            {
-                return new MemorySnapshot(0, 0);
-            }
-        }
+        [DllImport("psapi.dll")]
+        private static extern bool EmptyWorkingSet(IntPtr process);
     }
 }

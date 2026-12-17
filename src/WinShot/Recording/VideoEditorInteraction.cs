@@ -5,7 +5,6 @@ namespace WinShot.Recording;
 /// <summary>Pure, editor-owned interaction and recovery rules kept outside the WPF window.</summary>
 internal static class VideoEditorInteraction
 {
-    private const double TrimBoundaryEpsilonSeconds = 0.000001;
     internal const double FineTrimStepSeconds = 0.1;
     internal const double MediumTrimStepSeconds = 1;
     internal const double CoarseTrimStepSeconds = 5;
@@ -22,7 +21,7 @@ internal static class VideoEditorInteraction
         double requested = startSeconds + deltaSeconds;
         double latestStart = Math.Max(
             0,
-            endSeconds - VideoTrimRange.MinimumDurationSeconds - TrimBoundaryEpsilonSeconds);
+            endSeconds - VideoTrimRange.MinimumDurationSeconds);
         return VideoTrimRange.FromStart(Math.Clamp(requested, 0, latestStart), endSeconds, durationSeconds);
     }
 
@@ -32,7 +31,7 @@ internal static class VideoEditorInteraction
         double durationSeconds,
         double deltaSeconds)
     {
-        double earliestEnd = startSeconds + VideoTrimRange.MinimumDurationSeconds + TrimBoundaryEpsilonSeconds;
+        double earliestEnd = startSeconds + VideoTrimRange.MinimumDurationSeconds;
         double requested = Math.Clamp(endSeconds + deltaSeconds, earliestEnd, Math.Max(earliestEnd, durationSeconds));
         return VideoTrimRange.FromEnd(startSeconds, requested, durationSeconds);
     }
@@ -51,7 +50,7 @@ internal static class VideoEditorInteraction
     internal static string ExportFailureMessage(Exception exception) => exception switch
     {
         UnauthorizedAccessException =>
-            "WinShot could not write beside the source video. Check folder permissions or move the source to a writable folder, then try again.",
+            "WinShot could not write to the output folder. Check folder permissions or choose a writable folder, then try again.",
         FileNotFoundException or DirectoryNotFoundException =>
             "The source video or its folder is no longer available. Restore the file, reopen it, and try again.",
         IOException =>

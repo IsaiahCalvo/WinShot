@@ -75,6 +75,14 @@ public sealed class FastPinWindow : WF.Form
     private static readonly List<FastPinWindow> OpenPins = new();
     private static int _openCount;
 
+    // TextRenderer's native font cache keys on each managed Font instance.
+    // Reuse the same two faces across paints and pins on this UI thread.
+    [ThreadStatic] private static SD.Font? _zoomFont;
+    [ThreadStatic] private static SD.Font? _readoutFont;
+    private static SD.Font ZoomFont => _zoomFont ??=
+        ThemePalette.UiFont(ThemePalette.TextCaptionPt, SD.FontStyle.Bold);
+    private static SD.Font ReadoutFont => _readoutFont ??= ThemePalette.UiFont(ThemePalette.TextBodyPt);
+
     private readonly SD.Bitmap _image;
     private readonly SettingsService? _settings;
     private readonly int _naturalWidth;
@@ -766,7 +774,7 @@ public sealed class FastPinWindow : WF.Form
             return;
 
         string text = ZoomChipText(_scale);
-        using var font = ThemePalette.UiFont(ThemePalette.TextCaptionPt, SD.FontStyle.Bold);
+        var font = ZoomFont;
         int h = chip.Height;
         using var bg = new SD.SolidBrush(Fade(SD.Color.FromArgb(235, ThemePalette.ToolbarBg)));
         using var border = new SD.Pen(Fade(ThemePalette.Border));
@@ -815,7 +823,7 @@ public sealed class FastPinWindow : WF.Form
         if (_zoomChipTextFor == text && _zoomChipTextDpi == Dpi)
             return _zoomChipTextSize;
 
-        using var font = ThemePalette.UiFont(ThemePalette.TextCaptionPt, SD.FontStyle.Bold);
+        var font = ZoomFont;
         _zoomChipTextSize = WF.TextRenderer.MeasureText(text, font);
         _zoomChipTextFor = text;
         _zoomChipTextDpi = Dpi;
@@ -969,13 +977,20 @@ public sealed class FastPinWindow : WF.Form
             return _scaled;
 
         var copy = new SD.Bitmap(band.Width, band.Height, SD.Imaging.PixelFormat.Format32bppPArgb);
-        using (SD.Graphics g = SD.Graphics.FromImage(copy))
+        try
         {
-            g.InterpolationMode = SD.Drawing2D.InterpolationMode.HighQualityBicubic;
-            g.PixelOffsetMode = SD.Drawing2D.PixelOffsetMode.HighQuality;
-            g.DrawImage(_image, new SD.Rectangle(-band.X, -band.Y, size.Width, size.Height));
+            using (SD.Graphics g = SD.Graphics.FromImage(copy))
+            {
+                g.InterpolationMode = SD.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = SD.Drawing2D.PixelOffsetMode.HighQuality;
+                g.DrawImage(_image, new SD.Rectangle(-band.X, -band.Y, size.Width, size.Height));
+            }
         }
-
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
         _scaled?.Dispose();
         _scaled = copy;
         _scaledFor = size;
@@ -1030,13 +1045,13 @@ public sealed class FastPinWindow : WF.Form
             UpdateImageAlpha();
             Invalidate();
         }
-        _lockedHoverTimer.Start();
+        if (!_tornDown && !_lockedHoverTimer.Enabled) _lockedHoverTimer.Start();
     }
 
     private void DrawReadout(SD.Graphics g, string text, SD.Point near)
     {
         g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
-        using var font = ThemePalette.UiFont(ThemePalette.TextBodyPt);
+        var font = ReadoutFont;
         SD.Size size = WF.TextRenderer.MeasureText(text, font);
         int w = size.Width + 16;
         int h = size.Height + 8;
@@ -1687,6 +1702,8 @@ public sealed class FastPinWindow : WF.Form
     {
         try
         {
+            // A second click must not overwrite the task that still borrows the image.
+            if (_tornDown || _copyTask is { IsCompleted: false }) return;
             // Tracked so Close never disposes _image while the copy's own STA thread
             // is still cloning it (which silently dropped the copy).
             _copyTask = CaptureService.CopyToClipboardAsync(_image);
@@ -1698,11 +1715,13 @@ public sealed class FastPinWindow : WF.Form
             // A pin has no button label to flip and no status line of its own, so the toast
             // is its feedback channel — without it a busy clipboard left the pin looking as
             // though the copy had worked.
-            App.Toast(
-                "Copy failed",
-                FriendlyError.For(ex),
-                new SD.Point(Left, Top),
-                severity: ToastSeverity.Error);
+            if (_tornDown || IsDisposed || Disposing) return;
+            try
+            {
+                App.Toast("Copy failed", FriendlyError.For(ex), new SD.Point(Left, Top),
+                    severity: ToastSeverity.Error);
+            }
+            catch (Exception error) { Log.Error("Pin copy feedback failed", error); }
         }
     }
 
@@ -1736,15 +1755,12 @@ public sealed class FastPinWindow : WF.Form
                 InitialDirectory = folder,
                 Filter = "PNG image|*.png|JPEG image|*.jpg|WebP image|*.webp",
             };
-            if (dialog.ShowDialog(this) != DialogResult.OK)
+            if (dialog.ShowDialog(this) != DialogResult.OK || _tornDown)
                 return;
 
-            var copy = CaptureService.CloneBitmap(_image);
-            await Task.Run(() =>
-            {
-                using (copy)
-                    ImageSaver.Save(copy, dialog.FileName);
-            });
+            string path = dialog.FileName;
+            using var copy = CaptureService.CloneBitmap(_image);
+            await Task.Run(() => ImageSaver.Save(copy, path));
         }
         catch (Exception ex)
         {

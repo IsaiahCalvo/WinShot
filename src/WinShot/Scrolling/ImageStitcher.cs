@@ -1,5 +1,4 @@
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using SD = System.Drawing;
 
 namespace WinShot.Scrolling;
@@ -20,10 +19,8 @@ public static class ImageStitcher
     /// <summary>
     /// Returns how many pixels the content moved UP between <paramref name="previous"/> and
     /// <paramref name="current"/> (0 = no movement detected). Rows are compared via 64-bit
-    /// hashes; the offset maximizing matched rows wins, but only if at least 30% of the
-    /// compared rows match and no fewer than 24 rows match — otherwise 0 is returned.
-    /// The left and right 5% of each row are excluded from the hash, where scrollbars
-    /// (which move differently from content) live.
+    /// hashes. The longest contiguous match must have at least 24 rows and include
+    /// a row unique to the current window. Side margins exclude scrollbars.
     /// </summary>
     public static int FindScrollOffset(SD.Bitmap previous, SD.Bitmap current)
         => FindScrollOffset(previous, current, 0, 0);
@@ -65,67 +62,42 @@ public static class ImageStitcher
         int bottom = Math.Clamp(bottomBand, 0, height - top);
         int contentStart = top;
         int contentEnd = height - bottom; // exclusive
-        if (contentEnd - contentStart < 2)
+        int count = contentEnd - contentStart;
+        if (count <= MinMatchedRows ||
+            prevHashes.AsSpan(contentStart, count).SequenceEqual(currHashes.AsSpan(contentStart, count)))
             return 0;
 
-        // Rows whose hash appears only once within the (banded) content window are
-        // "distinctive"; rows whose hash repeats (blank/whitespace runs) are not. We
-        // require enough distinctive matches so a whitespace band can't carry an offset.
-        bool[] currDistinctive = MarkDistinctiveRows(currHashes, contentStart, contentEnd);
+        // Every eligible run contains a hash unique in the current window.
+        // Index those anchors, then visit only offsets that actually match one.
+        var anchors = new Dictionary<ulong, int>(count);
+        for (int y = contentStart; y < contentEnd; y++)
+            if (!anchors.TryAdd(currHashes[y], y))
+                anchors[currHashes[y]] = -1;
 
-        if (HashesMatchAtSamePosition(prevHashes, currHashes, contentStart, contentEnd))
-            return 0;
-
-        // Pick the offset with the longest UNBROKEN run of identical rows that is anchored to
-        // real content (ShareX's scrolling capture uses longest-run matching). At the true
-        // scroll delta the overlapping content lines up into one long contiguous run; wrong
-        // offsets only ever produce short, scattered coincidences. Selecting by total matched
-        // rows (the old approach) let a wrong offset win on scattered matches, which garbled
-        // the stitch. The run must CONTAIN a distinctive (non-repeated) row, so a fixed blank
-        // band — which matches itself at many offsets — can't masquerade as the best alignment.
-        int bestOffset = 0;
-        int bestRun = 0;
-        for (int offset = 1; offset < contentEnd - contentStart; offset++)
+        int bestRun = MinMatchedRows - 1, bestOffset = 0;
+        var visitedUntil = new int[count];
+        for (int py = contentStart + 1; py < contentEnd; py++)
         {
-            // Compare current row y against previous row y+offset, both restricted to the
-            // content window (and y+offset must also stay inside it).
-            int compared = 0, run = 0, runDistinctive = 0, longestDistinctiveRun = 0;
-            for (int y = contentStart; y < contentEnd; y++)
-            {
-                int py = y + offset;
-                if (py >= contentEnd)
-                    break;
-                compared++;
-                if (prevHashes[py] == currHashes[y])
-                {
-                    run++;
-                    if (currDistinctive[y])
-                        runDistinctive++;
-                    if (runDistinctive > 0 && run > longestDistinctiveRun)
-                        longestDistinctiveRun = run; // only runs touching real content count
-                }
-                else
-                {
-                    run = 0;
-                    runDistinctive = 0;
-                }
-            }
+            if (!anchors.TryGetValue(prevHashes[py], out int y) || y < 0 || y >= py)
+                continue;
+            int offset = py - y;
+            if (py < visitedUntil[offset] || count - offset < bestRun)
+                continue;
 
-            if (compared < MinMatchedRows)
-                break; // even a perfect match cannot reach the row floor
-
-            if (longestDistinctiveRun > bestRun)
+            int left = y, right = y + 1;
+            while (left > contentStart && prevHashes[left - 1 + offset] == currHashes[left - 1])
+                left--;
+            while (right < contentEnd - offset && prevHashes[right + offset] == currHashes[right])
+                right++;
+            visitedUntil[offset] = right + offset;
+            int run = right - left;
+            // Original search visited offsets in ascending order.
+            if (run > bestRun || (run == bestRun && offset < bestOffset))
             {
-                bestRun = longestDistinctiveRun;
+                bestRun = run;
                 bestOffset = offset;
             }
         }
-
-        // Accept only a substantial content-anchored run (rejects short coincidences and
-        // all-whitespace frames, where no run ever contains a distinctive row).
-        if (bestRun < MinMatchedRows)
-            return 0;
-
         return bestOffset;
     }
 
@@ -135,14 +107,33 @@ public static class ImageStitcher
     /// still settling) before measuring a scroll offset. Differently-sized frames are never
     /// considered identical.
     /// </summary>
-    public static bool FramesIdentical(SD.Bitmap a, SD.Bitmap b)
+    public static unsafe bool FramesIdentical(SD.Bitmap a, SD.Bitmap b)
     {
-        if (a.Width != b.Width || a.Height != b.Height)
-            return false;
-
-        ulong[] ha = ComputeRowHashes(a);
-        ulong[] hb = ComputeRowHashes(b);
-        return HashesMatchAtSamePosition(ha, hb);
+        if (ReferenceEquals(a, b)) return true;
+        int width = a.Width, height = a.Height;
+        if (width != b.Width || height != b.Height) return false;
+        int margin = FrameSignature.SideMargin(width);
+        int bytes = (width - 2 * margin) * 4;
+        var bounds = new SD.Rectangle(0, 0, width, height);
+        var first = a.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var second = b.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                // SequenceEqual vectorizes contiguous bytes and stops at the first change.
+                for (int y = 0; y < height; y++)
+                {
+                    byte* p = (byte*)first.Scan0 + (nint)y * first.Stride + margin * 4;
+                    byte* q = (byte*)second.Scan0 + (nint)y * second.Stride + margin * 4;
+                    if (!new ReadOnlySpan<byte>(p, bytes).SequenceEqual(new ReadOnlySpan<byte>(q, bytes)))
+                        return false;
+                }
+                return true;
+            }
+            finally { b.UnlockBits(second); }
+        }
+        finally { a.UnlockBits(first); }
     }
 
     /// <summary>
@@ -160,23 +151,6 @@ public static class ImageStitcher
         while (band < height && prev[height - 1 - band] == curr[height - 1 - band])
             band++;
         return band >= height ? 0 : band;
-    }
-
-    /// <summary>
-    /// Marks each row in [start,end) as distinctive (true) when its hash occurs exactly once
-    /// in that window, or non-distinctive (false) when it repeats. Rows outside the window
-    /// are false. Used to weight the offset search toward real content over blank runs.
-    /// </summary>
-    private static bool[] MarkDistinctiveRows(ulong[] hashes, int start, int end)
-    {
-        var counts = new Dictionary<ulong, int>(end - start);
-        for (int y = start; y < end; y++)
-            counts[hashes[y]] = counts.TryGetValue(hashes[y], out int c) ? c + 1 : 1;
-
-        var distinctive = new bool[hashes.Length];
-        for (int y = start; y < end; y++)
-            distinctive[y] = counts[hashes[y]] == 1;
-        return distinctive;
     }
 
     /// <summary>
@@ -240,109 +214,96 @@ public static class ImageStitcher
         return result;
     }
 
-    private static bool HashesMatchAtSamePosition(ulong[] previous, ulong[] current)
-    {
-        if (previous.Length != current.Length)
-            return false;
+    // FNV is serial within each line. Independent lines can run concurrently
+    // without changing a single byte of the input order or the resulting hash.
+    private static int Workers(int width, int height) =>
+        Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 8),
+            (int)Math.Clamp((long)width * height / 65536, 1, 8));
 
-        return HashesMatchAtSamePosition(previous, current, 0, previous.Length);
-    }
-
-    /// <summary>True when previous and current are identical across [start,end).</summary>
-    private static bool HashesMatchAtSamePosition(ulong[] previous, ulong[] current, int start, int end)
-    {
-        if (previous.Length != current.Length)
-            return false;
-
-        for (int i = start; i < end; i++)
-        {
-            if (previous[i] != current[i])
-                return false;
-        }
-        return true;
-    }
-
-    /// <summary>One FNV-1a hash per row over the middle 90% of its pixels.</summary>
-    private static ulong[] ComputeRowHashes(SD.Bitmap bmp)
+    internal static unsafe ulong[] ComputeRowHashes(SD.Bitmap bmp)
     {
         int width = bmp.Width, height = bmp.Height;
-        // Trim the sides before hashing so a moving scrollbar thumb / anti-aliased edge never
-        // breaks an exact row match. Same margin the frame signatures use, so the two agree
-        // on what counts as content.
         int margin = FrameSignature.SideMargin(width);
-        int startX = margin, endX = width - margin;
-        if (endX <= startX) // degenerate width: hash the whole row
-        {
-            startX = 0;
-            endX = width;
-        }
-
+        int bytes = (width - 2 * margin) * 4;
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
             ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
             var hashes = new ulong[height];
-            var row = new byte[width * 4];
-            for (int y = 0; y < height; y++)
+            int workers = Math.Min(height, Workers(width, height));
+            void Rows(int worker)
             {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
-                ulong hash = FnvOffsetBasis;
-                for (int i = startX * 4; i < endX * 4; i++)
-                    hash = (hash ^ row[i]) * FnvPrime;
-                hashes[y] = hash;
+                int begin = height * worker / workers, end = height * (worker + 1) / workers;
+                int y = begin;
+                // Interleave four independent byte streams so each multiply
+                // can execute while the previous stream's hash is pending.
+                for (; y + 3 < end; y += 4)
+                {
+                    byte* a = (byte*)data.Scan0 + (nint)y * data.Stride + margin * 4;
+                    byte* b = a + data.Stride;
+                    byte* c = b + data.Stride;
+                    byte* d = c + data.Stride;
+                    ulong h0 = FnvOffsetBasis, h1 = FnvOffsetBasis, h2 = FnvOffsetBasis, h3 = FnvOffsetBasis;
+                    for (int i = 0; i < bytes; i++)
+                    {
+                        h0 = (h0 ^ a[i]) * FnvPrime;
+                        h1 = (h1 ^ b[i]) * FnvPrime;
+                        h2 = (h2 ^ c[i]) * FnvPrime;
+                        h3 = (h3 ^ d[i]) * FnvPrime;
+                    }
+                    hashes[y] = h0;
+                    hashes[y + 1] = h1;
+                    hashes[y + 2] = h2;
+                    hashes[y + 3] = h3;
+                }
+                for (; y < end; y++)
+                {
+                    byte* row = (byte*)data.Scan0 + (nint)y * data.Stride + margin * 4;
+                    ulong hash = FnvOffsetBasis;
+                    for (int i = 0; i < bytes; i++)
+                        hash = (hash ^ row[i]) * FnvPrime;
+                    hashes[y] = hash;
+                }
             }
+            if (workers == 1) Rows(0);
+            else Parallel.For(0, workers, Rows);
             return hashes;
         }
-        finally
-        {
-            bmp.UnlockBits(data);
-        }
+        finally { bmp.UnlockBits(data); }
     }
 
-    /// <summary>One FNV-1a hash per column over the middle 90% of its pixels.</summary>
-    internal static ulong[] ComputeColumnHashes(SD.Bitmap bmp)
+    internal static unsafe ulong[] ComputeColumnHashes(SD.Bitmap bmp)
     {
         int width = bmp.Width, height = bmp.Height;
-        // Same clamp formula as rows (min 50px) so a horizontal scrollbar inside a short
-        // region can't poison every column hash.
-        int margin = Math.Min(Math.Max(50, height / 20), height / 3);
-        int startY = margin, endY = height - margin;
-        if (endY <= startY) // degenerate height: hash the whole column
-        {
-            startY = 0;
-            endY = height;
-        }
-
+        int margin = FrameSignature.SideMargin(height);
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
             ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            // Stream row-by-row (cache friendly, one row buffer) and fold each pixel
-            // into its column's running FNV-1a hash. Bytes are consumed in increasing-y
-            // order per column, equivalent to hashing each column top-to-bottom.
             var hashes = new ulong[width];
             Array.Fill(hashes, FnvOffsetBasis);
-            var row = new byte[width * 4];
-            for (int y = startY; y < endY; y++)
+            int workers = Math.Min(width, Workers(width, height));
+            void Columns(int worker)
             {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
-                for (int x = 0; x < width; x++)
+                int begin = width * worker / workers, end = width * (worker + 1) / workers;
+                for (int y = margin; y < height - margin; y++)
                 {
-                    int i = x * 4;
-                    ulong hash = hashes[x];
-                    hash = (hash ^ row[i]) * FnvPrime;
-                    hash = (hash ^ row[i + 1]) * FnvPrime;
-                    hash = (hash ^ row[i + 2]) * FnvPrime;
-                    hash = (hash ^ row[i + 3]) * FnvPrime;
-                    hashes[x] = hash;
+                    byte* row = (byte*)data.Scan0 + (nint)y * data.Stride;
+                    for (int x = begin; x < end; x++)
+                    {
+                        int i = x * 4;
+                        ulong hash = (hashes[x] ^ row[i]) * FnvPrime;
+                        hash = (hash ^ row[i + 1]) * FnvPrime;
+                        hash = (hash ^ row[i + 2]) * FnvPrime;
+                        hashes[x] = (hash ^ row[i + 3]) * FnvPrime;
+                    }
                 }
             }
+            if (workers == 1) Columns(0);
+            else Parallel.For(0, workers, Columns);
             return hashes;
         }
-        finally
-        {
-            bmp.UnlockBits(data);
-        }
+        finally { bmp.UnlockBits(data); }
     }
 
     /// <summary>Row blit exposed for the capture service's amortized stitch buffer.</summary>
@@ -355,63 +316,38 @@ public static class ImageStitcher
 
     private static void CopyRows(SD.Bitmap source, int sourceY, int rowCount, SD.Bitmap dest, int destY)
     {
-        if (rowCount <= 0) return;
-
-        int width = source.Width;
-        var src = source.LockBits(new SD.Rectangle(0, sourceY, width, rowCount),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            var dst = dest.LockBits(new SD.Rectangle(0, destY, width, rowCount),
-                ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-            try
-            {
-                var row = new byte[width * 4];
-                for (int y = 0; y < rowCount; y++)
-                {
-                    Marshal.Copy(src.Scan0 + y * src.Stride, row, 0, row.Length);
-                    Marshal.Copy(row, 0, dst.Scan0 + y * dst.Stride, row.Length);
-                }
-            }
-            finally
-            {
-                dest.UnlockBits(dst);
-            }
-        }
-        finally
-        {
-            source.UnlockBits(src);
-        }
+        if (rowCount > 0)
+            CopyRegion(source, new SD.Rectangle(0, sourceY, source.Width, rowCount), dest, new SD.Point(0, destY));
     }
 
     private static void CopyColumns(SD.Bitmap source, int sourceX, int colCount, SD.Bitmap dest, int destX)
     {
-        if (colCount <= 0) return;
+        if (colCount > 0)
+            CopyRegion(source, new SD.Rectangle(sourceX, 0, colCount, source.Height), dest, new SD.Point(destX, 0));
+    }
 
-        int height = source.Height;
-        var src = source.LockBits(new SD.Rectangle(sourceX, 0, colCount, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+    private static unsafe void CopyRegion(SD.Bitmap source, SD.Rectangle area, SD.Bitmap dest, SD.Point target)
+    {
+        var src = source.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var dst = dest.LockBits(new SD.Rectangle(destX, 0, colCount, height),
+            var dst = dest.LockBits(new SD.Rectangle(target, area.Size),
                 ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             try
             {
-                var row = new byte[colCount * 4];
-                for (int y = 0; y < height; y++)
+                long bytes = area.Width * 4L;
+                int rows = area.Height;
+                if (src.Stride == bytes && dst.Stride == bytes)
                 {
-                    Marshal.Copy(src.Scan0 + y * src.Stride, row, 0, row.Length);
-                    Marshal.Copy(row, 0, dst.Scan0 + y * dst.Stride, row.Length);
+                    bytes *= rows;
+                    rows = 1;
                 }
+                for (int y = 0; y < rows; y++)
+                    Buffer.MemoryCopy((byte*)src.Scan0 + (nint)y * src.Stride,
+                        (byte*)dst.Scan0 + (nint)y * dst.Stride, bytes, bytes);
             }
-            finally
-            {
-                dest.UnlockBits(dst);
-            }
+            finally { dest.UnlockBits(dst); }
         }
-        finally
-        {
-            source.UnlockBits(src);
-        }
+        finally { source.UnlockBits(src); }
     }
 }

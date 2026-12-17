@@ -75,6 +75,15 @@ internal sealed class CloudShape
     public CloudShape Copy() => (CloudShape)MemberwiseClone();
 }
 
+internal sealed record CloudVertexFit(double[] Angles, double[] Bends, double[] Clearance, int Side)
+{
+    internal bool Fits(int count) =>
+        Side is -1 or 1 && ValidArray(Angles, count) && ValidArray(Bends, count) && ValidArray(Clearance, count);
+
+    private static bool ValidArray(double[]? values, int count) =>
+        values?.Length == count && values.All(double.IsFinite);
+}
+
 /// <summary>
 /// Survey's revision-cloud engine, ported from the approved reference
 /// <c>tests/fixtures/reference/cloud-v17.ts</c> (studio <c>lib/cloud.ts</c> @ d1abe78,
@@ -329,6 +338,27 @@ internal static class RevisionCloud
         };
     }
 
+    internal static CloudVertexFit MoveVertex(CloudShape original, IReadOnlyList<Point> points, int index)
+    {
+        var angles = (double[])original.Angles.Clone();
+        var bends = (double[])original.Bends.Clone();
+        var clearance = (double[])original.Clearance.Clone();
+        angles[index] = Heading(points, index, original.Closed);
+        bends[index] = BendAt(points, index);
+        clearance[index] = ClearanceAt(points, index, original.Closed);
+        return new CloudVertexFit(angles, bends, clearance, original.Side);
+    }
+
+    internal static void ApplyVertexFit(CloudShape shape, CloudVertexFit? fit)
+    {
+        if (fit is null || !fit.Fits(shape.Points.Length))
+            return;
+        shape.Angles = fit.Angles;
+        shape.Bends = fit.Bends;
+        shape.Clearance = fit.Clearance;
+        shape.Side = fit.Side;
+    }
+
     // ---------------------------------------------------------------------
     // Crowns
     // ---------------------------------------------------------------------
@@ -390,7 +420,7 @@ internal static class RevisionCloud
     /// <summary>Independent strokes preserve the rounded end of each full-size scallop.</summary>
     private static List<CloudCommand> Path(IReadOnlyList<CloudLobe> lobes)
     {
-        var commands = new List<CloudCommand>();
+        var commands = new List<CloudCommand>(lobes.Count * 4);
         foreach (CloudLobe l in lobes)
         {
             commands.Add(CloudCommand.Move(Round5(l.Start)));
@@ -416,7 +446,7 @@ internal static class RevisionCloud
 
     private static List<Point[]> Cubics(CloudLobe l)
     {
-        var result = new List<Point[]>();
+        var result = new List<Point[]>(l.Controls.Length / 3);
         Point p = l.Start;
         for (int i = 0; i < l.Controls.Length; i += 3)
         {
@@ -430,26 +460,48 @@ internal static class RevisionCloud
     /// <summary>de Casteljau trim of a lobe between two fractional cubic indices.</summary>
     private static CloudLobe CutLobe(CloudLobe l, double from, double to)
     {
-        var controls = new List<Point>();
-        Point start = l.Start, end = l.End;
+        var cut = l.Copy();
+        var controls = new Point[l.Controls.Length];
+        int count = CutControls(l, from, to, controls, out cut.Start);
+        cut.End = count == 0 ? l.End : controls[count - 1];
+        cut.Controls = count == controls.Length ? controls : controls[..count];
+        return cut;
+    }
+
+    private static int CutControls(CloudLobe l, double from, double to, Span<Point> controls, out Point start)
+    {
+        // Slice into caller storage. Each retained cubic needs only three
+        // final points, even when it has been split at both ends.
+        int count = 0;
+        start = l.Start;
         for (int i = 0; i < l.Controls.Length / 3; i++)
         {
             double lo = Clamp(from - i, 0, 1), hi = Clamp(to - i, 0, 1);
             if (hi - lo < 1e-9) continue;
-            Point[] c = [i != 0 ? l.Controls[3 * i - 1] : l.Start, l.Controls[3 * i], l.Controls[3 * i + 1], l.Controls[3 * i + 2]];
-            if (hi < 1) c = Split(c, hi).Left;
-            if (lo > 0) c = Split(c, lo / hi).Right;
-            if (controls.Count == 0) start = c[0];
-            controls.Add(c[1]);
-            controls.Add(c[2]);
-            controls.Add(c[3]);
-            end = c[3];
+            int j = 3 * i;
+            Point p = j != 0 ? l.Controls[j - 1] : l.Start;
+            Point q = l.Controls[j], r = l.Controls[j + 1], s = l.Controls[j + 2];
+            if (hi < 1)
+            {
+                Point a = Mix(p, q, hi), b = Mix(q, r, hi), d = Mix(r, s, hi);
+                q = a;
+                r = Mix(a, b, hi);
+                s = Mix(r, Mix(b, d, hi), hi);
+            }
+            if (lo > 0)
+            {
+                double t = lo / hi;
+                Point a = Mix(p, q, t), b = Mix(q, r, t), d = Mix(r, s, t);
+                q = Mix(b, d, t);
+                p = Mix(Mix(a, b, t), q, t);
+                r = d;
+            }
+            if (count == 0) start = p;
+            controls[count++] = q;
+            controls[count++] = r;
+            controls[count++] = s;
         }
-        CloudLobe cut = l.Copy();
-        cut.Start = start;
-        cut.End = end;
-        cut.Controls = [.. controls];
-        return cut;
+        return count;
     }
 
     private static double CubicCoordinate(double a, double b, double c, double d, double t)
@@ -482,8 +534,8 @@ internal static class RevisionCloud
             ab.Y > bb.Y + bb.Height || bb.Y > ab.Y + ab.Height) return null;
 
         const int N = 16;
-        var ap = new Point[N + 1];
-        var bp = new Point[N + 1];
+        Span<Point> ap = stackalloc Point[N + 1];
+        Span<Point> bp = stackalloc Point[N + 1];
         for (int i = 0; i <= N; i++)
         {
             ap[i] = CubicAt(a, (double)i / N);
@@ -533,8 +585,7 @@ internal static class RevisionCloud
         double w = prev.Width, r = d / w;
         if (r <= 1e-8 || r >= 0.88 || prev.Depth <= 1e-8) return null;
         CloudLobe native = CutLobe(prev, crossing, 3);
-        List<Point[]> nc = Cubics(native);
-        if (nc.Count != 2) return null;
+        if (native.Controls.Length != 6) return null;
         double alpha = Smooth((r - 0.65) / 0.23);
         double length = 0.75 * prev.Depth * Smooth((r - 0.12) / 0.2);
         double slope = Math.Sqrt(Math.Max(0, 1 - r * r)) / (2 * (prev.Depth / w) * Math.Max(r, 1e-9));
@@ -553,8 +604,8 @@ internal static class RevisionCloud
         ];
         (Point[] left, Point[] right) = Split(synthetic, 0.5);
         var tail = new Point[6];
-        for (int k = 0; k < 3; k++) tail[k] = Mix(left[k + 1], nc[0][k + 1], alpha);
-        for (int k = 0; k < 3; k++) tail[k + 3] = Mix(right[k + 1], nc[1][k + 1], alpha);
+        for (int k = 0; k < 3; k++) tail[k] = Mix(left[k + 1], native.Controls[k], alpha);
+        for (int k = 0; k < 3; k++) tail[k + 3] = Mix(right[k + 1], native.Controls[k + 3], alpha);
         return tail;
     }
 
@@ -563,7 +614,7 @@ internal static class RevisionCloud
     /// their centres, so the crossing is solved analytically on the normalised
     /// quarter-ellipse cubic with 7 Newton steps rather than by curve intersection.
     /// </summary>
-    private static List<CloudLobe> OverlapAligned(List<CloudLobe> lobes, Point u)
+    private static List<CloudCommand> OverlapAligned(List<CloudLobe> lobes, Point u)
     {
         var from = new double[lobes.Count];
         var to = new double[lobes.Count];
@@ -596,22 +647,27 @@ internal static class RevisionCloud
         return ApplyCuts(lobes, from, to, continuations);
     }
 
-    private static List<CloudLobe> ApplyCuts(
+    // The fill needs the original lobes. Write trimmed stroke commands
+    // directly, without constructing a second list of lobes and point arrays.
+    private static List<CloudCommand> ApplyCuts(
         List<CloudLobe> lobes, double[] from, double[] to, Point[]?[] continuations)
     {
-        var result = new List<CloudLobe>(lobes.Count);
+        var result = new List<CloudCommand>(lobes.Count * 4 + 8);
+        Span<Point> controls = stackalloc Point[15];
         for (int i = 0; i < lobes.Count; i++)
         {
-            CloudLobe cut = CutLobe(lobes[i], from[i], to[i]);
-            Point[]? tail = continuations[i];
-            if (tail is not null)
-            {
-                cut.End = tail[^1];
-                cut.Controls = [.. cut.Controls, .. tail];
-            }
-            result.Add(cut);
+            int count = CutControls(lobes[i], from[i], to[i], controls, out Point start);
+            result.Add(CloudCommand.Move(Round5(start)));
+            Append(controls[..count]);
+            if (continuations[i] is { } tail) Append(tail);
         }
         return result;
+
+        void Append(ReadOnlySpan<Point> points)
+        {
+            for (int j = 0; j < points.Length; j += 3)
+                result.Add(CloudCommand.Curve(Round5(points[j]), Round5(points[j + 1]), Round5(points[j + 2])));
+        }
     }
 
     private static (double T, double U)? EllipseIntersection(Point[] a, Point[] b, Point axis, bool canonical)
@@ -690,7 +746,7 @@ internal static class RevisionCloud
     /// Hide only the leading branch below a crossing. Keep the complete crown and the
     /// preceding arc's round trailing end; never clip both crowns.
     /// </summary>
-    private static List<CloudLobe> OverlapTails(List<CloudLobe> lobes, bool closed)
+    private static List<CloudCommand> OverlapTails(List<CloudLobe> lobes, bool closed)
     {
         var from = new double[lobes.Count];
         var to = new double[lobes.Count];
@@ -823,7 +879,7 @@ internal static class RevisionCloud
     /// smoothstep correction over the last three crowns plus a bounded relaxation.
     /// </summary>
     private static CloudRun RunBetween(
-        string id, Point start, Point end, CloudShape shape, double shortCap = 0)
+        string id, Point start, Point end, CloudShape shape, double shortCap, bool openEnd)
     {
         double length = Dist(start, end);
         double target = Math.Max(0.5, shape.Size);
@@ -922,7 +978,13 @@ internal static class RevisionCloud
         var lobes = new List<CloudLobe>(offsets.Count);
         foreach (double x in offsets)
             lobes.Add(Arc(Add(start, u, x), Add(start, u, x + w), shape.Depth * w / target, shape.Side));
-        return new CloudRun { Id = id, Commands = Path(OverlapAligned(lobes, u)), Lobes = lobes };
+        if (openEnd)
+        {
+            CloudLobe last = lobes[^1];
+            last.End = last.BaseEnd!.Value;
+            last.Controls = last.Controls[..6];
+        }
+        return new CloudRun { Id = id, Commands = OverlapAligned(lobes, u), Lobes = lobes };
     }
 
     private static double RectangleFitWidth(CloudShape shape)
@@ -985,7 +1047,7 @@ internal static class RevisionCloud
         var shifts = new (Point Start, Point End)[n];
         if (!closed) BlendFoldedTips(shape, styles, cornerRuns, oldDocks, shifts);
 
-        var result = new List<CloudRun>();
+        var result = new List<CloudRun>(n * 2);
         for (int i = 0; i < n; i++)
         {
             bool hasCorner = closed || (i > 0 && i < n - 1);
@@ -1016,21 +1078,10 @@ internal static class RevisionCloud
             CloudShape rowStyle = shape.Copy();
             rowStyle.Size = shape.Size * scale;
             rowStyle.Depth = shape.Depth * scale;
-            CloudRun run = RunBetween(id, start, end, rowStyle, shortCap);
+            CloudRun run = RunBetween(id, start, end, rowStyle, shortCap, !closed && j == n - 1);
 
             if (shortCap > 0 && run.Lobes.Count == 1)
                 BridgeSwallowedRow(shape, cornerRuns, i, j, start, end, scale, shortCap, run);
-
-            if (!closed && j == n - 1 && run.Lobes.Count > 0)
-            {
-                CloudLobe l = run.Lobes[^1].Copy();
-                l.End = l.BaseEnd!.Value;
-                l.Controls = l.Controls[..6];
-                run.Lobes[^1] = l;
-                double rowLength = Dist(start, end);
-                Point u = new((end.X - start.X) / rowLength, (end.Y - start.Y) / rowLength);
-                run.Commands = Path(OverlapAligned(run.Lobes, u));
-            }
 
             // Shift the existing clipped paint over at most three crown widths. Moving
             // controls as well keeps each join attached throughout the blend.
@@ -1457,7 +1508,7 @@ internal static class RevisionCloud
         double radius = Math.Max(0,
             opticalTarget * 0.5 - Math.Pow(Math.Min(rx, ry), 2) / Math.Max(rx, ry));
 
-        const int Samples = 2048;
+        const int Samples = EllipseTable.Count;
         var samples = new Point[Samples + 1];
         var lengths = new double[Samples + 1];
         double length = 0;
@@ -1468,10 +1519,15 @@ internal static class RevisionCloud
             lengths[0] = 0;
             for (int i = 0; i <= Samples; i++)
             {
-                double t = (double)i / Samples * Math.PI * 2;
-                double nx = Cos(t) / ex, ny = Sin(t) / ey;
-                double norm = Hypot(nx, ny);
-                Point p = new(cx + ex * Cos(t) + radius * nx / norm, cy + ey * Sin(t) + radius * ny / norm);
+                Point unit = EllipseTable.Directions[i];
+                Point p = new(cx + ex * unit.X, cy + ey * unit.Y);
+                if (radius != 0)
+                {
+                    double nx = unit.X / ex, ny = unit.Y / ey;
+                    double norm = Hypot(nx, ny);
+                    p.X += radius * nx / norm;
+                    p.Y += radius * ny / norm;
+                }
                 samples[i] = p;
                 if (i != 0)
                 {
@@ -1535,7 +1591,26 @@ internal static class RevisionCloud
             Point u = new((q.X - p.X) / Math.Max(d, 1e-10), (q.Y - p.Y) / Math.Max(d, 1e-10));
             lobes.Add(Arc(Add(center, u, -w / 2), Add(center, u, w / 2), shape.Depth * w / shape.Size));
         }
-        return [new CloudRun { Id = "cloud:curve", Commands = Path(OverlapTails(lobes, true)), Lobes = lobes }];
+        return [new CloudRun { Id = "cloud:curve", Commands = OverlapTails(lobes, true), Lobes = lobes }];
+    }
+
+    // Only the dimensions and radius change during a drag. Keep the approved
+    // kernel and sample order, including the final point at two pi.
+    private static class EllipseTable
+    {
+        internal const int Count = 2048;
+        internal static readonly Point[] Directions = Build();
+
+        private static Point[] Build()
+        {
+            var directions = new Point[Count + 1];
+            for (int i = 0; i <= Count; i++)
+            {
+                double t = (double)i / Count * Math.PI * 2;
+                directions[i] = new Point(Cos(t), Sin(t));
+            }
+            return directions;
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -1572,8 +1647,7 @@ internal static class RevisionCloud
 
         static void Append(StringBuilder text, Point p)
         {
-            text.Append(' ').Append(p.X.ToString("R", CultureInfo.InvariantCulture));
-            text.Append(' ').Append(p.Y.ToString("R", CultureInfo.InvariantCulture));
+            text.Append(CultureInfo.InvariantCulture, $" {p.X:R} {p.Y:R}");
         }
     }
 }

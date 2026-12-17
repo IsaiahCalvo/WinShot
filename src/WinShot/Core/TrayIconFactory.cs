@@ -55,8 +55,26 @@ internal static class TrayIconFactory
 
     // Icons are cached for the process: a NotifyIcon swap happens on every capture
     // confirmation, and each Create() otherwise costs an ICO decode plus a GDI handle.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(TrayIconVariant, int), SD.Icon>
-        Cache = new();
+    private const int IconSize = 32;
+
+    // The first tray mark needs neither a dictionary nor a bitmap compositor.
+    // Keep the stream path independent of the animated badges and their cache.
+    private static class Plain
+    {
+        internal static readonly SD.Icon Icon = Load();
+
+        private static SD.Icon Load()
+        {
+            using var stream = AppIcon.OpenStream();
+            return stream is null ? Render(TrayIconVariant.Normal, 1) : new SD.Icon(stream, IconSize, IconSize);
+        }
+    }
+
+    private static class Badges
+    {
+        internal static readonly System.Collections.Concurrent.ConcurrentDictionary<(TrayIconVariant, int), SD.Icon>
+            Cache = new();
+    }
 
     /// <summary>The tray mark, loaded from the shipped <c>winshot.ico</c> (never drawn from
     /// scratch — the exe, the tray and About must show the same mark).</summary>
@@ -64,6 +82,8 @@ internal static class TrayIconFactory
     /// do NOT dispose it. Disposing one hands the next caller a dead handle.</remarks>
     public static SD.Icon Create(TrayIconVariant variant = TrayIconVariant.Normal, double badgeScale = 1)
     {
+        if (variant == TrayIconVariant.Normal) return Plain.Icon;
+
         // Quantize so a running animation reuses a handful of cached icons instead of
         // allocating a GDI icon per frame. The ceiling is deliberately ABOVE the rest step:
         // ConfirmationBadgeScale returns >1 through the pop-in, and clamping the grid at 1.0
@@ -72,7 +92,7 @@ internal static class TrayIconFactory
         int step = variant == TrayIconVariant.Confirm
             ? Math.Clamp((int)Math.Round(badgeScale * BadgeSteps), 0, MaxBadgeStep)
             : BadgeSteps;
-        return Cache.GetOrAdd((variant, step), key => Render(key.Item1, key.Item2 / (double)BadgeSteps));
+        return Badges.Cache.GetOrAdd((variant, step), key => Render(key.Item1, key.Item2 / (double)BadgeSteps));
     }
 
     /// <summary>The mark while a take is running. Same cache, same mark — the recording
@@ -83,7 +103,7 @@ internal static class TrayIconFactory
     {
         // 32 px covers the shell's small-icon request at 100–200% scaling; Windows
         // downsamples for the smaller steps.
-        const int size = 32;
+        const int size = IconSize;
         using SD.Bitmap? source = AppIcon.Raster(size);
         using var bmp = new SD.Bitmap(size, size, SD.Imaging.PixelFormat.Format32bppArgb);
         using (var g = SD.Graphics.FromImage(bmp))

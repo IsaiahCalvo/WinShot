@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Installs WinShot the "professional" way: publishes a self-contained build to a
+  Uses the installed x64 .NET 8 Desktop Runtime when available. Pass
+  -SelfContained to include a compressed runtime. Publishes to a
   stable per-user location, creates Desktop + Start Menu shortcuts pointing there,
   and launches it. Autostart (the HKCU Run key) is owned by the app itself and is
   written on launch when "Launch at startup" is enabled in Settings.
@@ -13,6 +14,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\WinShot'),
+    [switch]$SelfContained,
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
@@ -21,10 +23,60 @@ $proj = Join-Path $repo 'src\WinShot\WinShot.csproj'
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 $stage = Join-Path $repo ('artifacts\install-stage-' + [Guid]::NewGuid().ToString('N'))
 
-Write-Host "Publishing self-contained build before stopping WinShot ..."
-dotnet publish $proj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:PublishSingleFile=false -o $stage --nologo
+$dotnet = Join-Path $env:ProgramW6432 'dotnet\dotnet.exe'
+$desktop = $false
+if (-not $SelfContained -and (Test-Path -LiteralPath $dotnet)) {
+    $desktop = [bool]((& $dotnet --list-runtimes) -match '^Microsoft\.WindowsDesktop\.App 8\.0\.\d+ ')
+}
+$portable = (-not $desktop).ToString().ToLowerInvariant()
+Write-Host "Publishing WinShot before stopping the installed app (self-contained: $portable) ..."
+dotnet publish $proj -c Release -r win-x64 --self-contained $portable "-p:PublishReadyToRun=$($desktop.ToString().ToLowerInvariant())" "-p:PublishSingleFile=$portable" "-p:EnableCompressionInSingleFile=$portable" -o $stage --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE; the installed app was not changed." }
-if (-not (Test-Path -LiteralPath (Join-Path $stage 'WinShot.exe'))) { throw 'Publish did not produce WinShot.exe.' }
+foreach ($required in 'WinShot.exe','THIRD_PARTY_NOTICES.md','licenses','Theme\Icons') {
+    if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Publish did not produce $required." }
+}
+
+# Only prune known app files. The previous dependency list identifies runtime
+# DLLs, including native ones. A compressed bundle has no loose dependency list.
+$oldFiles = @{}
+$oldLocales = @()
+if (Test-Path -LiteralPath (Join-Path $InstallDir 'WinShot.exe')) {
+    $depsPath = Join-Path $InstallDir 'WinShot.deps.json'
+    if (Test-Path -LiteralPath $depsPath) {
+        $deps = Get-Content -LiteralPath $depsPath -Raw | ConvertFrom-Json
+        foreach ($target in $deps.targets.PSObject.Properties) {
+            foreach ($package in $target.Value.PSObject.Properties) {
+                foreach ($asset in 'runtime','native') {
+                    foreach ($name in $package.Value.$asset.PSObject.Properties.Name) {
+                        if ($name -like '*.dll') { $oldFiles[[IO.Path]::GetFileName($name)] = $true }
+                    }
+                }
+            }
+        }
+    }
+    foreach ($name in 'WinShot.deps.json','WinShot.runtimeconfig.json','WinShot.pdb','libSkiaSharp.pdb',
+        'libSkiaSharp.dll','SkiaSharp.dll','Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll',
+        'Vortice.Direct3D11.dll','Vortice.DirectX.dll','Vortice.Mathematics.dll','Vortice.DXGI.dll',
+        'SharpGen.Runtime.dll','SharpGen.Runtime.COM.dll','zxing.dll',
+        'System.Text.Json.dll','System.IO.Pipelines.dll','System.Text.Encodings.Web.dll',
+        'ScreenRecorderLib.dll','ScreenRecorderLib.xml','ScreenRecorderLib.pdb',
+        'D3DCompiler_47_cor3.dll','PenImc_cor3.dll','PresentationNative_cor3.dll',
+        'vcruntime140_cor3.dll','wpfgfx_cor3.dll','createdump.exe') {
+        $oldFiles[$name] = $true
+    }
+    Get-ChildItem -LiteralPath $InstallDir -File -Filter 'mscordaccore_amd64_amd64_*.dll' | ForEach-Object {
+        $oldFiles[$_.Name] = $true
+    }
+    $oldLocales = Get-ChildItem -LiteralPath $InstallDir -Directory | Where-Object {
+        $_.Name -in 'cs','de','es','fr','it','ja','ko','pl','pt-BR','ru','tr','zh-Hans','zh-Hant' -and
+        -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    }
+    foreach ($locale in $oldLocales) {
+        Get-ChildItem -LiteralPath $locale.FullName -File -Filter '*.resources.dll' | ForEach-Object {
+            $oldFiles[(Join-Path $locale.Name $_.Name)] = $true
+        }
+    }
+}
 
 Write-Host "Stopping the installed WinShot ..."
 Get-Process WinShot -ErrorAction SilentlyContinue | Where-Object {
@@ -36,23 +88,43 @@ Get-Process WinShot -ErrorAction SilentlyContinue | Where-Object {
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 $backup = Join-Path $repo ('artifacts\install-backup-' + [Guid]::NewGuid().ToString('N'))
+function Move-PreviousFile([string]$RelativePath) {
+    $saved = Join-Path $backup $RelativePath
+    New-Item -ItemType Directory -Path (Split-Path -Parent $saved) -Force | Out-Null
+    Move-Item -LiteralPath (Join-Path $InstallDir $RelativePath) -Destination $saved
+}
 Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object {
-    $relative = [IO.Path]::GetRelativePath($stage, $_.FullName)
+    $source = $_.FullName
+    $relative = $source.Substring($stage.Length + 1)
+    $oldFiles.Remove($relative)
     $target = Join-Path $InstallDir $relative
     New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
-    try { Copy-Item -LiteralPath $_.FullName -Destination $target -Force }
-    catch [IO.IOException] {
+    try { Copy-Item -LiteralPath $source -Destination $target -Force }
+    catch [IO.IOException], [UnauthorizedAccessException] {
         # Windows can retain a file mapping briefly after the process exits.
         # Keep the old file in the repo's build artifacts before replacing it.
         if (-not (Test-Path -LiteralPath $target)) { throw }
-        $saved = Join-Path $backup $relative
-        New-Item -ItemType Directory -Path (Split-Path -Parent $saved) -Force | Out-Null
-        Move-Item -LiteralPath $target -Destination $saved
-        Copy-Item -LiteralPath $_.FullName -Destination $target
+        Move-PreviousFile $relative
+        Copy-Item -LiteralPath $source -Destination $target
     }
-    if ((Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+    if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
         throw "Installed file did not match the staged build: $relative"
     }
+}
+foreach ($relative in $oldFiles.Keys) {
+    $target = Join-Path $InstallDir $relative
+    if (Test-Path -LiteralPath $target -PathType Leaf) {
+        try { Remove-Item -LiteralPath $target -Force }
+        catch [IO.IOException] { Move-PreviousFile $relative }
+        catch [UnauthorizedAccessException] { Move-PreviousFile $relative }
+    }
+}
+foreach ($locale in $oldLocales) {
+    if (-not (Get-ChildItem -LiteralPath $locale.FullName -Force)) { [IO.Directory]::Delete($locale.FullName) }
+}
+if ((Resolve-Path -LiteralPath $stage).Path -eq $stage -and
+    (Split-Path -Parent $stage) -eq (Join-Path $repo 'artifacts')) {
+    Remove-Item -LiteralPath $stage -Recurse -Force
 }
 $exe = Join-Path $InstallDir 'WinShot.exe'
 if (-not (Test-Path $exe)) { throw "Publish failed: $exe not found." }

@@ -42,60 +42,49 @@ public static class ImageFormatChooser
     public static bool IsAuto(string? configured) =>
         string.Equals(configured, Auto, StringComparison.OrdinalIgnoreCase);
 
+    [ThreadStatic] private static BitmapData? _sampleData;
+
     /// <summary>PNG or JPEG for one bitmap, on its content alone.</summary>
-    public static string Choose(SD.Bitmap bmp)
+    public static unsafe string Choose(SD.Bitmap bmp)
     {
-        if (bmp.Width <= 0 || bmp.Height <= 0)
-            return "png";
+        int width = bmp.Width, height = bmp.Height;
+        if (width <= 0 || height <= 0) return "png";
 
-        // JPEG has no alpha channel, so a capture with real transparency — a window grab
-        // with rounded corners, an editor export over "None" — is never a candidate.
-        if (HasTransparency(bmp) || DistinctColourShare(bmp) < PhotographicColourShare)
-            return "png";
-
-        return "jpg";
-    }
-
-    /// <summary>
-    /// Distinct colours as a share of the pixels sampled, quantised to 5 bits per channel so
-    /// that JPEG-ish noise and anti-aliasing on text do not read as a photograph.
-    /// </summary>
-    private static double DistinctColourShare(SD.Bitmap bmp)
-    {
-        var seen = new HashSet<int>();
-        int sampled = 0;
-        foreach ((int x, int y) in SamplePoints(bmp))
-        {
-            SD.Color c = bmp.GetPixel(x, y);
-            seen.Add(((c.R >> 3) << 10) | ((c.G >> 3) << 5) | (c.B >> 3));
-            sampled++;
-        }
-        return sampled == 0 ? 0 : (double)seen.Count / sampled;
-    }
-
-    private static bool HasTransparency(SD.Bitmap bmp)
-    {
-        if (!SD.Image.IsAlphaPixelFormat(bmp.PixelFormat))
-            return false;
-
-        foreach ((int x, int y) in SamplePoints(bmp))
-        {
-            if (bmp.GetPixel(x, y).A < 255)
-                return true;
-        }
-        return false;
-    }
-
-    /// <summary>An even grid over the whole image — a corner crop would call a screenshot of
-    /// a photo viewer flat because its chrome is.</summary>
-    private static IEnumerable<(int X, int Y)> SamplePoints(SD.Bitmap bmp)
-    {
-        long pixels = (long)bmp.Width * bmp.Height;
+        long pixels = (long)width * height;
         int step = pixels <= MaxSamples ? 1 : (int)Math.Ceiling(Math.Sqrt((double)pixels / MaxSamples));
-        for (int y = 0; y < bmp.Height; y += step)
+        PixelFormat format = bmp.PixelFormat;
+        bool checkAlpha = SD.Image.IsAlphaPixelFormat(format);
+        // Native screen captures already have a four-byte BGRX layout. Asking
+        // GDI+ for an alpha conversion would copy the entire image to sample it.
+        if (format != PixelFormat.Format32bppRgb) format = PixelFormat.Format32bppArgb;
+        Span<uint> seen = stackalloc uint[1024]; // One bit for each RGB555 colour.
+        seen.Clear();
+        int sampled = 0;
+        var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
+            ImageLockMode.ReadOnly, format, _sampleData ??= new BitmapData());
+        try
         {
-            for (int x = 0; x < bmp.Width; x += step)
-                yield return (x, y);
+            for (int y = 0; y < height; y += step)
+            {
+                uint* row = (uint*)((byte*)data.Scan0 + (nint)y * data.Stride);
+                for (int x = 0; x < width; x += step)
+                {
+                    uint p = row[x];
+                    if (checkAlpha && p < 0xff000000) return "png";
+                    int word = (int)(((p >> 14) & 992) | ((p >> 11) & 31));
+                    seen[word] |= 1u << (int)((p >> 3) & 31);
+                    sampled++;
+                }
+            }
         }
+        finally
+        {
+            bmp.UnlockBits(data);
+            data.Scan0 = 0;
+        }
+
+        int distinct = 0;
+        foreach (uint word in seen) distinct += System.Numerics.BitOperations.PopCount(word);
+        return (double)distinct / sampled < PhotographicColourShare ? "png" : "jpg";
     }
 }

@@ -1201,10 +1201,10 @@ public class MeasureModeTests : IDisposable
         using var canvas = new Bitmap(64, 48, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(canvas);
 
-        Assert.Equal(new Rectangle(0, 0, 64, 48), FastRegionSelectorDialog.ClipRect(g, new Size(64, 48)));
+        Assert.Equal(new Rectangle(0, 0, 64, 48), SelectorChrome.ClipRect(g, new Size(64, 48)));
 
         g.SetClip(new Rectangle(8, 6, 10, 10));
-        Assert.Equal(new Rectangle(8, 6, 10, 10), FastRegionSelectorDialog.ClipRect(g, new Size(64, 48)));
+        Assert.Equal(new Rectangle(8, 6, 10, 10), SelectorChrome.ClipRect(g, new Size(64, 48)));
     }
 
     [Fact]

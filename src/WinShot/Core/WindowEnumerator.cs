@@ -1,7 +1,5 @@
 ﻿using System.Drawing;
-using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace WinShot.Core;
 
@@ -48,7 +46,7 @@ public static class WindowEnumerator
         return root != IntPtr.Zero ? root : hwnd;
     }
 
-    public static List<WindowInfo> GetTopLevelWindows(HashSet<IntPtr>? exclude = null)
+    public static unsafe List<WindowInfo> GetTopLevelWindows(HashSet<IntPtr>? exclude = null)
     {
         var windows = new List<WindowInfo>();
 
@@ -69,20 +67,24 @@ public static class WindowEnumerator
             if ((exStyle & WsExTransparent) != 0 && (exStyle & WsExLayered) != 0)
                 return true;
 
-            int length = GetWindowTextLength(hwnd);
-            if (length == 0) return true;
-            var sb = new StringBuilder(length + 1);
-            GetWindowText(hwnd, sb, sb.Capacity);
-            string title = sb.ToString();
-            if (title == "Program Manager") return true;
-
-            if (DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds, out Rect rect, Marshal.SizeOf<Rect>()) != 0)
+            const int capacity = 256;
+            char* buffer = stackalloc char[capacity];
+            int length = GetWindowText(hwnd, buffer, capacity);
+            // A borderless card can have a shape but no caption. Keep those
+            // targets without promoting every untitled desktop helper.
+            if (FrameBoundsOf(hwnd, out bool shaped) is not Rectangle bounds ||
+                (length == 0 && !shaped) || bounds.Width < 30 || bounds.Height < 30)
+                return true;
+            string title;
+            int full = length == capacity - 1 ? GetWindowTextLength(hwnd) : length;
+            if (full > length)
             {
-                if (!GetWindowRect(hwnd, out rect)) return true;
+                var longTitle = new char[full + 1];
+                fixed (char* text = longTitle)
+                    title = new string(text, 0, GetWindowText(hwnd, text, longTitle.Length));
             }
-
-            var bounds = Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
-            if (bounds.Width < 30 || bounds.Height < 30) return true;
+            else title = new string(buffer, 0, length);
+            if (title == "Program Manager") return true;
 
             windows.Add(new WindowInfo(hwnd, title, bounds));
             return true;
@@ -133,13 +135,34 @@ public static class WindowEnumerator
     private static List<SnapRect> DropCoveredControls(List<SnapRect> rects)
     {
         var kept = new List<SnapRect>(rects.Count);
+        // Index short controls by the horizontal strip containing their top.
+        // A containing control either starts in the same strip or spans a strip
+        // boundary. Always check those spanning controls, including windows.
+        const int spanning = 64;
+        Span<int> heads = stackalloc int[spanning + 1];
+        heads.Fill(-1);
+        Span<int> next = rects.Count <= 512 ? stackalloc int[rects.Count] : new int[rects.Count];
         foreach (var rect in rects)
         {
-            if (!rect.IsWindow && kept.Any(k => k.Bounds.Contains(rect.Bounds)))
-                continue;
+            var bounds = rect.Bounds;
+            int strip = (bounds.Top >> 7) & (spanning - 1);
+            var accepted = CollectionsMarshal.AsSpan(kept);
+            if (!rect.IsWindow && (Covered(accepted, next, heads[strip], bounds) ||
+                Covered(accepted, next, heads[spanning], bounds))) continue;
+
+            int bucket = (bounds.Top >> 7) == ((bounds.Bottom - 1) >> 7) ? strip : spanning;
+            next[kept.Count] = heads[bucket];
+            heads[bucket] = kept.Count;
             kept.Add(rect);
         }
         return kept;
+
+        static bool Covered(ReadOnlySpan<SnapRect> kept, ReadOnlySpan<int> next, int start, Rectangle bounds)
+        {
+            for (int i = start; i >= 0; i = next[i])
+                if (kept[i].Bounds.Contains(bounds)) return true;
+            return false;
+        }
     }
 
     /// <summary>
@@ -157,11 +180,14 @@ public static class WindowEnumerator
         private readonly HashSet<IntPtr>? _exclude;
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
         private readonly int _budgetMs;
+        private readonly EnumWindowsProc _childCallback;
+        private Rectangle _parentBounds;
 
         public SnapScan(HashSet<IntPtr>? exclude, int budgetMs)
         {
             _exclude = exclude;
             _budgetMs = budgetMs;
+            _childCallback = (child, _) => CollectChild(child, _parentBounds);
         }
 
         /// <summary>Top-level window. False stops the enumeration; true means "carry on".</summary>
@@ -177,10 +203,11 @@ public static class WindowEnumerator
             Descend(hwnd, frame);
 
             // The client area is a rung of its own wherever the frame adds chrome around it.
-            if (ClientRectOf(hwnd) is Rectangle client && client != frame &&
-                client.Width > 0 && client.Height > 0)
+            if (ClientRectOf(hwnd) is Rectangle client)
             {
-                Rects.Add(new SnapRect(hwnd, client, IsWindow: false));
+                client.Intersect(frame);
+                if (client != frame && client.Width > 0 && client.Height > 0)
+                    Rects.Add(new SnapRect(hwnd, client, IsWindow: false));
             }
 
             Rects.Add(new SnapRect(hwnd, frame, IsWindow: true));
@@ -216,13 +243,13 @@ public static class WindowEnumerator
         {
             if (!_descended.Add(hwnd))
                 return;
-            try
-            {
-                EnumChildWindows(hwnd, (child, _) => CollectChild(child, bounds), IntPtr.Zero);
-            }
-            catch (Exception)
-            {
-            }
+            // Enumeration is synchronous. Restore the parent after nested
+            // callbacks so one delegate can serve the entire walk.
+            var previous = _parentBounds;
+            _parentBounds = bounds;
+            try { EnumChildWindows(hwnd, _childCallback, IntPtr.Zero); }
+            catch (Exception) { }
+            finally { _parentBounds = previous; }
         }
 
         private bool Skip(IntPtr hwnd) =>
@@ -240,7 +267,7 @@ public static class WindowEnumerator
     {
         if (DwmGetWindowAttributeInt(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
             return false;
-        if (IgnoreClassNames.Contains(ClassNameOf(hwnd), StringComparer.OrdinalIgnoreCase))
+        if (IgnoredClass(hwnd))
             return false;
 
         long exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
@@ -257,15 +284,110 @@ public static class WindowEnumerator
     /// resize border, falling back to GetWindowRect where DWM has no answer. Null if neither
     /// call succeeds.
     /// </summary>
-    private static Rectangle? FrameBoundsOf(IntPtr hwnd)
+    internal static Rectangle? FrameBoundsOf(IntPtr hwnd) => FrameBoundsOf(hwnd, out _);
+
+    private static unsafe Rectangle? FrameBoundsOf(IntPtr hwnd, out bool shaped)
     {
-        if (DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds, out Rect frame, Marshal.SizeOf<Rect>()) != 0 &&
-            !GetWindowRect(hwnd, out frame))
-        {
-            return null;
-        }
-        return Rectangle.FromLTRB(frame.Left, frame.Top, frame.Right, frame.Bottom);
+        // Clip once, after applying the window shape and before SnapScan descends.
+        // Client and child rectangles then inherit the same physical screen limit.
+        if (VisibleFrameOf(hwnd, out shaped) is not Rectangle frame) return null;
+        const int nearest = 2; // MONITOR_DEFAULTTONEAREST
+        var info = new MonitorInfo { Size = sizeof(MonitorInfo) };
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd, nearest), ref info)) return frame;
+        Rectangle monitor = info.Monitor.Bounds;
+        if (monitor.Contains(frame)) return frame;
+
+        char* buffer = stackalloc char[256];
+        int length = GetClassName(hwnd, buffer, 256);
+        return ClampFrameToMonitor(frame, monitor, IsZoomed(hwnd), new ReadOnlySpan<char>(buffer, length));
     }
+
+    internal static Rectangle ClampFrameToMonitor(Rectangle frame, Rectangle monitor,
+        bool maximized, ReadOnlySpan<char> className)
+    {
+        Rectangle inside = Rectangle.Intersect(frame, monitor);
+        if (maximized || className.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+            className.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase))
+            return inside;
+
+        // Borderless apps can cover a display without setting IsZoomed. Require
+        // both a thin overhang and 95% coverage to preserve real spanning windows.
+        const int margin = 16;
+        return inside.Width > 0 && inside.Height > 0 &&
+            inside.Left - frame.Left <= margin && inside.Top - frame.Top <= margin &&
+            frame.Right - inside.Right <= margin && frame.Bottom - inside.Bottom <= margin &&
+            (long)inside.Width * inside.Height * 20 >= (long)frame.Width * frame.Height * 19
+            ? inside : frame;
+    }
+
+    private static Rectangle? VisibleFrameOf(IntPtr hwnd, out bool shaped)
+    {
+        shaped = false;
+        Rectangle? frame = DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds,
+            out Rect dwm, Marshal.SizeOf<Rect>()) == 0 && dwm.Right > dwm.Left && dwm.Bottom > dwm.Top
+            ? dwm.Bounds : null;
+        if (!GetWindowRect(hwnd, out Rect raw)) return frame;
+
+        // All three RECTs have exclusive right/bottom edges. HRGN coordinates
+        // start at the raw window origin, including any invisible resize border.
+        int kind = GetWindowRgnBox(hwnd, out Rect box);
+        if (kind == 1) return null; // NULLREGION: no visible pixels
+        shaped = kind is 2 or 3;
+        return VisibleBounds(raw.Bounds, frame, shaped ? box.Bounds : null);
+    }
+
+    internal static Rectangle VisibleBounds(Rectangle raw, Rectangle? frame, Rectangle? localRegion)
+    {
+        var bounds = frame is Rectangle visible ? Rectangle.Intersect(raw, visible) : raw;
+        if (localRegion is Rectangle box)
+        {
+            box.Offset(raw.Location);
+            bounds.Intersect(box);
+        }
+        return bounds;
+    }
+
+    internal static Region? WindowRegionInCapture(IntPtr hwnd, Rectangle capture)
+    {
+        if (!GetWindowRect(hwnd, out Rect raw)) return null;
+        IntPtr region = CreateRectRgn(0, 0, 0, 0);
+        if (region == IntPtr.Zero) return null;
+        try
+        {
+            if (GetWindowRgn(hwnd, region) is not (2 or 3)) return null;
+            using var shape = Region.FromHrgn(region);
+            shape.Translate(raw.Left - capture.Left, raw.Top - capture.Top);
+            return shape.Clone();
+        }
+        finally { DeleteObject(region); }
+    }
+
+    internal static int CornerRadius(IntPtr hwnd)
+    {
+        const int cornerPreference = 33, round = 2, roundSmall = 3;
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ||
+            IsZoomed(hwnd) || IsWindowArranged(hwnd))
+            return 0;
+
+        // A custom frame may explicitly opt into DWM rounding without WS_CAPTION.
+        if (DwmGetWindowAttributeInt(hwnd, cornerPreference, out int preference, sizeof(int)) == 0 &&
+            preference is round or roundSmall)
+        {
+            int dip = preference == roundSmall ? WindowShadowTrim.RoundSmallRadiusDip : WindowShadowTrim.RoundRadiusDip;
+            int dpi = GetDpiForWindow(hwnd);
+            return (int)Math.Round(dip * (dpi > 0 ? dpi : 96) / 96d);
+        }
+        return WindowShadowTrim.RadiusFor(hwnd);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowArranged(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetDpiForWindow(IntPtr hwnd);
 
     private static Rectangle? ClientRectOf(IntPtr hwnd)
     {
@@ -277,18 +399,36 @@ public static class WindowEnumerator
         return new Rectangle(origin.X, origin.Y, c.Right - c.Left, c.Bottom - c.Top);
     }
 
-    private static string ClassNameOf(IntPtr hwnd)
+    private static unsafe bool IgnoredClass(IntPtr hwnd)
     {
-        var sb = new StringBuilder(256);
-        int length = GetClassName(hwnd, sb, sb.Capacity);
-        return length > 0 ? sb.ToString() : "";
+        char* buffer = stackalloc char[256];
+        int length = GetClassName(hwnd, buffer, 256);
+        var name = new ReadOnlySpan<char>(buffer, length);
+        foreach (string ignored in IgnoreClassNames)
+            if (name.Equals(ignored, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
     {
         public int Left, Top, Right, Bottom;
+        public readonly Rectangle Bounds => Rectangle.FromLTRB(Left, Top, Right, Bottom);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public Rect Monitor, Work;
+        public int Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PointStruct
@@ -342,14 +482,26 @@ public static class WindowEnumerator
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLength(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    private static extern unsafe int GetWindowText(IntPtr hWnd, char* lpString, int nMaxCount);
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgnBox(IntPtr hwnd, out Rect box);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowRgn(IntPtr hwnd, IntPtr region);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRectRgn(int left, int top, int right, int bottom);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr region);
 
     [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
@@ -361,7 +513,7 @@ public static class WindowEnumerator
     private static extern bool ClientToScreen(IntPtr hWnd, ref PointStruct point);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    private static extern unsafe int GetClassName(IntPtr hWnd, char* lpClassName, int nMaxCount);
 
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(PointStruct point);

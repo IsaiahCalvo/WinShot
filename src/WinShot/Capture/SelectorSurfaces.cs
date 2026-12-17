@@ -23,17 +23,20 @@ internal static class SelectorSurfaces
     /// <summary>Hides a shown surface without giving up its DWM composition, so re-showing is free.</summary>
     public static void Park(WF.Form form)
     {
-        if (form.IsDisposed || !form.IsHandleCreated) return;
-        ScrollCaptureChromeAlpha(form.Handle, 0);
-        SetClickThrough(form.Handle, true);
+        if (form.IsDisposed) return;
+        // Set the opening alpha even when this is the first show of a surface.
+        IntPtr handle = form.Handle;
+        ScrollCaptureChromeAlpha(handle, 0);
+        SetClickThrough(handle, true);
     }
 
     /// <summary>Brings a parked surface back to <paramref name="alpha"/> and makes it clickable again.</summary>
     public static void Unpark(WF.Form form, byte alpha)
     {
-        if (form.IsDisposed || !form.IsHandleCreated) return;
-        SetClickThrough(form.Handle, false);
-        ScrollCaptureChromeAlpha(form.Handle, alpha);
+        if (form.IsDisposed) return;
+        IntPtr handle = form.Handle;
+        SetClickThrough(handle, false);
+        ScrollCaptureChromeAlpha(handle, alpha);
     }
 
     private static void ScrollCaptureChromeAlpha(IntPtr handle, byte alpha)

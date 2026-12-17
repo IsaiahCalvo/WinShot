@@ -23,7 +23,9 @@ public partial class EditorWindow : Window
     /// Takes another region shot and adds it to this canvas. The editor hides for the
     /// duration — it is almost certainly covering whatever the user wants to grab.
     /// </summary>
-    private async void OnAddCapture(object sender, RoutedEventArgs e)
+    private void OnAddCapture(object sender, RoutedEventArgs e) => RunEditorAction(OnAddCaptureAsync);
+
+    private async Task OnAddCaptureAsync()
     {
         if (_sourceOperationActive) return;
         if (RegionCaptureProvider is not { } capture) return;
@@ -50,9 +52,13 @@ public partial class EditorWindow : Window
         {
             if (!_closed)
             {
-                Show();
-                WindowState = state;
-                Activate();
+                try
+                {
+                    Show();
+                    WindowState = state;
+                    Activate();
+                }
+                catch { shot?.Dispose(); throw; }
             }
         }
 
@@ -99,14 +105,13 @@ public partial class EditorWindow : Window
         int height = before.Height + capture.Height;
 
         var after = new SD.Bitmap(width, height, SD.Imaging.PixelFormat.Format32bppArgb);
+        _owned.Add(after);
         using (var g = SD.Graphics.FromImage(after))
         {
             g.Clear(SD.Color.Transparent);
             g.DrawImageUnscaled(before, 0, 0);
             g.DrawImageUnscaled(capture, 0, before.Height);
         }
-        _owned.Add(after);
-
         _source = after;
         await OnSourceReplacedAsync();
         if (_closed) return;
@@ -123,7 +128,9 @@ public partial class EditorWindow : Window
     /// and copies it. OCR was reachable only from the tray and the quick-actions card, so
     /// once an image was open in the editor the only way to read it was to close the editor.
     /// </summary>
-    private async void OnExtractText(object sender, RoutedEventArgs e)
+    private void OnExtractText(object sender, RoutedEventArgs e) => RunEditorAction(OnExtractTextAsync);
+
+    private async Task OnExtractTextAsync()
     {
         if (_sourceOperationActive || _ocrRunning) return;
         // A cold read of a large region takes seconds with nothing on screen; two clicks
@@ -140,6 +147,7 @@ public partial class EditorWindow : Window
             flat = Flatten();
             if (_pendingCrop is SD.Rectangle region && region.Width > 1 && region.Height > 1)
             {
+                region.Offset(-(int)_canvasBounds.X, -(int)_canvasBounds.Y);
                 SD.Bitmap cropped = CaptureService.Crop(flat, region);
                 flat.Dispose();
                 flat = cropped;

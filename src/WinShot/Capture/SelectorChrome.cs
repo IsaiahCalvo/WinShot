@@ -15,7 +15,7 @@ internal static class SelectorChrome
 {
     internal const float SelectionBorderWidth = 1f;
     private const int CrosshairGapPx = 10;
-    private const double LiveDesktopOpacity = 0.45;
+    internal const byte LiveAlpha = 115;
 
     /// <summary>Logical padding around a pill's text, and its corner radius.</summary>
     private const int PillPadX = 16;
@@ -87,10 +87,6 @@ internal static class SelectorChrome
         g.TextRenderingHint = prevHint;
     }
 
-    /// <summary>LiveDesktopOpacity as a layered-window alpha, for SetLayeredAlpha resets
-    /// on pooled surfaces whose alpha was flipped to 255 by a previous frozen swap.</summary>
-    internal const byte LiveAlpha = (byte)(LiveDesktopOpacity * 255);
-
     /// <summary>Shared overlay-surface setup for a selector coordinator form or one of its panes.</summary>
     public static void ConfigureSurface(WF.Form form)
     {
@@ -101,7 +97,7 @@ internal static class SelectorChrome
         form.KeyPreview = true;
         form.ShowInTaskbar = false;
         form.StartPosition = WF.FormStartPosition.Manual;
-        form.TopMost = true;
+        SelectorForeground.KeepAboveOnCreate(form);
         // The selector opens BEFORE the freeze snapshot is taken (so the hotkey feels
         // instant); exclusion keeps these surfaces out of that deferred snapshot and out
         // of any confirm-time live grab. WGC/Desktop Duplication honor display affinity;
@@ -114,7 +110,37 @@ internal static class SelectorChrome
     /// translucent overlays, leaving the changing desktop visible without background work.</summary>
     public static void ConfigurePresentation(WF.Form form, bool freezeScreen)
     {
-        form.Opacity = freezeScreen ? 1.0 : LiveDesktopOpacity;
+        form.Opacity = freezeScreen ? 1.0 : LiveAlpha / 255.0;
+    }
+
+    internal static void PaintGround(SD.Graphics g, SD.Size client, SD.Bitmap? dimmed)
+    {
+        SD.Rectangle area = ClipRect(g, client);
+        if (area.Width <= 0 || area.Height <= 0)
+            return;
+
+        if (dimmed is null)
+        {
+            using var dim = new SD.SolidBrush(SD.Color.FromArgb(LiveAlpha, SD.Color.Black));
+            g.FillRectangle(dim, area);
+            return;
+        }
+
+        var compositing = g.CompositingMode;
+        g.CompositingMode = SD.Drawing2D.CompositingMode.SourceCopy;
+        try { g.DrawImage(dimmed, area, area.X, area.Y, area.Width, area.Height, SD.GraphicsUnit.Pixel); }
+        finally { g.CompositingMode = compositing; }
+    }
+
+    internal static SD.Rectangle ClipRect(SD.Graphics g, SD.Size clientSize)
+    {
+        // Clamp before converting because an unbounded GDI+ clip exceeds the integer range.
+        SD.RectangleF clip = g.ClipBounds;
+        return SD.Rectangle.FromLTRB(
+            (int)Math.Clamp(Math.Floor(clip.Left), 0, clientSize.Width),
+            (int)Math.Clamp(Math.Floor(clip.Top), 0, clientSize.Height),
+            (int)Math.Clamp(Math.Ceiling(clip.Right), 0, clientSize.Width),
+            (int)Math.Clamp(Math.Ceiling(clip.Bottom), 0, clientSize.Height));
     }
 
     /// <summary>Draws the crosshair guide lines (shadow + line) with a gap around the cursor.

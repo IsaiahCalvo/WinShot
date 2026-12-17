@@ -76,13 +76,11 @@ public static class ScrollingCaptureService
     /// frame = comfortable-speed scrolling tracks continuously instead of needing recovery.</summary>
     private const int ManualPollMs = 30;
 
-    /// <summary>Auto mode: wait after injecting wheel input before sampling the frame.</summary>
-    private const int AutoSettleMs = 350;
-
-    /// <summary>Auto mode: re-captures while waiting for the frame to settle (animations,
-    /// lazy-load) — two consecutive identical grabs = settled.</summary>
-    private const int StabilizeAttempts = 4;
-    private const int StabilizePollMs = 120;
+    // Only unchanged pages pay the old minimum wait. A late first paint still
+    // has until the original maximum (350 + 3 * 120 ms) to finish moving.
+    private const int AutoPollMs = 20;
+    internal const int NoMovementMs = 470;
+    internal const int SettleTimeoutMs = 710;
 
     /// <summary>Auto mode: consecutive identical frames after a scroll = end of content.
     /// 3 (not 2) so a lazy-loading page gets ~2 extra seconds to produce new content.</summary>
@@ -118,7 +116,7 @@ public static class ScrollingCaptureService
         {
             try
             {
-                var loop = new Loop(screenRegion, presetDirection, autoScroll, status, hint, preview, ct, frameSource, paneScoped, cursorSource, scrollInput, reverse);
+                using var loop = new Loop(screenRegion, presetDirection, autoScroll, status, hint, preview, ct, frameSource, paneScoped, cursorSource, scrollInput, reverse);
                 return loop.Run();
             }
             catch (Exception ex)
@@ -129,11 +127,45 @@ public static class ScrollingCaptureService
         }, CancellationToken.None).ConfigureAwait(false);
     }
 
+    // The caller owns the pre-scroll frame. Transfer just the settled sample
+    // back to it and release every intermediate frame, even on cancellation.
+    internal static SD.Bitmap? PollAfterScroll(SD.Bitmap before, Func<SD.Bitmap> grab,
+        Func<int, bool> wait, Func<long> milliseconds)
+    {
+        long start = milliseconds();
+        SD.Bitmap? previous = null;
+        bool changed = false;
+        try
+        {
+            while (milliseconds() - start < SettleTimeoutMs && wait(AutoPollMs))
+            {
+                var current = grab();
+                using var prior = previous;
+                previous = current;
+                // Vectorized equality stops at the first difference and catches
+                // small changes that a sparse hash of the viewport could miss.
+                if (!ImageStitcher.FramesIdentical(prior ?? before, current))
+                {
+                    changed = true;
+                    continue;
+                }
+                if (milliseconds() - start < NoMovementMs &&
+                    (!changed || ImageStitcher.FramesIdentical(before, current)))
+                    continue;
+
+                previous = null;
+                return current;
+            }
+            return null;
+        }
+        finally { previous?.Dispose(); }
+    }
+
     // =====================================================================
     //  Capture loop
     // =====================================================================
 
-    private sealed class Loop
+    private sealed class Loop : IDisposable
     {
         private readonly SD.Rectangle _region;
         private readonly Func<bool> _autoScroll;
@@ -290,87 +322,85 @@ public static class ScrollingCaptureService
                      $"direction={_direction?.ToString() ?? "auto-detect"}");
             var elapsed = System.Diagnostics.Stopwatch.StartNew();
             bool discard = false;
-            try
+            bool WaitForPoll(int ms)
             {
-                while (elapsed.ElapsedMilliseconds < ManualTimeoutMs)
+                Sleep(ms);
+                discard = EscPressed();
+                return !discard && !_ct.IsCancellationRequested;
+            }
+
+            while (elapsed.ElapsedMilliseconds < ManualTimeoutMs)
+            {
+                if (EscPressed()) { discard = true; break; }
+                if (_ct.IsCancellationRequested) break; // Done — finalize with result
+
+                var frame = _scrolledBeforeFrame && _lastFrame != null
+                    ? PollAfterScroll(_lastFrame, GrabFrame, WaitForPoll, () => elapsed.ElapsedMilliseconds)
+                    : GrabFrame();
+                if (frame is null)
                 {
-                    if (EscPressed()) { discard = true; break; }
-                    if (_ct.IsCancellationRequested) break; // Done — finalize with result
-
-                    var frame = CaptureFrame();
-
-                    // Manual-mode fast path: a 16-row sparse hash spots the (very common)
-                    // "nothing moved since last poll" case for ~0.5ms instead of a full
-                    // signature build + match — that's what lets the poll run at 30ms.
+                    if (!discard && !_ct.IsCancellationRequested)
+                        _status("Stopped — the page kept moving. Captured through the last stable frame.");
+                    break;
+                }
+                try
+                {
+                    // A sparse probe avoids a full signature and match while paused.
                     bool skip = false;
                     if (!_scrolledBeforeFrame && (_prevSig is not null || _horizontal.Width > 0))
                     {
                         ulong probe = ScrollMatcher.SparseProbe(frame);
-                        if (probe == _lastProbe)
-                        {
-                            frame.Dispose();
-                            skip = true;
-                        }
-                        else
-                        {
-                            _lastProbe = probe;
-                        }
+                        skip = probe == _lastProbe;
+                        _lastProbe = probe;
                     }
 
-                    if (!skip)
-                    {
-                        if (_direction == ScrollDirection.Horizontal)
-                        {
-                            if (!ProcessHorizontal(frame)) break;
-                        }
-                        else
-                        {
-                            if (!ProcessVertical(frame)) break;
-                        }
-                    }
-
-                    if (_ct.IsCancellationRequested) break;
-                    if (EscPressed()) { discard = true; break; }
-                    if (!Pace()) break; // injects auto-scroll or sleeps the manual poll
+                    if (!skip && !(_direction == ScrollDirection.Horizontal
+                        ? ProcessHorizontal(frame) : ProcessVertical(frame)))
+                        break;
                 }
+                finally
+                {
+                    // Only an adopted frame survives this iteration. The next adoption
+                    // disposes it, or the loop does so on cancellation or failure.
+                    if (!ReferenceEquals(frame, _lastFrame)) frame.Dispose();
+                }
+
+                if (_ct.IsCancellationRequested) break;
+                if (EscPressed()) { discard = true; break; }
+                if (!Pace()) break; // injects auto-scroll or sleeps the manual poll
             }
-            finally
-            {
-                if (!discard)
-                    AttachTrailingBandOnce();
-            }
+
+            if (!discard)
+                AttachTrailingBandOnce();
 
             Log.Info($"Scroll: finished — {( _direction == ScrollDirection.Horizontal ? $"{_horizontal.Width}px wide" : $"{_stitch.Height}px tall")} " +
                      $"frames={_stitchedFrames} seen={_framesSeen} bands={_runningHeader}/{_runningFooter}/" +
                      $"{_runningLeftBand}/{_runningRightBand} method={_method} state={_state}{(discard ? " (discarded)" : "")}");
 
-            if (discard)
+            if (discard) return null;
+            bool horizontal = _direction == ScrollDirection.Horizontal;
+            var result = horizontal ? _horizontal.Take() : _stitch.Take();
+            try
             {
-                _lastFrame?.Dispose();
-                _firstFrameKeep?.Dispose();
-                _horizontal.Dispose();
-                _stitch.Dispose();
-                _strip?.Dispose();
-                _horizontalStrip?.Dispose();
-                return null;
+                if (!horizontal && result is not null)
+                    DeduplicateStaticRails(result);
+                return Unflip(result);
             }
+            catch
+            {
+                result?.Dispose();
+                throw;
+            }
+        }
 
-            _strip?.Dispose();
-            _horizontalStrip?.Dispose();
-            if (_direction == ScrollDirection.Horizontal)
-            {
-                _lastFrame?.Dispose();
-                _firstFrameKeep?.Dispose();
-                _stitch.Dispose();
-                return Unflip(_horizontal.Take());
-            }
-            _horizontal.Dispose();
-            var vertical = _stitch.Take();
-            if (vertical is not null)
-                vertical = DeduplicateStaticRails(vertical);
+        public void Dispose()
+        {
             _lastFrame?.Dispose();
             _firstFrameKeep?.Dispose();
-            return Unflip(vertical);
+            _horizontal.Dispose();
+            _stitch.Dispose();
+            _strip?.Dispose();
+            _horizontalStrip?.Dispose();
         }
 
         /// <summary>Puts a reverse capture back the right way up, once, at the end.</summary>
@@ -383,33 +413,20 @@ public static class ScrollingCaptureService
 
         // ------------------------------------------------------------ frames
 
-        private SD.Bitmap CaptureFrame()
+        private SD.Bitmap GrabFrame()
         {
-            SD.Bitmap frame = GrabSettledFrame();
-            if (_reverse)
-                frame.RotateFlip(SD.RotateFlipType.RotateNoneFlipY);
-            return frame;
-        }
-
-        private SD.Bitmap GrabSettledFrame()
-        {
-            if (!_scrolledBeforeFrame)
-                return _grab(_region);
-
-            // After injected scroll input: wait for the region to settle (two consecutive
-            // identical grabs) so animations/lazy-load aren't measured mid-flight.
-            var current = _grab(_region);
-            for (int attempt = 1; attempt < StabilizeAttempts && !_ct.IsCancellationRequested; attempt++)
+            var frame = _grab(_region);
+            try
             {
-                Sleep(StabilizePollMs);
-                var next = _grab(_region);
-                bool settled = ImageStitcher.FramesIdentical(current, next);
-                current.Dispose();
-                current = next;
-                if (settled)
-                    break;
+                // The stored pre-scroll frame is already in stitch coordinates.
+                if (_reverse) frame.RotateFlip(SD.RotateFlipType.RotateNoneFlipY);
+                return frame;
             }
-            return current;
+            catch
+            {
+                frame.Dispose();
+                throw;
+            }
         }
 
         // ------------------------------------------------------------ vertical
@@ -430,7 +447,6 @@ public static class ScrollingCaptureService
 
             if (ScrollMatcher.Identical(_prevSig, sig))
             {
-                frame.Dispose();
                 if (!auto || _state != Track.Tracking)
                     return true; // manual pause / transient during auto-recovery
 
@@ -623,7 +639,6 @@ public static class ScrollingCaptureService
             {
                 _midAnimationSkips++;
                 Log.Info($"Scroll: mid-animation frame (peak fraction {ScrollMatcher.LastPeakFraction:0.00}) — re-grabbing");
-                frame.Dispose();
                 return true;
             }
 
@@ -1263,7 +1278,6 @@ public static class ScrollingCaptureService
 
             if (ImageStitcher.FramesIdentical(_lastFrame!, frame))
             {
-                frame.Dispose();
                 if (!auto || _state != Track.Tracking)
                     return true;
 
@@ -1504,7 +1518,7 @@ public static class ScrollingCaptureService
                     SendScrollStep(up: _state == Track.Lost, singleNotch: true);
                 }
                 _scrolledBeforeFrame = true;
-                return Sleep(AutoSettleMs);
+                return true;
             }
 
             _scrolledBeforeFrame = false;
@@ -1613,9 +1627,10 @@ public static class ScrollingCaptureService
             if (!force && _previewClock.ElapsedMilliseconds < PreviewThrottleMs)
                 return;
             _previewClock.Restart();
+            SD.Bitmap? snap = null;
             try
             {
-                SD.Bitmap? snap = _direction == ScrollDirection.Horizontal
+                snap = _direction == ScrollDirection.Horizontal
                     ? _horizontalStrip?.SnapshotWhole()
                     : _strip?.SnapshotWhole();
                 snap = Unflip(snap); // the strip is stitched in flipped space on a reverse run
@@ -1624,6 +1639,7 @@ public static class ScrollingCaptureService
             }
             catch (Exception ex)
             {
+                snap?.Dispose();
                 Log.Error("Scrolling capture: live preview failed (non-fatal)", ex);
             }
         }
@@ -1674,6 +1690,22 @@ public static class ScrollingCaptureService
     //  on every frame — O(n²) over a capture; this grows in chunks instead)
     // =====================================================================
 
+    // A new buffer is owned by the caller only once the copy has succeeded.
+    private static SD.Bitmap CreateBuffer(int width, int height, Action<SD.Bitmap> initialize)
+    {
+        var bitmap = new SD.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            initialize(bitmap);
+            return bitmap;
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
+    }
+
     private sealed class StitchBuffer : IDisposable
     {
         private SD.Bitmap? _buffer;
@@ -1721,8 +1753,8 @@ public static class ScrollingCaptureService
                 _buffer = null;
                 return exact;
             }
-            var trimmed = new SD.Bitmap(_width, Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            ImageStitcher.CopyRowsInto(_buffer, 0, Height, trimmed, 0);
+            var trimmed = CreateBuffer(_width, Height, dest =>
+                ImageStitcher.CopyRowsInto(_buffer, 0, Height, dest, 0));
             _buffer.Dispose();
             _buffer = null;
             return trimmed;
@@ -1740,12 +1772,14 @@ public static class ScrollingCaptureService
                 return;
             int current = _buffer?.Height ?? Math.Min(2048, _maxHeight);
             int cap = Math.Min(_maxHeight, Math.Max(rows, checked(current * 2)));
-            var grown = new SD.Bitmap(_width, cap, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            if (_buffer is not null)
+            var grown = CreateBuffer(_width, cap, grown =>
             {
-                ImageStitcher.CopyRowsInto(_buffer, 0, Height, grown, 0);
-                _buffer.Dispose();
-            }
+                if (_buffer is not null)
+                {
+                    ImageStitcher.CopyRowsInto(_buffer, 0, Height, grown, 0);
+                }
+            });
+            _buffer?.Dispose();
             _buffer = grown;
         }
     }
@@ -1860,8 +1894,8 @@ public static class ScrollingCaptureService
                 _buffer = null;
                 return exact;
             }
-            var trimmed = new SD.Bitmap(Width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            ImageStitcher.CopyColumnsInto(_buffer, 0, Width, trimmed, 0);
+            var trimmed = CreateBuffer(Width, _height, dest =>
+                ImageStitcher.CopyColumnsInto(_buffer, 0, Width, dest, 0));
             _buffer.Dispose();
             _buffer = null;
             return trimmed;
@@ -1878,12 +1912,14 @@ public static class ScrollingCaptureService
             if (_buffer is not null && columns <= _buffer.Width) return;
             int current = _buffer?.Width ?? Math.Min(2048, _maxWidth);
             int capacity = Math.Min(_maxWidth, Math.Max(columns, checked(current * 2)));
-            var grown = new SD.Bitmap(capacity, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            if (_buffer is not null)
+            var grown = CreateBuffer(capacity, _height, grown =>
             {
-                ImageStitcher.CopyColumnsInto(_buffer, 0, Width, grown, 0);
-                _buffer.Dispose();
-            }
+                if (_buffer is not null)
+                {
+                    ImageStitcher.CopyColumnsInto(_buffer, 0, Width, grown, 0);
+                }
+            });
+            _buffer?.Dispose();
             _buffer = grown;
             GrowthCount++;
         }
@@ -1932,13 +1968,15 @@ public static class ScrollingCaptureService
             double scale = Math.Min(1.0, MaxPreviewWidth / (double)_used);
             int width = Math.Max(1, (int)Math.Round(_used * scale));
             int height = Math.Max(1, (int)Math.Round(_height * scale));
-            var snapshot = new SD.Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using var graphics = SD.Graphics.FromImage(snapshot);
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-            graphics.DrawImage(_strip,
-                new SD.Rectangle(0, 0, width, height),
-                new SD.Rectangle(0, 0, _used, _height),
-                SD.GraphicsUnit.Pixel);
+            var snapshot = CreateBuffer(width, height, snapshot =>
+            {
+                using var graphics = SD.Graphics.FromImage(snapshot);
+                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                graphics.DrawImage(_strip,
+                    new SD.Rectangle(0, 0, width, height),
+                    new SD.Rectangle(0, 0, _used, _height),
+                    SD.GraphicsUnit.Pixel);
+            });
             return snapshot;
         }
 
@@ -1952,16 +1990,18 @@ public static class ScrollingCaptureService
         {
             if (_strip is not null && columns <= _strip.Width) return;
             int capacity = Math.Max(columns, (_strip?.Width ?? 1024) * 2);
-            var grown = new SD.Bitmap(capacity, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            if (_strip is not null)
+            var grown = CreateBuffer(capacity, _height, grown =>
             {
-                using var graphics = SD.Graphics.FromImage(grown);
-                graphics.DrawImage(_strip,
-                    new SD.Rectangle(0, 0, _used, _height),
-                    new SD.Rectangle(0, 0, _used, _height),
-                    SD.GraphicsUnit.Pixel);
-                _strip.Dispose();
-            }
+                if (_strip is not null)
+                {
+                    using var graphics = SD.Graphics.FromImage(grown);
+                    graphics.DrawImage(_strip,
+                        new SD.Rectangle(0, 0, _used, _height),
+                        new SD.Rectangle(0, 0, _used, _height),
+                        SD.GraphicsUnit.Pixel);
+                    _strip.Dispose();
+                }
+            });
             _strip = grown;
         }
     }
@@ -2017,13 +2057,15 @@ public static class ScrollingCaptureService
             double s = Math.Min(1.0, WindowHeight / (double)_used);
             int w = Math.Max(1, (int)Math.Round(_width * s));
             int h = Math.Max(1, (int)Math.Round(_used * s));
-            var snap = new SD.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using var g = SD.Graphics.FromImage(snap);
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-            g.DrawImage(_strip,
-                new SD.Rectangle(0, 0, w, h),
-                new SD.Rectangle(0, 0, _width, _used),
-                SD.GraphicsUnit.Pixel);
+            var snap = CreateBuffer(w, h, snap =>
+            {
+                using var g = SD.Graphics.FromImage(snap);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                g.DrawImage(_strip,
+                    new SD.Rectangle(0, 0, w, h),
+                    new SD.Rectangle(0, 0, _width, _used),
+                    SD.GraphicsUnit.Pixel);
+            });
             return snap;
         }
 
@@ -2038,14 +2080,16 @@ public static class ScrollingCaptureService
             if (_strip is not null && rows <= _strip.Height)
                 return;
             int cap = Math.Max(rows, (_strip?.Height ?? 1024) * 2);
-            var grown = new SD.Bitmap(_width, cap, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            if (_strip is not null)
+            var grown = CreateBuffer(_width, cap, grown =>
             {
-                using var g = SD.Graphics.FromImage(grown);
-                g.DrawImage(_strip, new SD.Rectangle(0, 0, _width, _used),
-                    new SD.Rectangle(0, 0, _width, _used), SD.GraphicsUnit.Pixel);
-                _strip.Dispose();
-            }
+                if (_strip is not null)
+                {
+                    using var g = SD.Graphics.FromImage(grown);
+                    g.DrawImage(_strip, new SD.Rectangle(0, 0, _width, _used),
+                        new SD.Rectangle(0, 0, _width, _used), SD.GraphicsUnit.Pixel);
+                    _strip.Dispose();
+                }
+            });
             _strip = grown;
         }
     }

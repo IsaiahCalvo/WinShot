@@ -21,7 +21,7 @@ public class GifEditingTests
 
     // ---- a real round trip ---------------------------------------------------------
 
-    private static string WriteGif(string path, int frames, int width = 24, int height = 16, int fps = 10)
+    internal static string WriteGif(string path, int frames, int width = 24, int height = 16, int fps = 10)
     {
         using (var output = File.Create(path))
         using (var encoder = new GifEncoder(output, width, height, fps))
@@ -143,5 +143,49 @@ public class GifEditingTests
         {
             try { File.Delete(path); } catch { }
         }
+    }
+
+    [Fact]
+    public void Export_UsesPreviewCropScaleTimingAndLoop()
+    {
+        var folder = Directory.CreateTempSubdirectory("winshot-gif-");
+        try
+        {
+            string source = WriteGif(Path.Combine(folder.FullName, "source.gif"), 10);
+            string output = Path.Combine(folder.FullName, "out.gif");
+            var options = new GifEditOptions(1, .5, 5, .5, false);
+            Assert.Equal(4, GifEditing.Export(source, output, 2, 5, options, CancellationToken.None));
+            var result = GifEditing.Read(output);
+            Assert.Equal(new GifInfo(8, 8, 4, 40), result);
+            Assert.DoesNotContain("NETSCAPE2.0", System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(output)));
+            using var start = GifEditing.ReadFrame(output, 0);
+            using var end = GifEditing.ReadFrame(output, 3);
+            Assert.InRange(start!.GetPixel(4, 4).R, 45, 55);
+            Assert.InRange(end!.GetPixel(4, 4).R, 120, 130);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public void Export_CancellationOrCollisionLeavesNoPartialFileAndPreservesNeighbours()
+    {
+        var folder = Directory.CreateTempSubdirectory("winshot-gif-");
+        try
+        {
+            string source = WriteGif(Path.Combine(folder.FullName, "source.gif"), 10);
+            byte[] original = File.ReadAllBytes(source);
+            string output = Path.Combine(folder.FullName, "out.gif");
+            using var cancel = new CancellationTokenSource();
+            Assert.Throws<OperationCanceledException>(() =>
+                GifEditing.Export(source, output, 0, 9, new(), cancel.Token, _ => cancel.Cancel()));
+            Assert.Single(folder.GetFiles());
+            File.WriteAllText(output, "previous save");
+            Assert.Equal(0, GifEditing.Trim(source, output, 0, 1));
+            Assert.Equal(0, GifEditing.Trim(source, source, 0, 1));
+            Assert.Equal("previous save", File.ReadAllText(output));
+            Assert.Equal(original, File.ReadAllBytes(source));
+            Assert.Equal(2, folder.GetFiles().Length);
+        }
+        finally { folder.Delete(true); }
     }
 }

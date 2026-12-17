@@ -58,13 +58,8 @@
              WinShot wins palette, materials and type — so this is the rule working, not a
              port error. Do not "restore" it to Survey's borderless strip.
 
-             All three chrome edges are now the one hairline in the one token: this bottom
-             rule, the rail's left rule, and the bottom bar's top rule (EditorBottomBar,
-             BorderThickness 0,1,0,0). Border is #1FFFFFFF, a 12%-white WASH, so the three
-             paint to different values over their own surfaces by design — EditorChromeJoinTests
-             scans the rendered pixels and checks each against that token composited over its
-             own background, at 96/144/192 DPI. The 34px group bar overlays the canvas lower
-             down and carries its own bottom rule, so nothing doubles. -->
+             The three frame rules share BorderColor over WindowBg. The settings band
+             has its own slot below this rule, above the clipped viewport. -->
         <Border x:Name="TopToolbar" Grid.Row="0" Grid.ColumnSpan="2" Margin="0" Padding="12,8" CornerRadius="0"
                 BorderBrush="{StaticResource ChromeHairlineBrush}" BorderThickness="0,0,0,1"
                 Background="{StaticResource ChromeBgBrush}"
@@ -235,12 +230,12 @@
                             <RadioButton x:Name="SelectBoxModeBtn" Style="{StaticResource StripToolButton}" Margin="3,0" GroupName="SelectMode"
                                          IsChecked="True" Checked="OnSelectModeChecked" Tag="Box" ToolTip="Box select"
                                          AutomationProperties.Name="Box select"
-                                         AutomationProperties.HelpText="Drag a box to pick every mark it touches. Shortcut V."
+                                         AutomationProperties.HelpText="Drag right to enclose marks or left to touch them. Space switches modes. Shortcut V."
                                          Content="{StaticResource SurveyIcon.SelectBox}"/>
                             <RadioButton x:Name="SelectLassoModeBtn" Style="{StaticResource StripToolButton}" Margin="3,0" GroupName="SelectMode"
                                          Checked="OnSelectModeChecked" Tag="Lasso" ToolTip="Lasso select"
                                          AutomationProperties.Name="Lasso select"
-                                         AutomationProperties.HelpText="Draw a loop round the marks to pick. Shortcut Alt+V."
+                                         AutomationProperties.HelpText="Draw a loop around marks. Space switches between enclosed and touched marks. Shortcut Alt+V."
                                          Content="{StaticResource SurveyIcon.Lasso}"/>
                             <!-- Survey's third mode (selectModes.js "Text Select", Shift+V). The
                                  picture's words come from OCR; see EditorWindow.TextSelect.cs. -->
@@ -389,11 +384,13 @@
         </Border>
 
         <Grid Grid.Row="1" Grid.Column="0">
-            <!-- Survey's #chrome-sub-toolbar-host is `position:absolute; top:0` inside the
-                 centre column so the sub-row OVERLAYS the canvas without pushing it down —
-                 "the viewer underneath keeps its full height" (AppShell.jsx:2727-2740).
-                 One row, EditorGroupBar declared after Viewport so it paints on top. -->
-                <Grid x:Name="Viewport" Background="{StaticResource WindowBgBrush}" ClipToBounds="True"
+            <!-- Keep the settings and their outgoing animation above the clipped viewport.
+                 Collapsing the tools must never change the fit or pointer coordinates. -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+                <Grid x:Name="Viewport" Grid.Row="1" Margin="0,6,0,0" Background="{StaticResource WindowBgBrush}" ClipToBounds="True"
               MouseWheel="OnViewportMouseWheel" MouseDown="OnViewportMouseDown" MouseMove="OnViewportMouseMove"
               MouseUp="OnViewportMouseUp" MouseRightButtonUp="OnViewportRightClick"
               AutomationProperties.Name="Annotation canvas"
@@ -445,10 +442,13 @@
                         </TransformGroup>
                     </Grid.RenderTransform>
                     <Grid x:Name="CanvasHost">
+                        <Canvas IsHitTestVisible="False">
+                            <Border x:Name="CanvasPadding" Background="White" Visibility="Collapsed"/>
+                        </Canvas>
                         <StackPanel x:Name="BaseTiles" Orientation="Vertical" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                        <Canvas x:Name="AnnotationCanvas" Background="Transparent" ClipToBounds="True"/>
+                        <Canvas x:Name="AnnotationCanvas" Background="Transparent" ClipToBounds="False"/>
                     </Grid>
-                    <Canvas x:Name="InteractionCanvas" IsHitTestVisible="False" ClipToBounds="True">
+                    <Canvas x:Name="InteractionCanvas" IsHitTestVisible="False" ClipToBounds="False">
                         <Path x:Name="CropDim" Fill="{StaticResource GuideStrokeShadowBrush}" Visibility="Collapsed"/>
                         <Rectangle x:Name="DragRect" Stroke="{StaticResource InfoBrush}" StrokeThickness="1.5"
                                    StrokeDashArray="4 3" Fill="{StaticResource AccentWashBrush}" Visibility="Collapsed"/>
@@ -491,8 +491,7 @@
                         </Canvas>
                     </Canvas>
                     <!-- Selection chrome: the frame, the eight grabbers, the rotate button,
-                         the lock badge and the magnifier's focus ring. NOT clipped to the image,
-                         unlike InteractionCanvas and AnnotationCanvas: a grabber on a mark at the
+                         the lock badge and the magnifier's focus ring. A grabber at the
                          image edge draws whole over the desk and is grabbed there (handle hits
                          are geometric, HitTestHandle), as in Drawboard PDF and Survey.
                          Page-edge rules, docs/PAGE-EDGE-RULES.md, rule 1. -->
@@ -575,16 +574,10 @@
                 </Border>
             </Canvas>
         </Grid>
-                <!-- Row 2, the SETTINGS row (Survey RULED 2026-09-26 w44 "flip rows"): the armed
-                     tool's colours, width, line style, ends and Aa — or, under Select, the picked
-                     mark's. 34px, ChromeBg, a 1px hairline at the bottom. It lies OVER the canvas
-                     (utils/viewerTopOverlay.js), so the picture does not move when it comes and
-                     goes, and it is only on screen when it has settings to show: Pan, and Select
-                     with nothing picked, have none (toolbarRows.js showsFormatRow). The text
-                     formatting sits IN this row after Aa (Survey first-run walk 2026-10-21 #10),
-                     not in a third bar. -->
+                <!-- The settings row and its fading copies share the fixed first row. -->
                 <Border x:Name="EditorGroupBar" HorizontalAlignment="Stretch" VerticalAlignment="Top"
-                        Height="34" Visibility="Collapsed"
+                        Height="34" Visibility="Collapsed" ClipToBounds="True"
+                        SnapsToDevicePixels="True"
                         Margin="0" Padding="0" CornerRadius="0"
                         Background="{StaticResource ChromeBgBrush}"
                         BorderBrush="{StaticResource ChromeHairlineBrush}" BorderThickness="0,0,0,1"
@@ -600,6 +593,11 @@
                     <Border x:Name="EditorFormatHost" HorizontalAlignment="Center" Visibility="Collapsed">
                     <StackPanel x:Name="EditorFormatRow" HorizontalAlignment="Center"
                                 Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel.Resources>
+                            <DataTemplate x:Key="SettingsCheckLabel">
+                                <TextBlock Text="{Binding}" Margin="0,-1.8,0,1.8"/>
+                            </DataTemplate>
+                        </StackPanel.Resources>
                         <StackPanel x:Name="SecondaryToolPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                             <StackPanel x:Name="EditorColorBar" Orientation="Horizontal" VerticalAlignment="Center">
                                                     <StackPanel x:Name="ColorPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
@@ -717,11 +715,11 @@
                                                                          one CHECKED on open, because a WinShot shape starts with no fill
                                                                          and the first thing anyone edits on an outline is its outline. -->
                                                                     <StackPanel x:Name="FillStrokeTabPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,0,8">
-                                                                            <RadioButton x:Name="FillWellBtn" Style="{StaticResource StripTab}" GroupName="ColorWell" Tag="Fill"
+                                                                        <RadioButton x:Name="FillWellBtn" Style="{StaticResource StripTab}" GroupName="ColorWell" Tag="Fill" Padding="8,1,8,0"
                                                                                          Content="Fill"
                                                                                          Checked="OnColorWellChecked" AutomationProperties.Name="Fill color"
                                                                                          AutomationProperties.HelpText="Edit the fill color and opacity independently of the border."/>
-                                                                            <RadioButton x:Name="StrokeWellBtn" Style="{StaticResource StripTab}" GroupName="ColorWell" Tag="Stroke"
+                                                                        <RadioButton x:Name="StrokeWellBtn" Style="{StaticResource StripTab}" GroupName="ColorWell" Tag="Stroke" Padding="8,1,8,0"
                                                                                          Content="Border" IsChecked="True"
                                                                                          Checked="OnColorWellChecked" AutomationProperties.Name="Border color"
                                                                                          AutomationProperties.HelpText="Edit the stroke or border color and opacity."/>
@@ -772,9 +770,10 @@
                                                                     <StackPanel x:Name="ColorPickerSpectrum" Visibility="Collapsed">
                                                                         <Canvas x:Name="ColorPickerSv" Width="236" Height="150" Cursor="Cross"
                                                                                 Background="Transparent"
+                                                                                Focusable="True" KeyDown="OnPickerKeyDown"
                                                                                 MouseDown="OnColorPickerSvDown" MouseMove="OnColorPickerSvMove" MouseUp="OnColorPickerSvUp"
                                                                                 AutomationProperties.Name="Color spectrum"
-                                                                                AutomationProperties.HelpText="Drag to pick saturation and brightness.">
+                                                                                AutomationProperties.HelpText="Drag or use the arrow keys to pick saturation and brightness.">
                                                                             <Rectangle x:Name="SvHueRect" Width="236" Height="150" RadiusX="4" RadiusY="4"
                                                                                        Fill="#FFFF0000" IsHitTestVisible="False"/>
                                                                             <Rectangle Width="236" Height="150" RadiusX="4" RadiusY="4" IsHitTestVisible="False">
@@ -804,9 +803,10 @@
                                                                                        TextAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right"/>
                                                                             <Canvas x:Name="ColorPickerHue" Width="176" Height="12" Margin="8,0" Cursor="Hand"
                                                                                     Background="Transparent"
+                                                                                    Focusable="True" KeyDown="OnPickerKeyDown"
                                                                                     MouseDown="OnColorPickerHueDown" MouseMove="OnColorPickerHueMove" MouseUp="OnColorPickerHueUp"
                                                                                     AutomationProperties.Name="Hue"
-                                                                                    AutomationProperties.HelpText="Drag to pick hue.">
+                                                                                    AutomationProperties.HelpText="Drag or use the arrow keys to pick hue.">
                                                                                 <Rectangle Width="176" Height="12" RadiusX="6" RadiusY="6">
                                                                                     <Rectangle.Fill>
                                                                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -826,7 +826,7 @@
                                                                         </DockPanel>
                                                                     </StackPanel>
                                                                     <DockPanel Margin="0,12,0,0">
-                                                                        <TextBlock Text="Opacity" Style="{StaticResource FieldLabel}" DockPanel.Dock="Left" Margin="0,0,8,0"/>
+                                                                        <TextBlock Text="Opacity" Style="{StaticResource FieldLabel}" DockPanel.Dock="Left" Margin="0,-1,8,1"/>
                                                                         <TextBlock x:Name="PickerOpacityValue" Text="100%" Style="{StaticResource ValueLabel}"
                                                                                    DockPanel.Dock="Right" MinWidth="38" TextAlignment="Right"/>
                                                                         <Slider x:Name="PickerOpacitySlider" Style="{StaticResource DarkSlider}" Minimum="0" Maximum="100" Value="100"
@@ -863,7 +863,7 @@
                                                                 SnapsToDevicePixels="True">
                                                             <ToggleButton x:Name="SizePresetsBtn" Style="{StaticResource ChromePillToggle}"
                                                                           ToolTip="Width" AutomationProperties.Name="Width">
-                                                                <TextBlock x:Name="SizePillLabel" Text="2 pt" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock x:Name="SizePillLabel" Margin="0,-1.2,0,1.2" Text="2 pt" TextTrimming="CharacterEllipsis"/>
                                                             </ToggleButton>
                                                         </Border>
                                                         <Popup x:Name="SizePresetsPopup" PlacementTarget="{Binding ElementName=SizeField}"
@@ -895,7 +895,14 @@
                                                                                      AutomationProperties.HelpText="Type a number, or pick one below. Up and Down step it."/>
                                                                         </DockPanel>
                                                                     </Border>
-                                                                    <UniformGrid x:Name="SizePresetList" Columns="6" Margin="0,6,0,0"/>
+                                                                    <UniformGrid x:Name="SizePresetList" Columns="6" Margin="0,6,0,0">
+                                                                        <UniformGrid.Resources>
+                                                                            <!-- Balance the bottom-aligned number against the stroke above it. -->
+                                                                            <Style TargetType="TextBlock">
+                                                                                <Setter Property="Margin" Value="0,0,0,2.5"/>
+                                                                            </Style>
+                                                                        </UniformGrid.Resources>
+                                                                    </UniformGrid>
                                                                 </StackPanel>
                                                             </Border>
                                                         </Popup>
@@ -919,7 +926,7 @@
                                                         <!-- Survey's chrome-field-w-arrowhead: the pill and its card are both 90 DIP
                                                              (AppShell.jsx width / contentWidth). Six heads, then Both ends, nothing else. -->
                                                         <ComboBox x:Name="ArrowStyleBox" Style="{StaticResource SurveyDropdown}" Tag="ARROWHEAD" SelectedIndex="4"
-                                                                  Width="90"
+                                                                  Width="90" VerticalContentAlignment="Stretch" Padding="4,0,16,0"
                                                                   SelectionChanged="OnArrowStyleChanged" AutomationProperties.Name="Arrowhead">
                                                             <!-- Survey PASS 7 (board 15) offers SIX heads, in board order, each drawn as the head it puts on
                                                                  the line, with the short words of ARROWHEAD_SHORT_LABELS ("Filled", not "Solid triangle").
@@ -954,6 +961,7 @@
 
                                                     <StackPanel x:Name="LineStylePanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,8,0">
                                                         <ComboBox x:Name="LineStyleBox" Style="{StaticResource SurveyDropdown}" Tag="LINE STYLE" SelectedIndex="0"
+                                                                  VerticalContentAlignment="Stretch" Padding="4,0,16,0"
                                                                   SelectionChanged="OnLineStyleChanged" AutomationProperties.Name="Line style">
                                                             <ComboBoxItem Content="Solid" Tag="solid"/>
                                                             <ComboBoxItem Content="Dashed" Tag="dashed"/>
@@ -962,11 +970,16 @@
                                                         </ComboBox>
                                                     </StackPanel>
 
+                                                    <ToggleButton x:Name="PolylineCurveBtn" Style="{StaticResource SurveyIconToggle}" Width="52"
+                                                                  Content="Curve" Margin="0,0,8,0" Visibility="Collapsed"
+                                                                  Click="OnPolylineCurveClick" AutomationProperties.Name="Curve polyline"
+                                                                  ToolTip="Draw a curve through the polyline points"/>
+
                                                     <!-- Survey shows a Bump field only for rect + cloud border
                                                          (AppShell.jsx:2590-2622): 11px #8d96a6 label, 4px gap,
                                                          36x20 input on #3a4252, radius 5, 12px, centred, 1-20. -->
                                                     <StackPanel x:Name="CloudBumpPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,8,0">
-                                                        <TextBlock Text="Bump" Margin="0,0,4,0" VerticalAlignment="Center"
+                                                        <TextBlock Text="Bump" Margin="0,-1.2,4,1.2" VerticalAlignment="Center"
                                                                    FontFamily="{StaticResource SurveyArialFont}" FontSize="{StaticResource TextCaption}"
                                                                    Foreground="{StaticResource ChromeTextMutedBrush}"/>
                                                         <Border Width="36" Height="20" CornerRadius="5" BorderThickness="1"
@@ -1010,8 +1023,19 @@
                                                             </Border>
                                                         </Popup>
                                                         </Grid>
-                                                        <ComboBox x:Name="FontFamilyBox" Style="{StaticResource SurveyDropdown}" Tag="FONT" Margin="0,0,6,0"
-                                                                  SelectionChanged="OnFontFamilyChanged" AutomationProperties.Name="Font"/>
+                                                        <ComboBox x:Name="FontFamilyBox" Padding="8,0,21,2.4" Style="{StaticResource SurveyDropdown}" Tag="FONT" Margin="0,0,6,0"
+                                                                  SelectionChanged="OnFontFamilyChanged" AutomationProperties.Name="Font">
+                                                            <ComboBox.ItemContainerStyle>
+                                                                <Style TargetType="ComboBoxItem" BasedOn="{StaticResource SurveyDropdownItem}">
+                                                                    <!-- Each font preview uses its own metrics. -->
+                                                                    <Style.Triggers>
+                                                                        <Trigger Property="FontFamily" Value="Segoe UI">
+                                                                            <Setter Property="Padding" Value="6,0,6,2"/>
+                                                                        </Trigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </ComboBox.ItemContainerStyle>
+                                                        </ComboBox>
                                                         <ComboBox x:Name="FontSizeBox" Style="{StaticResource SurveyDropdown}" Tag="FONT SIZE" Margin="0,0,6,0"
                                                                   SelectionChanged="OnFontSizeBoxChanged" AutomationProperties.Name="Font size"
                                                                   AutomationProperties.HelpText="Font size for text and callout labels."/>
@@ -1029,7 +1053,7 @@
                                                         <Button x:Name="UnderlineBtn" Style="{StaticResource CompactFormatButton}"
                                                                 Click="OnTextUnderlineClick" ToolTip="Underline" AutomationProperties.Name="Underline"
                                                                 AutomationProperties.HelpText="Toggle underline on new and selected text.">
-                                                            <TextBlock Text="U" FontFamily="{StaticResource SurveyArialFont}" FontSize="{StaticResource TextBodyLg}" TextDecorations="Underline"/>
+                                                            <TextBlock Text="U" Margin="0,-1,0,1" FontFamily="{StaticResource SurveyArialFont}" FontSize="{StaticResource TextBodyLg}" TextDecorations="Underline"/>
                                                         </Button>
                                                         <Button x:Name="StrikeBtn" Style="{StaticResource CompactFormatButton}"
                                                                 Click="OnTextStrikeClick" ToolTip="Strikethrough" AutomationProperties.Name="Strikethrough"
@@ -1187,7 +1211,7 @@
                                                              ways a redaction can hide something is one too, rather than the glyph
                                                              popover WinShot used before the two toolbars converged. -->
                                                         <ComboBox x:Name="RedactStyleBox" Style="{StaticResource SurveyDropdown}" Tag="HIDE WITH" SelectedIndex="0"
-                                                                  SelectionChanged="OnRedactStyleChanged" MinWidth="120"
+                                                                  SelectionChanged="OnRedactStyleChanged" MinWidth="120" Padding="8,0,21,2.4"
                                                                   ToolTip="Redaction style" AutomationProperties.Name="Redaction style"
                                                                   AutomationProperties.HelpText="Choose pixelate, blur (secure), blur (smooth) or black out. The style can be changed after the mark is drawn.">
                                                             <ComboBoxItem Content="Pixelate" Tag="Pixelate"/>
@@ -1198,7 +1222,8 @@
                                                         <!-- Text only belongs to the STYLE, not the strength: "black out only the words"
                                                              is one of the four things this row exists for, and living inside the strength
                                                              group made it vanish for the one style that has no strength. -->
-                                                        <CheckBox x:Name="RedactTextOnlyCheck" Style="{StaticResource DarkCheckBox}" Content="Text only"
+                                                        <CheckBox x:Name="RedactTextOnlyCheck" Style="{StaticResource DarkCheckBox}"
+                                                                  Content="Text only" ContentTemplate="{StaticResource SettingsCheckLabel}"
                                                                   Margin="12,0,0,0" VerticalAlignment="Center"
                                                                   ToolTip="Cover only the words in the region, leaving pictures visible"
                                                                   AutomationProperties.Name="Redact text only"
@@ -1249,9 +1274,10 @@
                                                         <Button x:Name="ResizeImageBtn" Style="{StaticResource PillButtonSecondary}"
                                                                 Click="OnResizeImage" ToolTip="Image size…" AutomationProperties.Name="Image size"
                                                                 AutomationProperties.HelpText="Open local source-image resize controls.">
-                                                            <TextBlock x:Name="ImageSizeLabel" Text="Image size"/>
+                                                            <TextBlock x:Name="ImageSizeLabel" Text="Image size" Margin="0,-1.8,0,1.8"/>
                                                         </Button>
                                                         <CheckBox x:Name="SnapToEdgesCheck" Style="{StaticResource DarkCheckBox}" Content="Snap"
+                                                                  ContentTemplate="{StaticResource SettingsCheckLabel}"
                                                                   IsChecked="True" Margin="8,0,0,0" VerticalAlignment="Center"
                                                                   ToolTip="Snap crop edges to the image edge — hold Ctrl to override"
                                                                   AutomationProperties.Name="Snap to edges"
@@ -1327,11 +1353,24 @@
                             <ContentControl Content="{StaticResource SurveyIcon.Grip}"/>
                         </Viewbox>
                         <!-- Every `.btn` label in Survey chrome is weight 500 (styles.css:77-81). -->
-                        <TextBlock Text="Drag &amp; Drop" VerticalAlignment="Center" FontFamily="Segoe UI" FontSize="{StaticResource TextBodyLg}" FontWeight="Medium"/>
+                        <TextBlock Text="Drag &amp; Drop" Margin="0,-1.8,0,1.8" VerticalAlignment="Center" FontFamily="Segoe UI" FontSize="{StaticResource TextBodyLg}" FontWeight="Medium"/>
                     </StackPanel>
                 </Button>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock x:Name="CanvasSizeReadout" Style="{StaticResource FieldLabel}"
+                               Margin="0,-1.8,12,1.8" VerticalAlignment="Center" ToolTip="Canvas size in pixels"/>
+                    <Button x:Name="CanvasFillChip" Style="{StaticResource SurveyDefaultButton}"
+                            Visibility="Collapsed" VerticalAlignment="Center" Padding="6,0" Margin="0,0,6,0"
+                            FontFamily="Segoe UI" Click="OnCanvasFillClick" ToolTip="Expanded canvas fill"
+                            AutomationProperties.Name="Expanded canvas fill">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="CanvasFillSwatch" Width="14" Height="14" VerticalAlignment="Center"
+                                     Stroke="{StaticResource BorderStrongBrush}" StrokeThickness="1"/>
+                            <TextBlock x:Name="CanvasFillLabel" Style="{StaticResource FieldLabel}"
+                                       VerticalAlignment="Center" Margin="6,-1.8,0,1.8"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="BtnPin" Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.Pin}" ToolTip="Pin to screen"
                             Click="OnPin" AutomationProperties.Name="Pin to screen"
                             AutomationProperties.HelpText="Open the edited image in a local always-on-top pin window."/>
@@ -1427,19 +1466,19 @@
                                     <Button x:Name="FitPageItem" Style="{StaticResource ChromeMenuItem}" Click="OnFitPage" AutomationProperties.Name="Fit page">
                                         <StackPanel Orientation="Horizontal">
                                             <ContentControl Content="{StaticResource SurveyIcon.FitPage}" Width="16" Height="16"/>
-                                            <TextBlock Text="Fit page" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Fit page" Margin="6,-0.8,0,0.8" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="FitWidthItem" Style="{StaticResource ChromeMenuItem}" Click="OnFitWidth" AutomationProperties.Name="Fit width">
                                         <StackPanel Orientation="Horizontal">
                                             <ContentControl Content="{StaticResource SurveyIcon.FitWidth}" Width="16" Height="16"/>
-                                            <TextBlock Text="Fit width" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Fit width" Margin="6,-0.8,0,0.8" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                     <Button x:Name="FitHeightItem" Style="{StaticResource ChromeMenuItem}" Click="OnFitHeight" AutomationProperties.Name="Fit height">
                                         <StackPanel Orientation="Horizontal">
                                             <ContentControl Content="{StaticResource SurveyIcon.FitHeight}" Width="16" Height="16"/>
-                                            <TextBlock Text="Fit height" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="Fit height" Margin="6,-0.8,0,0.8" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
                                 </StackPanel>

@@ -23,7 +23,7 @@ public static class FastSelectorLoupeLayout
 
     /// <summary>Room the label pill needs below the loupe before the box has to flip above the
     /// pointer, in LOGICAL px.</summary>
-    private const int LabelClearance = 28;
+    private const int LabelClearance = 58;
 
     public static FastSelectorLoupe Calculate(
         SD.Size clientSize,
@@ -81,7 +81,7 @@ public static class FastSelectorLoupeLayout
 
         // CleanShot's loupe is a rounded SQUARE with a small corner radius (~8-10px
         // on a ~120px loupe). Scale the radius with the loupe so it stays subtle.
-        int cornerRadius = Clamp((int)Math.Round(loupeSize * 0.075), 6, 14);
+        int cornerRadius = CornerRadiusFor(loupeSize);
 
         return new FastSelectorLoupe(
             true,
@@ -93,6 +93,8 @@ public static class FastSelectorLoupeLayout
             targetSample,
             cornerRadius);
     }
+
+    internal static int CornerRadiusFor(int size) => Math.Clamp((int)Math.Round(size * 0.075), 6, 14);
 
     private static int Px(int logical, double scale) =>
         Math.Max(1, (int)Math.Round(logical * (scale is > 0d and < 100d ? scale : 1d)));

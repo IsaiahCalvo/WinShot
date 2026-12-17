@@ -1,5 +1,4 @@
 ﻿using WinShot.Core;
-using WinShot.Recording;
 using SD = System.Drawing;
 using WF = System.Windows.Forms;
 
@@ -20,9 +19,10 @@ public sealed class FastDisplayPickerDialog : WF.Form
 
     private int S(int logical) => (int)Math.Round(logical * _scale);
 
-    private FastDisplayPickerDialog()
+    internal FastDisplayPickerDialog(bool forRecording)
     {
-        _scale = RecordingMonitorDpi.ScaleFor(WF.Screen.FromPoint(WF.Cursor.Position).Bounds);
+        var target = MonitorPlacement.Active();
+        _scale = target.Scale;
         AutoScaleMode = WF.AutoScaleMode.None;
         AutoSize = true;
         AutoSizeMode = WF.AutoSizeMode.GrowAndShrink;
@@ -31,7 +31,8 @@ public sealed class FastDisplayPickerDialog : WF.Form
         KeyPreview = true;
         Padding = new WF.Padding(S(18));
         ShowInTaskbar = false;
-        StartPosition = WF.FormStartPosition.CenterScreen;
+        StartPosition = WF.FormStartPosition.Manual;
+        Location = target.WorkingArea.Location;
         TopMost = true;
 
         var panel = new WF.FlowLayoutPanel
@@ -52,18 +53,18 @@ public sealed class FastDisplayPickerDialog : WF.Form
             ForeColor = TextColor,
             Height = S(24),
             Margin = new WF.Padding(0, 0, 0, S(8)),
-            Text = "Choose displays to record",
+            Text = forRecording ? "Choose displays to record" : "Choose displays to capture",
             Width = S(260),
         });
 
         var screens = WF.Screen.AllScreens;
         var selected = new HashSet<int>();
-        DarkButton record = Button("Record", 74, ButtonBack);
-        record.Enabled = false;
-        record.EnabledChanged += (_, _) =>
+        DarkButton confirm = Button(forRecording ? "Record" : "Capture", 74, ButtonBack);
+        confirm.Enabled = false;
+        confirm.EnabledChanged += (_, _) =>
         {
-            record.FillColor = record.Enabled ? Accent : ButtonBack;
-            record.Invalidate();
+            confirm.FillColor = confirm.Enabled ? Accent : ButtonBack;
+            confirm.Invalidate();
         };
 
         for (int i = 0; i < screens.Length; i++)
@@ -81,12 +82,12 @@ public sealed class FastDisplayPickerDialog : WF.Form
                     selected.Remove(index);
                 button.FillColor = selected.Contains(index) ? Accent : ButtonBack;
                 button.Invalidate();
-                record.Enabled = selected.Count > 0;
+                confirm.Enabled = selected.Count > 0;
             };
             panel.Controls.Add(button);
         }
 
-        var all = Button("Record all displays", 260, ButtonBack);
+        var all = Button(forRecording ? "Record all displays" : "Capture all displays", 260, ButtonBack);
         all.Click += (_, _) =>
         {
             SelectedDisplays = screens.Select(s => s.Bounds).ToArray();
@@ -96,40 +97,38 @@ public sealed class FastDisplayPickerDialog : WF.Form
 
         var bottom = new WF.FlowLayoutPanel
         {
-            AutoSize = true,
-            AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
             BackColor = Back,
             FlowDirection = WF.FlowDirection.RightToLeft,
             Margin = new WF.Padding(0, S(10), 0, 0),
             Padding = WF.Padding.Empty,
-            Width = S(260),
+            Size = new SD.Size(S(260), S(36)),
             WrapContents = false,
         };
 
         var cancel = Button("Cancel", 74, ButtonBack);
         cancel.Click += (_, _) => DialogResult = WF.DialogResult.Cancel;
         // The action pair reads as buttons, not list rows: centered labels, a gap between.
-        record.TextAlign = SD.ContentAlignment.MiddleCenter;
-        record.Padding = WF.Padding.Empty;
+        confirm.TextAlign = SD.ContentAlignment.MiddleCenter;
+        confirm.Padding = WF.Padding.Empty;
+        confirm.Margin = new WF.Padding(S(8), 0, 0, S(6));
         cancel.TextAlign = SD.ContentAlignment.MiddleCenter;
         cancel.Padding = WF.Padding.Empty;
-        cancel.Margin = new WF.Padding(S(8), 0, 0, S(6));
-        record.Click += (_, _) =>
+        confirm.Click += (_, _) =>
         {
             if (selected.Count == 0)
                 return;
             SelectedDisplays = selected.OrderBy(i => i).Select(i => screens[i].Bounds).ToArray();
             DialogResult = WF.DialogResult.OK;
         };
+        bottom.Controls.Add(confirm);
         bottom.Controls.Add(cancel);
-        bottom.Controls.Add(record);
         panel.Controls.Add(bottom);
 
         Controls.Add(panel);
         // A form's Padding feeds AutoSize but does NOT position non-docked children —
         // without this the list hugs the top-left and all the padding lands bottom-right.
         panel.Location = new SD.Point(S(18), S(18));
-        AcceptButton = record;
+        AcceptButton = confirm;
         CancelButton = cancel;
 
         MouseDown += (_, e) =>
@@ -144,18 +143,21 @@ public sealed class FastDisplayPickerDialog : WF.Form
         };
 
         UpdateWindowRegion();
+        Location = target.CenterPixels(PreferredSize);
+        Load += (_, _) => Location = target.CenterPixels(Size);
+        PopupChrome.AttachEntrance(this);
     }
 
     public SD.Rectangle[]? SelectedDisplays { get; private set; }
 
-    /// <summary>Bounds of the displays to record (any subset, or all), or null on cancel.</summary>
-    public static SD.Rectangle[]? ChooseDisplays()
+    /// <summary>Bounds of the chosen displays, or null on cancel.</summary>
+    public static SD.Rectangle[]? ChooseDisplays(bool forRecording)
     {
         var screens = WF.Screen.AllScreens;
         if (screens.Length == 1)
             return [screens[0].Bounds];
 
-        using var dialog = new FastDisplayPickerDialog();
+        using var dialog = new FastDisplayPickerDialog(forRecording);
         PerfLog.TrackFirstShown(dialog, "display picker");
         return dialog.ShowDialog() == WF.DialogResult.OK ? dialog.SelectedDisplays : null;
     }

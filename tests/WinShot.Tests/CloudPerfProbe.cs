@@ -84,15 +84,15 @@ public class CloudPerfProbe
                             () => 0,
                             _ => RevisionCloud.Outline(
                                 CloudKind.Rectangle, ring, CloudPath.ScallopSize(bump)));
-                        double forBox = Median(() => 0, _ => CloudPath.ForBox(type, box, bump, Stroke));
+                        double forBox = Median(() => 0, _ => CloudPath.ForBox(type, box, bump, includeFill: false));
                         double frame = Median(
-                            () => CloudPath.ForBox(type, box, bump, Stroke),
+                            () => CloudPath.ForBox(type, box, bump, includeFill: false),
                             g => CloudPath.SelectionFrame(g, Stroke));
                         double glow = Median(
-                            () => CloudPath.ForBox(type, box, bump, Stroke),
+                            () => CloudPath.ForBox(type, box, bump, includeFill: false),
                             g => CloudPath.HoverGlowRing(g, Stroke));
                         double render = Median(
-                            () => CloudPath.ForBox(type, box, bump, Stroke),
+                            () => CloudPath.ForBox(type, box, bump, includeFill: false),
                             g => RenderOnce(g, box, Stroke), runs: 5);
 
                         report.AppendLine($"| {name} | {bump} | {outline:F2} | {forBox:F2} | " +
@@ -260,7 +260,7 @@ public class CloudPerfProbe
                     double top = Canvas.GetTop(mark); if (double.IsNaN(top)) top = 0;
                     // A cloud's grabbers ride the padded crown hull; a plain rectangle's ride
                     // its own box, which is 2 units of frame padding out.
-                    Rect frame = mark is WpfPath cloud
+                    Rect frame = mark is BoxCloudShape cloud
                         ? CloudPath.SelectionFrame(cloud.Data, cloud.StrokeThickness)
                         : new Rect(0, 0, mark.Width, mark.Height);
                     var grab = new Point(frame.Right + left, frame.Bottom + top);

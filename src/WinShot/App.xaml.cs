@@ -25,16 +25,28 @@ public partial class App : Application
     private const int OverlayDismissDelayMs = 80;
     private const int AutoCopyFailureCooldownMs = 8_000;
 
-    private Mutex? _mutex;
-    private bool _ownsMutex;
     private WF.NotifyIcon? _tray;
     private HotkeyManager? _hotkeys;
-    private CommandServer? _commandServer;
-    private readonly SettingsService _settings = new();
+    private readonly SettingsService _settings;
+    private readonly Program? _startup;
+
+    public App() => _settings = new();
+
+    internal App(Program startup)
+    {
+        _startup = startup;
+        _settings = startup.Settings;
+        _tray = startup.Tray;
+        _hotkeys = startup.Hotkeys;
+    }
+
     private HistoryService _history = null!;
     private RecordingController? _recording;
     private RecordingRecoveryStartup? _recordingRecovery;
     private bool _captureInProgress;
+    private ScreenColorResultsWindow? _screenColorResults;
+    private LiveScreenColorPicker? _liveColorPicker;
+    private readonly ScreenColorHistory _screenColorHistory = new();
     private string? _pendingCaptureCommand;
     /// <summary>Process that owned the foreground window when the current capture was asked
     /// for. Stamped into the history file name so the tile can show a source-app badge.</summary>
@@ -56,6 +68,7 @@ public partial class App : Application
     internal DirectEditCaptureTestHooks? DirectEditTestHooks { get; set; }
     internal SettingsService SettingsForTest => _settings;
 
+    private bool _tooltipsInstalled;
     private WF.ToolStripMenuItem? _updateMenuItem;
     private UpdateCheckResult? _pendingUpdate;
     private bool _updateInProgress;
@@ -69,8 +82,10 @@ public partial class App : Application
     /// tooltipAnchorFor('below') does (Tooltip.jsx:73-98) — WPF's Bottom placement is
     /// left-aligned. ShowDuration is left alone: .NET 8 already defaults to no auto-dismiss.
     /// </summary>
-    private static void InstallInstantTooltips()
+    internal void InstallInstantTooltips()
     {
+        if (_tooltipsInstalled) return;
+        _tooltipsInstalled = true;
         ToolTipService.InitialShowDelayProperty.OverrideMetadata(
             typeof(FrameworkElement), new FrameworkPropertyMetadata(0));
         ToolTipService.BetweenShowDelayProperty.OverrideMetadata(
@@ -86,37 +101,16 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        var startup = Stopwatch.StartNew();
         base.OnStartup(e);
-        InstallInstantTooltips();
 
-        string? incomingArg = e.Args.Length > 0 ? e.Args[0] : null;
-        string? incomingCommand = incomingArg is null ? null : CommandServer.ParseCommand(incomingArg);
-        CaptureCommandOptions incomingOptions = incomingArg is null
-            ? CaptureCommandOptions.None
-            : CommandServer.ParseOptions(incomingArg);
+        string[] incoming = CommandServer.ParseArguments(e.Args).ToArray();
 
-        _mutex = new Mutex(true, "WinShot-SingleInstance", out _ownsMutex);
-        if (!_ownsMutex)
+        if (_startup is null)
         {
-            // The mutex says another instance may exist — but verify one is actually serving
-            // the command pipe before bowing out. A crashed instance can leave the named mutex
-            // behind; without this probe WinShot would refuse to launch (no tray icon, no way
-            // to recover short of a reboot).
-            bool handledByRunningInstance = incomingCommand is not null
-                ? CommandServer.TrySendToRunningInstance(CommandServer.WithQuery(incomingCommand, incomingArg))
-                : CommandServer.IsInstanceRunning();
-
-            if (handledByRunningInstance)
-            {
-                if (incomingCommand is null)
-                    ThemedMessageDialog.Show(null, "WinShot is already running", "Look for it in the system tray.");
-                Shutdown();
-                return;
-            }
-
-            // Stale mutex with no live instance — continue as the primary so WinShot stays
-            // launchable. We never acquired ownership, so OnExit won't try to release it.
-            Log.Info("Single-instance mutex present but no live instance responded; starting as primary.");
+            ThemedMessageDialog.Show(null, "WinShot is already running", "Look for it in the system tray.");
+            Shutdown();
+            return;
         }
 
         DispatcherUnhandledException += (_, args) =>
@@ -128,43 +122,56 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             Log.Error("Unhandled exception", args.ExceptionObject as Exception);
 
-        // Before any window exists, and after the hand-off has had its chance to exit.
-        // ThemeResources.ApplyAnimationPreference can only zero a control template's
-        // transitions while its BeginStoryboards are still unsealed, and WPF seals them the
-        // first time a style is applied - so whichever window opened first used to decide
-        // whether "Animation effects: off" reached the WPF stack at all. The recovery dialog
-        // below was one such first window. A `winshot <command>` launch that only forwards to
-        // the running instance opens no window, so it should not parse the dictionary at all;
-        // the "already running" dialog on that path loads it itself.
-        // Deliberately below the two handlers above: with animation off this inflates ~146
-        // deferred values and walks every template, and a bad pack URI in a repackaged build
-        // would otherwise kill startup with nothing installed to log it.
-        Core.ThemeResources.EnsureLoaded();
-
-        // WinForms controls (the Fast* selectors, scrolling chrome) route UI-thread exceptions
-        // through their own NativeWindow callback, which would otherwise pop the default .NET
-        // "Unhandled exception" dialog — e.g. on a transient graphics-device error (0x8007001F),
-        // common over RDP. Catch + log + continue instead; a capture overlay must never crash
-        // the whole app. Must be set before any WinForms window is created on this thread.
-        try { WF.Application.SetUnhandledExceptionMode(WF.UnhandledExceptionMode.CatchException); }
-        catch (Exception ex) { Log.Error("Could not set WinForms unhandled-exception mode", ex); }
-        WF.Application.ThreadException += (_, args) =>
-            Log.Error("Unhandled WinForms UI exception (continuing)", args.Exception);
-
-        _settings.Load();
-        // A take that ended with the process (a crash, a kill, a power loss) left the user's
-        // notification banners switched off. The breadcrumb FocusAssist wrote before touching
-        // them is what puts them back, and this is the first moment the settings folder is known.
-        Core.FocusAssist.RecoverFromCrash();
         _history = new HistoryService(_settings);
-        _recordingRecovery = new RecordingRecoveryStartup(
-            excludedPaths => RecordingTempRecovery.Discover(excludedPaths: excludedPaths),
-            candidate => RecordingTempRecovery.Recover(
-                candidate.Path,
-                _settings.Current.SaveFolder,
-                FileNamer.Next(_settings, candidate.Extension)),
-            recoveredPath => _history.AddFile(recoveredPath));
         _settings.Changed += RegisterHotkeys;
+        SetupTray();
+        HandleRegistrationFailures(_startup.FailedHotkeys);
+
+        // Recovery must never race a new recording writing its own breadcrumb.
+        Core.FocusAssist.RecoverFromCrash();
+        _startup.Attach(this);
+        Dispatcher.BeginInvoke(EnsureCommandHooks, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        bool launchAtStartup = _settings.Current.LaunchAtStartup;
+        _ = Task.Run(() =>
+        {
+            ProtocolRegistrar.EnsureRegistered();
+            ProtocolRegistrar.EnsureOpenWithRegistered();
+            StartupRegistration.Reconcile(launchAtStartup);
+        });
+        _ = Task.Run(() => CaptureSound.Warm(_settings.Current));
+        Dispatcher.BeginInvoke(AnnounceCompletedUpdate, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(PrepareCaptureTools, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+
+        // After the tray icon exists (it is what the bubble points at) and after any startup
+        // command has had its turn, so onboarding never lands on top of a capture.
+        if (!_settings.Current.HasCompletedFirstRun && incoming.Length == 0)
+        {
+            Dispatcher.BeginInvoke(ShowFirstRunWelcome, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        if (!UpdateService.IsStoreManaged && _settings.Current.CheckForUpdatesOnStartup)
+            _ = Task.Run(StartupUpdateCheckAsync);
+
+        Log.Info("WinShot started");
+        Log.Info($"Perf startup: main-to-ready={_startup.ReadyMs} OnStartup={startup.ElapsedMilliseconds} ms");
+
+        foreach (string raw in incoming)
+            if (CommandServer.ParseCommand(raw) is string command)
+                RunCommand(command, CommandServer.ParseOptions(raw));
+
+        // Recovery stays behind normal startup initialization and never interrupts an
+        // activation that immediately opens a capture/recording/settings surface.
+        Dispatcher.BeginInvoke(
+            () => RunRecordingRecoveryAtStartup(startupCommandActive: incoming.Length != 0),
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private bool _commandHooksReady;
+
+    private void EnsureCommandHooks()
+    {
+        if (_commandHooksReady) return;
         // Every pin in the app gets a pencil chip, including the ones App does not build
         // itself (the recording completion card raises its own), so the editor handoff is
         // registered once here rather than at each construction site.
@@ -174,89 +181,73 @@ public partial class App : Application
         // the next capture rebuilds the engine, and a settings save never pays for it.
         _settings.Changed += () => OcrService.PreferredLanguage = _settings.Current.OcrLanguage;
 
-        _ = Task.Run(() =>
-        {
-            ProtocolRegistrar.EnsureRegistered();
-            ProtocolRegistrar.EnsureOpenWithRegistered();
-        });
-        // Self-heal the launch-at-startup entry against the current exe path, so a moved or
-        // updated WinShot.exe still launches at login (Settings only writes it on save).
-        _ = Task.Run(() => StartupRegistration.Reconcile(_settings.Current.LaunchAtStartup));
-        _commandServer = new CommandServer();
-        _commandServer.CommandReceived += OnCommandReceived;
-        _commandServer.Start();
+        OcrService.PreferredLanguage = _settings.Current.OcrLanguage;
+        Editor.EditorWindow.RegionCaptureProvider = CaptureRegionForEditorAsync;
+        _commandHooksReady = true;
+    }
 
-        SetupTray();
-        _hotkeys = new HotkeyManager();
-        RegisterHotkeys();
-        // Create the region selector's window handles once at idle so the first hotkey
-        // press re-shows warm windows instead of paying 200-900 ms of window creation.
+    private void PrepareCaptureTools()
+    {
+        // The tray and startup command are ready before this timer even starts.
+        // Yield to input and try again if a selector or recorder is active.
+        var editorIdle = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(3),
+        };
+        editorIdle.Tick += (_, _) =>
+        {
+            if (CaptureBusyForCleanup) return;
+            editorIdle.Stop();
+            if (Dispatcher.HasShutdownStarted) return;
+            try { EditorWindow.Prewarm(_settings, _history); }
+            catch (Exception ex) { Log.Error("Editor prewarm failed (non-fatal)", ex); }
+        };
+        editorIdle.Start();
+
+        KeepFreezeSourceWarm();
+        MsaaElementDetector.HoldScreenReaderMutex();
+        // Yield to input between tools. A command-line capture can already own a
+        // selector when idle runs, so don't rent a second set of monitor panes.
         Dispatcher.BeginInvoke(() =>
         {
+            if (_captureInProgress || _recording?.BlocksStartupRecovery == true) return;
             try
             {
                 var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
-                selector.Prewarm();
-                FastRegionSelectorDialog.Return(selector);
-                // Warm surfaces are only half of an instant open: the freeze frame has to be
-                // in hand before the first paint too, or the overlay opens blank and ramps.
-                // A warm Desktop Duplication device answers in ~13 ms against ~155 ms cold,
-                // so pay the cold setup here, off the hotkey path.
-                CaptureService.PrewarmFreezeSource();
+                try { selector.Prewarm(); }
+                finally { FastRegionSelectorDialog.Return(selector); }
             }
             catch (Exception ex) { Log.Error("Selector prewarm failed (non-fatal)", ex); }
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        // The editor's first open paid ~750 ms more than every later one (XAML, theme,
-        // templates, text). Pay it here, at idle, after the selector is warm.
         Dispatcher.BeginInvoke(() =>
         {
-            try { Editor.EditorWindow.Prewarm(_settings, _history); }
-            catch (Exception ex) { Log.Error("Editor prewarm failed (non-fatal)", ex); }
+            if (_captureInProgress || _recording?.BlocksStartupRecovery == true) return;
+            try { FastQuickActionsWindow.Warm(_settings); }
+            catch (Exception ex) { Log.Error("Quick Access prewarm failed (non-fatal)", ex); }
         }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        KeepFreezeSourceWarm();
-        // Electron apps keep renderer accessibility enabled while this mutex exists —
-        // required for Alt-hover element detection to see their full element tree.
-        WinShot.Capture.MsaaElementDetector.HoldScreenReaderMutex();
-        Log.Info("WinShot started");
-        // Ask once for capture without Windows' yellow border; the answer is cached for
-        // the process and every capture session opts out on the strength of it.
-        BorderlessCaptureAccess.RequestOnce();
-
-        // Building the Windows OCR engine is a one-time cost; do it now rather than on
-        // whoever presses the Extract text hotkey first. The language has to be set first
-        // or the warm-up caches an engine the user did not ask for.
-        OcrService.PreferredLanguage = _settings.Current.OcrLanguage;
-        OcrService.Warm();
-        CaptureSound.Warm(_settings.Current);
-        // The editor cannot reach the capture flow itself; this is the seam it asks through.
-        Editor.EditorWindow.RegionCaptureProvider = CaptureRegionForEditorAsync;
-
-        AnnounceCompletedUpdate();
-
-        // After the tray icon exists (it is what the bubble points at) and after any startup
-        // command has had its turn, so onboarding never lands on top of a capture.
-        if (!_settings.Current.HasCompletedFirstRun && incomingCommand is null)
+        Dispatcher.BeginInvoke(() =>
         {
-            Dispatcher.BeginInvoke(ShowFirstRunWelcome, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        }
-
-        if (_settings.Current.CheckForUpdatesOnStartup)
-            _ = StartupUpdateCheckAsync();
-
-        if (incomingCommand is not null)
-            RunCommand(incomingCommand, incomingOptions);
-
-        // Recovery stays behind normal startup initialization and never interrupts an
-        // activation that immediately opens a capture/recording/settings surface.
-        Dispatcher.BeginInvoke(
-            () => RunRecordingRecoveryAtStartup(startupCommandActive: incomingCommand is not null),
-            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (_captureInProgress) return;
+            try
+            {
+                _liveColorPicker ??= new LiveScreenColorPicker();
+                _liveColorPicker.Prepare();
+                ColorResultsWindow(MonitorPlacement.Active()).Prepare();
+            }
+            catch (Exception ex) { Log.Error("Color picker prewarm failed (non-fatal)", ex); }
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private void RunRecordingRecoveryAtStartup(bool startupCommandActive)
     {
-        if (_recordingRecovery is null)
-            return;
+        _recordingRecovery ??= new RecordingRecoveryStartup(
+            excludedPaths => RecordingTempRecovery.Discover(excludedPaths: excludedPaths),
+            candidate => RecordingTempRecovery.Recover(
+                candidate.Path,
+                _settings.Current.SaveFolder,
+                FileNamer.Next(_settings, candidate.Extension)),
+            recoveredPath => _history.AddFile(recoveredPath));
 
         HistoryService history = _history;
 
@@ -275,6 +266,7 @@ public partial class App : Application
                 activeTempPath,
                 candidates =>
                 {
+                    ThemeResources.EnsureLoaded();
                     var dialog = new RecordingRecoveryWindow(candidates);
                     return dialog.ShowDialog() == true
                         ? RecordingRecoveryDecision.Recover
@@ -299,6 +291,7 @@ public partial class App : Application
                 Action? onEdit = Path.GetExtension(latest).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
                     ? () =>
                     {
+                        ThemeResources.EnsureLoaded();
                         var editor = new VideoEditorWindow(latest, _settings, history);
                         TrackFirstRender(editor, "video editor window");
                         editor.Show();
@@ -413,41 +406,56 @@ public partial class App : Application
             try { _settings.Save(); } catch (Exception ex) { Log.Error("Failed to persist settings on exit", ex); }
 
         try { _recording?.Shutdown(); } catch (Exception ex) { Log.Error("Failed to stop recording on exit", ex); }
+        _tray?.ContextMenuStrip?.Dispose();
+        _liveColorPicker?.Dispose();
+        _screenColorResults?.Dispose();
         try { CaptureService.ReleaseCaptureResources(); } catch (Exception ex) { Log.Error("Failed to release capture resources on exit", ex); }
-        _commandServer?.Dispose();
-        _hotkeys?.Dispose();
-        if (_tray is not null)
-        {
-            _tray.Visible = false;
-            _tray.Dispose();
-        }
-        if (_ownsMutex)
-        {
-            try { _mutex?.ReleaseMutex(); } catch (ApplicationException) { }
-        }
-        _mutex?.Dispose();
         base.OnExit(e);
     }
 
     private void SetupTray()
     {
-        _tray = new WF.NotifyIcon
+        if (_tray is null) return;
+        // WinForms asks for the strip on button-up. Build it on button-down
+        // or at idle, whichever happens first, so input can run ahead of it.
+        _tray.MouseDown += (_, args) =>
         {
-            Icon = TrayIconFactory.Create(),
-            // "Hide the tray icon" is a real preference; the registered hotkeys and
-            // winshot://settings stay as the way back in.
-            Visible = _settings.Current.ShowTrayIcon,
-            Text = "WinShot",
+            if (args.Button == WF.MouseButtons.Right) EnsureTrayMenu();
         };
+        Dispatcher.BeginInvoke(EnsureTrayMenu, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        // While a take is running the icon IS a stop square, so double-clicking it has to stop
+        // the recording. It used to launch a region screenshot over the live take instead.
+        _tray.DoubleClick += (_, _) =>
+        {
+            EnsureCommandHooks();
+            if (_recording is { IsRecording: true } recording)
+                recording.RequestStop();
+            else
+                QueueCaptureCommand("capture-area");
+        };
+        _tray.BalloonTipClicked += (_, _) => { if (_pendingUpdate is not null) _ = InstallPendingUpdateAsync(); };
+        _settings.Changed += ApplyTrayVisibility;
+    }
 
-        TrayMenuParts parts = BuildTrayMenu(_settings.Current, TrayAction);
-        var menu = parts.Menu;
-        _desktopIconsMenuItem = parts.DesktopIcons;
-        _recentsMenuItem = parts.Recents;
+    internal void EnsureTrayMenu()
+    {
+        if (_tray is null || _tray.ContextMenuStrip is not null) return;
+        // Build the rows on first open, including any update found in the meantime.
+        var menu = new WF.ContextMenuStrip();
+        menu.Opening += (_, args) =>
+        {
+            EnsureCommandHooks();
+            if (_recentsMenuItem is not null) return;
+            TrayMenuParts parts = PopulateTrayMenu(menu, _settings.Current, TrayAction);
+            _desktopIconsMenuItem = parts.DesktopIcons;
+            _recentsMenuItem = parts.Recents;
+            _updateMenuItem = parts.Update;
+            if (_pendingUpdate is not null) ShowUpdateMenuItem(_pendingUpdate);
+            args.Cancel = false; // WinForms pre-cancels opening an empty strip.
+        };
         // Filled when the tray menu opens, not when the submenu does: a row with no items has
         // no arrow and never opens, so waiting for DropDownOpening left it empty for good.
         menu.Opening += (_, _) => PopulateRecentCaptures();
-        _updateMenuItem = parts.Update;
         // The desktop-icon row's checked state is only true while WinShot is holding them
         // hidden, and a capture guard can change that behind the menu's back.
         menu.Opening += (_, _) => RefreshDesktopIconsMenuItem();
@@ -456,20 +464,8 @@ public partial class App : Application
         menu.Opening += (_, _) => WarmRecentThumbnails();
         // Re-rasterized on every open, not once: the tray menu follows the pointer, and a
         // 100 % raster opening on the 150 % monitor is the whole defect.
-        ScaleMenuGlyphs(menu);
         menu.Opening += (_, _) => ScaleMenuGlyphs(menu);
         _tray.ContextMenuStrip = menu;
-        // While a take is running the icon IS a stop square, so double-clicking it has to stop
-        // the recording. It used to launch a region screenshot over the live take instead.
-        _tray.DoubleClick += (_, _) =>
-        {
-            if (_recording is { IsRecording: true } recording)
-                recording.RequestStop();
-            else
-                QueueCaptureCommand("capture-area");
-        };
-        _tray.BalloonTipClicked += (_, _) => { if (_pendingUpdate is not null) _ = InstallPendingUpdateAsync(); };
-        _settings.Changed += ApplyTrayVisibility;
     }
 
     private IDisposable? _trayConfirmation;
@@ -806,15 +802,13 @@ public partial class App : Application
     /// Static, with each row's action looked up by name, so the render audit can draw this
     /// menu rather than a stand-in.
     /// </summary>
-    internal static TrayMenuParts BuildTrayMenu(Settings s, Func<string, Action> act)
+    internal static TrayMenuParts BuildTrayMenu(Settings s, Func<string, Action> act) =>
+        PopulateTrayMenu(new WF.ContextMenuStrip(), s, act);
+
+    private static TrayMenuParts PopulateTrayMenu(WF.ContextMenuStrip menu, Settings s, Func<string, Action> act)
     {
-        var menu = new WF.ContextMenuStrip
-        {
-            Renderer = new DarkDropDown.DarkMenuRenderer(),
-            // A fixed left gutter for the capture verbs. The housekeeping group at the
-            // bottom deliberately gets no glyphs, which demotes it without another separator.
-            ShowImageMargin = true,
-        };
+        menu.Renderer = new DarkDropDown.DarkMenuRenderer();
+        menu.ShowImageMargin = true;
         WF.ToolStripMenuItem Row(string text, string? shortcut, string id, string? glyph = null) =>
             MenuItem(text, shortcut, act(id), glyph);
 
@@ -828,6 +822,7 @@ public partial class App : Application
         menu.Items.Add(Row("Capture fullscreen (self-timer)", s.HotkeySelfTimer, "self-timer", "\uE916"));
         menu.Items.Add(Row("All-in-one…", s.HotkeyAllInOne, "all-in-one", "\uE71D"));
         menu.Items.Add(Row("Measure on screen", s.HotkeyMeasure, "measure", "\uED5E"));
+        menu.Items.Add(Row("Pick screen color", s.HotkeyPickColor, "pick-color", "\uEF3C"));
         var more = new WF.ToolStripMenuItem("More ways to capture") { Tag = "\uE712" };
         more.DropDownItems.Add(Row("Capture window with background", null, "capture-window-background", "\uE790"));
         more.DropDownItems.Add(Row("Capture display…", null, "capture-display", "\uE7F4"));
@@ -992,51 +987,11 @@ public partial class App : Application
     {
         if (_hotkeys is null) return;
         if (!isRetry) _hotkeyRetryCount = 0;
-        _hotkeys.UnregisterAll();
-        var s = _settings.Current;
-        var failed = new List<string>();
-        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Reg(string gesture, Action handler)
-        {
-            // Empty = the user unbound this action on purpose: no hotkey registered, and NOT a
-            // "failed" one (so it never triggers the "Some hotkeys unavailable" warning).
-            if (string.IsNullOrWhiteSpace(gesture)) return;
-            // The same gesture twice cannot both register: Windows fails the second one, which
-            // lands in `failed` and drives the retry path — three passes that each unregister
-            // every hotkey and wait 2s, then the error toast, re-run on every settings save.
-            // HotkeyAssignmentValidator stops the Settings UI producing that state; a
-            // hand-edited settings.json still can, so the duplicate is a no-op here instead.
-            string claim = HotkeyManager.TryParseGesture(gesture, out var mods, out var key)
-                ? $"{(int)mods}:{(int)key}"
-                : gesture.Trim();
-            if (!claimed.Add(claim)) return;
-            if (!_hotkeys.Register(gesture, handler)) failed.Add(gesture);
-        }
-        Reg(s.HotkeyCaptureRegion, () => QueueCaptureCommand("capture-area"));
-        Reg(s.HotkeyCaptureWindow, () => QueueCaptureCommand("capture-window"));
-        Reg(s.HotkeyCaptureFullscreen, () => QueueCaptureCommand("capture-fullscreen"));
-        Reg(s.HotkeyRecord, RecordFlow);
-        Reg(s.HotkeyOcr, () => QueueCaptureCommand("ocr"));
-        Reg(s.HotkeyScrolling, () => QueueCaptureCommand("scrolling"));
-        Reg(s.HotkeyCapturePrevious, () => QueueCaptureCommand("capture-previous"));
-        Reg(s.HotkeyAllInOne, () => QueueCaptureCommand("all-in-one"));
-        Reg(s.HotkeyHistory, OpenHistory);
-        Reg(s.HotkeySelfTimer, () => QueueCaptureCommand("self-timer"));
-        Reg(s.HotkeyLoadClipboard, LoadClipboardImageFlow);
-        Reg(s.HotkeyMeasure, () => QueueCaptureCommand("measure"));
-        Reg(s.HotkeyPinToggleVisibility, TogglePinsFlow);
-        Reg(s.HotkeyPinCloseAll, ClosePinsFlow);
-        Reg(s.HotkeyPinLast, PinLastFlow);
+        HandleRegistrationFailures(_hotkeys.RegisterAll(_settings.Current, DispatchHotkey));
+    }
 
-        // The rest of the tray's commands, bound through the ShortcutBindings dictionary
-        // rather than a Settings field each. Unbound actions are absent from it, so this
-        // registers only what the user actually asked for.
-        foreach ((string id, Action handler) in BindableCommands())
-        {
-            if (s.ShortcutBindings.TryGetValue(id, out string? gesture))
-                Reg(gesture, handler);
-        }
-
+    private void HandleRegistrationFailures(List<string> failed)
+    {
         if (failed.Count == 0)
         {
             _hotkeyRetryTimer?.Stop();
@@ -1071,29 +1026,15 @@ public partial class App : Application
             ToastSeverity.Error);
     }
 
-    /// <summary>
-    /// Every command that can be bound but has no dedicated Hotkey* field. The ids match
-    /// SettingsTruthCatalog.ExecutableShortcutIds, which the truth-catalog test pins, so a
-    /// row can never appear in Settings without something here to run it.
-    /// </summary>
-    private IEnumerable<(string Id, Action Handler)> BindableCommands()
+    internal void DispatchHotkey(string command)
     {
-        yield return ("capture-window-background", () => QueueCaptureCommand("capture-window-background"));
-        yield return ("capture-display", () => QueueCaptureCommand("capture-display"));
-        yield return ("record-display", RecordDisplayFlow);
-        yield return ("scroll-horizontal", () => QueueCaptureCommand("scroll-horizontal"));
-        yield return ("scroll-up", () => QueueCaptureCommand("scroll-up"));
-        yield return ("open-image", OpenImageFileFlow);
-        yield return ("pin-to-screen", PinFromFileFlow);
-        yield return ("restore-last", RestoreLastFlow);
-        yield return ("unlock-pins", FastPinWindow.UnlockAllPins);
-        yield return ("toggle-desktop-icons", ToggleDesktopIcons);
-        yield return ("settings", OpenSettings);
-        yield return ("about", OpenAbout);
+        EnsureCommandHooks();
+        if (command == "pick-color") PickColorFlow();
+        else TrayAction(command)();
     }
 
-    /// <summary>Test seam: the ids this app can actually dispatch.</summary>
-    internal IEnumerable<string> BindableCommandIdsForTest() => BindableCommands().Select(c => c.Id);
+    internal IEnumerable<string> BindableCommandIdsForTest() =>
+        StartupBindings.BindableCommands().Select(c => c.Id);
 
     private System.Windows.Threading.DispatcherTimer CreateHotkeyRetryTimer()
     {
@@ -1108,7 +1049,7 @@ public partial class App : Application
 
     // ---- winshot:// command routing ----
 
-    private void OnCommandReceived(string raw)
+    internal void OnCommandReceived(string raw)
     {
         string? cmd = CommandServer.ParseCommand(raw);
         if (cmd is null)
@@ -1119,6 +1060,7 @@ public partial class App : Application
 
     private void RunCommand(string cmd, CaptureCommandOptions? options = null)
     {
+        EnsureCommandHooks();
         options ??= CaptureCommandOptions.None;
 
         if (IsCaptureCommand(cmd))
@@ -1133,7 +1075,7 @@ public partial class App : Application
         // Explorer "Open with" (or winshot edit:<path>) — open the image in the editor.
         if (cmd.StartsWith("edit:", StringComparison.OrdinalIgnoreCase))
         {
-            EditFromHistory(cmd["edit:".Length..]);
+            OpenEditorForFile(cmd["edit:".Length..]);
             return;
         }
 
@@ -1152,7 +1094,7 @@ public partial class App : Application
     internal static bool IsCaptureCommand(string cmd) => cmd is
         "capture-area" or "capture-window" or "capture-fullscreen" or "capture-display" or "capture-previous" or
         "capture-window-background" or
-        "all-in-one" or "ocr" or "measure" or "scrolling" or "scroll-horizontal" or "scroll-up" or
+        "all-in-one" or "ocr" or "measure" or "pick-color" or "scrolling" or "scroll-horizontal" or "scroll-up" or
         "self-timer" or "self-timer-region"
         || cmd.StartsWith("scroll-region:", StringComparison.OrdinalIgnoreCase);
 
@@ -1170,7 +1112,7 @@ public partial class App : Application
     /// </summary>
     private async void RunDelayedCaptureCommand(string cmd, CaptureCommandOptions options)
     {
-        if (_captureInProgress || _delayedCountdownActive || Recording.SelectionUiActive) return;
+        if (_captureInProgress || _delayedCountdownActive || _recording?.SelectionUiActive == true) return;
         _delayedCountdownActive = true;
         try
         {
@@ -1196,11 +1138,12 @@ public partial class App : Application
         // command instead of parking it in the pending slot. Every caller is user-initiated
         // (hotkey, tray, winshot://), and replaying a press made while the selector was
         // already open reads as a ghost re-trigger right after the user cancels with Esc.
-        if (_captureInProgress || Recording.SelectionUiActive) return false;
+        if (_captureInProgress || _recording?.SelectionUiActive == true) return false;
         // Read the owning app now, while the user's window is still foreground — once the
         // selector overlay is up, or the history write runs on the thread pool, the answer
         // is WinShot. History tags the file with it so the card can wear an app badge.
-        _captureSourceApp = FileNamer.GetForegroundInfo().App;
+        if (cmd != "pick-color")
+            _captureSourceApp = FileNamer.GetForegroundInfo().App;
         _pendingCaptureCommand = cmd;
         _pendingThenOverride = thenOverride;
         SchedulePendingCaptureDrain();
@@ -1209,6 +1152,8 @@ public partial class App : Application
 
     private void ExecuteCaptureCommand(string cmd)
     {
+        if (cmd != "pick-color")
+            BorderlessCaptureAccess.RequestOnce();
         switch (cmd)
         {
             case "capture-area": CaptureRegionFlow(); break;
@@ -1220,6 +1165,7 @@ public partial class App : Application
             case "all-in-one": AllInOneFlow(); break;
             case "ocr": OcrFlow(); break;
             case "measure": MeasureFlow(); break;
+            case "pick-color": PickColorFlow(); break;
             case "scrolling": ScrollingFlow(); break;
             case "scroll-horizontal":
             case "scroll-up":
@@ -1279,7 +1225,7 @@ public partial class App : Application
             if (stitched is not null)
                 await HandleCapture(stitched, save ? PostCaptureAction.Save : null, HistoryCaptureKind.Scrolling, region);
             else if (!cancelled)
-                ShowBalloon("Scrolling capture", "Nothing captured.", ToastSeverity.Error);
+                ShowEmptyScrollToast(region);
         });
 
     /// <summary>Takes the URL's <c>?then=</c> set once; null for every capture that did not
@@ -1313,7 +1259,7 @@ public partial class App : Application
     {
         // The recording chooser/selector counts as an active capture UI: letting a second
         // full-screen selector open on top made the two overlays z-order-fight at 66 fps.
-        if (_captureInProgress || Recording.SelectionUiActive)
+        if (_captureInProgress || _recording?.SelectionUiActive == true)
         {
             // FinishCaptureFlow is the only thing that runs the pending restore, and this return
             // never reaches it. A flow that IS in progress will run it on its own way out; with
@@ -1409,10 +1355,11 @@ public partial class App : Application
                     {
                         await WaitForOverlayDismissAsync();
                         if (SelfTimerOptions.ShouldRunDelay(delaySeconds)
-                            && !await FastSelfTimerWindow.RunAsync(delaySeconds))
+                            && !await FastSelfTimerWindow.RunAsync(delaySeconds, ToScreenRect(region)))
                             return;
                         frozenCrop = await CaptureSelectedRegionAsync(region, "capture-area");
                     }
+                    frozenCrop = MaskSelectedWindow(selector, region, frozenCrop);
                     // selector.Mode, not the mode we ASKED for: Space flips Area<->Window
                     // mid-session, so a capture-window run that ended as a hand-drawn
                     // rectangle used to come back floating on the wallpaper with 48 px of
@@ -1469,7 +1416,7 @@ public partial class App : Application
     /// </summary>
     private async Task<SD.Bitmap?> CaptureRegionForEditorAsync()
     {
-        if (_captureInProgress || Recording.SelectionUiActive) return null;
+        if (_captureInProgress || _recording?.SelectionUiActive == true) return null;
         _captureInProgress = true;
         var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
         try
@@ -1485,13 +1432,19 @@ public partial class App : Application
                 await WaitForOverlayDismissAsync();
                 crop = await CaptureSelectedRegionAsync(region, "add-capture");
             }
-            return crop;
+            return MaskSelectedWindow(selector, region, crop);
         }
         finally
         {
             FastRegionSelectorDialog.Return(selector);
             FinishCaptureFlow();
         }
+    }
+
+    private SD.Bitmap MaskSelectedWindow(FastRegionSelectorDialog selector, SD.Rectangle region, SD.Bitmap crop)
+    {
+        return CaptureService.MaskWindowCapture(crop, selector.SelectedWindow, ToScreenRect(region),
+            _settings.Current.TrimWindowShadow);
     }
 
     /// <summary>
@@ -1537,7 +1490,7 @@ public partial class App : Application
                         await WaitForOverlayDismissAsync();
                         frozenCrop = await CaptureSelectedRegionAsync(region, "measure");
                     }
-                    await HandleCapture(frozenCrop);
+                    await HandleCapture(frozenCrop, originScreenRect: ToScreenRect(region));
                 }
             }
             finally
@@ -1545,6 +1498,73 @@ public partial class App : Application
                 FastRegionSelectorDialog.Return(selector);
             }
         });
+
+    private void PickColorFlow() => RunCaptureFlow(
+        "Screen color pick failed", "Pick color failed", async () =>
+        {
+            var previousResults = _screenColorResults is { IsPresented: true } ? _screenColorResults : null;
+            LiveScreenColorPicker.Pick pick = default;
+            try
+            {
+                previousResults?.HideResults();
+                _liveColorPicker ??= new LiveScreenColorPicker();
+                var live = await _liveColorPicker.PickAsync();
+                pick = live.Available ? live : await PickColorFromSnapshotAsync();
+            }
+            finally
+            {
+                if (pick.Color is null && previousResults is not null && ReferenceEquals(_screenColorResults, previousResults))
+                {
+                    previousResults.ShowResults();
+                }
+            }
+
+            if (pick.Color is not SD.Color color || pick.Point is not SD.Point point)
+                return;
+
+            long startingResults = Stopwatch.GetTimestamp();
+            var copy = CaptureService.CopyColorTextAsync(ScreenColorFormats.Hex(color));
+            var recentColors = _screenColorHistory.Remember(color, save: false);
+
+            long startingDisplay = Stopwatch.GetTimestamp();
+            ScreenColorResultsWindow results;
+            try
+            {
+                var target = MonitorPlacement.FromScreen(WF.Screen.FromPoint(point));
+                results = ColorResultsWindow(target);
+                results.Display(color, recentColors);
+                long startingShow = Stopwatch.GetTimestamp();
+                results.PresentOn(target.WorkingArea);
+                int resultsMs = (int)Stopwatch.GetElapsedTime(startingResults).TotalMilliseconds;
+                if (resultsMs > 80)
+                    Log.Info($"Perf color results show: {resultsMs} ms (history {(int)Stopwatch.GetElapsedTime(startingResults, startingDisplay).TotalMilliseconds}, rows {(int)Stopwatch.GetElapsedTime(startingDisplay, startingShow).TotalMilliseconds}, window {(int)Stopwatch.GetElapsedTime(startingShow).TotalMilliseconds})");
+            }
+            finally
+            {
+                _screenColorHistory.SavePending();
+            }
+            await results.FinishHexCopyAsync(copy);
+        });
+
+    private ScreenColorResultsWindow ColorResultsWindow(MonitorPlacement target) =>
+        _screenColorResults = ScreenColorResultsWindow.Acquire(_screenColorResults, target,
+            PickColorFlow, () => SettingsWindow.Show(_settings).ShowColorPickerShortcut());
+
+    private async Task<LiveScreenColorPicker.Pick> PickColorFromSnapshotAsync()
+    {
+        await WaitForOverlayDismissAsync();
+        var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+        try
+        {
+            var result = await selector.ShowAsync(FastRegionSelectorDialog.SelectorMode.Color);
+            if (result == WF.DialogResult.Abort)
+                throw new InvalidOperationException("WinShot could not read the screen.");
+            return result == WF.DialogResult.OK
+                ? new(true, selector.SelectedColor, selector.SelectedColorPoint)
+                : new(true, null);
+        }
+        finally { FastRegionSelectorDialog.Return(selector); }
+    }
 
     /// <summary>
     /// Opens whatever image is on the clipboard in the editor. Editing a picture someone
@@ -1587,7 +1607,7 @@ public partial class App : Application
     private void CaptureDisplayFlow() => RunCaptureFlow(
         "Display capture failed", "Capture failed", async () =>
         {
-            if (FastDisplayPickerDialog.ChooseDisplays() is { Length: > 0 } picked)
+            if (FastDisplayPickerDialog.ChooseDisplays(forRecording: false) is { Length: > 0 } picked)
             {
                 // Multiple picked displays screenshot as the union rectangle.
                 SD.Rectangle r = picked.Aggregate(SD.Rectangle.Union);
@@ -1619,6 +1639,7 @@ public partial class App : Application
         "All-in-one capture failed", "Capture failed", async () =>
         {
             AllInOneAction action;
+            IntPtr selectedWindow;
             SD.Rectangle regionPx;
             SD.Bitmap? captured = null;
             bool measureRequested = false;
@@ -1639,6 +1660,7 @@ public partial class App : Application
                     return;
 
                 action = selector.SelectedAction;
+                selectedWindow = selector.SelectedWindow;
                 regionPx = rp;
                 // Screen-freeze: prefer the crop from the frozen snapshot the user framed
                 // against (same as the region selector) — must be taken before Return()
@@ -1676,22 +1698,28 @@ public partial class App : Application
                 await WaitForOverlayDismissAsync();
             }
 
-            if (captured is null && action is AllInOneAction.Capture or AllInOneAction.Ocr)
-                captured = await CaptureSelectedRegionAsync(regionPx, $"all-in-one {action.ToString().ToLowerInvariant()}");
+            var physicalScreenRect = ToScreenRect(regionPx);
+            if (action == AllInOneAction.Timer &&
+                !await FastSelfTimerWindow.RunAsync(_settings.Current.SelfTimerSeconds, physicalScreenRect))
+                return;
+
+            if (action is AllInOneAction.Capture or AllInOneAction.Ocr or AllInOneAction.Timer)
+            {
+                captured ??= await CaptureSelectedRegionAsync(regionPx, $"all-in-one {action.ToString().ToLowerInvariant()}");
+                captured = CaptureService.MaskWindowCapture(captured, selectedWindow, physicalScreenRect,
+                    _settings.Current.TrimWindowShadow);
+            }
 
             switch (action)
             {
                 case AllInOneAction.Capture:
-                    await HandleCapture(captured!, originScreenRect: ToScreenRect(regionPx));
-                    break;
                 case AllInOneAction.Timer:
-                    if (await FastSelfTimerWindow.RunAsync(_settings.Current.SelfTimerSeconds))
-                        await HandleCapture(await CaptureSelectedRegionAsync(regionPx, "all-in-one timer"));
+                    await HandleCapture(captured!, originScreenRect: physicalScreenRect);
                     break;
                 case AllInOneAction.Ocr:
                 {
                     // The result toast comes up over the selection, on its own monitor.
-                    SD.Rectangle where = ToScreenRect(regionPx);
+                    SD.Rectangle where = physicalScreenRect;
                     var anchor = new SD.Point(where.X + where.Width / 2, where.Y + where.Height / 2);
                     using (captured) await RunOcrToClipboard(captured!, anchor);
                     break;
@@ -1706,7 +1734,7 @@ public partial class App : Application
                     if (stitched is not null)
                         await HandleCapture(stitched, historyKind: HistoryCaptureKind.Scrolling, originScreenRect: region);
                     else if (!cancelled)
-                        ShowBalloon("Scrolling capture", "Nothing captured.", ToastSeverity.Error);
+                        ShowEmptyScrollToast(region);
                     break;
             }
         });
@@ -1975,7 +2003,8 @@ public partial class App : Application
 
             if (cardOwns)
             {
-                ShowOverlayWithDeferredCaptureWork(bmp, autoCopy: actions.Copy, historyKind);
+                ShowOverlayWithDeferredCaptureWork(bmp, autoCopy: actions.Copy, historyKind,
+                    originScreenRect is { } rect ? WF.Screen.FromRectangle(rect).WorkingArea : null);
                 return;
             }
 
@@ -2119,6 +2148,8 @@ public partial class App : Application
         {
             if (_recording is not null)
                 return _recording;
+            // The controller can launch either recording editor directly.
+            ThemeResources.EnsureLoaded();
             _recording = new RecordingController(_settings, _history);
             _recording.RecordingElapsedChanged += OnRecordingElapsedChanged;
             _recording.RecordingActiveChanged += OnRecordingActiveChanged;
@@ -2228,7 +2259,8 @@ public partial class App : Application
     private void ShowOverlayWithDeferredCaptureWork(
         SD.Bitmap bmp,
         bool autoCopy,
-        HistoryCaptureKind historyKind = HistoryCaptureKind.Regular)
+        HistoryCaptureKind historyKind,
+        SD.Rectangle? targetWorkingArea)
     {
         var sw = Stopwatch.StartNew();
         var historyPathSource = new TaskCompletionSource<string?>(
@@ -2239,22 +2271,19 @@ public partial class App : Application
             bmp,
             _settings,
             historyPathSource.Task,
-            captureWorkComplete.Task);
+            captureWorkComplete.Task,
+            targetWorkingArea);
         long createMs = sw.ElapsedMilliseconds;
-        bool started = false;
-        PerfLog.TrackFirstShown(overlay, "quick actions overlay");
-        overlay.Shown += (_, _) =>
-        {
-            if (started) return;
-            started = true;
-            overlay.BeginInvoke(new Action(() =>
-                _ = RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind)));
-        };
         WireOverlay(overlay);
         long wireMs = sw.ElapsedMilliseconds - createMs;
+        // Start before returning to the input pump. A target can request HDROP on
+        // DragEnter, and that synchronous OLE call must never wait on a UI callback.
+        _ = RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind);
+        long queueMs = sw.ElapsedMilliseconds - createMs - wireMs;
         overlay.Show();
-        long showMs = sw.ElapsedMilliseconds - createMs - wireMs;
-        LogOverlayPerf(sw, createMs, wireMs, showMs);
+        long totalMs = sw.ElapsedMilliseconds;
+        long showMs = totalMs - createMs - wireMs - queueMs;
+        Log.Info($"Perf quick actions overlay breakdown: create={createMs} wire={wireMs} show={showMs} total={totalMs} ms (background work queued in {queueMs} ms)");
     }
 
     private async Task RunDeferredOverlayCaptureWorkAsync(
@@ -2273,12 +2302,12 @@ public partial class App : Application
             // them together is safe.
             Task copy = autoCopy ? QueueAutoClipboardCopy(bmp) : Task.CompletedTask;
             string? sourceApp = _captureSourceApp;
-            string? historyPath = await Task.Run(() =>
+            string? historyPath = !_settings.Current.HistoryEnabled ? null : await Task.Run(() =>
             {
                 try
                 {
                     using var copy = CaptureService.CloneBitmap(bmp);
-                    return _history.Add(copy, historyKind, sourceApp);
+                    return _history.AddFast(copy, historyKind, sourceApp);
                 }
                 catch (Exception ex)
                 {
@@ -2439,6 +2468,7 @@ public partial class App : Application
     private void OcrFlow() => RunCaptureFlow(
         "OCR capture failed", "OCR failed", async () =>
         {
+            OcrService.Warm();
             SD.Bitmap? crop = null;
             SD.Point? anchor = null;
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
@@ -2462,6 +2492,7 @@ public partial class App : Application
                         await WaitForOverlayDismissAsync();
                         crop = await CaptureSelectedRegionAsync(region, "ocr");
                     }
+                    crop = MaskSelectedWindow(selector, region, crop);
                 }
             }
             finally
@@ -2721,8 +2752,12 @@ public partial class App : Application
             if (stitched is not null)
                 await HandleCapture(stitched, historyKind: HistoryCaptureKind.Scrolling, originScreenRect: refined);
             else if (!cancelled)
-                ShowBalloon("Scrolling capture", "Nothing captured.", ToastSeverity.Error);
+                ShowEmptyScrollToast(refined);
         });
+
+    private void ShowEmptyScrollToast(SD.Rectangle region) =>
+        ShowToast("Scrolling capture", "Nothing captured.",
+            new SD.Point(region.X + region.Width / 2, region.Y + region.Height / 2), null, ToastSeverity.Error);
 
     private async void RestoreLastFlow()
     {
@@ -2783,8 +2818,7 @@ public partial class App : Application
     private void OpenEditorFromOverlay(FastQuickActionsWindow overlay)
     {
         var win = EditorWindow.CreateForCapture(overlay.CloneImage(), _settings, _history);
-        // The editor grows out of the card it was opened from, and opens on THAT card's
-        // display — which for a capture taken on a second monitor is the one being looked at.
+        // Land on the same display as the card.
         win.GrowFrom(overlay.Bounds);
         TrackFirstRender(win, "editor window");
         // The card steps aside rather than being consumed: annotate, save, and the same
@@ -2912,7 +2946,7 @@ public partial class App : Application
     private void OpenEditorFromPin(SD.Bitmap image, SD.Rectangle? pinBounds)
     {
         var win = EditorWindow.CreateForCapture(image, _settings, _history);
-        // On the pin's own monitor, grown out of the pin, as the card's Annotate does.
+        // Use the pin's monitor and the same entrance as the overlay.
         if (pinBounds is SD.Rectangle where) win.GrowFrom(where);
         TrackFirstRender(win, "editor window");
         win.Show();
@@ -2942,25 +2976,56 @@ public partial class App : Application
         overlay.Close();
     }
 
-    private async void EditFromHistory(string path)
+    private void EditFromHistory(string path) => OpenEditorForFile(path);
+
+    private async void OpenEditorForFile(string path)
     {
-        // Videos route to the video editor. Branching here rather than at the call sites so
-        // History, the tray, and the winshot://edit: command all reach it the same way — the
-        // completion card used to be the only door to this window.
-        if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            var editor = new VideoEditorWindow(path, _settings, _history);
-            TrackFirstRender(editor, "video editor window");
+            ThemeResources.EnsureLoaded();
+            var editor = await CreateFileEditorAsync(path, _settings, _history);
+            TrackFirstRender(editor, "editor window");
             editor.Show();
-            return;
+            if (editor.WindowState == WindowState.Minimized) editor.WindowState = WindowState.Normal;
+            if (!editor.Activate())
+                SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(editor).Handle);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Could not open {path}", ex);
+            ShowBalloon("Could not open " + Path.GetFileName(path), FriendlyError.For(ex), ToastSeverity.Error);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr window);
+
+    internal static async Task<Window> CreateFileEditorAsync(string path, SettingsService settings, HistoryService history)
+    {
+        // Media editors and EditorWindow already place themselves on the pointer monitor.
+        switch (Path.GetExtension(path).ToLowerInvariant())
+        {
+            case ".mp4": return new VideoEditorWindow(path, settings, history);
+            case ".gif": return new GifEditorWindow(path, settings, history);
+            case ".winshot": return EditorWindow.OpenProject(path, settings, history)
+                ?? throw new InvalidDataException("Could not restore the WinShot project.");
         }
 
-        if (await LoadBitmapCopyAsync(path) is SD.Bitmap bmp)
-        {
-            var win = EditorWindow.CreateForCapture(bmp, _settings, _history);
-            TrackFirstRender(win, "editor window");
-            win.Show();
-        }
+        var bitmap = await Task.Run(() => LoadEditorBitmap(path));
+        try { return EditorWindow.CreateForCapture(bitmap, settings, history); }
+        catch { bitmap.Dispose(); throw; }
+    }
+
+    private static SD.Bitmap LoadEditorBitmap(string path)
+    {
+        // Windows Imaging Component picks up installed WebP, HEIF and AV1 extensions.
+        if (Path.GetExtension(path).ToLowerInvariant() is not (".ico" or ".webp" or ".heic" or ".heif" or ".avif"))
+            return HistoryImageLoader.LoadDetachedBitmap(path);
+        using var stream = File.OpenRead(path);
+        var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(stream,
+            System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.None);
+        var frame = decoder.Frames.MaxBy(f => (long)f.PixelWidth * f.PixelHeight)!;
+        return CaptureService.CopyToDetachedArgb(frame);
     }
 
     private async void PinFromHistory(string path)
@@ -3260,6 +3325,12 @@ public partial class App : Application
     /// <summary>Manual "Check for updates…" — reports the outcome either way.</summary>
     private async Task CheckForUpdatesFlowAsync()
     {
+        if (UpdateService.IsStoreManaged)
+        {
+            ShowBalloon("Managed by Microsoft Store", "WinShot updates automatically through Microsoft Store.");
+            return;
+        }
+
         // A GitHub round trip routinely outlives the 1.7 s a plain Info toast dwells, so the
         // working state used to vanish mid-check and leave the user on a silent screen
         // wondering whether the menu item registered.
@@ -3294,12 +3365,17 @@ public partial class App : Application
     private void OnUpdateAvailable(UpdateCheckResult result)
     {
         _pendingUpdate = result;
+        ShowUpdateMenuItem(result);
+        ShowShellBalloon("Update available", $"WinShot {result.LatestVersion} is ready — click to install.");
+    }
+
+    private void ShowUpdateMenuItem(UpdateCheckResult result)
+    {
         if (_updateMenuItem is not null)
         {
             _updateMenuItem.Text = $"Install update ({result.LatestVersion})";
             _updateMenuItem.Visible = true;
         }
-        ShowShellBalloon("Update available", $"WinShot {result.LatestVersion} is ready — click to install.");
     }
 
     private async Task InstallPendingUpdateAsync()
@@ -3357,4 +3433,77 @@ internal sealed class DirectEditCaptureTestHooks
     public Action<EditorWindow>? EditorShown { get; init; }
     public Func<SD.Bitmap, Task>? HistoryWork { get; init; }
     public Func<SD.Bitmap, Task>? AutoCopyWork { get; init; }
+}
+
+internal static class StartupBindings
+{
+    internal static List<string> RegisterAll(this HotkeyManager manager, Settings s, Action<string> dispatch)
+    {
+        manager.UnregisterAll();
+        var failed = new List<string>();
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Reg(string gesture, string command)
+        {
+            // Empty = the user unbound this action on purpose: no hotkey registered, and NOT a
+            // "failed" one (so it never triggers the "Some hotkeys unavailable" warning).
+            if (string.IsNullOrWhiteSpace(gesture)) return;
+            // The same gesture twice cannot both register: Windows fails the second one, which
+            // lands in `failed` and drives the retry path — three passes that each unregister
+            // every hotkey and wait 2s, then the error toast, re-run on every settings save.
+            // HotkeyAssignmentValidator stops the Settings UI producing that state; a
+            // hand-edited settings.json still can, so the duplicate is a no-op here instead.
+            string claim = HotkeyManager.TryParseGesture(gesture, out var mods, out var key)
+                ? $"{(int)mods}:{(int)key}"
+                : gesture.Trim();
+            if (!claimed.Add(claim)) return;
+            if (!manager.Register(gesture, () => dispatch(command))) failed.Add(gesture);
+        }
+        Reg(s.HotkeyCaptureRegion, "capture-area");
+        Reg(s.HotkeyCaptureWindow, "capture-window");
+        Reg(s.HotkeyCaptureFullscreen, "capture-fullscreen");
+        Reg(s.HotkeyRecord, "record");
+        Reg(s.HotkeyOcr, "ocr");
+        Reg(s.HotkeyScrolling, "scrolling");
+        Reg(s.HotkeyCapturePrevious, "capture-previous");
+        Reg(s.HotkeyAllInOne, "all-in-one");
+        Reg(s.HotkeyHistory, "history");
+        Reg(s.HotkeySelfTimer, "self-timer");
+        Reg(s.HotkeyLoadClipboard, "clipboard");
+        Reg(s.HotkeyMeasure, "measure");
+        Reg(s.HotkeyPickColor, "pick-color");
+        Reg(s.HotkeyPinToggleVisibility, "pins-toggle");
+        Reg(s.HotkeyPinCloseAll, "pins-close");
+        Reg(s.HotkeyPinLast, "pin-last");
+
+        // The rest of the tray's commands, bound through the ShortcutBindings dictionary
+        // rather than a Settings field each. Unbound actions are absent from it, so this
+        // registers only what the user actually asked for.
+        foreach ((string id, string command) in BindableCommands())
+        {
+            if (s.ShortcutBindings.TryGetValue(id, out string? gesture))
+                Reg(gesture, command);
+        }
+        return failed;
+    }
+
+    /// <summary>
+    /// Every command that can be bound but has no dedicated Hotkey* field. The ids match
+    /// SettingsTruthCatalog.ExecutableShortcutIds, which the truth-catalog test pins, so a
+    /// row can never appear in Settings without something here to run it.
+    /// </summary>
+    internal static IEnumerable<(string Id, string Command)> BindableCommands()
+    {
+        yield return ("capture-window-background", "capture-window-background");
+        yield return ("capture-display", "capture-display");
+        yield return ("record-display", "record-display");
+        yield return ("scroll-horizontal", "scroll-horizontal");
+        yield return ("scroll-up", "scroll-up");
+        yield return ("open-image", "open-image");
+        yield return ("pin-to-screen", "pin-file");
+        yield return ("restore-last", "restore");
+        yield return ("unlock-pins", "pins-unlock");
+        yield return ("toggle-desktop-icons", "desktop-icons");
+        yield return ("settings", "settings");
+        yield return ("about", "about");
+    }
 }

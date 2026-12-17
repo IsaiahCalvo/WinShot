@@ -33,9 +33,62 @@ public class CaptureFreshnessTests
     public void OnlyAWaitTimeoutKeepsTheLastFrame(uint hresult, bool keeps)
         => Assert.Equal(keeps, DesktopDuplicationCapture.KeepsLastFrame(hresult));
 
+    [Theory]
+    [InlineData(0x887A0027u)]
+    [InlineData(0u)] // acquired pointer-only update
+    public void StaticScreenSeedsOnceThenAcceptsTheFirstPresent(uint code)
+    {
+        Assert.Equal(DesktopDuplicationCapture.FrameAction.Seed,
+            DesktopDuplicationCapture.NextFrame("static", false, code, 0));
+        Assert.Equal(DesktopDuplicationCapture.FrameAction.Keep,
+            DesktopDuplicationCapture.NextFrame("static", true, code, 0));
+        Assert.Equal(DesktopDuplicationCapture.FrameAction.Copy,
+            DesktopDuplicationCapture.NextFrame("static", true, 0, 1));
+        Assert.Throws<DesktopDuplicationCapture.DuplicationLostException>(() =>
+            DesktopDuplicationCapture.NextFrame("static", true, 0x887A0026u, 0));
+    }
+
     private static readonly SD.Rectangle Laptop = new(0, 0, 400, 250);
     private static readonly SD.Rectangle External = new(400, 0, 400, 250);
     private static readonly SD.Rectangle Both = new(0, 0, 800, 250);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OneReadPerReusedScreenMatchesIndividualRows(bool menuOpen)
+    {
+        SD.Rectangle bounds = new(-400, -125, 800, 250);
+        SD.Rectangle left = new(-400, -125, 400, 250);
+        SD.Rectangle right = new(0, -80, 300, 201);
+        SD.Rectangle[] screens = [left, right];
+        using var frame = Desktop(bounds, 1);
+        using var live = (SD.Bitmap)frame.Clone();
+        if (menuOpen)
+        {
+            using var graphics = SD.Graphics.FromImage(live);
+            graphics.FillRectangle(SD.Brushes.White, 400, 130, 200, 115);
+        }
+
+        var expected = FreezeFrameCheck.FindStaleScreen(frame, bounds, screens, RowsOf(live, bounds));
+        Assert.Equal(menuOpen, expected.HasValue);
+        var bands = new List<SD.Rectangle>();
+        var data = live.LockBits(new SD.Rectangle(SD.Point.Empty, bounds.Size),
+            System.Drawing.Imaging.ImageLockMode.ReadOnly, live.PixelFormat);
+        try
+        {
+            var actual = FreezeFrameCheck.FindStaleBands(frame, bounds, screens, band =>
+            {
+                bands.Add(band);
+                return (data.Scan0 + (band.Top - bounds.Top) * data.Stride + (band.Left - bounds.Left) * 4,
+                    data.Stride);
+            });
+            Assert.Equal(expected, actual);
+            Assert.Equal(new SD.Rectangle(-400, -75, 400, 151), bands[0]);
+            Assert.Equal(new SD.Rectangle(0, -40, 300, 121), bands[1]);
+            Assert.Equal(2, bands.Count);
+        }
+        finally { live.UnlockBits(data); }
+    }
 
     /// <summary>Paints a "desktop": a wallpaper with a few windows on it.</summary>
     private static SD.Bitmap Desktop(SD.Rectangle bounds, int seed)
@@ -105,7 +158,7 @@ public class CaptureFreshnessTests
     public void OnlyADeferredOpenHoldsFocusBack()
     {
         Assert.True(SelectorFreeze.HoldsFocusUntilFrozen(SelectorEntry.TransparentUntilFrozen));
-        Assert.False(SelectorFreeze.HoldsFocusUntilFrozen(SelectorEntry.OpaqueFrozen));
+        Assert.False(SelectorFreeze.HoldsFocusUntilFrozen(SelectorEntry.FrozenReady));
         Assert.False(SelectorFreeze.HoldsFocusUntilFrozen(SelectorEntry.LiveTranslucent));
         // Long enough for a deferred grab (85-160 ms measured), short enough that keys
         // typed into a slow open still reach the selector soon.
@@ -119,44 +172,56 @@ public class CaptureFreshnessTests
     /// the warm grab misses and the deferred grab is held open, and the selector must leave
     /// the active window alone until the frame is in hand.
     ///
-    /// The selector is parked first, as the app does at start-up: a parked selector's open is
-    /// an alpha flip, never a Show. Activation is read per thread (GetActiveWindow), because a
-    /// CI runner's test process is not allowed the foreground at all.
+    /// Check first opens as well as reuse. Activation is read per thread because the hidden
+    /// test desktop cannot take the user's foreground.
     /// </summary>
-    [Fact]
-    public void ADeferredOpenLeavesTheActiveWindowAloneUntilItsFrameLands()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ADeferredOpenLeavesTheActiveWindowAloneUntilItsFrameLands(bool allInOne, bool parked)
     {
         RunSta(() =>
         {
             Assert.Equal(0, Motion.Holders);
             Motion.TrackHolders = true;
-            using var release = new ManualResetEventSlim(false);
+            var release = new TaskCompletionSource();
             using var seams = new GrabSeams(release);
             using var menu = MenuStandIn();
-            FastRegionSelectorDialog selector = ParkedSelector();
+            var (selector, open) = CreateSelector(allInOne, parked);
             try
             {
+                if (parked)
+                    Assert.Equal(SelectorFreeze.TransparentAlpha, SurfaceAlpha(selector));
                 menu.Show();
                 menu.Activate();
                 Assert.True(Pump(() => GetActiveWindow() == menu.Handle, 1000), "the stand-in never became active");
 
-                Task<WF.DialogResult> session = selector.ShowAsync();
+                bool menuDeactivated = false;
+                menu.Deactivate += (_, _) => menuDeactivated = true;
+                Task<WF.DialogResult> session = open();
+                Assert.False(menuDeactivated, "the menu lost focus during selector setup");
+                Assert.Equal(SelectorFreeze.TransparentAlpha, SurfaceAlpha(selector));
 
-                // Well past where the old code had already activated the selector.
-                Pump(() => false, 250);
+                // Process the posted toolbar show while the screen grab is still held.
+                Pump(() => menuDeactivated, 75);
+                Assert.False(menuDeactivated, "the menu lost focus while the selector waited for the frame");
                 Assert.True(GetActiveWindow() == menu.Handle,
-                    $"the selector took the active window before its frame was grabbed (active {Describe(GetActiveWindow(), menu, selector)})");
+                    $"the menu is no longer active before the frame was grabbed (active {Describe(GetActiveWindow(), menu, selector)})");
 
-                release.Set();
-                Assert.True(Pump(() => GetActiveWindow() == selector.Handle, 3000),
-                    $"the selector never became active once its frame landed (active {Describe(GetActiveWindow(), menu, selector)})");
+                release.TrySetResult();
+                Assert.True(Pump(() => SurfaceAlpha(selector) == SelectorFreeze.FrozenAlpha, 3000),
+                    "the selector never painted its frozen frame");
+                Assert.True(GetActiveWindow() == selector.Handle,
+                    $"the selector did not take focus once its frame landed (active {Describe(GetActiveWindow(), menu, selector)})");
 
                 Complete(selector, WF.DialogResult.Cancel);
                 Assert.True(Pump(() => session.IsCompleted, 2000));
             }
             finally
             {
-                release.Set();
+                release.TrySetResult();
                 selector.Dispose();
             }
 
@@ -166,6 +231,77 @@ public class CaptureFreshnessTests
             Pump(() => Motion.Holders == 0, 1500);
             Assert.True(Motion.Holders == 0,
                 $"{Motion.Holders} motion holder(s) left behind, created at:\n{Motion.DescribeLiveHolders()}");
+        });
+    }
+
+    [Fact]
+    public void DisposingAllInOneDuringADeferredGrabReleasesItsFollowClock()
+    {
+        RunSta(() =>
+        {
+            Assert.Equal(0, Motion.Holders);
+            var release = new TaskCompletionSource();
+            using var seams = new GrabSeams(release);
+            using var selector = new FastAllInOneSelectorDialog(
+                () => Task.FromResult(new List<WindowInfo>()), settings: null);
+            try
+            {
+                _ = selector.ShowAsync();
+                Assert.True(Motion.Holders > 0);
+                selector.Dispose();
+                Assert.Equal(0, Motion.Holders);
+            }
+            finally
+            {
+                release.TrySetResult();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void AReadyFrameFadesInFromTransparent(bool allInOne, bool windowMode)
+    {
+        RunSta(() =>
+        {
+            Func<SD.Bitmap?> previousGrab = SelectorFreeze.WarmGrab;
+            Func<bool> previousAnimations = Motion.AnimationsEnabled;
+            SD.Rectangle bounds = CaptureService.VirtualScreen;
+            SelectorFreeze.WarmGrab = () => new SD.Bitmap(bounds.Width, bounds.Height);
+            Motion.AnimationsEnabled = () => true;
+            var (selector, open) = CreateSelector(allInOne, parked: true, windowMode);
+            try
+            {
+                Task<WF.DialogResult> session = open();
+                Assert.Equal(SelectorFreeze.TransparentAlpha, SurfaceAlpha(selector));
+                if (windowMode)
+                    Thread.Sleep(SelectorFreeze.FadeDurationMs + 25);
+                // DoEvents can drain the entire 90 ms ramp in one call while the
+                // window highlight repaints. Observe the native alpha independently.
+                var handle = selector.Handle;
+                using var started = new ManualResetEventSlim();
+                var observed = Task.Run(() =>
+                {
+                    started.Set();
+                    return SpinWait.SpinUntil(() =>
+                        GetLayeredWindowAttributes(handle, out _, out byte a, out _) && a is > 0 and < 255, 1500);
+                });
+                Assert.True(started.Wait(1500));
+                Assert.True(Pump(() => SurfaceAlpha(selector) == SelectorFreeze.FrozenAlpha, 2000),
+                    "the selector did not finish the fade");
+                Assert.True(observed.GetAwaiter().GetResult(), "the selector skipped the fade");
+                Complete(selector, WF.DialogResult.Cancel);
+                Assert.True(Pump(() => session.IsCompleted, 2000));
+                Assert.Equal(SelectorFreeze.TransparentAlpha, SurfaceAlpha(selector));
+            }
+            finally
+            {
+                selector.Dispose();
+                SelectorFreeze.WarmGrab = previousGrab;
+                Motion.AnimationsEnabled = previousAnimations;
+            }
         });
     }
 
@@ -180,10 +316,10 @@ public class CaptureFreshnessTests
         {
             Assert.Equal(0, Motion.Holders);
             Motion.TrackHolders = true;
-            using var release = new ManualResetEventSlim(false);
+            var release = new TaskCompletionSource();
             using var seams = new GrabSeams(release);
             using var menu = MenuStandIn();
-            FastRegionSelectorDialog selector = ParkedSelector();
+            var (selector, open) = CreateSelector(allInOne: false, parked: true);
             try
             {
                 menu.Show();
@@ -191,19 +327,19 @@ public class CaptureFreshnessTests
                 Pump(() => GetActiveWindow() == menu.Handle, 1000);
 
                 var clock = Stopwatch.StartNew();
-                Task<WF.DialogResult> session = selector.ShowAsync();
+                Task<WF.DialogResult> session = open();
                 Assert.True(Pump(() => GetActiveWindow() == selector.Handle, 3000),
                     $"a stalled grab kept the selector from becoming active (active {Describe(GetActiveWindow(), menu, selector)})");
                 Assert.True(clock.ElapsedMilliseconds < SelectorFreeze.HoldFocusMaxMs + 1500,
                     $"the selector became active after {clock.ElapsedMilliseconds} ms");
 
                 Complete(selector, WF.DialogResult.Cancel);
-                release.Set();
+                release.TrySetResult();
                 Pump(() => session.IsCompleted, 2000);
             }
             finally
             {
-                release.Set();
+                release.TrySetResult();
                 selector.Dispose();
             }
 
@@ -223,7 +359,7 @@ public class CaptureFreshnessTests
         private readonly Func<SD.Bitmap> _deferred = SelectorFreeze.DeferredGrab;
         private readonly Func<bool> _animations = Motion.AnimationsEnabled;
 
-        public GrabSeams(ManualResetEventSlim release)
+        public GrabSeams(TaskCompletionSource release)
         {
             // These tests are about focus, not ramps: with animations off every ramp lands
             // inline, so none is left running on a test thread that is about to end.
@@ -232,7 +368,7 @@ public class CaptureFreshnessTests
             SelectorFreeze.WarmGrab = () => null;
             SelectorFreeze.DeferredGrab = () =>
             {
-                release.Wait(TimeSpan.FromSeconds(10));
+                release.Task.Wait(TimeSpan.FromSeconds(10));
                 var frame = new SD.Bitmap(vs.Width, vs.Height);
                 using (var g = SD.Graphics.FromImage(frame))
                     g.Clear(SD.Color.FromArgb(120, 140, 160));
@@ -261,16 +397,30 @@ public class CaptureFreshnessTests
         };
     }
 
-    /// <summary>A selector parked the way App leaves one at start-up, rented back.</summary>
-    private static FastRegionSelectorDialog ParkedSelector()
+    private static (WF.Form Selector, Func<Task<WF.DialogResult>> Open) CreateSelector(
+        bool allInOne, bool parked, bool windowMode = false)
     {
-        var selector = new FastRegionSelectorDialog(
-            () => Task.FromResult(new List<WindowInfo>()), settings: null);
-        FastRegionSelectorDialog.Return(selector);
-        var rented = FastRegionSelectorDialog.Rent(() => Task.FromResult(new List<WindowInfo>()), settings: null);
-        Assert.Same(selector, rented);
-        Pump(() => false, 50);
-        return rented;
+        static Task<List<WindowInfo>> Windows() => Task.FromResult(new List<WindowInfo>());
+        if (allInOne)
+        {
+            var selector = new FastAllInOneSelectorDialog(Windows, settings: null);
+            if (parked)
+            {
+                FastAllInOneSelectorDialog.Return(selector);
+                Assert.Same(selector, FastAllInOneSelectorDialog.Rent(Windows, settings: null));
+            }
+            return (selector, selector.ShowAsync);
+        }
+
+        var region = new FastRegionSelectorDialog(Windows, settings: null);
+        if (parked)
+        {
+            region.Prewarm();
+            FastRegionSelectorDialog.Return(region);
+            Assert.Same(region, FastRegionSelectorDialog.Rent(Windows, settings: null));
+        }
+        var mode = windowMode ? FastRegionSelectorDialog.SelectorMode.Window : FastRegionSelectorDialog.SelectorMode.Area;
+        return (region, () => region.ShowAsync(mode));
     }
 
     private static string Describe(IntPtr hwnd, WF.Form menu, WF.Form selector) =>
@@ -279,8 +429,15 @@ public class CaptureFreshnessTests
         : hwnd == IntPtr.Zero ? "none"
         : $"0x{hwnd.ToInt64():X}";
 
-    private static void Complete(FastRegionSelectorDialog selector, WF.DialogResult result) =>
-        typeof(FastRegionSelectorDialog)
+    private static byte SurfaceAlpha(WF.Form selector)
+    {
+        Assert.True(GetLayeredWindowAttributes(selector.Handle, out _, out byte alpha, out uint flags));
+        Assert.Equal(2u, flags & 2u); // LWA_ALPHA
+        return alpha;
+    }
+
+    private static void Complete(WF.Form selector, WF.DialogResult result) =>
+        selector.GetType()
             .GetMethod("Complete", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .Invoke(selector, new object[] { result });
 
@@ -314,4 +471,6 @@ public class CaptureFreshnessTests
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint colorKey, out byte alpha, out uint flags);
 }

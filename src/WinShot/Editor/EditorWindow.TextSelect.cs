@@ -101,7 +101,7 @@ public partial class EditorWindow
         UpdateContextPanels();
         RenderTextLayer();
         UpdateTextBar();
-        _ = ReadTextAsync();
+        RunEditorAction(ReadTextAsync);
     }
 
     /// <summary>Back to Box or Lasso (or another tool): the tint, the pick and the bar all go.</summary>
@@ -139,7 +139,7 @@ public partial class EditorWindow
         if (!_textSelectMode) return;
         RenderTextLayer();
         UpdateTextBar();
-        _ = ReadTextAsync();
+        RunEditorAction(ReadTextAsync);
     }
 
     private async Task ReadTextAsync()
@@ -201,7 +201,7 @@ public partial class EditorWindow
         IReadOnlyList<TextWord>? words = _textWords;
         if (words is not { Count: > 0 })
         {
-            _ = ReadTextAsync();
+            RunEditorAction(ReadTextAsync);
             return;
         }
 
@@ -299,7 +299,9 @@ public partial class EditorWindow
         return true;
     }
 
-    private async void CopyText(bool all)
+    private void CopyText(bool all) => RunEditorAction(() => CopyTextAsync(all));
+
+    private async Task CopyTextAsync(bool all)
     {
         if (_textWords is not { Count: > 0 } words) return;
         (int start, int end) = all ? (0, words.Count - 1) : PickedTextRange ?? (0, -1);
@@ -463,7 +465,7 @@ public partial class EditorWindow
     {
         if (!_textSelectMode || _textBarQueued || _closed) return;
         _textBarQueued = true;
-        Dispatcher.BeginInvoke(() =>
+        PostEditorUpdate(() =>
         {
             _textBarQueued = false;
             UpdateTextBar();

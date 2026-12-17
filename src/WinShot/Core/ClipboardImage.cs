@@ -39,7 +39,7 @@ public static class ClipboardImage
                 // refuse it outright. That is "nothing to open" for the user, not a crash.
                 Log.Error("Reading an image from the clipboard failed", ex);
             }
-        });
+        }) { IsBackground = true, Name = "WinShot clipboard reader" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
@@ -69,8 +69,15 @@ public static class ClipboardImage
         if (SafeGetDataPresent(data, WF.DataFormats.Bitmap) &&
             SafeGetData(data, WF.DataFormats.Bitmap) is SD.Image image)
         {
-            using (image)
-                return new SD.Bitmap(image);
+            try
+            {
+                using (image)
+                    return new SD.Bitmap(image);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Clipboard bitmap is unreadable; trying file paths", ex);
+            }
         }
 
         // An image file copied in Explorer is an image too, as far as anyone about to open it

@@ -1,4 +1,6 @@
 ﻿using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using WinShot.Capture;
 using WinShot.Core;
 using Xunit;
@@ -164,6 +166,156 @@ public class SelectorInteractionTests
         Assert.Equal(FastRegionSelectorDialog.SelectorMode.Window, selector.Mode);
 
         selector.HandleKeyDown(new WF.KeyEventArgs(WF.Keys.Escape));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WindowCaptureCanPickAFullDisplay(bool holdDisplayKey)
+    {
+        var secondary = new SD.Rectangle(-800, -100, 800, 600);
+        var primary = new SD.Rectangle(0, 0, 1024, 768);
+        using var pointer = new Pointer(-400, 200);
+        using var selector = CreateSelector();
+        selector.MonitorsForRender = new[] { secondary, primary };
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(FastRegionSelectorDialog).GetField("_vs", flags)!
+            .SetValue(selector, SD.Rectangle.Union(secondary, primary));
+        WindowInfo app = Window(-700, 100, 500, 300);
+        typeof(FastRegionSelectorDialog).GetField("_windows", flags)!
+            .SetValue(selector, holdDisplayKey ? new List<WindowInfo> { app } : new List<WindowInfo>());
+
+        selector.HandleKeyDown(new WF.KeyEventArgs(WF.Keys.Space));
+        var hovered = typeof(FastRegionSelectorDialog).GetField("_hoverWindow", flags)!;
+        if (holdDisplayKey)
+        {
+            Assert.Equal(app, hovered.GetValue(selector));
+            var key = new WF.KeyEventArgs(WF.Keys.D);
+            selector.HandleKeyDown(key);
+            Assert.Equal(secondary, Assert.IsType<WindowInfo>(hovered.GetValue(selector)).Bounds);
+            pointer.MoveTo(selector, 600, 250);
+            Assert.Equal(primary, Assert.IsType<WindowInfo>(hovered.GetValue(selector)).Bounds);
+            pointer.MoveTo(selector, -400, 200);
+            selector.HandleKeyUp(key);
+            Assert.Equal(app, hovered.GetValue(selector));
+            selector.HandleKeyDown(key);
+        }
+
+        selector.HandleMouseUp(Left());
+
+        Assert.Equal(new SD.Rectangle(0, 0, 800, 600), selector.SelectedRegionPx);
+        Assert.True(selector.BareBackgroundRequested);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ColorPickerConfirmsTheFrozenPixelWithoutTakingAScreenshot(bool useKeyboard)
+    {
+        using var pointer = new Pointer(-70, -30);
+        using var selector = CreateSelector();
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(FastRegionSelectorDialog).GetField("_mode", fields)!
+            .SetValue(selector, FastRegionSelectorDialog.SelectorMode.Color);
+        typeof(FastRegionSelectorDialog).GetField("_vs", fields)!
+            .SetValue(selector, new SD.Rectangle(-100, -50, 100, 100));
+        var snapshot = new SD.Bitmap(100, 100);
+        typeof(FastRegionSelectorDialog).GetField("_frozen", fields)!.SetValue(selector, snapshot);
+        snapshot.SetPixel(30, 20, SD.Color.FromArgb(18, 52, 86));
+
+        if (useKeyboard)
+            selector.HandleKeyDown(new WF.KeyEventArgs(WF.Keys.Enter));
+        else
+            selector.HandleMouseUp(Left());
+
+        Assert.Equal(WF.DialogResult.OK, selector.DialogResult);
+        Assert.Equal("#123456", WinShot.Editor.EyedropperSampler.ToHex(selector.SelectedColor!.Value));
+        Assert.Null(selector.SelectedRegionPx);
+        Assert.Null(selector.TakeCapturedRegion());
+    }
+
+    [Fact]
+    public void AltTogglesColorZoomOncePerPress()
+    {
+        using var selector = CreateSelector();
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(FastRegionSelectorDialog);
+        type.GetField("_mode", fields)!.SetValue(selector, FastRegionSelectorDialog.SelectorMode.Color);
+        var monitor = new SD.Rectangle(0, 0, 400, 250);
+        type.GetField("_vs", fields)!.SetValue(selector, monitor);
+        var pointer = new SD.Point(50, 50);
+        type.GetField("_currentScreen", fields)!.SetValue(selector, pointer);
+        var snapshot = new SD.Bitmap(monitor.Width, monitor.Height);
+        type.GetField("_frozen", fields)!.SetValue(selector, snapshot);
+        using (var background = SD.Graphics.FromImage(snapshot))
+            background.Clear(SD.Color.MediumPurple);
+        snapshot.SetPixel(pointer.X, pointer.Y, SD.Color.Orange);
+        snapshot.SetPixel(pointer.X + 1, pointer.Y + 1, SD.Color.Cyan);
+
+        double scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitor);
+        var zoom = ScreenColorZoom.Arrange(pointer, scale);
+        var label = ScreenColorPreview.Bounds(monitor.Size, pointer, scale);
+        using var original = new SD.Bitmap(monitor.Width, monitor.Height);
+        using (var initial = SD.Graphics.FromImage(original))
+            selector.PaintSurface(initial, monitor);
+
+        var handle = selector.Handle;
+        const uint keyDown = 0x0104, keyUp = 0x0105; // WM_SYSKEYDOWN and WM_SYSKEYUP
+        Assert.False(selector.MagnifierVisible);
+        Assert.Same(WF.Cursors.Cross, selector.CursorForCurrent());
+        SendSelectorKey(handle, keyDown, (nint)WF.Keys.Menu, 0x20380001);
+        Assert.True(selector.MagnifierVisible);
+        Assert.NotEqual(WF.Cursors.Cross.Handle, selector.Cursor.Handle);
+        SendSelectorKey(handle, keyDown, (nint)WF.Keys.Menu, 0x60380001);
+        Assert.True(selector.MagnifierVisible);
+
+        using var frame = new SD.Bitmap(monitor.Width, monitor.Height);
+        using var graphics = SD.Graphics.FromImage(frame);
+        selector.PaintSurface(graphics, monitor);
+        Assert.Equal(SD.Color.Orange.ToArgb(), frame.GetPixel(pointer.X, pointer.Y).ToArgb());
+        int outsideGuide = pointer.Y + zoom.Cell;
+        Assert.Equal(SD.Color.Cyan.ToArgb(), frame.GetPixel(pointer.X + zoom.Cell, outsideGuide).ToArgb());
+        for (int y = label.Top; y < label.Bottom; y++)
+            for (int x = label.Left; x < label.Right; x++)
+                Assert.Equal(original.GetPixel(x, y).ToArgb(), frame.GetPixel(x, y).ToArgb());
+
+        SendSelectorKey(handle, keyUp, (nint)WF.Keys.Menu, unchecked((nint)0xE0380001));
+        SendSelectorKey(handle, keyDown, (nint)WF.Keys.Menu, 0x20380001);
+        Assert.False(selector.MagnifierVisible);
+        Assert.Same(WF.Cursors.Cross, selector.Cursor);
+        selector.PaintSurface(graphics, monitor);
+        Assert.Equal(SD.Color.MediumPurple.ToArgb(), frame.GetPixel(pointer.X + zoom.Cell, outsideGuide).ToArgb());
+        SendSelectorKey(handle, keyUp, (nint)WF.Keys.Menu, unchecked((nint)0xE0380001));
+        selector.HandleKeyDown(new WF.KeyEventArgs(WF.Keys.Escape));
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendSelectorKey(nint window, uint message, nint key, nint flags);
+
+    [Fact]
+    public void ColorPickerPaintsTheFrozenPixelAtFullBrightnessOnASecondaryMonitor()
+    {
+        using var selector = CreateSelector();
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(FastRegionSelectorDialog);
+        var mode = type.GetField("_mode", fields)!;
+        var desktop = new SD.Rectangle(-200, 0, 400, 160);
+        var monitor = new SD.Rectangle(0, 0, 200, 160);
+        type.GetField("_vs", fields)!.SetValue(selector, desktop);
+        var snapshot = new SD.Bitmap(desktop.Width, desktop.Height);
+        type.GetField("_frozen", fields)!.SetValue(selector, snapshot);
+        var pixel = SD.Color.FromArgb(84, 138, 220);
+        snapshot.SetPixel(350, 130, pixel);
+        using var surface = new SD.Bitmap(monitor.Width, monitor.Height);
+        using var graphics = SD.Graphics.FromImage(surface);
+
+        mode.SetValue(selector, FastRegionSelectorDialog.SelectorMode.Color);
+        selector.PaintSurface(graphics, monitor);
+        Assert.Equal(pixel.ToArgb(), surface.GetPixel(150, 130).ToArgb());
+
+        mode.SetValue(selector, FastRegionSelectorDialog.SelectorMode.Area);
+        selector.PaintSurface(graphics, monitor);
+        Assert.InRange(surface.GetPixel(150, 130).B, 115, 125);
     }
 
     [Fact]

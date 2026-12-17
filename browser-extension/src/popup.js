@@ -1,7 +1,11 @@
 import { loadSettings, normalizeSettings, saveSettings } from "./settings.js";
 
 const status = document.querySelector("#status");
-let settings = await loadSettings();
+let settings = await loadSettings().catch(() => {
+  status.className = "error";
+  status.textContent = "Could not read capture settings.";
+  return normalizeSettings();
+});
 
 const delayNode = document.querySelector("#capture-delay");
 const infiniteNode = document.querySelector("#capture-infinite");
@@ -26,7 +30,7 @@ function showSettings() {
 }
 
 async function persistSettings() {
-  settings = await saveSettings(normalizeSettings({
+  const saved = await saveSettings(normalizeSettings({
     ...settings,
     delayMs: Number(delayNode.value),
     captureInfiniteGrowth: infiniteNode.checked,
@@ -38,6 +42,8 @@ async function persistSettings() {
     historyRetentionDays: Number(retentionNode.value),
     contextMenu: contextMenuNode.checked
   }));
+  settings = saved;
+  return saved;
 }
 
 showSettings();
@@ -58,15 +64,14 @@ async function request(message) {
 }
 
 // Hold Alt while clicking any capture button for a one-off delayed capture (FireShot parity).
-function launchSettings(event) {
-  const delayMs = event?.altKey ? Math.max(settings.delayMs, 5000) : settings.delayMs;
-  return { ...settings, delayMs };
+function launchSettings(saved, event) {
+  const delayMs = event?.altKey ? Math.max(saved.delayMs, 5000) : saved.delayMs;
+  return { ...saved, delayMs };
 }
 
 async function startMode(mode, event) {
   try {
-    await persistSettings();
-    const launch = launchSettings(event);
+    const launch = launchSettings(await persistSettings(), event);
     status.textContent = launch.delayMs ? `Capture starts in ${launch.delayMs / 1000} seconds...` : "Capture running. Keep this tab active...";
     const result = await request({ type: "WINSHOT_START_CAPTURE", mode, settings: launch });
     if (result?.error) throw new Error(result.error);
@@ -79,8 +84,7 @@ async function startMode(mode, event) {
 
 async function startPicker(mode, event) {
   try {
-    await persistSettings();
-    const launch = launchSettings(event);
+    const launch = launchSettings(await persistSettings(), event);
     status.textContent = launch.delayMs ? `Capture starts in ${launch.delayMs / 1000} seconds...` : "Starting...";
     await request({ type: "WINSHOT_START_PICKER", mode, settings: launch });
     window.close();
@@ -126,9 +130,21 @@ document.querySelector("#browser-window").addEventListener("click", async () => 
   }
 });
 
+document.querySelector("#pick-color").addEventListener("click", async () => {
+  try {
+    await chrome.windows.create({
+      url: chrome.runtime.getURL("src/color.html"), type: "popup", width: 360, height: 280
+    });
+    window.close();
+  } catch (error) {
+    status.className = "error";
+    status.textContent = error.message;
+  }
+});
+
 async function launchBatch(kind, urls = [], combinePdf = false) {
-  await persistSettings();
-  return await request({ type: "WINSHOT_START_BATCH", kind, urls, combinePdf, settings });
+  const saved = await persistSettings();
+  return await request({ type: "WINSHOT_START_BATCH", kind, urls, combinePdf, settings: saved });
 }
 
 document.querySelector("#all-tabs").addEventListener("click", async () => {
@@ -186,3 +202,5 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message.type !== "WINSHOT_PROGRESS") return;
   status.textContent = message.message;
 });
+
+document.querySelector("main").inert = false;

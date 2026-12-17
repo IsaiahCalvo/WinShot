@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
@@ -20,6 +21,8 @@ namespace WinShot.Editor;
 public partial class EditorWindow
 {
     private PolyDraft? _polyDraft;
+    private TabletDeviceType? _polyTabletDevice;
+    private bool _curveNewPolylines;
 
     /// <summary>The chrome for the live draft. One layer, rebuilt per frame, hung in
     /// <c>InteractionCanvas</c> so nothing in it is ever mistaken for an annotation:
@@ -27,16 +30,25 @@ public partial class EditorWindow
     /// z-order and export.</summary>
     private Canvas? _polyDraftLayer;
 
-    /// <summary>Survey's drawn chrome colours (SVGAnnotationLayer.jsx:5772-5866) mapped onto
-    /// WinShot's own selection blue — the ring every affordance in this editor is drawn in.</summary>
-    private static Brush PolyChromeBrush => new SolidColorBrush(AnnotationStyle.SelectionRingColor);
+    private static readonly Brush PolyFinishBrush = DraftBrush(0x2f, 0x6f, 0xed);
+    private static readonly Brush PolyVertexBrush = DraftBrush(0x4a, 0x90, 0xe2);
+
+    private static Brush DraftBrush(byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
 
     /// <summary>
     /// Screen constants become content units by dividing by the zoom, so the magnet and the
     /// checkmarks stay the same size on screen while the geometry scales with the page.
     /// </summary>
-    private double PolyFirstPointSnapRadius => PolyDraft.FirstPointSnapScreenRadius / _zoom;
-    private double PolyFinishHitRadius => PolyDraft.FinishControlScreenHitRadius / _zoom;
+    private double PolyHitScale => Math.Min(3, 1 / _zoom);
+    private double PolyFirstPointSnapRadius =>
+        (_polyTabletDevice == TabletDeviceType.Touch ? PolyDraft.TouchHitRadius : PolyDraft.FirstPointSnapScreenRadius) * PolyHitScale;
+    private double PolyFinishHitRadius =>
+        (_polyTabletDevice == TabletDeviceType.Touch ? PolyDraft.TouchHitRadius : PolyDraft.FinishControlScreenHitRadius) * PolyHitScale;
 
     /// <summary>
     /// A left click while a poly tool is armed. Returns true when it was consumed.
@@ -45,9 +57,10 @@ public partial class EditorWindow
     /// "place another point here" (SVGAnnotationLayer.jsx:5387-5393), and a click on either
     /// finish checkmark finishes there — otherwise it is one more vertex.
     /// </summary>
-    private bool PolyPointerDown(Point pos, bool shift, int clickCount)
+    private bool PolyPointerDown(Point pos, bool shift, TabletDeviceType? tabletDevice)
     {
         if (!PolyDraft.IsPolyTool(_tool)) return false;
+        _polyTabletDevice = tabletDevice;
 
         if (_polyDraft is { } draft)
         {
@@ -55,22 +68,17 @@ public partial class EditorWindow
             // hit-tested here rather than by WPF. Same two controls, same radii.
             var (first, last) = draft.FinishControls;
             double r = PolyFinishHitRadius;
-            if (draft.CanClose && (pos - first).Length <= r) { FinishPolyDraft(close: true); return true; }
             if (draft.CanFinish && (pos - last).Length <= r) { FinishPolyDraft(close: false); return true; }
+            if (first is Point closeTarget && (pos - closeTarget).Length <= r) { FinishPolyDraft(close: true); return true; }
             if (draft.IsNearFirstPoint(pos, PolyFirstPointSnapRadius)) { FinishPolyDraft(close: true); return true; }
-
-            // WinShot addition: the CAD gesture. Survey finishes with the checkmark, Enter or
-            // a click on the first point and has no double-click finish — but its own
-            // compactPolyDraftPoints exists precisely to make a double-click's duplicate
-            // trailing vertex harmless, so the gesture costs nothing and is what a hand
-            // reaches for. The first click of the pair has already placed its vertex.
-            if (clickCount >= 2) { FinishPolyDraft(close: false); return true; }
 
             _polyDraft = draft.AddPoint(pos, shift);
         }
         else
         {
+            Select(null);
             _polyDraft = PolyDraft.Create(PolyDraft.TypeFor(_tool), pos);
+            BtnUndo.IsEnabled = true;
         }
         PaintPolyDraft();
         return true;
@@ -103,6 +111,8 @@ public partial class EditorWindow
             case System.Windows.Input.Key.Escape:
                 CancelPolyDraft();
                 return true;
+            case System.Windows.Input.Key.Back:
+                return StepBackPolyDraft();
             default:
                 return false;
         }
@@ -110,8 +120,8 @@ public partial class EditorWindow
 
     /// <summary>
     /// Commit the draft. <paramref name="close"/> is true when the user asked to snap the run
-    /// SHUT — the first-vertex checkmark, or a click back on the first point — which is how a
-    /// polyline becomes a polygon. False finishes it where it stands: closed for the Polygon
+    /// SHUT with the first-vertex checkmark or a click back on the first point. False finishes
+    /// it where it stands: closed for the Polygon
     /// tool, open for the Polyline tool.
     ///
     /// Too few points is NOT a silent discard: the draft stays alive so the user simply keeps
@@ -126,12 +136,14 @@ public partial class EditorWindow
         _polyDraft = null;
         PaintPolyDraft();
 
+        bool curved = !finish.Closed && _curveNewPolylines && _lineStyle != LineBorderStyle.Cloud;
         var path = AnnotationFactory.CreatePolyShape(
             finish.Points, finish.Closed, CurrentStrokeBrush(),
             finish.Closed ? CurrentFillBrush() : Colors.Transparent,
-            _thickness, _lineStyle, _cloudIntensity);
+            _thickness, _lineStyle, _cloudIntensity, curved);
         var data = AnnotationData.ForPoly(
             finish.FinalType, finish.Points, CurrentStrokeBrush(), _thickness, _lineStyle);
+        if (curved) data.PolylineCurved = true;
         if (finish.Closed)
         {
             data.Fill = _fillMode.ToString();
@@ -140,10 +152,8 @@ public partial class EditorWindow
         if (_lineStyle == LineBorderStyle.Cloud) data.CloudIntensity = _cloudIntensity;
         path.Tag = data;
         AnnotationCanvas.Children.Add(path);
-        // Not selected, like a pen stroke: the tool stays armed for the next run, and a
-        // freshly committed shape's vertex handles would otherwise sit under the very next
-        // click that was meant to start a new one.
-        PushAddElement(path, select: false);
+        // Keep the tool armed and show handles for the shape just committed.
+        PushAddElement(path);
         return true;
     }
 
@@ -156,8 +166,37 @@ public partial class EditorWindow
         return true;
     }
 
+    private bool StepBackPolyDraft()
+    {
+        if (_polyDraft is not { } draft)
+            return false;
+        _polyDraft = draft.RemoveLastPoint(keepPreview: _polyTabletDevice is null);
+        PaintPolyDraft();
+        return true;
+    }
+
+    private void OnPolylineCurveClick(object sender, RoutedEventArgs e)
+    {
+        bool curved = PolylineCurveBtn.IsChecked == true;
+        _curveNewPolylines = curved;
+        if (_polyDraft is null && _selected is Path { Tag: AnnotationData { Type: AnnotationData.TypePolyline } meta } path
+            && AnnotationStyle.LineStyleFrom(meta) != LineBorderStyle.Cloud)
+        {
+            var before = SnapshotStyle(path, meta);
+            var after = before with { Meta = before.Meta.Clone() };
+            after.Meta.PolylineCurved = curved ? true : null;
+            if (!curved) after.Meta.PolylineCurveControls = null;
+            Push(new EditorAction(undo: () => ApplyStyleSnapshot(path, before),
+                redo: () => ApplyStyleSnapshot(path, after)));
+            UpdateSelectionVisual();
+        }
+        else if (_polyDraft is not null)
+            PaintPolyDraft();
+        Viewport.Focus();
+    }
+
     /// <summary>
-    /// Redraws the draft: the run to the cursor drawn as the real mark, a hollow
+    /// Redraws the styled mark through the cursor, a hollow
     /// dot on every vertex, and a checkmark ring on the first vertex (closes) and the latest
     /// one (finishes) whenever those are legal (SVGAnnotationLayer.jsx:5772-5866).
     ///
@@ -166,6 +205,7 @@ public partial class EditorWindow
     /// </summary>
     private void PaintPolyDraft()
     {
+        QueueCanvasBoundsRefresh();
         if (_polyDraftLayer is null)
         {
             _polyDraftLayer = new Canvas { IsHitTestVisible = false };
@@ -175,17 +215,13 @@ public partial class EditorWindow
         if (_polyDraft is not { } draft || draft.Points.Count == 0)
         {
             _polyDraftLayer.Visibility = Visibility.Collapsed;
+            BtnUndo.IsEnabled = _undoStack.Count > 0;
             return;
         }
         _polyDraftLayer.Visibility = Visibility.Visible;
 
-        double scale = 1.0 / _zoom;
+        double scale = PolyHitScale;
 
-        // Survey (SVGAnnotationLayer.jsx:8120-8145, owner 2026-10-02): the whole run — placed
-        // corners PLUS the edge to the cursor — is the real mark, built by the commit
-        // builder: colour, width, line style and, for a polygon from three points, the fill
-        // and closing edge. "No dashed placeholder edge." WinShot drew the run solid whatever
-        // the line style, then a dashed translucent band to the cursor.
         var runPoints = new List<Point>(draft.Points) { draft.Preview };
         bool polygon = draft.Tool == AnnotationData.TypePolygon && runPoints.Count >= 3;
         if (runPoints.Count >= 2)
@@ -193,17 +229,17 @@ public partial class EditorWindow
             var run = AnnotationFactory.CreatePolyShape(
                 runPoints, polygon, CurrentStrokeBrush(),
                 polygon ? CurrentFillBrush() : Colors.Transparent,
-                _thickness, _lineStyle, _cloudIntensity);
+                _thickness, _lineStyle, _cloudIntensity, !polygon && draft.Tool == AnnotationData.TypePolyline && _curveNewPolylines);
             run.IsHitTestVisible = false;
             _polyDraftLayer.Children.Add(run);
         }
 
         double vertexR = 3 * scale;
         foreach (Point p in draft.Points)
-            _polyDraftLayer.Children.Add(Disc(p, vertexR, Brushes.White, PolyChromeBrush, 1.5 * scale));
+            _polyDraftLayer.Children.Add(Disc(p, vertexR, Brushes.White, PolyVertexBrush, 1.5 * scale));
 
         var (first, lastPoint) = draft.FinishControls;
-        if (draft.CanClose) AddFinishControl(first, scale);
+        if (first is Point closeTarget) AddFinishControl(closeTarget, scale);
         if (draft.CanFinish) AddFinishControl(lastPoint, scale);
     }
 
@@ -213,7 +249,7 @@ public partial class EditorWindow
         double ringR = PolyDraft.FinishControlScreenRadius * scale;
         double tickR = 4.6 * scale;
         _polyDraftLayer!.Children.Add(
-            Disc(centre, ringR, PolyChromeBrush, Brushes.White, 2 * scale));
+            Disc(centre, ringR, PolyFinishBrush, Brushes.White, 2 * scale));
 
         var tick = new PathGeometry();
         var figure = new PathFigure

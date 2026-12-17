@@ -226,7 +226,7 @@ public partial class EditorWindow
                 // A pen or highlighter stroke is left out, as Survey leaves out a 'path'.
                 Style = meta.Type is not (AnnotationData.TypeFreehand or AnnotationData.TypeHighlighter)
                     && CanRestyle(fe, null, 1, null) && (meta.Thickness ?? 0) > 0
-                    ? SnapshotStyle(fe, meta) : null,
+                    ? SnapshotStyle(fe, meta.Clone()) : null,
             });
         }
         if (members.Count < 2) return;
@@ -327,6 +327,7 @@ public partial class EditorWindow
         {
             foreach (var m in members)
             {
+                m.Element.Tag = m.Meta;
                 ApplyGroupMember(m, handle, sx, sy, Scale);
                 ApplyGroupLineWidth(m, sx, sy);
             }
@@ -357,14 +358,20 @@ public partial class EditorWindow
         if (m.Style is not { } style) return;
         if (_groupLineKey)
         {
-            ApplyStyleSnapshot(m.Element, style.With(null, ScaledGroupLineWidth(style.Thickness, sx, sy), null));
+            ApplyGroupWidth(m.Element, ScaledGroupLineWidth(style.Thickness, sx, sy));
             m.WidthScaled = true;
         }
         else if (m.WidthScaled)
         {
-            ApplyStyleSnapshot(m.Element, style);
+            ApplyGroupWidth(m.Element, style.Thickness);
             m.WidthScaled = false;
         }
+    }
+
+    private void ApplyGroupWidth(FrameworkElement element, double width)
+    {
+        if (element.Tag is AnnotationData meta)
+            ApplyStyleSnapshot(element, SnapshotStyle(element, meta).With(null, width, null));
     }
 
     private void ApplyGroupMember(GroupMember m, int handle, double sx, double sy, Func<Point, Point> scale)
@@ -490,14 +497,14 @@ public partial class EditorWindow
         if (members is null) return;
         _groupLineKey = false;
         var changes = new List<(UIElement El, ResizeSnapshot Before, ResizeSnapshot After)>();
-        var widths = new List<(UIElement El, StyleSnapshot Before, StyleSnapshot After)>();
+        var widths = new List<(FrameworkElement El, double Before, double After)>();
         foreach (var m in members)
         {
             if (m.Element.Tag is not AnnotationData meta) continue;
             var after = CaptureResizeSnapshot(m.Element, meta);
             if (!after.NearlyEquals(m.Before)) changes.Add((m.Element, m.Before, after));
             if (m.WidthScaled && m.Style is { } style)
-                widths.Add((m.Element, style, SnapshotStyle(m.Element, meta)));
+                widths.Add((m.Element, style.Thickness, SnapshotStyle(m.Element, meta).Thickness));
         }
         if (changes.Count == 0 && widths.Count == 0)
         {
@@ -509,13 +516,13 @@ public partial class EditorWindow
             undo: () =>
             {
                 foreach (var c in changes) ApplyResizeSnapshot(c.El, c.Before);
-                foreach (var w in widths) ApplyStyleSnapshot(w.El, w.Before);
+                foreach (var w in widths) ApplyGroupWidth(w.El, w.Before);
                 UpdateSelectionVisual();
             },
             redo: () =>
             {
                 foreach (var c in changes) ApplyResizeSnapshot(c.El, c.After);
-                foreach (var w in widths) ApplyStyleSnapshot(w.El, w.After);
+                foreach (var w in widths) ApplyGroupWidth(w.El, w.After);
                 UpdateSelectionVisual();
             }),
             apply: false);
@@ -535,7 +542,7 @@ public partial class EditorWindow
         foreach (var m in members)
         {
             ApplyResizeSnapshot(m.Element, m.Before);
-            if (m.WidthScaled && m.Style is { } style) ApplyStyleSnapshot(m.Element, style);
+            if (m.WidthScaled && m.Style is { } style) ApplyGroupWidth(m.Element, style.Thickness);
         }
     }
 }

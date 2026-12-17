@@ -1,11 +1,7 @@
-using System.ComponentModel;
+using System.Runtime.ExceptionServices;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-using Vortice.Direct3D;
-using Vortice.Direct3D11;
-using Vortice.DXGI;
-using static Vortice.Direct3D11.D3D11;
+using static WinShot.Core.NativeDxgi;
 using WF = System.Windows.Forms;
 
 namespace WinShot.Core;
@@ -31,11 +27,23 @@ internal static class DesktopDuplicationCapture
     // recording and on exit.
     private static readonly object Gate = new();
     private static readonly Dictionary<string, DisplayCapture> Displays = new(StringComparer.OrdinalIgnoreCase);
+    // Both dictionaries belong to Gate. Outputs own their textures and duplications,
+    // while the cache owns the device until all outputs have been released.
+    private static readonly Dictionary<long, AdapterDevice> Adapters = new();
     private static long _disabledUntilTick;
     // Starts in probation (1) — see WindowsGraphicsCaptureCapture._lastAttemptFailed.
     private static int _lastAttemptFailed = 1;
     private static int _probeActive;
     private static int _attemptInFlight;
+    private static int _started;
+
+    internal static bool HasStarted => Volatile.Read(ref _started) != 0;
+
+    public static void Warm(Rectangle screenRect)
+    {
+        if (!IsTemporarilyDisabled() && Volatile.Read(ref _lastAttemptFailed) != 0)
+            StartBackgroundProbe(screenRect);
+    }
 
     public static bool TryCaptureRegion(Rectangle screenRect, out Bitmap? bitmap)
     {
@@ -66,9 +74,11 @@ internal static class DesktopDuplicationCapture
     /// overlay to open, so a cold device must cost it nothing at all: it takes the deferred
     /// path instead, and that capture leaves the device warm for next time.
     /// </summary>
-    public static bool TryCaptureWarm(Rectangle screenRect, out Bitmap? bitmap)
+    public static bool TryCaptureWarm(Rectangle screenRect, out Bitmap? bitmap,
+        List<Rectangle>? reusedScreens = null)
     {
         bitmap = null;
+        reusedScreens?.Clear();
         if (IsTemporarilyDisabled() || Volatile.Read(ref _lastAttemptFailed) != 0)
             return false;
 
@@ -82,7 +92,7 @@ internal static class DesktopDuplicationCapture
             if (!HasWarmDisplaysFor(screenRect))
                 return false;
 
-            bitmap = CaptureRegionCore(screenRect);
+            bitmap = CaptureRegionCore(screenRect, reusedScreens);
             return true;
         }
         catch (DuplicationLostException ex)
@@ -112,13 +122,6 @@ internal static class DesktopDuplicationCapture
                 StartBackgroundProbe(screenRect);
         }
     }
-
-    /// <summary>
-    /// Builds the duplication devices off the user path so the first freeze frame is a warm
-    /// 13 ms grab rather than a 155 ms cold device creation. Called at app idle; the probe
-    /// self-throttles, so repeat calls are free.
-    /// </summary>
-    public static void Prewarm(Rectangle screenRect) => StartBackgroundProbe(screenRect);
 
     /// <summary>
     /// Drops the devices and builds them again off the user path. For the moments Windows is
@@ -215,6 +218,7 @@ internal static class DesktopDuplicationCapture
 
     private static void StartBackgroundProbe(Rectangle screenRect)
     {
+        Volatile.Write(ref _started, 1);
         if (Interlocked.CompareExchange(ref _probeActive, 1, 0) != 0)
             return;
         _ = Task.Run(() =>
@@ -227,13 +231,7 @@ internal static class DesktopDuplicationCapture
                     Volatile.Write(ref _lastAttemptFailed, 0);
                     Log.Info("Desktop duplication probe succeeded; re-enabling duplication for captures.");
                 }
-                else if (!IsTemporarilyDisabled())
-                {
-                    // Throttle probes to one per cooldown window — but never shorten a
-                    // cooldown the failure path already armed (e.g. the longer
-                    // access-denied back-off).
-                    DisableTemporarily(FailureCooldownMs);
-                }
+                // A busy attempt is not a failure. Failed captures already set their cooldown.
             }
             catch (Exception ex)
             {
@@ -330,59 +328,95 @@ internal static class DesktopDuplicationCapture
         ex.Message.Contains("E_ACCESSDENIED", StringComparison.OrdinalIgnoreCase) ||
         ex.Message.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
-    private static Bitmap CaptureRegionCore(Rectangle screenRect)
+    private sealed record CapturePlan(Rectangle Region, WF.Screen[] Screens, DisplayCapture[] Displays,
+        DisplayCapture[][]? AdapterGroups, bool ParallelCopy);
+    private static CapturePlan? _plan;
+
+    private static Bitmap CaptureRegionCore(Rectangle screenRect, List<Rectangle>? reusedScreens = null)
     {
         if (screenRect.Width < 1 || screenRect.Height < 1)
             throw new ArgumentException("Capture region is empty.", nameof(screenRect));
 
-        var screens = WF.Screen.AllScreens
-            .Where(s =>
-            {
-                Rectangle overlap = Rectangle.Intersect(s.Bounds, screenRect);
-                return overlap.Width > 0 && overlap.Height > 0;
-            })
-            .ToArray();
-        if (screens.Length == 0)
-            throw new InvalidOperationException("Capture region does not overlap any display.");
+        // Gate serializes captures. Reuse the display list while the monitor
+        // set and region stay the same, without retaining any screenshot pixels.
+        var screens = WF.Screen.AllScreens;
+        if (_plan is not { } plan || plan.Region != screenRect || plan.Screens != screens)
+        {
+            var selected = new List<DisplayCapture>(screens.Length);
+            foreach (var screen in screens)
+                if (screen.Bounds.IntersectsWith(screenRect))
+                    selected.Add(GetDisplay(screen));
+            if (selected.Count == 0)
+                throw new InvalidOperationException("Capture region does not overlap any display.");
+            var bounds = selected.Select(d => d.ScreenBounds).ToArray();
+            var groups = selected.Any(d => d.Adapter != selected[0].Adapter)
+                ? selected.GroupBy(d => d.Adapter).Select(g => g.ToArray()).ToArray()
+                : null;
+            _plan = plan = new CapturePlan(screenRect, screens, selected.ToArray(),
+                groups, CaptureService.CanCopyInParallel(bounds));
+        }
+
+        var displays = plan.Displays;
+        // Submit every GPU copy before mapping any staging texture.
+        static void Refresh(DisplayCapture[] group)
+        {
+            lock (group[0].Adapter)
+                foreach (var display in group) display.RefreshFrameIfAvailable();
+        }
+
+        if (plan.AdapterGroups is null)
+            Refresh(displays);
+        else
+        {
+            try { Parallel.ForEach(plan.AdapterGroups, Refresh); }
+            catch (AggregateException ex) { RethrowCaptureFailure(ex); }
+        }
 
         var result = new Bitmap(screenRect.Width, screenRect.Height, PixelFormat.Format32bppRgb);
-        BitmapData? targetData = null;
-        bool disposeResult = false;
         try
         {
-            targetData = result.LockBits(
+            var targetData = result.LockBits(
                 new Rectangle(0, 0, result.Width, result.Height),
                 ImageLockMode.WriteOnly,
                 PixelFormat.Format32bppRgb);
 
-            foreach (var screen in screens)
+            try
             {
-                Rectangle intersection = Rectangle.Intersect(screen.Bounds, screenRect);
-                if (intersection.Width < 1 || intersection.Height < 1)
-                    continue;
-
-                DisplayCapture display = GetDisplay(screen);
-                display.CopyInto(
-                    targetData,
-                    screenRect,
-                    screen.Bounds,
-                    intersection);
+                if (plan.ParallelCopy)
+                {
+                    try { Parallel.ForEach(displays, display => display.CopyInto(targetData, screenRect)); }
+                    catch (AggregateException ex) { RethrowCaptureFailure(ex); }
+                }
+                else
+                {
+                    foreach (var display in displays) display.CopyInto(targetData, screenRect);
+                }
             }
+            finally { result.UnlockBits(targetData); }
+
+            // Collect after the parallel copies finish. A newly acquired desktop
+            // image can have an old timestamp if that display has been idle.
+            if (reusedScreens is not null)
+                foreach (var display in displays)
+                    if (display.LastAction != FrameAction.Copy)
+                        reusedScreens.Add(display.ScreenBounds);
 
             return result;
         }
         catch
         {
-            disposeResult = true;
+            result.Dispose();
             throw;
         }
-        finally
-        {
-            if (targetData is not null)
-                result.UnlockBits(targetData);
-            if (disposeResult)
-                result.Dispose();
-        }
+    }
+
+    // Preserve the single rebuild on access loss and the longer denial cooldown.
+    private static void RethrowCaptureFailure(AggregateException ex)
+    {
+        var failures = ex.Flatten().InnerExceptions;
+        ExceptionDispatchInfo.Capture(failures.FirstOrDefault(IsAccessDenied)
+            ?? failures.FirstOrDefault(e => e is not DuplicationLostException)
+            ?? failures[0]).Throw();
     }
 
     private static DisplayCapture GetDisplay(WF.Screen screen)
@@ -393,188 +427,199 @@ internal static class DesktopDuplicationCapture
             return existing;
         }
 
-        existing?.Dispose();
-        var created = new DisplayCapture(screen);
-        Displays[screen.DeviceName] = created;
-        return created;
+        if (existing is not null)
+        {
+            Displays.Remove(screen.DeviceName);
+            existing.Dispose();
+            if (!Displays.Values.Any(display => display.Adapter == existing.Adapter))
+            {
+                Adapters.Remove(existing.Adapter.Luid);
+                existing.Adapter.Dispose();
+            }
+        }
+
+        using var factory = CreateDXGIFactory1<IDXGIFactory1>();
+        for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Found; a++)
+        {
+            using (adapter)
+            {
+                for (uint i = 0; adapter.EnumOutputs(i, out var output); i++)
+                {
+                    try
+                    {
+                        if (!GetOutputDesc(output).Matches(screen.DeviceName)) continue;
+                        var shared = GetAdapter(Adapters, adapter);
+                        var display = new DisplayCapture(screen, shared, output);
+                        try { Displays.Add(screen.DeviceName, display); }
+                        catch { display.Dispose(); throw; }
+                        return display;
+                    }
+                    finally { ReleaseCom(ref output); }
+                }
+            }
+        }
+        throw new InvalidOperationException($"Display output not found: {screen.DeviceName}");
+    }
+
+    internal static AdapterDevice GetAdapter(Dictionary<long, AdapterDevice> cache, Adapter adapter)
+    {
+        long luid = adapter.Luid;
+        if (cache.TryGetValue(luid, out var shared)) return shared;
+        shared = new AdapterDevice(luid, adapter);
+        try { cache.Add(luid, shared); }
+        catch { shared.Dispose(); throw; }
+        return shared;
+    }
+
+    internal sealed class AdapterDevice : IDisposable
+    {
+        // Stable identities for the two shared owners. Neither is created per frame.
+        internal sealed class Handle
+        {
+            internal nint NativePointer;
+        }
+
+        public readonly long Luid;
+        public readonly Handle Device = new();
+        public readonly Handle Context = new();
+
+        public AdapterDevice(long luid, Adapter adapter)
+        {
+            Luid = luid;
+            CreateDevice(adapter.Pointer, out Device.NativePointer, out Context.NativePointer);
+        }
+
+        public void Dispose()
+        {
+            ReleaseCom(ref Context.NativePointer);
+            ReleaseCom(ref Device.NativePointer);
+        }
     }
 
     private static void Reset()
     {
+        _plan = null;
         foreach (var display in Displays.Values)
             display.Dispose();
         Displays.Clear();
+        foreach (var adapter in Adapters.Values)
+            adapter.Dispose();
+        Adapters.Clear();
+    }
+
+    internal enum FrameAction { Keep, Seed, Copy }
+
+    internal static FrameAction NextFrame(string screen, bool hasFrame, uint error, long presentTime)
+    {
+        if (error != 0 && !KeepsLastFrame(error))
+            throw new DuplicationLostException(screen, error);
+        if (error == 0 && presentTime != 0)
+            return FrameAction.Copy;
+        return hasFrame ? FrameAction.Keep : FrameAction.Seed;
     }
 
     private sealed class DisplayCapture : IDisposable
     {
-        private readonly ID3D11Device _device;
-        private readonly ID3D11DeviceContext _context;
-        private readonly IDXGIOutputDuplication _duplication;
-        private readonly ID3D11Texture2D _staging;
-        private readonly int _width;
-        private readonly int _height;
+        public AdapterDevice Adapter { get; }
+        private nint Context => Adapter.Context.NativePointer;
+        private Duplication _duplication;
+        private StagingTexture _staging;
         private bool _hasFrame;
+        public FrameAction LastAction { get; private set; }
 
         private readonly string _deviceName;
 
-        public DisplayCapture(WF.Screen screen)
+        public DisplayCapture(WF.Screen screen, AdapterDevice adapter, nint output)
         {
             ScreenBounds = screen.Bounds;
             _deviceName = screen.DeviceName;
-
-            D3D11CreateDevice(
-                null!,
-                DriverType.Hardware,
-                DeviceCreationFlags.BgraSupport,
-                null!,
-                out _device,
-                out FeatureLevel _,
-                out _context).CheckError();
-
-            // From here on any throw must release what's already created: a throwing
-            // ctor never reaches the Displays dictionary, so nothing else disposes it,
-            // and each retry (~every cooldown while e.g. a DPI-virtualized display's
-            // duplication size mismatches Screen.Bounds) would leak a whole D3D device.
+            Adapter = adapter;
             try
             {
-                using var dxgiDevice = _device.QueryInterface<IDXGIDevice>();
-                using var adapter = dxgiDevice.GetAdapter();
-                using var output = FindOutput(adapter, screen.DeviceName);
-                using var output1 = output.QueryInterface<IDXGIOutput1>();
-                _duplication = output1.DuplicateOutput(_device);
-
-                var desc = _duplication.Description;
-                _width = (int)desc.ModeDescription.Width;
-                _height = (int)desc.ModeDescription.Height;
-                if (_width != screen.Bounds.Width || _height != screen.Bounds.Height)
+                _duplication = new Duplication(output, adapter.Device.NativePointer);
+                var mode = _duplication.GetDesc().Mode;
+                if (mode.Width != ScreenBounds.Width || mode.Height != ScreenBounds.Height)
                     throw new InvalidOperationException(
-                        $"Display duplication size {_width}x{_height} does not match screen bounds {screen.Bounds.Width}x{screen.Bounds.Height}.");
+                        $"Display duplication size {mode.Width}x{mode.Height} does not match screen bounds {ScreenBounds.Size}.");
 
-                _staging = _device.CreateTexture2D(new Texture2DDescription
-                {
-                    Width = (uint)_width,
-                    Height = (uint)_height,
-                    MipLevels = 1,
-                    ArraySize = 1,
-                    Format = desc.ModeDescription.Format,
-                    SampleDescription = new SampleDescription(1, 0),
-                    Usage = ResourceUsage.Staging,
-                    CPUAccessFlags = CpuAccessFlags.Read,
-                    BindFlags = BindFlags.None,
-                    MiscFlags = ResourceOptionFlags.None,
-                });
+                _staging = new StagingTexture(adapter.Device.NativePointer, mode.Width, mode.Height,
+                    mode.Format, writable: true);
             }
             catch
             {
-                _duplication?.Dispose();
-                _context.Dispose();
-                _device.Dispose();
+                Dispose();
                 throw;
             }
         }
 
         public Rectangle ScreenBounds { get; }
 
-        public void CopyInto(
-            BitmapData target,
-            Rectangle targetRegion,
-            Rectangle screenBounds,
-            Rectangle intersection)
+        public void CopyInto(BitmapData target, Rectangle targetRegion)
         {
-            RefreshFrameIfAvailable();
-
-            _context.Map(
-                _staging,
-                0,
-                MapMode.Read,
-                Vortice.Direct3D11.MapFlags.None,
-                out MappedSubresource mapped).CheckError();
+            // Only the CPU copies run concurrently on an adapter. A mapped
+            // texture belongs exclusively to this display until Unmap.
+            MappedSubresource mapped;
+            lock (Adapter)
+            {
+                if (!_hasFrame) Seed();
+                mapped = Map(Context, _staging.Pointer);
+            }
             try
             {
-                int sourceX = intersection.X - screenBounds.X;
-                int sourceY = intersection.Y - screenBounds.Y;
-                int targetX = intersection.X - targetRegion.X;
-                int targetY = intersection.Y - targetRegion.Y;
-                nuint rowBytes = (nuint)(intersection.Width * 4);
-
-                for (int y = 0; y < intersection.Height; y++)
-                {
-                    IntPtr sourceRow = IntPtr.Add(
-                        mapped.DataPointer,
-                        (sourceY + y) * (int)mapped.RowPitch + sourceX * 4);
-                    IntPtr targetRow = IntPtr.Add(
-                        target.Scan0,
-                        (targetY + y) * target.Stride + targetX * 4);
-                    CopyMemory(targetRow, sourceRow, rowBytes);
-                }
+                CopyMappedRows(mapped.DataPointer, (int)mapped.RowPitch, target, targetRegion,
+                    ScreenBounds, Rectangle.Intersect(ScreenBounds, targetRegion));
             }
             finally
             {
-                _context.Unmap(_staging, 0);
+                lock (Adapter) Unmap(Context, _staging.Pointer);
             }
         }
 
-        private void RefreshFrameIfAvailable()
+        public void RefreshFrameIfAvailable()
         {
-            IDXGIResource? resource = null;
-            bool acquired = false;
+            int hr = _duplication.AcquireNextFrame(
+                _hasFrame ? 0u : FirstFrameTimeoutMs, out var info, out var resource);
+            nint texture = 0;
             try
             {
-                var result = _duplication.AcquireNextFrame(
-                    _hasFrame ? 0u : FirstFrameTimeoutMs,
-                    out OutduplFrameInfo frameInfo,
-                    out resource);
-
-                if (result.Failure)
+                LastAction = NextFrame(_deviceName, _hasFrame,
+                    hr < 0 ? unchecked((uint)hr) : 0, info.LastPresentTime);
+                if (LastAction == FrameAction.Copy)
                 {
-                    // Only "nothing new since the last frame" keeps the copy we already hold.
-                    // Anything else means Windows took this screen's duplication away (a mode
-                    // or refresh-rate switch, sleep, the lock screen, a full-screen app), and
-                    // no frame will ever arrive on it again. Keeping the old copy then served
-                    // that screen's last picture for every capture after it: a desktop from
-                    // hours ago, with no Start menu or open windows in it.
-                    if (!KeepsLastFrame(unchecked((uint)result.Code)))
-                        throw new DuplicationLostException(screenName: _deviceName, unchecked((uint)result.Code));
-                    if (_hasFrame)
-                        return;
-                    result.CheckError();
+                    texture = QueryTexture(resource);
+                    CopyResource(Context, _staging.Pointer, texture);
+                    _hasFrame = true;
                 }
-
-                acquired = true;
-
-                // A pointer-only update (LastPresentTime == 0) acquires successfully but the
-                // duplication's desktop-image surface has never received a present — staging
-                // it would return an all-black frame as a "successful" capture. Only possible
-                // before the first real frame; treat it like a first-frame wait timeout so the
-                // caller falls through to BitBlt.
-                if (!_hasFrame && frameInfo.LastPresentTime == 0)
-                {
-                    throw new InvalidOperationException(
-                        "First duplication frame was a pointer-only update with no desktop image (DXGI_ERROR_WAIT_TIMEOUT).")
-                    {
-                        HResult = unchecked((int)DxgiErrorWaitTimeout),
-                    };
-                }
-
-                using var texture = resource!.QueryInterface<ID3D11Texture2D>();
-                _context.CopyResource(_staging, texture);
-                _hasFrame = true;
             }
             finally
             {
-                resource?.Dispose();
-                if (acquired)
-                    _duplication.ReleaseFrame();
+                ReleaseCom(ref texture);
+                ReleaseCom(ref resource);
+                if (hr >= 0)
+                {
+                    int release = _duplication.ReleaseFrame();
+                    if (release < 0) throw new DuplicationLostException(_deviceName, unchecked((uint)release));
+                }
             }
+        }
+
+        // A static output can lack a first image. Seed after all frames
+        // have been released. The next present replaces this same texture.
+        private void Seed()
+        {
+            var mapped = Map(Context, _staging.Pointer, write: true);
+            try
+            {
+                CaptureService.CopyScreenTile(ScreenBounds, true, mapped.DataPointer, (int)mapped.RowPitch);
+                _hasFrame = true;
+            }
+            finally { Unmap(Context, _staging.Pointer); }
         }
 
         public void Dispose()
         {
             _staging.Dispose();
             _duplication.Dispose();
-            _context.Dispose();
-            _device.Dispose();
         }
     }
 
@@ -591,21 +636,23 @@ internal static class DesktopDuplicationCapture
         }
     }
 
-    private static IDXGIOutput FindOutput(IDXGIAdapter adapter, string deviceName)
+    internal static unsafe void CopyMappedRows(IntPtr pixels, int pitch, BitmapData target,
+        Rectangle targetRegion, Rectangle screenBounds, Rectangle intersection)
     {
-        for (uint i = 0; ; i++)
+        int bytes = checked(intersection.Width * 4);
+        byte* src = (byte*)pixels + (intersection.Y - screenBounds.Y) * pitch
+            + (intersection.X - screenBounds.X) * 4;
+        byte* dst = (byte*)target.Scan0 + (intersection.Y - targetRegion.Y) * target.Stride
+            + (intersection.X - targetRegion.X) * 4;
+        if (pitch == bytes && target.Stride == bytes && intersection.Width == screenBounds.Width &&
+            intersection.Width == targetRegion.Width)
         {
-            adapter.EnumOutputs(i, out IDXGIOutput output);
-            if (output is null)
-                throw new InvalidOperationException($"Display output not found: {deviceName}");
-
-            if (string.Equals(output.Description.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase))
-                return output;
-
-            output.Dispose();
+            long total = (long)bytes * intersection.Height;
+            Buffer.MemoryCopy(src, dst, total, total);
+            return;
         }
-    }
 
-    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
-    private static extern void CopyMemory(IntPtr destination, IntPtr source, nuint length);
+        for (int y = 0; y < intersection.Height; y++, src += pitch, dst += target.Stride)
+            Buffer.MemoryCopy(src, dst, bytes, bytes);
+    }
 }

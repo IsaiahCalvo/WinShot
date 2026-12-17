@@ -41,6 +41,8 @@ public class SettingsRenderHarness
             {
                 if (Application.Current is null)
                     _ = new Application();
+                SynchronizationContext.SetSynchronizationContext(
+                    new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
                 ThemeResources.EnsureLoaded();
 
                 var settings = new SettingsService();
@@ -68,6 +70,7 @@ public class SettingsRenderHarness
                 // Same effective-pixel layout rasterized at 150% Windows display scaling.
                 RenderToPng(win, Path.Combine(outDir, "high-dpi-general.png"), dpi: 144);
 
+                SelectAndRender(win, list, 1, outDir, "shortcuts.png");
                 SelectAndRender(win, list, 2, outDir, "quick-access.png");
 
                 list.SelectedIndex = 3;
@@ -78,7 +81,9 @@ public class SettingsRenderHarness
                 SelectAndRender(win, recordingTabs, 2, outDir, "recording-gif.png");
 
                 SelectAndRender(win, list, 4, outDir, "screenshots.png");
+                SelectAndRender(win, list, 5, outDir, "annotate.png");
                 SelectAndRender(win, list, 6, outDir, "advanced.png");
+                SelectAndRender(win, list, 7, outDir, "about.png");
 
                 win.Close();
             }
@@ -103,7 +108,12 @@ public class SettingsRenderHarness
         string fileName)
     {
         list.SelectedIndex = index;
-        Pump();
+        var frame = new DispatcherFrame();
+        var settle = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Motion.EnterDurationMs + 60) };
+        settle.Tick += (_, _) => frame.Continue = false;
+        settle.Start();
+        Dispatcher.PushFrame(frame);
+        settle.Stop();
         window.UpdateLayout();
         RenderToPng(window, Path.Combine(outDir, fileName), dpi: 96);
     }

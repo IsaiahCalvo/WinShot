@@ -87,7 +87,7 @@ public static class DarkTitleBar
     internal static bool CanUseMica(bool highContrast, int osBuild) =>
         !highContrast && osBuild >= 22621;
 
-    private static void ApplyToHandle(IntPtr hwnd, bool micaBackdrop = false)
+    internal static void ApplyToHandle(IntPtr hwnd, bool micaBackdrop = false)
     {
         if (hwnd == IntPtr.Zero) return;
 

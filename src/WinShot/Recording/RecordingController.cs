@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Threading;
 using System.IO;
 using System.Collections.Specialized;
-using ScreenRecorderLib;
 using WinShot.Capture;
 using WinShot.Core;
 using SD = System.Drawing;
@@ -13,7 +12,7 @@ namespace WinShot.Recording;
 
 /// <summary>
 /// Drives the screen-recording flow: options chooser → region pick → optional
-/// countdown → MP4 (ScreenRecorderLib) or GIF (timer + streaming encoder),
+/// countdown → MP4 or GIF (timer + streaming encoder),
 /// with optional click-highlight and keystroke overlays, pause/resume, then
 /// save folder, history, and a completion toast with Open/Reveal/Edit.
 /// Construct and call on the UI thread.
@@ -26,6 +25,7 @@ public sealed class RecordingController
     private readonly HistoryService _history;
     private readonly Dispatcher _dispatcher;
 
+    private volatile bool _shutdown;
     private bool _flowActive;   // chooser/selector currently open
     private bool _stopping;     // stop requested, finalization in flight
     private bool _discard;      // cancel pressed: throw the file away
@@ -34,7 +34,7 @@ public sealed class RecordingController
     private bool _isGif;
     private bool _desktopIconsHidden; // we hid the desktop icons; restore them on teardown
     private bool _notificationsSilenced; // we turned notification banners off; restore on teardown
-    private Recorder? _recorder;
+    private NativeScreenRecorder? _recorder;
     private GifRecorder? _gifRecorder;
     private FastRecordingControlBar? _bar;
     private IRecordingOverlay? _clickOverlay;
@@ -44,11 +44,6 @@ public sealed class RecordingController
     private DispatcherTimer? _trayTimer;
     private bool _elapsedEnabled;
     private string? _tempPath;
-    // The sources the active MP4 recorder is composing, so cursor capture can be toggled on
-    // each of them while a take runs. Held as the objects rather than their IDs because the
-    // live-update API takes a source carrying the new values, matched back by its ID.
-    private DisplayRecordingSource[] _recordingSources = Array.Empty<DisplayRecordingSource>();
-
     // Cached region + chosen options so Restart can re-run capture without
     // re-showing the options/region/countdown dialogs.
     private CaptureParameters? _lastCapture;
@@ -113,6 +108,13 @@ public sealed class RecordingController
 
     public void Shutdown()
     {
+        if (_shutdown) return;
+        _shutdown = true;
+        RestoreDesktopIcons();
+        RestoreNotifications();
+        StopElapsedTimer();
+        CloseOverlays();
+        CloseDimOverlay();
         _restarting = false; // never spin up a fresh recording while tearing down
         try
         {
@@ -137,23 +139,11 @@ public sealed class RecordingController
         // A keep-stop may be mid-finalization (its dispatcher continuation dies with the
         // app): the temp file is that recording's ONLY copy, and startup recovery restores
         // it next launch. Only delete when the user never asked to keep it.
-        if (_stopping && !_discard)
-        {
-            Log.Info($"Exiting during recording finalization; keeping {_tempPath} for startup recovery");
-            RestoreNotifications(); // the app is going away; never leave banners switched off
-            CloseBar();
-            CloseOverlays();
-            CloseDimOverlay();
-            StopElapsedTimer();
-            return;
-        }
-
-        TryDelete(_tempPath);
-        RestoreNotifications();
         CloseBar();
-        CloseOverlays();
-        CloseDimOverlay();
-        StopElapsedTimer();
+        if (_stopping && !_discard)
+            Log.Info($"Exiting during recording finalization; keeping {_tempPath} for startup recovery");
+        else
+            TryDelete(_tempPath);
         EndSession();
     }
 
@@ -175,6 +165,13 @@ public sealed class RecordingController
 
     private async void ToggleFlow(bool pickDisplay, SD.Rectangle? selectedVirtualRegion)
     {
+        try { await ToggleFlowAsync(pickDisplay, selectedVirtualRegion); }
+        catch (Exception ex) { Log.Error("Recording toggle failed", ex); }
+    }
+
+    private async Task ToggleFlowAsync(bool pickDisplay, SD.Rectangle? selectedVirtualRegion)
+    {
+        if (_shutdown) return;
         if (IsRecording)
         {
             StopRecording(discard: false);
@@ -249,7 +246,7 @@ public sealed class RecordingController
                 hint: "Drag to record part of the screen, or click a window to record it.",
                 recordingHud: RecordingHudToggles.FromSettings(s),
                 initialSelection: initialSelection);
-            if (result != WF.DialogResult.OK ||
+            if (_shutdown || result != WF.DialogResult.OK ||
                 selector.SelectedRegionPx is not SD.Rectangle selected ||
                 selector.RecordingChoice is not RecordingHudChoice picked)
             {
@@ -289,7 +286,7 @@ public sealed class RecordingController
         RecordingHudToggles toggles;
         try
         {
-            if (await dialog.ShowAsync() != WF.DialogResult.OK)
+            if (await dialog.ShowAsync() != WF.DialogResult.OK || _shutdown)
                 return;
 
             isGif = dialog.IsGif;
@@ -321,7 +318,7 @@ public sealed class RecordingController
             FastRecordingOptionsDialog.Return(dialog);
         }
 
-        SD.Rectangle[]? displays = FastDisplayPickerDialog.ChooseDisplays();
+        SD.Rectangle[]? displays = FastDisplayPickerDialog.ChooseDisplays(forRecording: true);
         if (displays is null || displays.Length == 0)
             return;
 
@@ -343,6 +340,7 @@ public sealed class RecordingController
         RecordingHudToggles toggles)
     {
         await Task.Delay(OverlayDismissDelayMs);
+        if (_shutdown) return;
 
         // H.264 needs even dimensions; region selections also need the virtual
         // desktop origin shifted into physical screen coordinates.
@@ -431,6 +429,7 @@ public sealed class RecordingController
     /// </summary>
     private void StartCapture(CaptureParameters p, bool trackBarPerf)
     {
+        if (_shutdown || IsRecording) return;
         _lastCapture = p;
         _isGif = p.IsGif;
         _discard = false;
@@ -462,8 +461,8 @@ public sealed class RecordingController
         // setting exists to prevent, and the absence of the banner IS the whole feature.
         if (_settings.Current.DoNotDisturbWhileRecording)
         {
-            FocusAssist.Suppress();
             _notificationsSilenced = true;
+            FocusAssist.Suppress();
         }
 
         // Overlays go up before capture starts so the first frames already
@@ -528,7 +527,7 @@ public sealed class RecordingController
         StartElapsedTimer(p.ShowTimer);
 
         IsRecording = true;
-        RecordingActiveChanged?.Invoke(true);
+        NotifyTray(RecordingActiveChanged, true);
         Log.Info($"Recording started ({(_isGif ? "GIF" : "MP4")}) {screenRect}");
     }
 
@@ -582,118 +581,15 @@ public sealed class RecordingController
             p.MaxResolution,
             p.ScaleHiDpiVideo,
             RecordingMonitorDpi.ScaleFor(screenRect));
-        var options = new RecorderOptions
-        {
-            SourceOptions = new SourceOptions
-            {
-                RecordingSources = composition.Sources
-                    .Select(source => (RecordingSourceBase)new DisplayRecordingSource(source.DeviceName)
-                    {
-                        Position = new ScreenPoint(source.CanvasPosition.X, source.CanvasPosition.Y),
-                    })
-                    .ToList(),
-            },
-            OutputOptions = new OutputOptions
-            {
-                RecorderMode = RecorderMode.Video,
-                SourceRect = new ScreenRect(crop.X, crop.Y, crop.Width, crop.Height),
-                OutputFrameSize = new ScreenSize(outputSize.Width, outputSize.Height),
-                Stretch = StretchMode.Uniform,
-            },
-            VideoEncoderOptions = new VideoEncoderOptions
-            {
-                Encoder = new H264VideoEncoder { BitrateMode = H264BitrateControlMode.Quality },
-                Quality = Math.Clamp(p.VideoQuality, 1, 100),
-                Framerate = Math.Clamp(p.RecordingFps, 1, 120),
-                IsHardwareEncodingEnabled = true,
-            },
-            AudioOptions = new AudioOptions
-            {
-                IsAudioEnabled = audio.IsAudioEnabled,
-                IsInputDeviceEnabled = audio.IsInputDeviceEnabled,
-                IsOutputDeviceEnabled = audio.IsOutputDeviceEnabled,
-                ForceInputDeviceMono = RecordingAudioInputOptions.ShouldForceMono(p.RecordMicrophone, p.RecordAudioMono),
-                // null/empty => recorder uses the system default input device.
-                AudioInputDevice = p.RecordMicrophone && !string.IsNullOrEmpty(p.MicrophoneDeviceName)
-                    ? p.MicrophoneDeviceName
-                    : null,
-            },
-            // Click feedback comes from our own overlay window (shared with the
-            // GIF path); ScreenRecorderLib's built-in click detection stays off.
-            MouseOptions = new MouseOptions { IsMousePointerEnabled = p.CaptureCursor },
-        };
-
-        ApplyWebcamOverlay(options, p.WebcamPosition, p.WebcamSizePercent, p.WebcamDeviceName, crop);
-
-        _recordingSources = options.SourceOptions.RecordingSources
-            .OfType<DisplayRecordingSource>()
-            .Where(source => !string.IsNullOrEmpty(source.ID))
-            .ToArray();
-        _recorder = Recorder.CreateRecorder(options);
-        _recorder.OnRecordingComplete += OnMp4Complete;
-        _recorder.OnRecordingFailed += OnMp4Failed;
-        // Windows allows one active desktop duplication per output per process, and the
-        // recorder duplicates every source display. The selector's warm capture cache
-        // may still hold duplications from the region pick seconds ago — release them
-        // or the recorder dies with "The parameter is incorrect" (E_INVALIDARG).
-        DesktopDuplicationCapture.ReleaseResources(timeoutMs: 2000);
+        RecordingWebcamOverlayLayout? webcam = RecordingWebcamOverlayLayout.TryCreate(
+            crop, p.WebcamPosition, p.WebcamSizePercent, out var layout) ? layout : null;
+        _recorder = new NativeScreenRecorder(new NativeRecordingOptions(
+            composition, outputSize, p.RecordingFps, p.VideoQuality, p.CaptureCursor, audio,
+            RecordingAudioInputOptions.ShouldForceMono(p.RecordMicrophone, p.RecordAudioMono),
+            p.MicrophoneDeviceName, webcam, p.WebcamDeviceName));
+        _recorder.RecordingCompleted += OnMp4Complete;
+        _recorder.RecordingFailed += OnMp4Failed;
         _recorder.Record(_tempPath!);
-    }
-
-    /// <summary>
-    /// Adds a webcam picture-in-picture overlay (~22 % of the region width)
-    /// anchored at the chosen corner. Skipped quietly when no camera exists.
-    /// </summary>
-    private static void ApplyWebcamOverlay(
-        RecorderOptions options,
-        string webcamPosition,
-        int webcamSizePercent,
-        string? webcamDeviceName,
-        SD.Rectangle rect)
-    {
-        if (!RecordingWebcamOverlayLayout.TryCreate(rect, webcamPosition, webcamSizePercent, out var layout))
-            return;
-
-        try
-        {
-            var cameras = Recorder.GetSystemVideoCaptureDevices();
-            if (cameras is null || cameras.Count == 0)
-            {
-                Log.Info("Webcam overlay requested but no video capture device was found");
-                return;
-            }
-
-            // Honor the chosen camera when it's still present; otherwise fall back
-            // to the first available device (matches the dialog's default).
-            string deviceName = cameras[0].DeviceName;
-            if (!string.IsNullOrEmpty(webcamDeviceName) &&
-                cameras.Any(c => string.Equals(c.DeviceName, webcamDeviceName, StringComparison.OrdinalIgnoreCase)))
-            {
-                deviceName = webcamDeviceName;
-            }
-
-            var overlay = new VideoCaptureOverlay(deviceName)
-            {
-                AnchorPoint = layout.Position switch
-                {
-                    "fullscreen" or "top-left" => Anchor.TopLeft,
-                    "top-right" => Anchor.TopRight,
-                    "bottom-left" => Anchor.BottomLeft,
-                    _ => Anchor.BottomRight,
-                },
-                Offset = new ScreenSize(layout.OffsetPx, layout.OffsetPx),
-                Size = new ScreenSize(layout.Width, layout.Height),
-                Stretch = layout.IsFullscreen ? StretchMode.UniformToFill : StretchMode.Uniform,
-            };
-            options.OverlayOptions = new OverLayOptions
-            {
-                Overlays = new List<RecordingOverlayBase> { overlay },
-            };
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to set up webcam overlay; recording without it", ex);
-        }
     }
 
     private void PauseRecording()
@@ -773,7 +669,7 @@ public sealed class RecordingController
     /// <summary>
     /// Takes the cursor out of the recording while the user is typing and puts it back when
     /// they stop — nobody wants to watch a pointer sit in the middle of a sentence. Applied
-    /// live through the recorder's dynamic options (MP4) or the GIF encoder's own flag.
+    /// live through the MP4 recorder or the GIF encoder's own flag.
     /// </summary>
     private void OnTypingChanged(bool typing)
     {
@@ -787,16 +683,8 @@ public sealed class RecordingController
                 return;
             }
 
-            if (_recorder is not { } recorder || _recordingSources.Length == 0)
-                return;
-
-            var builder = recorder.GetDynamicOptionsBuilder();
-            foreach (DisplayRecordingSource source in _recordingSources)
-            {
-                source.IsCursorCaptureEnabled = showCursor;
-                builder.SetUpdatedRecordingSource(source);
-            }
-            builder.Apply();
+            if (_recorder is { } recorder)
+                recorder.CaptureCursor = showCursor;
         }
         catch (Exception ex)
         {
@@ -816,6 +704,7 @@ public sealed class RecordingController
         if (!IsRecording || _stopping) return;
         _stopping = true;
         _discard = discard;
+        StopElapsedTimer();
         // The click/keystroke overlays are deliberately visible to the capture, so they have
         // to go the instant the recorder stops. Everything else leaves on a fade: the bar
         // stays put in a "Saving…" state until the completion card replaces it (or, when the
@@ -828,15 +717,19 @@ public sealed class RecordingController
         // one: the bar and the marker faded and the screen looked exactly as it does after a
         // stop-and-save with the completion card turned off. A toast, not a confirm dialog —
         // the discard cell is deliberately a one-press affordance.
-        if (discard && !_restarting)
+        try
         {
-            App.Toast(
-                "Recording discarded",
-                "Nothing was saved.",
-                severity: ToastSeverity.Info);
+            if (discard && !_restarting)
+            {
+                App.Toast(
+                    "Recording discarded",
+                    "Nothing was saved.",
+                    severity: ToastSeverity.Info);
+            }
+            else if (_bar is { IsDisposed: false })
+                _bar.BeginSaving();
         }
-        else if (_bar is { IsDisposed: false })
-            _bar.BeginSaving();
+        catch (Exception ex) { Log.Error("Recording stop feedback failed", ex); }
         try
         {
             if (_isGif)
@@ -860,6 +753,13 @@ public sealed class RecordingController
             ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(
                 tempPath, Core.FriendlyError.For(ex)));
         }
+        finally
+        {
+            // Never wait for a completion event to restore the desktop. Stop
+            // capture first so the last MP4 frame still honors the settings.
+            RestoreDesktopIcons();
+            RestoreNotifications();
+        }
     }
 
     private void StopGif()
@@ -872,60 +772,93 @@ public sealed class RecordingController
             CleanupAfterFailure();
             return;
         }
-        // GifRecorder.Stop blocks while the encoder drains its queue.
-        Task.Run(() =>
+        _ = FinishGifAsync(recorder, tempPath, discard);
+    }
+
+    private async Task FinishGifAsync(GifRecorder recorder, string tempPath, bool discard)
+    {
+        bool ok = false;
+        try { ok = await Task.Run(recorder.Stop).ConfigureAwait(false); }
+        catch (Exception ex) { Log.Error("GIF encoder stop failed", ex); }
+        await DispatchRecordingAsync(async () =>
         {
-            bool ok = recorder.Stop();
-            _dispatcher.InvokeAsync(async () =>
+            if (!ReferenceEquals(recorder, _gifRecorder)) return;
+            _gifRecorder = null;
+            try
             {
-                _gifRecorder = null;
                 if (discard)
                     await Task.Run(() => TryDelete(tempPath));
-                else if (!ok)
+                else if (ok)
+                    await FinalizeFileAsync(tempPath, "gif", _lastCapture?.ScreenRect);
+            }
+            finally { EndSession(); }
+            if (!discard && !ok)
+            {
+                Log.Error($"GIF recording failed to finish (file kept at {tempPath})");
+                ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(
+                    tempPath, "The GIF encoder could not finish the recording."));
+            }
+        }).ConfigureAwait(false);
+    }
+
+    // Observe both the dispatch operation and its asynchronous callback. Shutdown
+    // performs its own teardown and invalidates queued completions and restarts.
+    private async Task DispatchRecordingAsync(Func<Task> callback)
+    {
+        if (_shutdown || _dispatcher.HasShutdownStarted) return;
+        try
+        {
+            await _dispatcher.InvokeAsync(async () =>
+            {
+                if (_shutdown) return;
+                try { await callback(); }
+                catch (Exception ex)
                 {
-                    Log.Error($"GIF recording failed to finish (file kept at {tempPath})");
-                    ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(
-                        tempPath,
-                        "The GIF encoder could not finish the recording."));
+                    Log.Error("Recording callback failed", ex);
+                    CleanupAfterFailure(preserveTemp: true);
                 }
+            }).Task.Unwrap().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_shutdown || _dispatcher.HasShutdownStarted) { }
+        catch (Exception ex) { Log.Error("Recording dispatcher unavailable", ex); }
+    }
+
+    // The worker releases the writer before dispatching either callback.
+    private void OnMp4Complete(NativeScreenRecorder sender, string filePath)
+    {
+        _ = DispatchRecordingAsync(async () =>
+        {
+            if (!ReferenceEquals(sender, _recorder)) return;
+            DisposeRecorder();
+            _stopping = true;
+            try
+            {
+                if (_discard)
+                    await Task.Run(() => TryDelete(filePath));
                 else
-                    await FinalizeFileAsync(tempPath, "gif");
-                EndSession();
-            });
+                    await FinalizeFileAsync(filePath, "mp4", _lastCapture?.ScreenRect);
+            }
+            finally { EndSession(); }
         });
     }
 
-    // ScreenRecorderLib raises these on a background thread.
-
-    private void OnMp4Complete(object? sender, RecordingCompleteEventArgs e)
+    private void OnMp4Failed(NativeScreenRecorder sender, Exception error)
     {
-        var recorder = sender as Recorder;
-        _dispatcher.InvokeAsync(async () =>
+        _ = DispatchRecordingAsync(() =>
         {
-            if (recorder is not null && !ReferenceEquals(recorder, _recorder)) return; // stale event from an old session
-            DisposeRecorder();
+            if (!ReferenceEquals(sender, _recorder))
+                return Task.CompletedTask;
             if (_discard)
-                await Task.Run(() => TryDelete(e.FilePath));
-            else
-                await FinalizeFileAsync(e.FilePath, "mp4");
-            EndSession();
-        });
-    }
-
-    private void OnMp4Failed(object? sender, RecordingFailedEventArgs e)
-    {
-        var recorder = sender as Recorder;
-        _dispatcher.InvokeAsync(() =>
-        {
-            if (recorder is not null && !ReferenceEquals(recorder, _recorder)) return; // stale event from an old session
-            Log.Error($"MP4 recording failed: {e.Error}");
-            DisposeRecorder();
+            {
+                // Discard or Restart can arrive while the encoder is still opening.
+                CleanupAfterFailure();
+                return Task.CompletedTask;
+            }
+            Log.Error("MP4 recording failed", error);
             string? tempPath = _tempPath;
-            FadeOutBar(); // failure can happen without the user pressing Stop
-            CloseOverlays();
-            FadeOutDimOverlay();
-            EndSession();
-            ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(tempPath, e.Error));
+            CleanupAfterFailure(preserveTemp: true);
+            ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(tempPath, error.Message));
+            return Task.CompletedTask;
         });
     }
 
@@ -933,7 +866,7 @@ public sealed class RecordingController
     /// Moves the finished file into the save folder, adds it to history, and
     /// shows the Quick Access completion card (Pin / Copy / Save / Edit for MP4).
     /// </summary>
-    private async Task FinalizeFileAsync(string tempPath, string extension)
+    private async Task FinalizeFileAsync(string tempPath, string extension, SD.Rectangle? screenRect)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -953,12 +886,14 @@ public sealed class RecordingController
                 return finalized.FinalPath;
             });
 
+            if (_shutdown) return;
             string savedPath = finalPath;
             bool isGif = extension.Equals("gif", StringComparison.OrdinalIgnoreCase);
             RecordingAfterActions actions = RecordingAfterActions.FromSettings(_settings.Current, isGif);
+            var area = MonitorPlacement.ForRegion(screenRect).WorkingArea;
             Action onEdit = isGif
-                ? () => OpenGifEditor(savedPath)
-                : () => OpenVideoEditor(savedPath);
+                ? () => OpenGifEditor(savedPath, area)
+                : () => OpenVideoEditor(savedPath, area);
 
             if (actions.CopyFile)
             {
@@ -972,7 +907,7 @@ public sealed class RecordingController
 
             if (actions.ShowCompletionOverlay)
             {
-                try { RecordingCompletionOverlay.Show(savedPath, _settings, onEdit); }
+                try { RecordingCompletionOverlay.Show(savedPath, _settings, onEdit, area); }
                 catch (Exception ex) { Log.Error("Failed to show recording overlay", ex); }
             }
 
@@ -995,16 +930,16 @@ public sealed class RecordingController
         }
     }
 
-    private void OpenGifEditor(string filePath)
+    private void OpenGifEditor(string filePath, SD.Rectangle area)
     {
-        var editor = new GifEditorWindow(filePath, _settings, _history);
+        var editor = new GifEditorWindow(filePath, _settings, _history, area);
         TrackFirstRender(editor, "gif editor window");
         editor.Show();
     }
 
-    private void OpenVideoEditor(string filePath)
+    private void OpenVideoEditor(string filePath, SD.Rectangle area)
     {
-        var editor = new VideoEditorWindow(filePath, _settings, _history);
+        var editor = new VideoEditorWindow(filePath, _settings, _history, area);
         TrackFirstRender(editor, "video editor window");
         editor.Show();
     }
@@ -1017,7 +952,7 @@ public sealed class RecordingController
         _discard = false;
         _paused = false;
         _tempPath = null;
-        _recordingSources = Array.Empty<DisplayRecordingSource>(); // never carry a dead session's sources forward
+        CloseOverlays();
         CloseDimOverlay();
         StopElapsedTimer();
         RestoreDesktopIcons();
@@ -1026,15 +961,16 @@ public sealed class RecordingController
         // "Saving…" pill has said everything it had to say.
         FadeOutBar();
         if (wasRecording)
-            RecordingActiveChanged?.Invoke(false);
+            NotifyTray(RecordingActiveChanged, false);
 
-        if (_restarting && _lastCapture is { } capture)
+        if (!_shutdown && _restarting && _lastCapture is { } capture)
         {
             _restarting = false;
             // Re-enter on a fresh dispatcher turn so the stop chain fully unwinds
             // (recorder disposed, file deleted) before the new recorder starts.
-            _dispatcher.InvokeAsync(() =>
+            _ = DispatchRecordingAsync(() =>
             {
+                if (_flowActive || IsRecording) return Task.CompletedTask;
                 try
                 {
                     StartCapture(capture, trackBarPerf: false);
@@ -1044,6 +980,7 @@ public sealed class RecordingController
                     Log.Error("Failed to restart recording", ex);
                     CleanupAfterFailure();
                 }
+                return Task.CompletedTask;
             });
         }
     }
@@ -1072,7 +1009,8 @@ public sealed class RecordingController
     {
         if (!_notificationsSilenced) return;
         _notificationsSilenced = false;
-        FocusAssist.Restore();
+        try { FocusAssist.Restore(); }
+        catch (Exception ex) { Log.Error("Restoring recording notifications failed", ex); }
     }
 
     private void CleanupAfterFailure(bool preserveTemp = false)
@@ -1086,7 +1024,8 @@ public sealed class RecordingController
             // Stop releases the file handle; only then can the temp file go.
             Task.Run(() =>
             {
-                recorder.Stop();
+                try { recorder.Stop(); }
+                catch (Exception ex) { Log.Error("GIF cleanup failed", ex); }
                 if (!preserveTemp)
                     TryDelete(temp);
             });
@@ -1103,6 +1042,7 @@ public sealed class RecordingController
 
     private void ShowRecordingFailure(string message)
     {
+        if (_shutdown) return;
         // The bar is TopMost, so a "Saving…" spinner would sit on top of the dialog saying the
         // save failed. It leaves before the bad news arrives.
         FadeOutBar();
@@ -1121,8 +1061,8 @@ public sealed class RecordingController
         if (_recorder is null) return;
         try
         {
-            _recorder.OnRecordingComplete -= OnMp4Complete;
-            _recorder.OnRecordingFailed -= OnMp4Failed;
+            _recorder.RecordingCompleted -= OnMp4Complete;
+            _recorder.RecordingFailed -= OnMp4Failed;
             _recorder.Dispose();
         }
         catch (Exception ex)
@@ -1148,22 +1088,37 @@ public sealed class RecordingController
         _bar = null;
         if (bar is null || bar.IsDisposed) return;
         try { bar.FadeOutAndClose(); }
-        catch (Exception ex) { Log.Error("Failed to fade out the recording bar", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("Failed to fade out the recording bar", ex);
+            try { bar.Dispose(); }
+            catch (Exception error) { Log.Error("Failed to dispose recording bar", error); }
+        }
     }
 
     private void CloseOverlays()
     {
         if (_clickOverlay is not null)
         {
-            try { _clickOverlay.Close(); }
-            catch (Exception ex) { Log.Error("Failed to close click-highlight overlay", ex); }
+            CloseOverlay(_clickOverlay);
             _clickOverlay = null;
         }
         if (_keyOverlay is not null)
         {
-            try { _keyOverlay.Close(); }
-            catch (Exception ex) { Log.Error("Failed to close keystroke overlay", ex); }
+            if (_keyOverlay is FastKeystrokeOverlayWindow keys) keys.TypingChanged -= OnTypingChanged;
+            CloseOverlay(_keyOverlay);
             _keyOverlay = null;
+        }
+    }
+
+    private static void CloseOverlay(IRecordingOverlay overlay)
+    {
+        try { overlay.Close(); }
+        catch (Exception ex) { Log.Error("Failed to close recording overlay", ex); }
+        finally
+        {
+            try { (overlay as IDisposable)?.Dispose(); }
+            catch (Exception ex) { Log.Error("Failed to dispose recording overlay", ex); }
         }
     }
 
@@ -1183,7 +1138,18 @@ public sealed class RecordingController
         _dimOverlay = null;
         if (overlay is null) return;
         try { overlay.FadeOutAndDispose(); }
-        catch (Exception ex) { Log.Error("Failed to fade out the recording dim overlay", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("Failed to fade out the recording dim overlay", ex);
+            try { overlay.Dispose(); }
+            catch (Exception error) { Log.Error("Failed to dispose recording dim overlay", error); }
+        }
+    }
+
+    private static void NotifyTray<T>(Action<T>? notify, T value)
+    {
+        try { notify?.Invoke(value); }
+        catch (Exception ex) { Log.Error("Recording tray update failed", ex); }
     }
 
     private void StartElapsedTimer(bool enabled)
@@ -1200,11 +1166,11 @@ public sealed class RecordingController
         };
         _trayTimer.Tick += OnElapsedTimerTick;
         _trayTimer.Start();
-        RecordingElapsedChanged?.Invoke(TimeSpan.Zero);
+        NotifyTray<TimeSpan?>(RecordingElapsedChanged, TimeSpan.Zero);
     }
 
     private void OnElapsedTimerTick(object? sender, EventArgs e) =>
-        RecordingElapsedChanged?.Invoke(_sessionElapsed.Elapsed);
+        NotifyTray<TimeSpan?>(RecordingElapsedChanged, _sessionElapsed.Elapsed);
 
     private void StopElapsedTimer()
     {
@@ -1214,9 +1180,10 @@ public sealed class RecordingController
             _trayTimer.Tick -= OnElapsedTimerTick;
             _trayTimer = null;
         }
+        if (!_elapsedEnabled) return;
         _elapsedEnabled = false;
         _sessionElapsed.Reset();
-        RecordingElapsedChanged?.Invoke(null);
+        NotifyTray<TimeSpan?>(RecordingElapsedChanged, null);
     }
 
     private static void TryDelete(string? path)

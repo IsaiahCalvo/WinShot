@@ -22,6 +22,7 @@ public partial class ResizeDialog : Window
 
     public ResizeDialog(int currentWidth, int currentHeight)
     {
+        ThemeResources.EnsureLoaded();
         InitializeComponent();
         _originalWidth = Math.Max(1, currentWidth);
         _originalHeight = Math.Max(1, currentHeight);
@@ -47,6 +48,7 @@ public partial class ResizeDialog : Window
             WidthBox.SelectAll();
         };
         DarkTitleBar.Apply(this);
+        WindowMotion.AttachDialogEntrance(this);
     }
 
     private void OnWidthChanged(object sender, TextChangedEventArgs e)

@@ -16,6 +16,34 @@ namespace WinShot.Tests;
 /// </summary>
 public class PolyDraftTests
 {
+    [Fact]
+    public void CurvedPolylineKeepsEachClickedCorner()
+    {
+        Point[] corners = [new(10, 10), new(65, 10), new(90, 65), new(160, 40)];
+        var curve = PolylineSpline.Sample(corners);
+        Assert.Equal((corners.Length - 1) * PolylineSpline.StepsPerSpan + 1, curve.Count);
+        for (int i = 0; i < corners.Length; i++)
+            Assert.Equal(corners[i], curve[i * PolylineSpline.StepsPerSpan]);
+        Assert.NotEqual(corners[0].Y, curve[PolylineSpline.StepsPerSpan / 2].Y);
+    }
+
+    [Fact]
+    public void MovingACloudVertexKeepsOtherVertexFits()
+    {
+        Point[] corners = [new(20, 20), new(110, 24), new(170, 95), new(40, 135)];
+        var before = RevisionCloud.MakeShape(CloudKind.Polygon, corners);
+        var moved = PolyDraft.MoveVertex(corners, 1, new Point(135, 5));
+        var fit = RevisionCloud.MoveVertex(before, moved, 1);
+        var after = RevisionCloud.MakeShape(CloudKind.Polygon, moved);
+        RevisionCloud.ApplyVertexFit(after, fit);
+        Assert.NotEqual(before.Angles[1], after.Angles[1]);
+        foreach (int i in new[] { 0, 2, 3 })
+        {
+            Assert.Equal(before.Angles[i], after.Angles[i]);
+            Assert.Equal(before.Bends[i], after.Bends[i]);
+            Assert.Equal(before.Clearance[i], after.Clearance[i]);
+        }
+    }
     private static PolyDraft Polygon(params (double x, double y)[] pts) => Build(AnnotationData.TypePolygon, pts);
     private static PolyDraft Polyline(params (double x, double y)[] pts) => Build(AnnotationData.TypePolyline, pts);
 
@@ -58,20 +86,22 @@ public class PolyDraftTests
     }
 
     [Fact]
-    public void ClosingAlwaysNeedsThreeCornersEvenForAPolyline()
+    public void OnlyAPolygonWithThreeCornersGetsACloseControl()
     {
-        Assert.False(Polyline((0, 0), (10, 0)).CanClose);
-        Assert.True(Polyline((0, 0), (10, 0), (10, 10)).CanClose);
+        Assert.False(Polygon((0, 0), (10, 0)).CanClose);
+        Assert.True(Polygon((0, 0), (10, 0), (10, 10)).CanClose);
+        Assert.False(Polyline((0, 0), (10, 0), (10, 10)).CanClose);
+        Assert.Null(Polyline((0, 0), (10, 0), (10, 10)).FinishControls.First);
     }
 
     /// <summary>
-    /// 'close' on EITHER tool produces a polygon — this is how a polyline becomes one — while
-    /// 'finish' keeps the tool's own type.
+    /// Both finish gestures preserve the type of the tool that started the draft.
     /// </summary>
     [Fact]
-    public void CloseMakesAPolygonOutOfEitherTool()
+    public void CloseRefusesPolylinesAndFinishKeepsTheType()
     {
-        Assert.Equal(AnnotationData.TypePolygon, Polyline((0, 0), (10, 0), (10, 10)).Resolve(close: true).FinalType);
+        Assert.False(Polyline((0, 0), (10, 0), (10, 10)).Resolve(close: true).Ok);
+        Assert.True(Polygon((0, 0), (10, 0), (10, 10)).Resolve(close: true).Closed);
         Assert.Equal(AnnotationData.TypePolyline, Polyline((0, 0), (10, 0), (10, 10)).Resolve(close: false).FinalType);
         Assert.Equal(AnnotationData.TypePolygon, Polygon((0, 0), (10, 0), (10, 10)).Resolve(close: false).FinalType);
     }
@@ -117,8 +147,21 @@ public class PolyDraftTests
     [Fact]
     public void TheFirstPointIsOnlyMagneticOnceClosingIsLegal()
     {
-        Assert.False(Polyline((0, 0), (40, 0)).IsNearFirstPoint(new Point(2, 2), radius: 14));
-        Assert.True(Polyline((0, 0), (40, 0), (40, 40)).IsNearFirstPoint(new Point(2, 2), radius: 14));
+        Assert.False(Polygon((0, 0), (40, 0)).IsNearFirstPoint(new Point(2, 2), radius: 14));
+        Assert.True(Polygon((0, 0), (40, 0), (40, 40)).IsNearFirstPoint(new Point(2, 2), radius: 14));
+        Assert.False(Polyline((0, 0), (40, 0), (40, 40)).IsNearFirstPoint(new Point(2, 2), radius: 14));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StepBackRemovesOnlyTheLatestPointAndKeepsTheMousePreview(bool mouse)
+    {
+        var draft = Polygon((10, 10), (40, 15), (45, 30)).UpdatePreview(new Point(70, 30));
+        var previous = Assert.IsType<PolyDraft>(draft.RemoveLastPoint(mouse));
+        Assert.Equal(new[] { new Point(10, 10), new Point(40, 15) }, previous.Points);
+        Assert.Equal(mouse ? new Point(70, 30) : new Point(40, 15), previous.Preview);
+        Assert.Null(Polygon((10, 10)).RemoveLastPoint(mouse));
     }
 
     [Fact]
@@ -148,18 +191,19 @@ public class PolyDraftTests
     // ------------------------------------------------------------------ Shift: 45-degree snap
 
     [Theory]
-    [InlineData(100, 3, 100, 0)]        // nearly horizontal -> horizontal
-    [InlineData(3, 100, 0, 100)]        // nearly vertical   -> vertical
-    [InlineData(100, 90, 95, 95)]       // near the diagonal -> 45 degrees, length preserved
-    public void ShiftSnapsASegmentToTheNearest45DegreeRay(
-        double dx, double dy, double expectX, double expectY)
+    [InlineData(100, 3, 0)]
+    [InlineData(100, 32, 15)]
+    [InlineData(100, 90, 45)]
+    [InlineData(3, 100, 90)]
+    public void ShiftSnapsASegmentToSurveyDefaultIncrement(
+        double dx, double dy, double expectedDegrees)
     {
         var anchor = new Point(0, 0);
         Point snapped = PolyDraft.SnapSegmentAngle(anchor, new Point(dx, dy));
         double length = Math.Sqrt(dx * dx + dy * dy);
         // The RAY is what is snapped; the length is preserved exactly.
         Assert.Equal(length, (snapped - anchor).Length, 6);
-        double expectAngle = Math.Atan2(expectY, expectX);
+        double expectAngle = expectedDegrees * Math.PI / 180;
         Assert.Equal(expectAngle, Math.Atan2(snapped.Y, snapped.X), 6);
     }
 

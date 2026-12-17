@@ -210,7 +210,9 @@ public class SelectionHandleAlignmentTests
         // neither uniform against the ink nor intentional.
         var cloud = BoxData(AnnotationData.TypeRectangle, rect, thickness);
         cloud.LineStyle = "cloud";
-        yield return new Probe("rect-cloud", cloud, fe => LocalBox(fe, thickness));
+        yield return new Probe("rect-cloud", cloud, fe =>
+            BoxPoints(CloudPath.SelectionFrame(((BoxCloudShape)fe).Data, thickness), 0)
+                .Cast<Point?>().ToArray());
 
         // Ellipse: not border-flush — Survey pads the frame 2 page units.
         var oval = new Rect(300, 200, 260, 190);
@@ -236,7 +238,7 @@ public class SelectionHandleAlignmentTests
         // the cloud was built from. That is the assertion that fails if an ellipse cloud falls
         // back to the plain-ellipse branch, which is what it did before ForBox existed.
         yield return new Probe("ellipse-cloud", ovalCloud, fe =>
-            BoxPoints(CloudPath.SelectionFrame(((Path)fe).Data, thickness), 0)
+            BoxPoints(CloudPath.SelectionFrame(((BoxCloudShape)fe).Data, thickness), 0)
                 .Cast<Point?>().ToArray());
 
         // Polygon / polyline: the handles ARE the vertices, one grabber each — Survey's own

@@ -1,7 +1,11 @@
-﻿using System.Windows;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using WinShot.Recording;
+using SD = System.Drawing;
+using WF = System.Windows.Forms;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 
 namespace WinShot.Core;
 
@@ -117,18 +121,20 @@ public static class ThemedMessageDialog
             // activated itself. Owned dialogs stay off the taskbar, as a dialog should.
             ShowInTaskbar = owner is null,
             WindowStartupLocation = owner is null
-                ? WindowStartupLocation.CenterScreen
+                ? WindowStartupLocation.Manual
                 : WindowStartupLocation.CenterOwner,
             Owner = owner,
             UseLayoutRounding = true,
         };
+        if (owner is null)
+            MonitorPlacement.Active().CenterOnOpen(dialog);
         dialog.SetResourceReference(Window.BackgroundProperty, "ToolbarBgBrush");
         DarkTitleBar.Apply(dialog);
         TextOptions.SetTextFormattingMode(dialog, TextFormattingMode.Display);
 
         var panel = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
         dialog.Content = panel;
-        Enter(dialog, panel);
+        WindowMotion.AttachDialogEntrance(dialog);
 
         var titleText = new TextBlock
         {
@@ -159,54 +165,63 @@ public static class ThemedMessageDialog
         panel.Children.Add(footer);
         return (dialog, panel, footer);
     }
+}
 
-    /// <summary>
-    /// Fades and grows the card in. ToastWindow — the other surface this wave made the app's
-    /// single feedback channel — eases in and out, so a dialog appearing at full size in one
-    /// frame beside it read as two different systems. The content scales rather than the
-    /// Window: a RenderTransform on the Window shrinks its content inside a frame that does
-    /// not move, and the 2% band left at the edges is the same brush either way.
-    ///
-    /// MotionEnter, not MotionQuick: the vocabulary names QuickMs for hover/press fills and
-    /// EnterDurationMs for "a surface arriving on screen", which is what a modal appearing
-    /// is. It was MotionQuick, which put the two surfaces the wave built to read as one
-    /// system on screen at half speed from each other (ToastWindow enters on
-    /// Motion.EnterDurationMs).
-    ///
-    /// Deliberately asymmetric, and written down here rather than left to be inferred from an
-    /// absence: the dialog leaves in one frame. A modal answers a question, and a window that
-    /// lingers 140 ms after the click that dismissed it reads as the app being slow to accept
-    /// the answer — which is not what the toast's exit fade has to overcome, since nobody
-    /// dismissed that.
-    ///
-    /// The duration is the theme's, so Settings &gt; Accessibility &gt; Animation effects
-    /// zeroes this along with every other transition (ThemeResources zeroes the token itself).
-    /// The literal is only reached by a dialog raised before the theme is merged — which is
-    /// why the preference is read here as well: it was the one motion path in the app that
-    /// inferred the setting from a resource instead of asking, so a missed lookup animated
-    /// for a user who had turned animation off.
-    /// </summary>
-    private static void Enter(Window dialog, UIElement content)
+/// <summary>Keep a single monitor snapshot through layout and first show. Screen
+/// coordinates stay in device pixels, including negative desktop origins.</summary>
+internal readonly record struct MonitorPlacement(SD.Rectangle WorkingArea, double Scale)
+{
+    internal static MonitorPlacement Active() => FromScreen(WF.Screen.FromPoint(WF.Cursor.Position));
+
+    internal static MonitorPlacement ForRegion(SD.Rectangle? region) =>
+        region is { Width: > 0, Height: > 0 } rect ? FromScreen(WF.Screen.FromRectangle(rect)) : Active();
+
+    internal static MonitorPlacement ForWindow(Window window) =>
+        FromScreen(WF.Screen.FromHandle(new WindowInteropHelper(window).Handle));
+
+    internal static MonitorPlacement FromScreen(WF.Screen screen) =>
+        new(screen.WorkingArea, RecordingMonitorDpi.ScaleFor(screen.Bounds));
+
+    internal SD.Rectangle Center(Size sizeDip) =>
+        History.HistoryWindowPlacement.CenterInWorkArea(WorkingArea, sizeDip, Scale);
+
+    internal SD.Point CenterPixels(SD.Size size) => new(
+        WorkingArea.Left + Math.Max(0, (WorkingArea.Width - size.Width) / 2),
+        WorkingArea.Top + Math.Max(0, (WorkingArea.Height - size.Height) / 2));
+
+    internal void CenterOnOpen(Window window)
     {
-        if (!Motion.AnimationsEnabled())
-            return;
-
-        var scale = new ScaleTransform(0.98d, 0.98d);
-        content.RenderTransform = scale;
-        content.RenderTransformOrigin = new Point(0.5d, 0.5d);
-        content.Opacity = 0d;
-
-        dialog.Loaded += (_, _) =>
-        {
-            Duration duration = dialog.TryFindResource("MotionEnter") as Duration?
-                ?? new Duration(TimeSpan.FromMilliseconds(Motion.EnterDurationMs));
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-
-            content.BeginAnimation(
-                UIElement.OpacityProperty, new DoubleAnimation(1d, duration) { EasingFunction = ease });
-            var grow = new DoubleAnimation(1d, duration) { EasingFunction = ease };
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-        };
+        var target = this;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.SourceInitialized += (_, _) => target.CenterWindow(window);
+        // The native frame and wrapped text determine a message dialog's final height.
+        if (window.SizeToContent == SizeToContent.Height)
+            window.Loaded += (_, _) => target.CenterWindow(window);
     }
+
+    internal void CenterWindow(Window window)
+    {
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        double maxWidth = WorkingArea.Width / Scale;
+        double maxHeight = WorkingArea.Height / Scale;
+        window.MinWidth = Math.Min(window.MinWidth, maxWidth);
+        window.MinHeight = Math.Min(window.MinHeight, maxHeight);
+        if (window.Width > maxWidth) window.Width = maxWidth;
+        if (window.Height > maxHeight) window.Height = maxHeight;
+        bool autoHeight = window.SizeToContent == SizeToContent.Height;
+        if (autoHeight) window.MaxHeight = maxHeight;
+        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        double height = autoHeight ? Math.Max(1, window.ActualHeight) : window.Height;
+        var bounds = Center(new Size(window.Width, height));
+        const uint noZOrder = 0x0004, noActivate = 0x0010, noSize = 0x0001;
+        if (!SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+                noZOrder | noActivate | (autoHeight ? noSize : 0)))
+        {
+            window.Left = bounds.X / Scale;
+            window.Top = bounds.Y / Scale;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
 }

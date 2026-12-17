@@ -35,6 +35,10 @@ public sealed record UpdateCheckResult(
 /// </summary>
 public static class UpdateService
 {
+    public static bool IsStoreManaged => PackageIdentity.IsPackaged;
+    internal const string StoreMessage = "Updates are managed by Microsoft Store";
+    internal const string StoreUpdatesUri = "ms-windows-store://pdp/?productid=9PK17F2DXD2F";
+
     // HTTPS-only, hardcoded to the official repo. Never accept a URL from outside this file.
     private const string LatestReleaseUrl =
         "https://api.github.com/repos/IsaiahCalvo/WinShot/releases/latest";
@@ -47,6 +51,8 @@ public static class UpdateService
 
     public static async Task<UpdateCheckResult> CheckAsync(CancellationToken ct = default)
     {
+        if (IsStoreManaged) return new(UpdateState.UpToDate, Message: StoreMessage);
+
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseUrl);
@@ -124,6 +130,8 @@ public static class UpdateService
         CancellationToken ct = default,
         Action<double?>? onProgress = null)
     {
+        if (IsStoreManaged) throw new InvalidOperationException(StoreMessage);
+
         if (!downloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !IsGitHubHost(downloadUrl))
             throw new InvalidOperationException("Refusing to download from a non-GitHub URL.");
 

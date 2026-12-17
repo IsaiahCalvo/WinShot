@@ -76,6 +76,8 @@ internal static class ImageTextSelection
     public static int Nearest(IReadOnlyList<TextWord> words, Point p)
     {
         if (words.Count == 0) return -1;
+        int hit = Hit(words, p, pad: 0);
+        if (hit >= 0) return hit;
         var lines = Lines(words);
 
         double bestDy = double.PositiveInfinity;
@@ -98,13 +100,16 @@ internal static class ImageTextSelection
 
         var (first, last, _) = lines[bestLine];
         int best = first;
-        double bestWordDx = double.PositiveInfinity;
+        double bestDistance = double.PositiveInfinity;
         for (int i = first; i <= last; i++)
         {
-            double dx = Distance(p.X, words[i].Bounds.Left, words[i].Bounds.Right);
-            if (dx < bestWordDx)
+            Rect box = words[i].Bounds;
+            double dx = Distance(p.X, box.Left, box.Right);
+            double dy = Distance(p.Y, box.Top, box.Bottom);
+            double distance = dx * dx + dy * dy;
+            if (distance < bestDistance)
             {
-                bestWordDx = dx;
+                bestDistance = distance;
                 best = i;
             }
         }

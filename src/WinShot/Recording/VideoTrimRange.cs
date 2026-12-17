@@ -10,7 +10,8 @@ public readonly record struct VideoTrimRange(double StartSeconds, double EndSeco
         double requestedStartSeconds,
         double currentEndSeconds,
         double durationSeconds) =>
-        Normalize(requestedStartSeconds, currentEndSeconds, durationSeconds);
+        Normalize(Math.Min(requestedStartSeconds, CleanSeconds(currentEndSeconds, durationSeconds) - MinimumDurationSeconds),
+            currentEndSeconds, durationSeconds);
 
     public static VideoTrimRange FromEnd(
         double currentStartSeconds,
@@ -38,7 +39,7 @@ public readonly record struct VideoTrimRange(double StartSeconds, double EndSeco
     public static bool CanExport(double startSeconds, double endSeconds) =>
         double.IsFinite(startSeconds) &&
         double.IsFinite(endSeconds) &&
-        endSeconds - startSeconds >= MinimumDurationSeconds;
+        endSeconds - startSeconds >= MinimumDurationSeconds - 1e-9; // decimal boundaries such as 5.1 - 5
 
     public double TrimFromEndSeconds(double durationSeconds) =>
         Math.Max(0, CleanDuration(durationSeconds) - EndSeconds);

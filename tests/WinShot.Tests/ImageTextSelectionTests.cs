@@ -46,6 +46,16 @@ public class ImageTextSelectionTests
     }
 
     [Fact]
+    public void DragAlongAVerticalLinePicksTheNearestWord()
+    {
+        TextWord[] vertical = [new("East", new Rect(30, 90, 20, 60), 0),
+                               new("Gate", new Rect(30, 10, 20, 60), 0)];
+        Assert.Equal(1, ImageTextSelection.Nearest(vertical, new Point(40, 35)));
+        Assert.Equal(1, ImageTextSelection.Nearest(vertical, new Point(40, 74)));
+        Assert.Equal(0, ImageTextSelection.Nearest(vertical, new Point(40, 86)));
+    }
+
+    [Fact]
     public void TwoColumnsOnOneRowPickTheColumnUnderThePointer()
     {
         var columns = new[]
@@ -127,7 +137,7 @@ public class ImageTextSelectionTests
         double scale = OcrService.LayoutOcrScale(1920, 1080);
         Assert.True(scale > 1.2 && scale <= 2.0, $"scale was {scale}");
         // Never past what the engine accepts.
-        double cap = Windows.Media.Ocr.OcrEngine.MaxImageDimension / 8000.0;
+        double cap = OcrService.MaxImageDimension / 8000.0;
         Assert.True(OcrService.LayoutOcrScale(8000, 4000) <= cap + 1e-9);
     }
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using WinShot.Core;
 using SD = System.Drawing;
 using WF = System.Windows.Forms;
@@ -10,6 +11,23 @@ namespace WinShot.Capture;
 /// </summary>
 internal static class SelectorCursors
 {
+    private static readonly Lazy<WF.Cursor> _blank = new(CreateBlank);
+
+    internal static WF.Cursor Blank => _blank.Value;
+
+    private static WF.Cursor CreateBlank()
+    {
+        const int size = 32;
+        var andMask = new byte[size / 8 * size];
+        Array.Fill(andMask, (byte)0xFF);
+        var cursor = CreateCursor(IntPtr.Zero, 0, 0, size, size, andMask, new byte[andMask.Length]);
+        return cursor != IntPtr.Zero ? new WF.Cursor(cursor) : WF.Cursors.Cross;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CreateCursor(IntPtr instance, int x, int y, int width, int height,
+        byte[] andMask, byte[] xorMask);
+
     /// <summary>One cursor per monitor scale, not one per process. A custom HCURSOR is drawn
     /// by Windows at its native size in PHYSICAL pixels — unlike the system cursors it stands
     /// in for, it is never scaled for the monitor it lands on — so a single 32x32 build read

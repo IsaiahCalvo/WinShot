@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Input;
-using System.Windows.Interop;
+using WF = System.Windows.Forms;
 
 namespace WinShot.Core;
 
@@ -13,22 +13,13 @@ public sealed class HotkeyManager : IDisposable
     private const int WmHotkey = 0x0312;
     internal const uint ModAlt = 0x1, ModControl = 0x2, ModShift = 0x4, ModWin = 0x8, ModNoRepeat = 0x4000;
 
-    private readonly HwndSource _source;
+    private readonly MessageWindow _source;
     private readonly Dictionary<int, Action> _handlers = new();
     private int _nextId = 1;
 
     public HotkeyManager()
     {
-        var parameters = new HwndSourceParameters("WinShotHotkeyWindow")
-        {
-            Width = 0,
-            Height = 0,
-            PositionX = 0,
-            PositionY = 0,
-            WindowStyle = 0,
-        };
-        _source = new HwndSource(parameters);
-        _source.AddHook(WndProc);
+        _source = new MessageWindow(Dispatch);
     }
 
     /// <summary>Registers a gesture like "Ctrl+Shift+1". Returns false if parsing or registration fails.</summary>
@@ -135,21 +126,35 @@ public sealed class HotkeyManager : IDisposable
         return name.Length == 1 ? name.ToUpperInvariant() : name;
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private void Dispatch(int id)
     {
-        if (msg == WmHotkey && _handlers.TryGetValue(wParam.ToInt32(), out var handler))
-        {
-            handled = true;
-            if (!HotkeyInputCapture.IsActive)
-                handler();
-        }
-        return IntPtr.Zero;
+        if (!HotkeyInputCapture.IsActive && _handlers.TryGetValue(id, out var handler))
+            handler();
     }
 
     public void Dispose()
     {
         UnregisterAll();
-        _source.Dispose();
+        _source.DestroyHandle();
+    }
+
+    private sealed class MessageWindow : WF.NativeWindow
+    {
+        private readonly Action<int> _dispatch;
+
+        internal MessageWindow(Action<int> dispatch)
+        {
+            _dispatch = dispatch;
+            CreateHandle(new WF.CreateParams { Caption = "WinShotHotkeyWindow", Parent = new IntPtr(-3) });
+        }
+
+        protected override void WndProc(ref WF.Message message)
+        {
+            if (message.Msg == WmHotkey)
+                _dispatch(message.WParam.ToInt32());
+            else
+                base.WndProc(ref message);
+        }
     }
 
     [DllImport("user32.dll")]

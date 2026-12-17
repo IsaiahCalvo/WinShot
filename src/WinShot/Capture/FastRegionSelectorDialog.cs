@@ -1,4 +1,5 @@
 ﻿using System.Runtime.InteropServices;
+using System.Numerics;
 using WinShot.Core;
 using WinShot.Recording;
 using SD = System.Drawing;
@@ -21,7 +22,7 @@ namespace WinShot.Capture;
 /// </summary>
 public sealed partial class FastRegionSelectorDialog : WF.Form
 {
-    public enum SelectorMode { Area, Window, Measure }
+    public enum SelectorMode { Area, Window, Measure, Color }
 
     private const int DragThresholdPx = 4;
 
@@ -109,8 +110,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// a hand-drawn marquee — only pane clicks opt into probe refinement downstream; a rect
     /// the user deliberately drew is captured exactly as drawn.</summary>
     public bool SelectedByPaneClick { get; private set; }
-    private List<WindowInfo> _windows = new();
+    private List<WindowInfo>? _windows;
     private List<SnapRect> _snapRects = new();
+    private IntPtr _pendingWindow;
     private readonly List<SelectorPane> _panes = new();
     private SD.Point _dragStartScreen;     // physical screen px (GetCursorPos)
     private SD.Point _currentScreen;       // physical screen px (GetCursorPos)
@@ -125,6 +127,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     private SD.Point _adjustAnchor;        // cursor at the start of a move/resize
     private SD.Rectangle _adjustStartRect; // pending rect at the start of a move/resize
     private WindowInfo? _hoverWindow;
+    private bool _displayKeyDown;
     /// <summary>
     /// The window a highlight is still fading OUT on, after the pointer left every window.
     /// Paint-only: nothing hit-tests or captures through it, and the moment another window is
@@ -155,6 +158,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     // shown — started in ShowAsync, stopped in Complete — so it adds no idle background work.
     private readonly WinShot.Core.FrameTimer _followTimer;
     private bool _lastCtrlDown;
+    private bool _parked;
+    internal SelectorCrosshairOverlay? Crosshairs { get; private set; }
+    private readonly List<SD.Rectangle> _combinedElements = new();
+    private bool _combineOnClick;
+    private bool _capturePressed;
     // Session-effective loupe visibility: seeded from the "Show magnifier" setting each
     // ShowAsync, flipped by tapping Alt. The latch swallows key-repeat while Alt is held.
     private bool _magnifierOn;
@@ -211,7 +219,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     {
         _settings = settings;
         _windowsProvider = windowsProvider;
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = ActiveBounds();
 
         SelectorChrome.ConfigureSurface(this);
         // Born translucent so the handle is created WS_EX_LAYERED once and never restyled:
@@ -232,6 +240,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     }
 
     public SD.Rectangle? SelectedRegionPx { get; private set; }
+    public IntPtr SelectedWindow { get; private set; }
 
     /// <summary>
     /// Shift was held when the selection was confirmed, which asks for the bare capture with
@@ -239,6 +248,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// the time the caller looks the key is usually already up.
     /// </summary>
     public bool BareBackgroundRequested { get; private set; }
+    internal SD.Color? SelectedColor { get; private set; }
+    internal SD.Point? SelectedColorPoint { get; private set; }
 
     // DoubleBuffered + SetStyle are protected on Control, so each surface enables its own
     // flicker-free painting from inside its own constructor.
@@ -248,8 +259,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         WF.ControlStyles.ResizeRedraw |
         WF.ControlStyles.UserPaint;
 
-    private static SD.Rectangle PrimaryBounds() =>
-        (WF.Screen.PrimaryScreen ?? WF.Screen.AllScreens[0]).Bounds;
+    private static SD.Rectangle ActiveBounds() =>
+        WF.Screen.FromPoint(WF.Cursor.Position).Bounds;
 
     // One warm instance kept alive between captures: re-showing existing window handles
     // is near-instant, while creating the full-screen layered surfaces from scratch costs
@@ -273,10 +284,27 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (selector.IsDisposed)
             return;
 
+        selector._sessionEnded = true;
+        selector._combinedElements.Clear();
+        selector.StopFollowMotion();
+        selector._completion = null;
+        selector._settings = null;
+        selector._windows = null;
+        selector._windowsProvider = static () => Task.FromResult(new List<WindowInfo>());
+        selector._hoverWindow = selector._hoverExit = null;
+        selector._snapRects = [];
+        selector._snapEdgesX = selector._snapEdgesY = [];
+        selector._hoverLadder = [];
+        selector._appNames.Clear();
+        selector.ResetMeasure();
+        selector.SelectedWindow = IntPtr.Zero;
+        selector._pendingWindow = IntPtr.Zero;
         selector.DisposeFrozen();
         selector._capturedRegion?.Dispose();
         selector._capturedRegion = null;
         selector.Park();
+        SD.BufferedGraphicsManager.Current.Invalidate();
+        MemoryCleanup.Request();
 
         var displaced = _pooled;
         _pooled = selector;
@@ -287,14 +315,14 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         }
     }
 
-    /// <summary>Creates the window handles (coordinator + panes) without showing anything,
-    /// so the first hotkey press after app start skips window creation entirely.</summary>
     /// <summary>
     /// Makes the selector invisible without surrendering its DWM composition, so the next
     /// open is an alpha flip rather than ~130 ms of ShowWindow per full-screen surface.
     /// </summary>
     internal void Park()
     {
+        _parked = true;
+        ReleaseCrosshairs();
         // The selector is pooled, so an in-flight tween would otherwise outlive the session
         // that started it and keep the process-wide timer resolution raised.
         _instructionFade?.Dispose();
@@ -316,10 +344,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     internal void Prewarm()
     {
+        if (_settings?.Current.FreezeScreen == true)
+        {
+            CaptureService.WarmFreezeSource();
+            _ = Task.Run(WarmAreaEntrance);
+        }
         CreatePanes();
-        _ = Handle;
-        foreach (var pane in _panes)
-            _ = pane.Handle;
         // Pay the ShowWindow cost once, at startup, so even the first hotkey is instant.
         Park();
     }
@@ -351,18 +381,22 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _paneHover = paneHover || elementHover;
         _elementGranularity = elementHover;
         SelectedByPaneClick = false;
+        SelectedWindow = IntPtr.Zero;
+        _pendingWindow = IntPtr.Zero;
         _completion = new TaskCompletionSource<WF.DialogResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
 
-        _vs = CaptureService.VirtualScreen;
+        _vs = MonitorsForRender?.Aggregate(SD.Rectangle.Union) ?? CaptureService.VirtualScreen;
         if (initialSelection is SD.Rectangle seeded)
         {
             SD.Rectangle clipped = SD.Rectangle.Intersect(seeded, _vs);
             _pendingScreen = clipped.Width >= 2 && clipped.Height >= 2 ? clipped : null;
         }
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = MonitorsForRender?[0] ?? ActiveBounds();
         Bounds = _monitorBounds;
         _options = SelectorOptions.ForRegion(_settings?.Current) with { Instruction = instruction };
+        if (mode == SelectorMode.Color)
+            _options = _options with { FreezeScreen = true, ShowMagnifier = false, ShowCrosshair = false };
         if (mode == SelectorMode.Measure)
         {
             _options = _options.ForMeasure();
@@ -377,14 +411,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // drag begins, and an entrance that is not its mirror is the asymmetry the rubric asks
         // about. This is the pill alone -- the scrim stays un-ramped, for open latency.
         _instructionAlpha = 0d;
-        // The freeze frame is grabbed HERE, before a single surface is shown, so the overlay
-        // can open already frozen and there is no live-to-frozen transition to see. A warm
-        // Desktop Duplication device answers in ~13 ms; when it is cold this returns null in
-        // microseconds and the session takes the transparent-and-ramp entry instead. See
-        // SelectorFreeze for why the old translucent-black open could not be made flicker-free
-        // by any amount of re-ordering.
+        // A ready frame can be prepared before the selector opens. A cold grab finishes
+        // in the background while the surfaces stay transparent.
         DisposeFrozen();
-        _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
+        _frozen = mode == SelectorMode.Color
+            ? CaptureService.TryCaptureFreshColorFrame(_vs)
+            : SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
         SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, _frozen is not null);
         // Snapshot every snappable HWND rect BEFORE our own overlay windows go up, so the
         // list can never contain the selector itself (pooled surfaces are hidden here, and
@@ -403,15 +435,23 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             .Distinct().OrderBy(y => y).ToArray();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         CreatePanes();
-        // Bake the dimmed slices before the surfaces are unparked, never after: an opaque
-        // surface that has not painted yet shows its BackColor, and the whole point of the
-        // warm grab is that the first frame the user sees is the finished one.
-        if (entry == SelectorEntry.OpaqueFrozen)
-            PrewarmDimmedSlices();
-        long dimMs = sw.ElapsedMilliseconds;
+        var setup = sw.Elapsed;
+        // Prepare the dimmed background before starting the entrance.
+        if (entry == SelectorEntry.FrozenReady && mode != SelectorMode.Color)
+        {
+            // Parallel.For can pump a nested Paint on the UI thread. Keep the
+            // locked source out of reach until every destination is ready.
+            var frame = _frozen!;
+            _frozen = null;
+            try { PrepareSlices(frame, _vs, MonitorSlices(), _dimmedCache); }
+            finally { _frozen = frame; }
+        }
+        LastDimTime = sw.Elapsed - setup;
+        long dimMs = (long)LastDimTime.TotalMilliseconds;
         // Pooled surfaces may still be opaque from a previous frozen session, so this sets
         // the alpha outright rather than nudging it.
-        SelectorFreeze.Unpark(this, _panes, entry);
+        _parked = false;
+        SelectorFreeze.Unpark(this, _panes);
         long panesMs = sw.ElapsedMilliseconds;
 
         // A deferred open leaves the desktop live under alpha-0 surfaces until its frame is
@@ -420,7 +460,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _holdFocus = SelectorFreeze.HoldsFocusUntilFrozen(entry);
         Show();
         FadeInstructionIn();
-        StartWindowLoad();
+        if (mode != SelectorMode.Color)
+            StartWindowLoad();
         long showMs = sw.ElapsedMilliseconds - panesMs;
         var paneTimings = new List<string>(_panes.Count);
         foreach (var pane in _panes)
@@ -439,7 +480,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         {
             Log.Info(
                 "Perf selector open breakdown: " +
-                $"entry={entry} dim={dimMs} panes={panesMs} show={showMs} paneShow={paneShowMs} " +
+                $"entry={entry} setup={setup.TotalMilliseconds:F1} dim={dimMs} panes={panesMs} show={showMs} paneShow={paneShowMs} " +
                 $"[{string.Join(" ", paneTimings)}] " +
                 $"activate={sw.ElapsedMilliseconds - panesMs - showMs - paneShowMs} total={sw.ElapsedMilliseconds} ms");
         }
@@ -448,11 +489,13 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // the cards already part-way (or fully) up.
         if (_recordingHud && _pendingScreen is not null)
             ShowHud(true);
-        _lastCtrlDown = false;
+        _lastCtrlDown = ControlDown;
         _magnifierOn = _options.ShowMagnifier;
         _altLatched = false;
+        _displayKeyDown = false;
         _currentScreen = CursorScreen();
         _lastFollowScreen = _currentScreen;
+        SyncCrosshairs(_currentScreen, _lastCtrlDown);
         _hintOpacity = 0d;
         if (!string.IsNullOrEmpty(hint))
         {
@@ -469,7 +512,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 StartFollowMotion();
             }
         }
-        else if (_settings is not null && SelectorHint.ShouldShow(_settings.Current.SelectorHintSessions))
+        else if (mode != SelectorMode.Color && _settings is not null &&
+            SelectorHint.ShouldShow(_settings.Current.SelectorHintSessions))
         {
             _settings.Current.SelectorHintSessions =
                 SelectorHint.NextSessionCount(_settings.Current.SelectorHintSessions);
@@ -480,14 +524,27 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             FadeHint(arriving: true);
             StartFollowMotion(); // the pill is drawn on the follow frames
         }
-        if (_options.NeedsCursorFollow || _paneHover || mode == SelectorMode.Measure)
+        if (_options.NeedsCursorFollow || _paneHover || mode is SelectorMode.Color or SelectorMode.Measure or SelectorMode.Window)
             StartFollowMotion();
+        if (mode == SelectorMode.Window)
+            SetHoverWindow(ResolveWindowTarget(_currentScreen));
         if (mode == SelectorMode.Measure)
             StartHintEntrance();
-        if (entry == SelectorEntry.OpaqueFrozen)
-            NoteFrozenSnapshotAtOpen();
-        else if (entry == SelectorEntry.TransparentUntilFrozen)
+        if (entry == SelectorEntry.TransparentUntilFrozen)
             _ = FreezeWhileShownAsync(_completion);
+        else
+        {
+            if (entry == SelectorEntry.FrozenReady)
+                NoteFrozenSnapshotAtOpen();
+            var paintStart = sw.Elapsed;
+            _freezeFade = entry == SelectorEntry.FrozenReady
+                ? FadeFrozenIn()
+                : SelectorFreeze.FadeIn(this, _panes, SelectorChrome.LiveAlpha);
+            LastPaintTime = sw.Elapsed - paintStart;
+            if (entry == SelectorEntry.FrozenReady)
+                Log.Info($"Perf freeze ramp: prewarm={dimMs} paint={(long)LastPaintTime.TotalMilliseconds} " +
+                    $"fade={SelectorFreeze.FadeDurationMs} ms");
+        }
         return await _completion.Task;
     }
 
@@ -504,6 +561,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         Activate();
         Focus();
         SelectorForeground.Restore(this);
+        Crosshairs?.RaiseAbove();
     }
 
     /// <summary>Ends a deferred open's focus hold and takes focus, once.</summary>
@@ -518,7 +576,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             TakeFocus();
     }
 
-    protected override bool ShowWithoutActivation => _holdFocus;
+    protected override bool ShowWithoutActivation => true;
 
     private async Task FreezeWhileShownAsync(TaskCompletionSource<WF.DialogResult> session)
     {
@@ -529,23 +587,68 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // after the new (fast) one, it nulled the live snapshot while every surface was
         // already opaque: a solid-black overlay across all monitors.
         SD.Bitmap? snapshot = null;
+        var slices = new Dictionary<SD.Rectangle, SD.Bitmap>();
+        var monitors = _mode == SelectorMode.Color ? Array.Empty<SD.Rectangle>() : MonitorSlices();
+        SD.Rectangle desktop = _vs;
+        long prewarmMs = 0;
         try
         {
-            Task<SD.Bitmap> grab = Task.Run(SelectorFreeze.DeferredGrab);
+            var capture = SelectorFreeze.DeferredGrab;
+            Task<SD.Bitmap> grab = Task.Run(() =>
+            {
+                var frame = capture();
+                try
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    PrepareSlices(frame, desktop, monitors, slices);
+                    prewarmMs = timer.ElapsedMilliseconds;
+                    return frame;
+                }
+                catch
+                {
+                    frame.Dispose();
+                    throw;
+                }
+            });
             if (await Task.WhenAny(grab, Task.Delay(SelectorFreeze.HoldFocusMaxMs)) != grab &&
-                _completion == session && !IsDisposed)
-                ReleaseFocusHold();
+                !IsDisposed && IsHandleCreated)
+            {
+                BeginInvoke(() =>
+                {
+                    if (_completion == session && !_sessionEnded && !IsDisposed)
+                        ReleaseFocusHold();
+                });
+            }
             snapshot = await grab;
         }
         catch (Exception ex)
         {
-            Log.Error("Screen-freeze capture failed; selecting over a plain dim instead", ex);
+            Log.Error("Screen-freeze capture failed", ex);
         }
 
+        // A pooled HWND can outlive the synchronization context that showed it.
+        // Activation and painting must run on the thread that owns the handle.
+        if (!IsDisposed && IsHandleCreated && InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(() => FinishFreeze(session, snapshot, slices, prewarmMs));
+                return;
+            }
+            catch (InvalidOperationException) when (IsDisposed || !IsHandleCreated) { }
+        }
+        FinishFreeze(session, snapshot, slices, prewarmMs);
+    }
+
+    private void FinishFreeze(TaskCompletionSource<WF.DialogResult> session, SD.Bitmap? snapshot,
+        Dictionary<SD.Rectangle, SD.Bitmap> slices, long prewarmMs)
+    {
         // _sessionEnded too: Complete keeps the same _completion, so a frame that lands after
         // a cancel used to pass this check and fade the parked surfaces up to the freeze.
-        if (_completion != session || IsDisposed || _sessionEnded)
+        if (_completion != session || IsDisposed || !IsHandleCreated || _sessionEnded)
         {
+            foreach (var slice in slices.Values)
+                DisposeSlice(slice);
             snapshot?.Dispose(); // stale: touch nothing shared
             return;
         }
@@ -554,18 +657,22 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         DisposeFrozen();
         _frozen = snapshot;
+        foreach (var pair in slices)
+            PublishSlice(_dimmedCache, pair.Key, pair.Value);
         if (_frozen is null)
         {
+            if (_mode == SelectorMode.Color)
+            {
+                Complete(WF.DialogResult.Abort);
+                return;
+            }
+
             // The surfaces are sitting at alpha 0 waiting for a frame that is not coming, and
             // an invisible overlay is an unusable one. Ramp them up to the translucent wash
             // instead — the same degraded look the freeze-off setting gets, arrived at
             // smoothly rather than snapped to.
             _freezeFade?.Dispose();
-            _freezeFade = Core.Motion.Run(
-                SelectorFreeze.FadeDurationMs,
-                Core.Motion.EaseOutCubic,
-                progress => SetAllSurfaceAlpha(
-                    (byte)Math.Round(progress * SelectorChrome.LiveAlpha)));
+            _freezeFade = SelectorFreeze.FadeIn(this, _panes, SelectorChrome.LiveAlpha);
             // Measure mode has nothing to read and no way to get it; say so rather than
             // leaving a reticle and a hint strip that will never measure anything. The toast
             // dwells out in a few seconds, so the failure is latched too: from here the hint
@@ -582,11 +689,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             return;
         }
 
-        // Bake the dimmed slices before anything moves. There is deliberately no await
-        // between here and the ramp, so WinForms cannot pump a paint half-way through.
         var swap = System.Diagnostics.Stopwatch.StartNew();
-        PrewarmDimmedSlices();
-        long prewarmMs = swap.ElapsedMilliseconds;
+        if (_mode == SelectorMode.Color && _magnifierOn)
+            UpdateColorCursor();
 
         // The snapshot IS the measurement's input, and on this path it lands well after the
         // mode opened. Nothing else re-reads it: the follow tick returns early while the
@@ -594,55 +699,201 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // until the user jiggles the mouse.
         NoteFrozenSnapshotLanded();
 
-        // Ramp, not swap. The surfaces are at alpha 0 — compositing to exactly the live
-        // desktop — so raising them to the dimmed frozen slice is a monotonic darkening from
-        // 1.0*D to 0.549*D with no step at either end. The old code had to choose between a
-        // black flash and a brightness pop only because live mode painted BLACK behind a 45%
-        // alpha; from transparent there is nothing to choose. Every surface moves on the same
-        // frame, so the monitors darken together.
+        // The selector is still transparent. Show the prepared frame with one shared fade.
         _freezeFade?.Dispose();
-        _freezeFade = SelectorFreeze.FadeToFrozen(this, _panes);
-        Log.Info($"Perf freeze ramp: prewarm={prewarmMs} paint={swap.ElapsedMilliseconds - prewarmMs} " +
+        _freezeFade = FadeFrozenIn();
+        Log.Info($"Perf freeze ramp: prewarm={prewarmMs} paint={swap.ElapsedMilliseconds} " +
             $"fade={SelectorFreeze.FadeDurationMs} ms");
     }
 
-    /// <summary>Sets the layered alpha of the coordinator and every live pane together.</summary>
-    private void SetAllSurfaceAlpha(byte alpha)
+    internal TimeSpan LastDimTime { get; private set; }
+    internal TimeSpan LastPaintTime { get; private set; }
+    private bool _paintingEntrance;
+
+    private IDisposable? FadeFrozenIn()
     {
-        if (!IsDisposed && IsHandleCreated)
-            WinShot.Scrolling.CaptureExclusion.SetLayeredAlpha(Handle, alpha);
-        foreach (var pane in _panes)
+        if (_mode == SelectorMode.Color)
+            return SelectorFreeze.FadeIn(this, _panes, SelectorFreeze.FrozenAlpha);
+
+        // The windows are fully transparent until Update completes. Draw directly
+        // for this one paint, then restore buffering for all interactive repaints.
+        _paintingEntrance = true;
+        try
         {
-            if (!pane.IsDisposed && pane.IsHandleCreated)
-                WinShot.Scrolling.CaptureExclusion.SetLayeredAlpha(pane.Handle, alpha);
+            DoubleBuffered = false;
+            foreach (var pane in _panes)
+                pane.SetBuffering(false);
+            return SelectorFreeze.FadeIn(this, _panes, SelectorFreeze.FrozenAlpha);
+        }
+        finally
+        {
+            _paintingEntrance = false;
+            DoubleBuffered = true;
+            foreach (var pane in _panes)
+                pane.SetBuffering(true);
         }
     }
 
-    /// <summary>
-    /// Bakes every surface's dimmed frozen slice. Building these is a full-monitor bitmap
-    /// allocation plus two blits each, so it always happens before a surface is asked to
-    /// paint or to change alpha — never in the middle of either.
-    /// </summary>
-    private void PrewarmDimmedSlices()
+    private SD.Rectangle[] MonitorSlices() =>
+        _panes.Where(p => !p.IsDisposed).Select(p => p.MonitorBounds).Prepend(_monitorBounds).ToArray();
+
+    internal static void PrepareSlices(SD.Bitmap frame, SD.Rectangle desktop, SD.Rectangle[] monitors,
+        Dictionary<SD.Rectangle, SD.Bitmap> slices)
     {
-        GetDimmedBackground(_monitorBounds);
-        foreach (var pane in _panes)
+        // Only the caller touches its cache. Workers write private buffers,
+        // never a bitmap a nested Paint can read or dispose.
+        var missing = monitors.Distinct().Where(m => !slices.ContainsKey(m)).ToArray();
+        if (missing.Length == 0) return;
+        var prepared = new Dictionary<SD.Rectangle, SD.Bitmap>(missing.Length);
+        try
         {
-            if (!pane.IsDisposed)
-                GetDimmedBackground(pane.MonitorBounds);
+            if (frame.PixelFormat != SD.Imaging.PixelFormat.Format32bppRgb ||
+                frame.Size != desktop.Size || !missing.All(desktop.Contains) ||
+                !TryPrepareDibs(frame, desktop, missing, prepared))
+            {
+                foreach (var monitor in missing)
+                    prepared[monitor] = CreateSlice(frame, desktop, monitor);
+            }
         }
+        catch
+        {
+            foreach (var slice in prepared.Values)
+                DisposeSlice(slice);
+            throw;
+        }
+
+        foreach (var pair in prepared)
+            PublishSlice(slices, pair.Key, pair.Value);
+    }
+
+    // First publication wins. A reentrant paint may still hold the winner.
+    internal static SD.Bitmap PublishSlice(Dictionary<SD.Rectangle, SD.Bitmap> cache,
+        SD.Rectangle monitor, SD.Bitmap slice)
+    {
+        if (cache.TryAdd(monitor, slice)) return slice;
+        var existing = cache[monitor];
+        if (!ReferenceEquals(existing, slice)) DisposeSlice(slice);
+        return existing;
+    }
+
+    // A Bitmap over a DIB borrows its bits. Dispose the view before its owner,
+    // including when a deferred freeze arrives after cancellation.
+    private sealed class DimDib : Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public readonly nint Bits;
+
+        public DimDib(SD.Size size) : base(true)
+        {
+            var header = new CaptureService.BitmapHeader(size.Width, size.Height);
+            SetHandle(CreateDIBSection(0, ref header, 0, out Bits, 0, 0));
+        }
+
+        protected override bool ReleaseHandle() => DeleteObject(handle);
+    }
+
+    private static void DisposeSlice(SD.Bitmap slice)
+    {
+        var dib = slice.Tag as DimDib;
+        slice.Dispose();
+        slice.Tag = null;
+        dib?.Dispose();
+    }
+
+    private static unsafe bool TryPrepareDibs(SD.Bitmap frame, SD.Rectangle desktop, SD.Rectangle[] monitors,
+        Dictionary<SD.Rectangle, SD.Bitmap> slices)
+    {
+        var input = frame.LockBits(new SD.Rectangle(SD.Point.Empty, frame.Size),
+            SD.Imaging.ImageLockMode.ReadOnly, SD.Imaging.PixelFormat.Format32bppRgb);
+        try
+        {
+            if (input.Stride <= 0) return false;
+            // A single parallel pass across all displays. LockBits and the slice owners
+            // keep the source and destination buffers alive until all rows finish.
+            var blocks = new List<(nint Target, int Offset, int Stride, int First, int End)>();
+            foreach (var monitor in monitors)
+            {
+                int stride = checked(monitor.Width * 4);
+                var dib = new DimDib(monitor.Size);
+                if (dib.IsInvalid)
+                {
+                    dib.Dispose();
+                    foreach (var prior in slices.Values) DisposeSlice(prior);
+                    slices.Clear();
+                    return false;
+                }
+                try
+                {
+                    slices[monitor] = new SD.Bitmap(monitor.Width, monitor.Height, stride,
+                        SD.Imaging.PixelFormat.Format32bppRgb, dib.Bits) { Tag = dib };
+                }
+                catch { dib.Dispose(); throw; }
+                int offset = checked((monitor.Top - desktop.Top) * input.Stride + (monitor.Left - desktop.Left) * 4);
+                for (int y = 0; y < monitor.Height; y += 64)
+                    blocks.Add((dib.Bits, offset, stride, y, Math.Min(monitor.Height, y + 64)));
+            }
+
+            Parallel.For(0, blocks.Count, i =>
+            {
+                var (target, offset, stride, first, end) = blocks[i];
+                for (int y = first; y < end; y++)
+                    DimRgb(new ReadOnlySpan<byte>((byte*)input.Scan0 + offset + (nint)y * input.Stride, stride),
+                        new Span<byte>((byte*)target + (nint)y * stride, stride));
+            });
+            GC.KeepAlive(slices);
+            return true;
+        }
+        finally { frame.UnlockBits(input); }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]
+    private static void DimRgb(ReadOnlySpan<byte> input, Span<byte> output)
+    {
+        const int factor = 255 - SelectorChrome.LiveAlpha;
+        static Vector<ushort> Scale(Vector<ushort> v)
+        {
+            var n = v * new Vector<ushort>(factor) + new Vector<ushort>(128);
+            return (n + (n >> 8)) >> 8;
+        }
+        int i = 0;
+        for (; i <= input.Length - Vector<byte>.Count; i += Vector<byte>.Count)
+        {
+            Vector.Widen(new Vector<byte>(input[i..]), out var lo, out var hi);
+            Vector.Narrow(Scale(lo), Scale(hi)).CopyTo(output[i..]);
+        }
+        for (; i < input.Length; i++) output[i] = (byte)((input[i] * factor + 127) / 255);
+    }
+
+    [DllImport("gdi32.dll")] private static extern nint CreateDIBSection(nint dc,
+        ref CaptureService.BitmapHeader header, uint usage, out nint bits, nint section, uint offset);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
+
+    private static SD.Bitmap CreateSlice(SD.Bitmap frame, SD.Rectangle desktop, SD.Rectangle monitor)
+    {
+        var source = monitor;
+        source.Offset(-desktop.X, -desktop.Y);
+        if (new SD.Rectangle(SD.Point.Empty, frame.Size).Contains(source))
+            return SelectorFreeze.DimSlice(frame, source);
+
+        // The display layout changed while the grab was running. Let GDI+ clip
+        // the partial image rather than locking pixels outside the snapshot.
+        var clipped = new SD.Bitmap(monitor.Width, monitor.Height, SD.Imaging.PixelFormat.Format32bppRgb);
+        using var g = SD.Graphics.FromImage(clipped);
+        g.DrawImage(frame, new SD.Rectangle(SD.Point.Empty, monitor.Size), source, SD.GraphicsUnit.Pixel);
+        using var dim = new SD.SolidBrush(SD.Color.FromArgb(SelectorChrome.LiveAlpha, SD.Color.Black));
+        g.FillRectangle(dim, 0, 0, monitor.Width, monitor.Height);
+        return clipped;
     }
 
     private void ResetForUse(Func<Task<List<WindowInfo>>> windowsProvider, SettingsService? settings)
     {
         _vs = CaptureService.VirtualScreen;
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = ActiveBounds();
         _settings = settings;
         _options = SelectorOptions.ForRegion(settings?.Current);
         _mode = SelectorMode.Area;
         _windowsProvider = windowsProvider;
         _windowsLoadStarted = false;
-        _windows = new List<WindowInfo>();
+        _windows = null;
         _snapRects = new List<SnapRect>();
         _snapEdgesX = Array.Empty<int>();
         _snapEdgesY = Array.Empty<int>();
@@ -652,6 +903,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // its target back into _pendingScreen, so the other order handed a pooled selector a
         // phantom selection the user never drew.
         StopAspectSnap();
+        _pendingWindow = IntPtr.Zero;
         _pendingScreen = null;
         _recordingHud = false;
         _recordingToggles = default;
@@ -671,6 +923,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _edgeTween?.Dispose();
         _edgeTween = null;
         _edgeGlow = 0d;
+        ReleaseCrosshairs();
+        _combinedElements.Clear();
+        _combineOnClick = _capturePressed = _lastCtrlDown = false;
         _sessionEnded = false;
         _hintEnabled = false;
         _handleTween?.Dispose();
@@ -706,6 +961,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _wheelPinned = null;
         SelectedByPaneClick = false;
         SelectedRegionPx = null;
+        SelectedWindow = IntPtr.Zero;
+        SelectedColor = null;
+        SelectedColorPoint = null;
         BareBackgroundRequested = false;
         ResetMeasure();
         DisposeFrozen();
@@ -724,12 +982,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     private void CreatePanes()
     {
-        var targets = new List<SD.Rectangle>();
-        foreach (var screen in WF.Screen.AllScreens)
-        {
-            if (screen.Bounds != _monitorBounds)
-                targets.Add(screen.Bounds);
-        }
+        var targets = (MonitorsForRender ?? WF.Screen.AllScreens.Select(screen => screen.Bounds))
+            .Where(bounds => bounds != _monitorBounds).ToList();
 
         // Reuse the existing (hidden) panes when the monitor layout is unchanged — their
         // window handles are warm, so re-showing them is near-instant.
@@ -740,7 +994,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Windows can move parked windows onto the laptop when a dock disconnects.
             // The saved monitor rect stays the same, but the HWND's bounds do not.
             foreach (var pane in _panes)
-                pane.Bounds = pane.MonitorBounds;
+                if (pane.Bounds != pane.MonitorBounds) pane.Bounds = pane.MonitorBounds;
             return;
         }
 
@@ -772,6 +1026,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // is being disposed the modal-menu hook is long done with it, so the deferred
             // dispose can finally happen — otherwise one drop-down leaks per process and
             // per pool displacement.
+            ReleaseCrosshairs();
             CloseMeasureMenu();
             DisposePreviousMeasureMenu();
             // Disposing mid-animation must give the high-resolution clock back.
@@ -808,6 +1063,36 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     }
 
     /// <summary>Repaints the coordinator surface and every pane (the selection can span monitors).</summary>
+    private void ReleaseCrosshairs()
+    {
+        Crosshairs?.Dispose();
+        Crosshairs = null;
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        ReleaseCrosshairs();
+        base.OnHandleDestroyed(e);
+    }
+
+    private void SyncCrosshairs(SD.Point point, bool control)
+    {
+        if (_sessionEnded || _parked || !IsHandleCreated || _mode != SelectorMode.Area ||
+            _pendingScreen is not null || _dragging || !_options.IsCrosshairVisible(true))
+        {
+            Crosshairs?.Hide();
+            return;
+        }
+
+        Crosshairs ??= new SelectorCrosshairOverlay(MonitorBoundsAt, point,
+            p => SyncCrosshairs(p, ControlDown),
+            _options.CrosshairMode == SelectorCrosshairMode.Command ? Handle : 0);
+        if (_options.IsCrosshairVisible(control))
+            Crosshairs.ShowAt(point);
+        else
+            Crosshairs.Hide();
+    }
+
     private void InvalidateAllSurfaces()
     {
         InvalidationLog?.Add(_monitorBounds);
@@ -851,11 +1136,37 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private void InvalidateFollowAt(SD.Point pt, bool eraseMagnifier = false)
     {
+        bool nativeGuides = UsesNativeGuides;
+        if (nativeGuides && !_magnifierOn && !eraseMagnifier && _instructionAlpha <= 0d)
+            return;
         SD.Rectangle mon = MonitorBoundsAt(pt);
         double scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(mon);
-        int band = WinShot.Recording.RecordingMonitorDpi.Px(CrosshairBandHalfLogical, scale);
-        InvalidateScreenRect(new SD.Rectangle(pt.X - band, mon.Top, band * 2, mon.Height));
-        InvalidateScreenRect(new SD.Rectangle(mon.Left, pt.Y - band, mon.Width, band * 2));
+        if (_mode == SelectorMode.Color)
+        {
+            SD.Point pointer = ToLocal(pt, mon);
+            SD.Rectangle preview = ScreenColorPreview.Bounds(mon.Size, pointer, scale);
+            preview.Inflate(1, 1);
+            preview.Offset(mon.Location);
+            InvalidateScreenRect(preview);
+            if (_magnifierOn || eraseMagnifier)
+            {
+                var zoom = FastSelectorLoupeRenderer.InkBounds(ScreenColorZoom.Arrange(pointer, scale).Bounds, scale);
+                zoom.Offset(mon.Location);
+                InvalidateScreenRect(SD.Rectangle.Intersect(zoom, mon));
+            }
+            if (_instructionAlpha > 0d && InstructionRectAt(pt) is SD.Rectangle colorInstruction)
+                InvalidateScreenRect(colorInstruction);
+            return;
+        }
+
+        // WinForms buffers the bounding box of both strips, i.e. the whole monitor.
+        // Only the software fallback needs that repaint.
+        if (!nativeGuides)
+        {
+            int band = RecordingMonitorDpi.Px(CrosshairBandHalfLogical, scale);
+            InvalidateScreenRect(new SD.Rectangle(pt.X - band, mon.Top, band * 2, mon.Height));
+            InvalidateScreenRect(new SD.Rectangle(mon.Left, pt.Y - band, mon.Width, band * 2));
+        }
 
         // The toggle also uses this rect to erase the magnifier that was just hidden.
         var local = new SD.Point(pt.X - mon.Left, pt.Y - mon.Top);
@@ -936,6 +1247,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     private async Task LoadWindowsAsync(Task<List<WindowInfo>> windowsTask)
     {
+        var session = _completion;
         try
         {
             var windows = await windowsTask.ConfigureAwait(false);
@@ -944,13 +1256,18 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             {
                 BeginInvoke(new Action(() =>
                 {
-                    if (!IsDisposed)
+                    if (!IsDisposed && _completion == session && !_sessionEnded)
+                    {
                         _windows = windows;
+                        if (_mode == SelectorMode.Window)
+                            HandleMouseMove();
+                    }
                 }));
             }
             catch (InvalidOperationException)
             {
-                _windows = windows;
+                if (!IsDisposed && _completion == session && !_sessionEnded)
+                    _windows = windows;
             }
         }
         catch (Exception ex)
@@ -960,6 +1277,20 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     }
 
     // ----------------------------------------------------------- input (coordinator)
+
+    protected override void WndProc(ref WF.Message m)
+    {
+        if (m.Msg == SelectorCrosshairOverlay.ControlMessage)
+        {
+            if (Crosshairs is { KeyboardHooked: true })
+            {
+                bool pressed = m.WParam is 0x100 or 0x104; // WM_KEYDOWN or WM_SYSKEYDOWN
+                SyncCrosshairs(CursorScreen(), (ModifiersProvider is null && pressed) || ControlDown);
+            }
+            return;
+        }
+        base.WndProc(ref m);
+    }
 
     protected override void OnKeyDown(WF.KeyEventArgs e)
     {
@@ -1012,8 +1343,15 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         base.OnMouseWheel(e);
     }
 
+    protected override void OnPaintBackground(WF.PaintEventArgs e)
+    {
+        if (!_sessionEnded && !_paintingEntrance)
+            base.OnPaintBackground(e);
+    }
+
     protected override void OnPaint(WF.PaintEventArgs e)
     {
+        if (_sessionEnded) return;
         // No Clear here: PaintSurface's first act covers the whole surface, either with the
         // frozen slice or with a full-surface dim, and a redundant full-monitor fill is
         // expensive enough at 4K-ish sizes to show up in the freeze swap.
@@ -1025,7 +1363,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     // The pointer is "captured" (events keep flowing to the pressed surface) while drawing a
     // marquee or dragging a handle/the pending rect.
-    internal bool CapturingPointer => _dragging || _resizeHandle >= 0 || _movingPending;
+    internal bool CapturingPointer => _dragging || _resizeHandle >= 0 || _movingPending || _capturePressed;
 
     /// <summary>
     /// Whether a letter key arrived on its own. The selector's single-letter shortcuts match
@@ -1035,6 +1373,46 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private static bool IsBareKey(WF.KeyEventArgs e) => !e.Control && !e.Alt && !e.Shift;
 
+    private bool HandleModifier(WF.Keys key, bool down)
+    {
+        if (_sessionEnded || _mode != SelectorMode.Area) return false;
+        if (key is WF.Keys.ControlKey or WF.Keys.LControlKey or WF.Keys.RControlKey)
+        {
+            var point = CursorScreen();
+            if (!down && ControlDown) down = true; // The other Ctrl key can still be held.
+            SyncCrosshairs(point, down);
+            if (_lastCtrlDown != down)
+            {
+                _lastCtrlDown = down;
+                if (Crosshairs is null || Crosshairs.Vertical == 0)
+                    InvalidateFollowAt(point);
+                if (_paneHover && !_dragging && _pendingScreen is null)
+                {
+                    if (down) SuspendPaneHover();
+                    else HandleMouseMove();
+                }
+            }
+            return true;
+        }
+        if (_combinedElements.Count > 0 && key is (WF.Keys.ShiftKey or WF.Keys.LShiftKey or WF.Keys.RShiftKey))
+        {
+            InvalidateCombinedPreview();
+            return true;
+        }
+        return false;
+    }
+
+    private void SuspendPaneHover()
+    {
+        if (_hoverPane is not SD.Rectangle previous) return;
+        var drawn = _hoverTween.IsActive ? _hoverTween.Current : previous;
+        _hoverTween.Stop();
+        _hoverPane = null;
+        _wheelPinned = null;
+        _hoverLadder.Clear();
+        InvalidateHoverRegion(drawn, _combinedElements.Count > 0 ? CombinedBounds : previous);
+    }
+
     internal void HandleKeyDown(WF.KeyEventArgs e)
     {
         // The selector is pooled: after Complete() it is parked but alive and still holding
@@ -1042,6 +1420,37 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // way) started tweens and a message dwell on a hidden form, holding the 1 ms clock.
         if (_sessionEnded)
             return;
+
+        if (_mode == SelectorMode.Color)
+        {
+            if (e.KeyCode == WF.Keys.Escape)
+                Complete(WF.DialogResult.Cancel);
+            else if (e.KeyCode == WF.Keys.Enter && IsBareKey(e))
+                PickScreenColor(CursorScreen());
+            else if (e.KeyCode == WF.Keys.Menu)
+                HandleMagnifierKey(e);
+            else
+                return;
+
+            e.Handled = true;
+            return;
+        }
+
+        if (HandleModifier(e.KeyCode, true)) return;
+
+        if (_combinedElements.Count > 0 && !CapturingPointer &&
+            (e.KeyCode is WF.Keys.Enter or WF.Keys.Back || (e.KeyCode == WF.Keys.Z && e.Control)))
+        {
+            e.SuppressKeyPress = true;
+            if (e.KeyCode == WF.Keys.Enter)
+                ConfirmCombined(CombinedBounds);
+            else
+            {
+                _combinedElements.RemoveAt(_combinedElements.Count - 1);
+                InvalidateAllSurfaces();
+            }
+            return;
+        }
 
         if (_mode == SelectorMode.Measure && HandleMeasureKeyDown(e))
             return;
@@ -1064,7 +1473,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 ConfirmRecording(isGif: e.Alt);
                 return;
             }
-            Confirm(VirtualFromScreen(pending));
+            Confirm(VirtualFromScreen(pending), _pendingWindow);
         }
         else if (_pendingScreen is SD.Rectangle nudged && SelectionNudge.Handles(e.KeyCode))
         {
@@ -1076,6 +1485,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 // A nudged rect is a hand-drawn one: ScrollingFlow re-refines a detector-owned
                 // rect back onto the pane, which would silently undo the nudge.
                 SelectedByPaneClick = false;
+                _pendingWindow = IntPtr.Zero;
                 _pendingScreen = moved;
                 // A 1 px move at key-repeat rate must not repaint every monitor; the union of
                 // where it was and where it is (plus the handle tolerance) is all that changed.
@@ -1104,6 +1514,16 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             e.SuppressKeyPress = true;
             CopyTextColorUnderCursor();
         }
+        else if (e.KeyCode == WF.Keys.D && _mode == SelectorMode.Window && IsBareKey(e))
+        {
+            e.Handled = true;
+            if (!_displayKeyDown)
+            {
+                _displayKeyDown = true;
+                _currentScreen = CursorScreen();
+                SetHoverWindow(ResolveWindowTarget(_currentScreen));
+            }
+        }
         else if (e.KeyCode == WF.Keys.Space && IsBareKey(e) && !CapturingPointer)
         {
             // Not mid-drag: Space is "pan" in most tools, and throwing away a marquee the
@@ -1114,13 +1534,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         }
         else if (e.KeyCode == WF.Keys.Menu)
         {
-            if (!_altLatched)
-            {
-                _altLatched = true;
-                ToggleMagnifier();
-            }
-            e.Handled = true;
-            e.SuppressKeyPress = true; // no menu-loop ding on a borderless overlay
+            HandleMagnifierKey(e);
         }
     }
 
@@ -1138,6 +1552,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (_mode == SelectorMode.Window)
         {
             _mode = SelectorMode.Area;
+            _displayKeyDown = false;
             SetHoverWindow(null);
         }
         else
@@ -1145,9 +1560,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // An in-progress drag or an adjustable pending rect belongs to the mode being
             // left; carrying either into window mode would leave a marquee nothing can
             // confirm on screen.
+            _combinedElements.Clear();
+            ReleaseCrosshairs();
             _mode = SelectorMode.Window;
             _dragging = false;
             _dragMoved = false;
+            _pendingWindow = IntPtr.Zero;
             _pendingScreen = null;
             _hoverBarButton = -1;
             _pressedBarButton = -1;
@@ -1172,7 +1590,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             _edgeTween = null;
             _edgeGlow = 0d;
             SetHoverPane(null);
-            SetHoverWindow(ResolveWindow(_currentScreen));
+            SetHoverWindow(ResolveWindowTarget(_currentScreen));
             StartFollowMotion(); // window mode tracks the cursor even with both chrome toggles off
         }
         if (_hintHold is null && _hintOpacity > 0d)
@@ -1180,28 +1598,68 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             _hintText = SelectorHint.Text(_mode == SelectorMode.Window);
             _hintIsMessage = false;
         }
+        SyncCrosshairs(_currentScreen, ControlDown);
         Cursor = CursorForCurrent();
         InvalidateAllSurfaces();
     }
 
     internal void HandleKeyUp(WF.KeyEventArgs e)
     {
+        if (HandleModifier(e.KeyCode, false)) return;
         if (_mode == SelectorMode.Measure && HandleMeasureKeyUp(e))
             return;
 
         if (e.KeyCode == WF.Keys.Menu)
+        {
             _altLatched = false;
+            if (_mode == SelectorMode.Color)
+                e.Handled = true;
+        }
+        if (e.KeyCode == WF.Keys.D && _displayKeyDown)
+        {
+            e.Handled = true;
+            _displayKeyDown = false;
+            if (!_sessionEnded && _mode == SelectorMode.Window)
+            {
+                _currentScreen = CursorScreen();
+                SetHoverWindow(ResolveWindowTarget(_currentScreen));
+            }
+        }
     }
 
     internal bool MagnifierVisible => _magnifierOn;
+
+    private void HandleMagnifierKey(WF.KeyEventArgs e)
+    {
+        if (!_altLatched)
+        {
+            _altLatched = true;
+            ToggleMagnifier();
+        }
+        e.Handled = true;
+        // Color mode needs the Alt release even when the user taps quickly to switch back.
+        if (_mode != SelectorMode.Color)
+            e.SuppressKeyPress = true;
+    }
 
     private void ToggleMagnifier()
     {
         _magnifierOn = !_magnifierOn;
         if (_magnifierOn)
             StartFollowMotion(); // the setting may be off, so the follow tick may not be running
+        if (_mode == SelectorMode.Color)
+            UpdateColorCursor();
         // Erase the magnifier and its coordinates at this monitor's scale.
         InvalidateFollowAt(_currentScreen, eraseMagnifier: true);
+    }
+
+    private void UpdateColorCursor()
+    {
+        WF.Cursor cursor = CursorForCurrent();
+        Cursor = cursor;
+        foreach (var pane in _panes)
+            if (!pane.IsDisposed)
+                pane.Cursor = cursor;
     }
 
     internal void HandleMouseDown(WF.MouseEventArgs e)
@@ -1228,8 +1686,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (e.Button != WF.MouseButtons.Left)
             return;
 
-        if (_mode == SelectorMode.Window)
-            return; // window mode confirms on mouse-up
+        if (_mode is SelectorMode.Window or SelectorMode.Color)
+            return; // These modes confirm on mouse-up.
 
         // A press ends any glide in flight. The rect is painted at the eased position but
         // every hit-test reads the destination, so for the 140 ms of a pad / snap / retarget
@@ -1240,6 +1698,10 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // from the detector, and downstream probe refinement is only correct for those.
         SelectedByPaneClick = false;
         _pressScreen = screen;
+        _combineOnClick = _paneHover && !_recordingHud && _pendingScreen is null && Modifiers.HasFlag(WF.Keys.Shift);
+        _capturePressed = _combinedElements.Count > 0 && CombinedBar().Button.Contains(screen);
+        if (_capturePressed) return;
+        Crosshairs?.Hide();
 
         if (_recordingHud)
         {
@@ -1279,7 +1741,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 if (_recordingHud)
                     ConfirmRecording(isGif: false);
                 else
-                    Confirm(VirtualFromScreen(pending));
+                    Confirm(VirtualFromScreen(pending), _pendingWindow);
                 return;
             }
 
@@ -1336,6 +1798,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Clicked outside the pending selection — start drawing a new one.
         }
 
+        _pendingWindow = IntPtr.Zero;
         _pendingScreen = null;
         ShowHud(false);
         _dragStartScreen = screen;
@@ -1422,6 +1885,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // them go through HandleMouseDown's provenance reset. A rect the user reshaped is no
         // longer the one the detector chose.
         SelectedByPaneClick = false;
+        _pendingWindow = IntPtr.Zero;
         _pendingScreen = destination;
         _pendingGlideTween?.Dispose();
         _pendingGlide.Retarget(from, destination);
@@ -1456,6 +1920,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private void SetPendingRegion(SD.Rectangle rect)
     {
+        Crosshairs?.Hide();
         bool isNew = _pendingScreen is null;
         _pendingScreen = rect;
         // A framed selection has its own vocabulary — nudge, resize, re-snap — and the hint
@@ -1605,7 +2070,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // started a tween and a 1.2 s hold on a hidden window — and could paint a stale
         // "Copied #RRGGBB" over the NEXT session. Guard on the session, as the freeze does.
         TaskCompletionSource<WF.DialogResult>? session = _completion;
-        string hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        string hex = WinShot.Editor.EyedropperSampler.ToHex(color);
         try
         {
             await CaptureService.SetTextToClipboardAsync(hex).ConfigureAwait(true);
@@ -1819,6 +2284,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             return;
         }
 
+        bool control = ControlDown;
+        SyncCrosshairs(_currentScreen, control);
+        _lastCtrlDown = control;
         if (_dragging)
         {
             if (!_dragMoved &&
@@ -1831,8 +2299,10 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             if (!_dragMoved)
             {
                 _dragMoved = true;
+                _combinedElements.Clear();
                 // A drag armed in the band just outside a framed selection still carries
                 // that selection; it replaces it, exactly like a drag started further out.
+                _pendingWindow = IntPtr.Zero;
                 _pendingScreen = null;
                 // The hint has done its job the moment a drag starts — once, on the
                 // transition. Re-running it every move restarted a 140 ms tween per frame,
@@ -1847,6 +2317,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         if (_resizeHandle >= 0)
         {
+            _pendingWindow = IntPtr.Zero;
             _pendingScreen = ResizeRect(_adjustStartRect, _resizeHandle, _currentScreen);
             InvalidateAllSurfaces();
             return;
@@ -1854,6 +2325,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         if (_movingPending)
         {
+            _pendingWindow = IntPtr.Zero;
             _pendingScreen = MoveRect(_adjustStartRect, _currentScreen.X - _adjustAnchor.X, _currentScreen.Y - _adjustAnchor.Y);
             InvalidateAllSurfaces();
             return;
@@ -1901,11 +2373,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         if (_mode == SelectorMode.Window)
         {
-            // Window highlight tracks the cursor. Repaint the highlight only when the
-            // TARGET changed — this runs off the 8 ms follow tick, so repainting every
-            // monitor per cursor pixel is a full-screen redraw for nothing. The size
-            // readout rides the cursor, so its band still repaints every move.
-            SetHoverWindow(ResolveWindow(_currentScreen));
+            SetHoverWindow(ResolveWindowTarget(_currentScreen));
             InvalidateFollowRegion(_lastFollowScreen, _currentScreen);
             _lastFollowScreen = _currentScreen;
             return;
@@ -1915,7 +2383,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // the moment the overlay opens, no modifier to discover. Click it to take it;
         // click-drag instead and the marquee wins — a drawn rect is never second-guessed.
         if (_paneHover && _pendingScreen is null && !_dragging)
-            UpdateHoverElement(_currentScreen);
+        {
+            if (control) SuspendPaneHover();
+            else if (_combinedElements.Count > 0 && CombinedBar().Button.Contains(_currentScreen))
+                SuspendPaneHover();
+            else UpdateHoverElement(_currentScreen);
+        }
 
         // Area mode, idle: keep the crosshair + loupe glued to the cursor. Repaint only the
         // old+new crosshair bands and loupe box (not the whole monitor), so a large external
@@ -1928,9 +2401,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     }
 
     /// <summary>
-    /// Cursor-follow heartbeat (~66 fps) while a selection is open. Repaints when the cursor
-    /// moves or the Ctrl state changes (Ctrl gates the crosshair in "command" mode), so the
-    /// crosshair/loupe track the cursor even when no hover WM_MOUSEMOVE reaches the overlay.
+    /// Tracks the cursor and advances the highlight once per display frame, even when the
+    /// cursor stops during a glide.
     /// </summary>
     private void OnFollowTick(object? sender, EventArgs e)
     {
@@ -1940,8 +2412,10 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Before anything else: a window that raised itself after the overlay opened
             // (a crash dialog, an always-on-top utility) would otherwise sit on top and
             // swallow every click inside its rect while the highlight below kept tracking.
-            SelectorForeground.KeepOnTop(SurfaceHandles(), p);
-            bool ctrl = (Modifiers & WF.Keys.Control) == WF.Keys.Control;
+            SelectorForeground.KeepOnTop(SurfaceHandles(), p, Crosshairs);
+            bool ctrl = ControlDown;
+            SyncCrosshairs(p, ctrl);
+            if (!ctrl || _mode != SelectorMode.Area) AdvanceHoverFrame();
             if (p == _currentScreen && ctrl == _lastCtrlDown)
                 return;
             _lastCtrlDown = ctrl;
@@ -1955,12 +2429,26 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         }
     }
 
+    internal void AdvanceHoverFrame()
+    {
+        if (!_hoverTween.IsActive)
+            return;
+
+        SD.Rectangle before = _hoverTween.Current;
+        _hoverTween.Update();
+        if (before != _hoverTween.Current)
+            InvalidateHoverRegion(before, _hoverTween.Current);
+    }
+
+    // Do not bake a second copy into the frozen surface between a Ctrl transition
+    // and the next hook/tick. Ordinary native moves never repaint that surface.
+    private bool UsesNativeGuides => Crosshairs is { Vertical: not 0 } && _mode == SelectorMode.Area && !_dragging;
+
     /// <summary>Whether the full-bleed crosshair guide lines should be drawn, per the
     /// Screenshots "Crosshair mode" setting (always / only while Ctrl is held / never).</summary>
     private bool CrosshairLinesVisible()
     {
-        bool controlPressed = (Modifiers & WF.Keys.Control) == WF.Keys.Control;
-        return _options.IsCrosshairVisible(controlPressed);
+        return !UsesNativeGuides && _options.IsCrosshairVisible(ControlDown);
     }
 
     /// <summary>Wheel up widens the highlight to the next enclosing candidate, wheel down
@@ -1996,6 +2484,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         _currentScreen = CursorScreen();
 
+        if (_mode == SelectorMode.Color)
+        {
+            PickScreenColor(_currentScreen);
+            return;
+        }
+
         if (_mode == SelectorMode.Measure)
         {
             _draggingGuide = null;
@@ -2004,8 +2498,16 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         if (_mode == SelectorMode.Window)
         {
-            if (_hoverWindow is not null)
-                Confirm(VirtualFromScreen(_hoverWindow.Bounds), _hoverWindow.Handle);
+            if (ResolveWindowTarget(_currentScreen) is WindowInfo target)
+                Confirm(VirtualFromScreen(target.Bounds), target.Handle);
+            return;
+        }
+
+        if (_capturePressed)
+        {
+            _capturePressed = false;
+            if (_combinedElements.Count > 0 && CombinedBar().Button.Contains(_currentScreen))
+                ConfirmCombined(CombinedBounds);
             return;
         }
 
@@ -2036,7 +2538,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             {
                 var (bar, padButton, cancel, done) = ActionBarRects(BarAnchor ?? pend);
                 InvalidateScreenRect(bar);
-                if (pressed == 1 && done.Contains(_currentScreen)) Confirm(VirtualFromScreen(pend));
+                if (pressed == 1 && done.Contains(_currentScreen)) Confirm(VirtualFromScreen(pend), _pendingWindow);
                 else if (pressed == 0 && cancel.Contains(_currentScreen)) Complete(WF.DialogResult.Cancel);
                 else if (pressed == 2 && padButton.Contains(_currentScreen))
                 {
@@ -2089,7 +2591,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // A Ctrl-held press that grabbed a handle, an edge or the selection body is an
         // adjustment, not a retarget: releasing it without travelling used to throw the
         // selection away and replace it with whatever sat under the pointer.
-        if (_paneHover &&
+        if (_paneHover && _combinedElements.Count == 0 && !_combineOnClick &&
             (Modifiers & WF.Keys.Control) == WF.Keys.Control &&
             _resizeHandle < 0 && !_movingPending &&
             !HasTravelled(_currentScreen))
@@ -2103,6 +2605,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 // The other three retargets pair success with a failure line — A, an edge
                 // press, Pad edges. Ctrl+click is the least discoverable of the four, so
                 // failing mute read as the modifier simply not being wired at all.
+                SyncCrosshairs(_currentScreen, true);
                 FlashMessage("Nothing under the pointer to snap to.");
                 InvalidateAllSurfaces();
                 return;
@@ -2116,6 +2619,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             {
                 GlideSelectionTo(element);
             }
+            _pendingWindow = SnappedWindow(element);
             SelectedByPaneClick = true; // set last: GlideSelectionTo clears the provenance
             return;
         }
@@ -2176,12 +2680,144 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             FadeHint(arriving: false);
             InvalidateAllSurfaces();
         }
-        else if (_paneHover && _pendingScreen is null && _hoverPane is SD.Rectangle pane)
+        else if (_paneHover && _pendingScreen is null && !_recordingHud)
         {
-            // Bare click on the highlighted pane accepts it (CleanShot's scrolling flow).
-            SelectedByPaneClick = true;
-            Confirm(VirtualFromScreen(pane));
+            // Preserve the wheel-selected rung when it still contains the press.
+            SD.Rectangle? pane = _hoverPane is SD.Rectangle hovered && hovered.Contains(_pressScreen)
+                ? hovered : SnapRectAt(_pressScreen);
+            if (_combineOnClick)
+            {
+                if (pane is SD.Rectangle picked)
+                {
+                    if (!_combinedElements.Remove(picked)) _combinedElements.Add(picked);
+                    _hoverTween.Stop();
+                    FadeHint(arriving: false);
+                }
+            }
+            else if (_combinedElements.Count > 0)
+            {
+                var bounds = CombinedBounds;
+                if (bounds.Contains(_pressScreen))
+                    ConfirmCombined(bounds);
+                else if (pane is SD.Rectangle extra)
+                    ConfirmCombined(SD.Rectangle.Union(bounds, extra));
+            }
+            else if (pane is SD.Rectangle single)
+            {
+                SelectedByPaneClick = true;
+                Confirm(VirtualFromScreen(single), SnappedWindow(single));
+            }
         }
+        if (!_sessionEnded && _pendingScreen is null)
+        {
+            SyncCrosshairs(_currentScreen, ControlDown);
+            InvalidateAllSurfaces();
+        }
+    }
+
+    // Use the original, z-ordered snap list, including a wheel-selected rung.
+    // A child with identical bounds takes precedence over a window behind it.
+    private IntPtr SnappedWindow(SD.Rectangle bounds)
+    {
+        foreach (var snap in _snapRects)
+            if (snap.Bounds == bounds)
+                return snap.IsWindow ? snap.Handle : IntPtr.Zero;
+        return IntPtr.Zero;
+    }
+
+    private SD.Rectangle CombinedBounds => _combinedElements.Aggregate(SD.Rectangle.Union);
+
+    private void ConfirmCombined(SD.Rectangle bounds)
+    {
+        // This is a manual crop. Downstream single-pane refinement must not change its edges.
+        SelectedByPaneClick = false;
+        Confirm(VirtualFromScreen(bounds));
+    }
+
+    private void InvalidateCombinedPreview()
+    {
+        if (_hoverPane is SD.Rectangle hover)
+            InvalidateHoverRegion(CombinedBounds, hover);
+    }
+
+    // Anchor to the last pick, never the preview, so the button stays put as the pointer approaches.
+    internal (SD.Rectangle Bar, SD.Rectangle Button) CombinedBar()
+    {
+        var last = _combinedElements[^1];
+        var monitor = MonitorBoundsAt(new(last.Left + last.Width / 2, last.Top + last.Height / 2));
+        double scale = RecordingMonitorDpi.ScaleFor(monitor);
+        int Px(int logical) => RecordingMonitorDpi.Px(logical, scale);
+        int width = Math.Min(Px(570), Math.Max(1, monitor.Width - 2 * BarPad));
+        int height = Px(42);
+        var bar = new SD.Rectangle(monitor.Left + (monitor.Width - width) / 2,
+            monitor.Bottom - height - Px(20), width, height);
+        if (bar.IntersectsWith(last) && last.Top > monitor.Top + height + Px(20))
+            bar.Y = monitor.Top + Px(20);
+        var button = new SD.Rectangle(bar.Right - Px(86), bar.Top + Px(6), Px(80), height - Px(12));
+        return (bar, button);
+    }
+
+    private void DrawCombined(SD.Graphics g, SD.Rectangle monitor, double scale)
+    {
+        using var outline = new SD.Pen(SD.Color.White);
+        using var shadow = new SD.Pen(SD.Color.FromArgb(180, SD.Color.Black), 3);
+        foreach (var pick in _combinedElements)
+        {
+            var local = ToLocal(pick, monitor);
+            local.Inflate(-2, -2);
+            if (local.Width <= 0 || local.Height <= 0) continue;
+            g.DrawRectangle(shadow, local);
+            g.DrawRectangle(outline, local);
+        }
+        if (_hoverPane is SD.Rectangle hover && hover.IntersectsWith(monitor) && !_combinedElements.Contains(hover))
+        {
+            var local = ToLocal(hover, monitor);
+            var state = g.Save();
+            g.IntersectClip(local);
+            using var preview = new SD.Pen(Accent, 2) { DashStyle = SD.Drawing2D.DashStyle.Dash };
+            g.DrawRectangle(preview, local.X, local.Y, local.Width - 1, local.Height - 1);
+            g.Restore(state);
+        }
+
+        var (bar, button) = CombinedBar();
+        if (!monitor.IntersectsWith(bar)) return;
+        bar = ToLocal(bar, monitor);
+        button = ToLocal(button, monitor);
+        int pad = RecordingMonitorDpi.Px(10, scale);
+        var label = SD.Rectangle.FromLTRB(bar.Left + pad, bar.Top, button.Left - pad, bar.Bottom);
+        var previous = g.SmoothingMode;
+        g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+        using (var bg = new SD.SolidBrush(ThemePalette.WindowBg))
+        using (var card = GdiPaths.RoundedRect(bar, pad))
+            g.FillPath(bg, card);
+        using (var fill = new SD.SolidBrush(ThemePalette.AccentPressed))
+        using (var action = GdiPaths.RoundedRect(button, pad / 2))
+            g.FillPath(fill, action);
+        g.SmoothingMode = previous;
+        int count = _combinedElements.Count;
+        string text = $"{count} {(count == 1 ? "region" : "regions")}  •  Shift+Click to add  •  Enter to capture  •  Right-click cancels";
+        using var font = ActionBarFont(scale);
+        const WF.TextFormatFlags center = WF.TextFormatFlags.VerticalCenter | WF.TextFormatFlags.HorizontalCenter |
+            WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.EndEllipsis | WF.TextFormatFlags.NoPadding;
+        WF.TextRenderer.DrawText(g, text, font, label, ThemePalette.TextPrimary, center);
+        WF.TextRenderer.DrawText(g, "Capture", font, button, SD.Color.White, center);
+    }
+
+    private void PickScreenColor(SD.Point screen)
+    {
+        if (_frozen is not SD.Bitmap snapshot)
+        {
+            FlashMessage(NoFrozenScreenMessage);
+            return;
+        }
+
+        SD.Point pixel = FrozenPoint(screen);
+        if (pixel.X < 0 || pixel.Y < 0 || pixel.X >= snapshot.Width || pixel.Y >= snapshot.Height)
+            return;
+
+        SelectedColorPoint = screen;
+        SelectedColor = WinShot.Editor.EyedropperSampler.SampleAt(snapshot, pixel);
+        Complete(WF.DialogResult.OK);
     }
 
     // ----------------------------------------------------------- painting (per surface)
@@ -2193,43 +2829,159 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     internal bool HasFullSurfaceBackground => _frozen is not null;
 
-    /// <summary>How far the overlay darkens the desktop behind the selection. One value for
-    /// the baked frozen slice and for the live fallback, so the two can never drift apart.</summary>
-    private const int OverlayDimAlpha = 115;
-
     /// <summary>
     /// The surface's ground: the frozen desktop slice dimmed and baked once, blitted as one
     /// opaque copy — or, when the snapshot never arrived, a plain dim of the same weight.
-    /// Every mode paints its ground through here so a change to the dim reaches all of them.
+    /// Color mode uses the unmodified snapshot as its ground.
     /// </summary>
     private void PaintFrozenOrDim(SD.Graphics g, SD.Rectangle monitorBounds)
     {
-        // Only the invalid region. Every repaint in Measure mode is a band — the 8 ms follow
-        // tick asks for one on every tick — and blitting a whole 4K monitor to fill a 240 px
-        // band was ~20 ms a frame of pure waste. Outside the clip nothing lands on screen, so
-        // this changes what is drawn and not what is seen.
-        SD.Rectangle dest = ClipRect(g, monitorBounds.Size);
-        if (dest.Width <= 0 || dest.Height <= 0)
-            return;
-
-        var dimmed = GetDimmedBackground(monitorBounds);
-        if (dimmed is not null)
+        if (_mode == SelectorMode.Color)
         {
-            // SourceCopy: the background covers the whole surface, so there is nothing to
-            // blend with and a straight copy is a lot cheaper at full-monitor size.
-            var previousCompositing = g.CompositingMode;
-            g.CompositingMode = SD.Drawing2D.CompositingMode.SourceCopy;
-            g.DrawImage(dimmed, dest, dest.X, dest.Y, dest.Width, dest.Height, SD.GraphicsUnit.Pixel);
-            g.CompositingMode = previousCompositing;
+            BrightenRegion(g, monitorBounds, new SD.Rectangle(SD.Point.Empty, monitorBounds.Size));
             return;
         }
 
-        using var dim = new SD.SolidBrush(SD.Color.FromArgb(OverlayDimAlpha, 0, 0, 0));
-        g.FillRectangle(dim, dest);
+        var dimmed = GetDimmedBackground(monitorBounds);
+        if (_paintingEntrance && dimmed is not null && TryPaintOpaque(g, dimmed))
+            return;
+        SelectorChrome.PaintGround(g, monitorBounds.Size, dimmed);
+    }
+
+    // At entrance the entire window is invalid, unscaled and untransformed.
+    // Upload the prepared RGB rows directly instead of running DrawImage on them.
+    internal static bool TryPaintOpaque(SD.Graphics g, SD.Bitmap image)
+    {
+        var area = new SD.Rectangle(SD.Point.Empty, image.Size);
+        object? owner = image.Tag;
+        nint bits = owner switch
+        {
+            DimDib dib => dib.Bits,
+            byte[] pixels when pixels.Length == (long)area.Width * area.Height * 4 =>
+                Marshal.UnsafeAddrOfPinnedArrayElement(pixels, 0),
+            _ => 0,
+        };
+        if (bits == 0) return false;
+
+        // Both backing stores have tightly packed rows. A second GDI+ lock can
+        // allocate another converted surface, so upload those rows directly.
+        var header = new CaptureService.BitmapHeader(area.Width, area.Height);
+        var dc = g.GetHdc();
+        try
+        {
+            return SetDIBitsToDevice(dc, 0, 0, area.Width, area.Height, 0, 0, 0, area.Height,
+                bits, ref header, 0) == area.Height;
+        }
+        finally
+        {
+            GC.KeepAlive(owner);
+            g.ReleaseHdc(dc);
+        }
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern int SetDIBitsToDevice(IntPtr dc, int x, int y, int width, int height,
+        int srcX, int srcY, int start, int lines, IntPtr data, ref CaptureService.BitmapHeader header, int usage);
+
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint bitmap);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern bool GdiFlush();
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(nint dest, int x, int y, int width,
+        int height, nint source, int left, int top, uint operation);
+
+    // Compile the actual dim and lens paths off the first hotkey. No desktop
+    // pixels, UI objects or monitor-sized buffers survive the warm-up.
+    internal static void WarmAreaEntrance()
+    {
+        var slices = new Dictionary<SD.Rectangle, SD.Bitmap>();
+        try
+        {
+            var area = new SD.Rectangle(0, 0, 512, 320);
+            using var frame = new SD.Bitmap(area.Width, area.Height, SD.Imaging.PixelFormat.Format32bppRgb);
+            PrepareSlices(frame, area, [area], slices);
+            using var output = new SD.Bitmap(area.Width, area.Height, SD.Imaging.PixelFormat.Format32bppRgb);
+            using var graphics = SD.Graphics.FromImage(output);
+            if (slices[area].Tag is DimDib dib)
+                TryPaintAreaEntrance(graphics, area, dib, area, new SD.Point(100, 80), frame, true, true);
+        }
+        catch (Exception ex) { Log.Error("Could not prewarm area dimming", ex); }
+        finally { foreach (var slice in slices.Values) DisposeSlice(slice); }
+    }
+
+    private static bool TryPaintAreaEntrance(SD.Graphics g, SD.Rectangle monitor, DimDib dib,
+        SD.Rectangle desktop, SD.Point pointer, SD.Bitmap frame, bool guides, bool magnifier)
+    {
+        var cursor = ToLocal(pointer, monitor);
+        var size = monitor.Size;
+        double scale = RecordingMonitorDpi.ScaleFor(monitor);
+        int margin = RecordingMonitorDpi.Px(CrosshairBandHalfLogical, scale);
+        var client = new SD.Rectangle(SD.Point.Empty, size);
+        var vertical = SD.Rectangle.Intersect(client, new(cursor.X - margin, 0, margin * 2, size.Height));
+        var horizontal = SD.Rectangle.Intersect(client, new(0, cursor.Y - margin, size.Width, margin * 2));
+        var lens = SD.Rectangle.Intersect(client,
+            FastSelectorLoupeRenderer.DirtyRect(size, desktop, cursor, pointer, scale));
+        SD.Rectangle[] dirty = [guides ? vertical : default, guides ? horizontal : default, magnifier ? lens : default];
+        int stride = size.Width * 4;
+        var saved = System.Buffers.ArrayPool<byte>.Shared.Rent(dirty.Sum(r => r.Width * r.Height * 4));
+        // Restore the clean cached background before the first mouse move.
+        unsafe void Transfer(bool restore)
+        {
+            var data = new Span<byte>((void*)dib.Bits, checked(stride * size.Height));
+            int offset = 0;
+            foreach (var rect in dirty)
+                for (int y = rect.Top; y < rect.Bottom; y++)
+                {
+                    var row = data.Slice(y * stride + rect.Left * 4, rect.Width * 4);
+                    var copy = saved.AsSpan(offset, row.Length);
+                    if (restore) copy.CopyTo(row);
+                    else row.CopyTo(copy);
+                    offset += row.Length;
+                }
+        }
+        var dc = g.GetHdc();
+        var memory = CreateCompatibleDC(dc);
+        var old = memory == 0 ? 0 : SelectObject(memory, dib.DangerousGetHandle());
+        try
+        {
+            if (old == 0) return false;
+            Transfer(false);
+            try
+            {
+                using (var canvas = SD.Graphics.FromHdc(memory))
+                {
+                    if (guides) SelectorChrome.DrawCrosshair(canvas, size, cursor, scale);
+                    if (magnifier)
+                        FastSelectorLoupeRenderer.Draw(canvas, size, desktop, cursor, pointer, frame,
+                            SD.Size.Empty, scale);
+                }
+                return BitBlt(dc, 0, 0, size.Width, size.Height, memory, 0, 0, 0x00CC0020);
+            }
+            finally
+            {
+                GdiFlush();
+                Transfer(true);
+            }
+        }
+        finally
+        {
+            if (old != 0) SelectObject(memory, old);
+            if (memory != 0) DeleteDC(memory);
+            g.ReleaseHdc(dc);
+            System.Buffers.ArrayPool<byte>.Shared.Return(saved, clearArray: true);
+            GC.KeepAlive(dib);
+        }
     }
 
     internal void PaintSurface(SD.Graphics g, SD.Rectangle monitorBounds)
     {
+        // Paint the pointer adornments in memory, not one alpha-blended
+        // operation at a time on a layered window DC.
+        if (_paintingEntrance && _mode == SelectorMode.Area && _pendingScreen is null && _combinedElements.Count == 0 &&
+            !_dragging && !_recordingHud && _hintOpacity == 0 && _instructionAlpha == 0 &&
+            monitorBounds.Contains(_currentScreen) && GetDimmedBackground(monitorBounds)?.Tag is DimDib dib &&
+            TryPaintAreaEntrance(g, monitorBounds, dib, _vs, _currentScreen, _frozen!, CrosshairLinesVisible(), _magnifierOn))
+            return;
         g.SmoothingMode = SD.Drawing2D.SmoothingMode.None;
         SD.Size clientSize = monitorBounds.Size;
         bool cursorOnThisSurface = monitorBounds.Contains(_currentScreen);
@@ -2242,11 +2994,6 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             PaintMeasureSurface(g, monitorBounds, cursorOnThisSurface);
             return;
         }
-
-        // Advance the glide on the paint clock, not on a timer tick. Update() reads a
-        // stopwatch, so calling it once per surface in a multi-monitor frame is harmless.
-        SD.Rectangle tweenBefore = _hoverTween.Current;
-        bool tweening = _hoverTween.IsActive && _hoverTween.Update();
 
         PaintFrozenOrDim(g, monitorBounds);
 
@@ -2272,45 +3019,54 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Mid-glide the border, the wash and the app-name pill all ride the interpolated
             // rect — they are one object, so anything left behind on the settled window
             // reads as the highlight coming apart. The capture still takes _hoverWindow.Bounds.
-            brightScreen = tweening ? _hoverTween.Current : hovered.Bounds;
+            brightScreen = HoverFrame(hovered.Bounds);
             highlight = Math.Clamp(_hoverWash, 0d, 1d);
+        }
+        else if (_combinedElements.Count > 0)
+        {
+            var bounds = CombinedBounds;
+            brightScreen = Modifiers.HasFlag(WF.Keys.Shift) && _hoverPane is SD.Rectangle preview
+                ? SD.Rectangle.Union(bounds, preview) : bounds;
         }
         else if (_paneHover && _hoverPane is SD.Rectangle hoverPane)
         {
-            brightScreen = tweening ? _hoverTween.Current : hoverPane;
+            brightScreen = HoverFrame(hoverPane);
         }
 
-        if (brightScreen is SD.Rectangle bright)
+        if (brightScreen is { Width: > 0, Height: > 0 } bright && bright.IntersectsWith(monitorBounds))
         {
             var local = ToLocal(bright, monitorBounds);
             BrightenRegion(g, monitorBounds, local);
-            // One physical pixel at every screen scale, with the same highlight fade.
-            using (var pen = new SD.Pen(
-                SD.Color.FromArgb((int)Math.Round(255 * highlight), Accent),
-                SelectorChrome.SelectionBorderWidth))
-                g.DrawRectangle(pen, local);
+            // DrawRectangle includes both endpoints, while capture bounds exclude
+            // Right and Bottom. Keep the original frame across panes so a spanning
+            // selection gets no extra vertical or horizontal line at the seam.
+            var border = SD.Color.FromArgb((int)Math.Round(255 * highlight), Accent);
+            if (local.Width == 1 || local.Height == 1)
+            {
+                using var strip = new SD.SolidBrush(border);
+                g.FillRectangle(strip, local);
+            }
+            else
+            {
+                using var pen = new SD.Pen(border, SelectorChrome.SelectionBorderWidth);
+                g.DrawRectangle(pen, local.X, local.Y, local.Width - 1, local.Height - 1);
+            }
 
             // The edge under the pointer thickens: the only thing on the selection that says
             // "clicking here moves this one edge onto the nearest boundary".
             if (showHandles && _hoverEdge != MarqueeSide.None && _edgeGlow > 0.01d)
             {
-                float weight = SelectorChrome.SelectionBorderWidth + (float)(2d * Math.Clamp(_edgeGlow, 0d, 1d));
-                using var edgePen = new SD.Pen(Accent, weight);
-                switch (_hoverEdge)
+                int weight = 1 + (int)Math.Round(2d * Math.Clamp(_edgeGlow, 0d, 1d));
+                int w = Math.Min(weight, local.Width), h = Math.Min(weight, local.Height);
+                SD.Rectangle edge = _hoverEdge switch
                 {
-                    case MarqueeSide.Left:
-                        g.DrawLine(edgePen, local.Left, local.Top, local.Left, local.Bottom);
-                        break;
-                    case MarqueeSide.Right:
-                        g.DrawLine(edgePen, local.Right, local.Top, local.Right, local.Bottom);
-                        break;
-                    case MarqueeSide.Top:
-                        g.DrawLine(edgePen, local.Left, local.Top, local.Right, local.Top);
-                        break;
-                    default:
-                        g.DrawLine(edgePen, local.Left, local.Bottom, local.Right, local.Bottom);
-                        break;
-                }
+                    MarqueeSide.Left => new(local.Left, local.Top, w, local.Height),
+                    MarqueeSide.Right => new(local.Right - w, local.Top, w, local.Height),
+                    MarqueeSide.Top => new(local.Left, local.Top, local.Width, h),
+                    _ => new(local.Left, local.Bottom - h, local.Width, h)
+                };
+                using var brush = new SD.SolidBrush(Accent);
+                g.FillRectangle(brush, edge);
             }
 
             if (_mode == SelectorMode.Window && HighlightWindow is not null && _pendingScreen is null && !_dragging)
@@ -2332,37 +3088,21 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 // as a label that has come loose from the thing it names — which is most of
                 // the entrance and the exit now that those grow out of and shrink back into
                 // the pointer, and was already true of any window narrower than its own name.
-                SD.Size namePill = SelectorChrome.MeasureLabel(_hoverAppName, s);
-                if (_hoverAppName.Length > 0 && cursorOnThisSurface &&
-                    namePill.Width <= local.Width && namePill.Height <= local.Height)
+                if (_hoverAppName.Length > 0 && cursorOnThisSurface)
                 {
-                    SelectorChrome.DrawLabel(g, clientSize, _hoverAppName,
-                        local.Left + (local.Width - namePill.Width) / 2,
-                        local.Top + (local.Height - namePill.Height) / 2, s,
-                        // Rides the wash it sits on: landing solid over a tint still ramping
-                        // is the same pop the wash exists to avoid.
-                        highlight);
+                    SD.Size namePill = SelectorChrome.MeasureLabel(_hoverAppName, s);
+                    if (namePill.Width <= local.Width && namePill.Height <= local.Height)
+                    {
+                        SelectorChrome.DrawLabel(g, clientSize, _hoverAppName,
+                            local.Left + (local.Width - namePill.Width) / 2,
+                            local.Top + (local.Height - namePill.Height) / 2, s, highlight);
+                    }
                 }
             }
 
             if (showHandles)
                 DrawHandles(g, monitorBounds, bright);
         }
-
-        // Ask for the next frame. Self-sustaining for the 200 ms of the glide, then it stops
-        // on its own because Update() clears IsActive once the stopwatch passes the duration.
-        //
-        // While it is RUNNING, not only when the rounded rect moved. The paint loop runs far
-        // faster than the border crosses a pixel boundary — measured at 1-3 ms a frame against
-        // a 200 ms glide — so between two windows a few pixels apart most frames land on the
-        // same rect, and the old "only if it changed" ask handed the loop nothing to run on:
-        // 38 of 40 paints over a 3 px move asked for no successor. The 15 ms follow tick is no
-        // safety net either, because it returns early unless the CURSOR moved. So the border
-        // stopped partway and sat there until the mouse twitched again, which is the one thing
-        // a glide must never do. Update() returns false on its final frame, so the last ask is
-        // the one made by a rect that actually changed.
-        if (tweening || tweenBefore != _hoverTween.Current)
-            InvalidateHoverRegion(tweenBefore, _hoverTween.Current);
 
         // Cancel / Done bar on the adjustable selection: below the region, flipped above when it
         // runs to the screen bottom, tucked inside the bottom when the region spans the full height.
@@ -2385,7 +3125,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // was answered by a hard cut and the fade animated a value nobody could see. Worse, a
         // press that never travelled (the bare element click, now the common gesture) cleared
         // _dragging on release and blinked the pill straight back at full strength.
-        if (_hintOpacity > 0d && cursorOnThisSurface)
+        if (_hintOpacity > 0d && cursorOnThisSurface && _combinedElements.Count == 0)
         {
             SelectorChrome.DrawHint(
                 g, clientSize, _hintText, _hintOpacity, s, MessagePillTop(clientSize, monitorBounds));
@@ -2407,10 +3147,20 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 : SD.Size.Empty;
             if (_magnifierOn)
             {
-                FastSelectorLoupeRenderer.Draw(
-                    g, clientSize, _vs, ToLocal(_currentScreen, monitorBounds), _currentScreen, _frozen, dragSize,
-                    WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds));
+                FastSelectorLoupeRenderer.Draw(g, clientSize, _vs, ToLocal(_currentScreen, monitorBounds),
+                    _currentScreen, _frozen, dragSize, s);
             }
+        }
+
+        if (_mode == SelectorMode.Color && cursorOnThisSurface && _frozen is not null)
+        {
+            SD.Point pixel = FrozenPoint(_currentScreen);
+            SD.Point pointer = ToLocal(_currentScreen, monitorBounds);
+            SD.Color color = WinShot.Editor.EyedropperSampler.SampleAt(_frozen, pixel);
+            if (_magnifierOn)
+                ScreenColorZoom.Draw(g, ScreenColorZoom.Arrange(pointer, s), _frozen, pixel,
+                    ToLocal(monitorBounds, _vs), s);
+            ScreenColorPreview.Draw(g, clientSize, pointer, color, s);
         }
 
         // Mode-specific instruction, riding above the cursor so it never lands on the loupe.
@@ -2427,6 +3177,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 s,
                 _instructionAlpha);
         }
+        if (_combinedElements.Count > 0)
+            DrawCombined(g, monitorBounds, s);
     }
 
     /// <summary>
@@ -2440,44 +3192,21 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (_dimmedCache.TryGetValue(monitorBounds, out var cached))
             return cached;
 
-        // Format32bppRgb, not PArgb: the result is opaque, and an alpha channel would force
-        // GDI+ to blend this full-monitor bitmap per pixel on every single paint.
-        var bmp = new SD.Bitmap(monitorBounds.Width, monitorBounds.Height, SD.Imaging.PixelFormat.Format32bppRgb);
-        using (var g = SD.Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SD.Drawing2D.SmoothingMode.None;
-            DrawFrozenSlice(g, monitorBounds);
-            using var dim = new SD.SolidBrush(SD.Color.FromArgb(OverlayDimAlpha, 0, 0, 0));
-            g.FillRectangle(dim, 0, 0, monitorBounds.Width, monitorBounds.Height);
-        }
-        _dimmedCache[monitorBounds] = bmp;
-        return bmp;
-    }
-
-    /// <summary>Paints this monitor's slice of the frozen snapshot at 1:1 (pure offset).</summary>
-    private void DrawFrozenSlice(SD.Graphics g, SD.Rectangle monitorBounds)
-    {
-        if (_frozen is null) return;
-        var src = new SD.Rectangle(monitorBounds.X - _vs.X, monitorBounds.Y - _vs.Y, monitorBounds.Width, monitorBounds.Height);
-        g.DrawImage(_frozen, new SD.Rectangle(0, 0, monitorBounds.Width, monitorBounds.Height), src, SD.GraphicsUnit.Pixel);
+        return PublishSlice(_dimmedCache, monitorBounds, CreateSlice(_frozen, _vs, monitorBounds));
     }
 
     /// <summary>Re-draws the frozen slice clipped to a region so it shows undimmed.</summary>
     private void BrightenRegion(SD.Graphics g, SD.Rectangle monitorBounds, SD.Rectangle localRect)
     {
         if (_frozen is null) return;
-        var clip = SD.Rectangle.Intersect(localRect, new SD.Rectangle(0, 0, monitorBounds.Width, monitorBounds.Height));
+        var clip = SD.Rectangle.Intersect(localRect, SelectorChrome.ClipRect(g, monitorBounds.Size));
         if (clip.Width < 1 || clip.Height < 1) return;
 
-        var state = g.Save();
-        // Intersect, never Replace: SetClip(Rectangle) defaults to CombineMode.Replace, which
-        // throws away the update region the paint was asked for and re-blits the whole run at
-        // full brightness. It never reaches the screen (the back buffer is rendered through
-        // BeginPaint's clip), but it corrupts the buffer for every caller — and Area and
-        // Window mode share this helper.
-        g.IntersectClip(clip);
-        DrawFrozenSlice(g, monitorBounds);
-        g.Restore(state);
+        var source = clip;
+        source.Offset(monitorBounds.X - _vs.X, monitorBounds.Y - _vs.Y);
+        // Read only the dirty part of the snapshot. The graphics clip still preserves
+        // any holes between separate invalid rectangles.
+        g.DrawImage(_frozen, clip, source, SD.GraphicsUnit.Pixel);
     }
 
     /// <summary>Draws the 8 move/resize handles on the pending selection.</summary>
@@ -2490,7 +3219,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _frozen?.Dispose();
         _frozen = null;
         foreach (var bmp in _dimmedCache.Values)
-            bmp.Dispose();
+            DisposeSlice(bmp);
         _dimmedCache.Clear();
     }
 
@@ -2504,23 +3233,6 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         using var g = SD.Graphics.FromImage(crop);
         g.DrawImage(_frozen, new SD.Rectangle(0, 0, src.Width, src.Height), src, SD.GraphicsUnit.Pixel);
         return crop;
-    }
-
-    /// <summary>
-    /// Cuts the shadowed wedges out of the corners of a window capture, when the setting is on
-    /// and that window is rounded. A no-op for a dragged region, a square-cornered window, and
-    /// on the live-grab fallback path, which never reaches this crop at all.
-    /// </summary>
-    private void TrimWindowShadow(IntPtr window, bool wholeWindowCaptured)
-    {
-        if (WinShot.Core.WindowShadowTrim.TrimWindowCapture(
-                _capturedRegion, window,
-                _settings?.Current.TrimWindowShadow ?? true,
-                wholeWindowCaptured) is SD.Bitmap trimmed)
-        {
-            _capturedRegion!.Dispose();
-            _capturedRegion = trimmed;
-        }
     }
 
     /// <summary>Returns the region cropped from the frozen snapshot at confirm time and transfers
@@ -2539,15 +3251,38 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private WindowInfo? ResolveWindow(SD.Point screenPoint)
     {
+        if (_windows is not { } windows)
+            return null;
+
         IntPtr top = WindowEnumerator.TopLevelWindowFromPoint(screenPoint);
         if (top != IntPtr.Zero && top != Handle && !IsPaneHandle(top))
         {
-            var match = _windows.FirstOrDefault(w => w.Handle == top);
-            if (match is not null)
+            var match = windows.FirstOrDefault(w => w.Handle == top);
+            // WindowFromPoint can still hit the invisible resize strip that was
+            // excluded from this window's visible frame on the neighbouring pane.
+            if (match is not null && match.Bounds.Contains(screenPoint))
                 return match;
         }
 
-        return _windows.FirstOrDefault(w => w.Bounds.Contains(screenPoint));
+        return windows.FirstOrDefault(w => w.Bounds.Contains(screenPoint));
+    }
+
+    private WindowInfo? ResolveWindowTarget(SD.Point screenPoint)
+    {
+        if (!_displayKeyDown)
+        {
+            if (_windows is null)
+                return null;
+
+            if (ResolveWindow(screenPoint) is WindowInfo window)
+                return window;
+        }
+
+        SD.Rectangle bounds = MonitorBoundsAt(screenPoint);
+        if (_hoverWindow is WindowInfo display && display.Handle == IntPtr.Zero && display.Bounds == bounds)
+            return display;
+
+        return new WindowInfo(IntPtr.Zero, "Display", bounds);
     }
 
     /// <summary>
@@ -2572,9 +3307,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Scrolling-capture flow: fall back to the scrollable pane / window under the
             // cursor (pre-existing behavior, unrelated to element snapping).
             WindowInfo? win = ResolveWindow(point);
-            snap = win is null
-                ? null
-                : WinShot.Scrolling.ScrollPaneDetector.QuickPaneRect(win.Handle, point) ?? win.Bounds;
+            if (win is not null)
+            {
+                var pane = WinShot.Scrolling.ScrollPaneDetector.QuickPaneRect(win.Handle, point);
+                snap = pane is SD.Rectangle child && child.Contains(point)
+                    ? SD.Rectangle.Intersect(child, win.Bounds) : win.Bounds;
+            }
         }
 
         if (snap is SD.Rectangle chosen)
@@ -2585,6 +3323,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // wheel walks both kinds of candidate in one list.
             BuildLadder(point, chosen, PixelRungAt(point));
             SetHoverPane(chosen);
+        }
+        else if (_mode == SelectorMode.Area)
+        {
+            _hoverLadder.Clear();
+            SetHoverPane(null);
         }
     }
 
@@ -2628,7 +3371,13 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (rect == _hoverPane)
             return;
 
-        if (_mode == SelectorMode.Measure)
+        if (_combinedElements.Count > 0)
+        {
+            _hoverTween.Stop();
+            var bounds = CombinedBounds;
+            InvalidateHoverRegion(SD.Rectangle.Union(bounds, _hoverPane ?? bounds), rect ?? bounds);
+        }
+        else if (_mode == SelectorMode.Measure)
         {
             // A guard rail, not a live path: both callers already return before they reach
             // here in Measure mode. It stands so that the rule survives the next caller —
@@ -2639,8 +3388,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         }
         else if (_hoverPane is SD.Rectangle previous && rect is SD.Rectangle next)
         {
-            _hoverTween.Retarget(previous, next);
-            InvalidateHoverRegion(previous, next);
+            RetargetHover(previous, next);
         }
         else
         {
@@ -2661,6 +3409,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (next == _hoverWindow)
             return false;
 
+        bool wasHovering = _hoverWindow is not null;
         WindowInfo? previous = _hoverWindow ?? _hoverExit;
         _hoverWindow = next;
         // A highlight still fading out is the thing an arriving one continues from, so the
@@ -2668,39 +3417,29 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         // not a fade-out racing a fade-in.
         _hoverExit = next is null ? previous : null;
         _hoverAppName = next is null ? _hoverAppName : AppNameFor(next);
-        BeginHoverWash(next is not null, previous is not null);
-        if (previous is not null && next is not null)
-        {
-            // The border glides between windows instead of teleporting. Window mode used to
-            // draw _hoverWindow.Bounds raw: sweeping across a row of windows moved the
-            // border, the wash and the app-name pill the whole way in a single frame, which
-            // is the one thing on the overlay that cuts rather than moves. It rides the same
-            // tween and the same paint-driven frame loop area mode's element hover already
-            // uses — measured at 1.4-5.1 ms a frame against a WinForms timer's 13.5-30 ms,
-            // because WM_TIMER cannot beat the system tick no matter what timeBeginPeriod
-            // says, and a ~16 ms tick beating against a 16.7 ms refresh IS the judder.
-            _hoverTween.Retarget(previous.Bounds, next.Bounds);
-            InvalidateHoverRegion(previous.Bounds, next.Bounds);
-        }
-        else if (previous is not null)
-        {
-            // The pointer left every window. The highlight shrinks back into the pointer while
-            // its tint fades, which is the entrance below played backwards.
-            SD.Rectangle seed = PointerSeed();
-            _hoverTween.Retarget(previous.Bounds, seed);
-            InvalidateHoverRegion(previous.Bounds, seed);
-        }
-        else if (next is not null)
-        {
-            // The first window the pointer meets grows out of the pointer. It must not sail in
-            // from wherever the LAST one was — that is a highlight arriving from a place the
-            // user is not looking — but appearing whole on its own rect is the snap this round
-            // is about, and the pointer is the one rect the eye is already on.
-            SD.Rectangle seed = PointerSeed();
-            _hoverTween.Retarget(seed, next.Bounds);
-            InvalidateHoverRegion(seed, next.Bounds);
-        }
+        BeginHoverWash(next is not null, wasHovering);
+        RetargetHover(previous?.Bounds ?? PointerSeed(), next?.Bounds ?? PointerSeed(),
+            betweenTargets: wasHovering && next is not null);
         return true;
+    }
+
+    private SD.Rectangle HoverFrame(SD.Rectangle target)
+    {
+        if (!_hoverTween.IsActive) return target;
+
+        // On a cross-display retarget the previous frame can still cover a
+        // neighbour. Constrain the glide only when one screen owns the target.
+        var monitor = MonitorBoundsAt(target.Location);
+        return monitor.Contains(target)
+            ? SD.Rectangle.Intersect(_hoverTween.Current, monitor)
+            : _hoverTween.Current;
+    }
+
+    private void RetargetHover(SD.Rectangle from, SD.Rectangle to, bool betweenTargets = true)
+    {
+        SD.Rectangle painted = _hoverTween.IsActive ? _hoverTween.Current : from;
+        _hoverTween.Retarget(from, to, betweenTargets ? WinShot.Core.Motion.CaptureFeedbackEnabled : null);
+        InvalidateHoverRegion(painted, _hoverTween.Current);
     }
 
     /// <summary>
@@ -2714,6 +3453,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private string AppNameFor(WindowInfo window)
     {
+        if (window.Handle == IntPtr.Zero)
+            return window.Title;
+
         if (_appNames.TryGetValue(window.Handle, out string? cached))
             return cached;
 
@@ -2726,6 +3468,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (ui is null)
             return title;
 
+        _appNames[handle] = title;
         _ = Task.Run(() => WindowEnumerator.AppNameFor(handle, title))
             .ContinueWith(
                 t => ui.Post(_ => OnAppNameResolved(handle, t.Result), null),
@@ -2743,7 +3486,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (_hoverWindow is WindowInfo current && current.Handle == handle && _hoverAppName != name)
         {
             _hoverAppName = name;
-            InvalidateScreenRect(Inflated(current.Bounds));
+            SD.Rectangle painted = _hoverTween.IsActive ? _hoverTween.Current : current.Bounds;
+            InvalidateHoverRegion(painted, painted);
         }
     }
 
@@ -2767,8 +3511,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     private void BeginHoverWash(bool arriving, bool wasHovering)
     {
-        if (arriving && wasHovering && _hoverWashTween is null)
-            return; // the tint moves with the target; it is already at full strength
+        if (arriving && wasHovering)
+            return; // Keep the current fade or settled tint while the target moves.
 
         _hoverWashTween?.Dispose();
         _hoverWashTween = null;
@@ -2780,8 +3524,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         }
 
         double target = arriving ? 1d : 0d;
-        double from = wasHovering || !arriving ? _hoverWash : 0d;
-        _hoverWash = from;
+        double from = _hoverWash;
         _hoverWashTween = WinShot.Core.Motion.Run(
             WinShot.Core.Motion.QuickMs,
             arriving ? WinShot.Core.Motion.EaseOutCubic : WinShot.Core.Motion.EaseInCubic,
@@ -2789,7 +3532,10 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             {
                 _hoverWash = from + ((target - from) * progress);
                 if (HighlightWindow is WindowInfo w)
-                    InvalidateScreenRect(Inflated(w.Bounds));
+                {
+                    SD.Rectangle painted = _hoverTween.IsActive ? _hoverTween.Current : w.Bounds;
+                    InvalidateHoverRegion(painted, painted);
+                }
             },
             () =>
             {
@@ -2799,11 +3545,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 // The last frame of the fade drew at alpha 0, but the tween that shrank the
                 // rect may still be mid-flight; retiring the rect has to repaint the ground it
                 // was standing on or the final sliver of border stays.
-                SD.Rectangle left = _hoverExit?.Bounds ?? SD.Rectangle.Empty;
+                SD.Rectangle left = _hoverTween.IsActive ? _hoverTween.Current : _hoverExit?.Bounds ?? SD.Rectangle.Empty;
                 _hoverExit = null;
                 _hoverTween.Stop();
                 if (!left.IsEmpty)
-                    InvalidateScreenRect(Inflated(left));
+                    InvalidateHoverRegion(left, left);
             });
     }
 
@@ -2928,6 +3674,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             handles.Add(toast);
         if (MeasureMenuHandle is IntPtr menu && menu != IntPtr.Zero)
             handles.Add(menu);
+        if (Crosshairs is { Visible: true } guides)
+        {
+            handles.Add(guides.Vertical);
+            handles.Add(guides.Horizontal);
+        }
         return handles;
     }
 
@@ -2947,7 +3698,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     /// <param name="window">
     /// The window the confirmation picked, when it was a window rather than a dragged region.
-    /// Its handle is what the corner trim needs, and this is the last place that knows it.
+    /// Keep the original handle for masking after the frozen or live crop is available.
     /// </param>
     private void Confirm(SD.Rectangle virtualRect, IntPtr window = default)
     {
@@ -2956,11 +3707,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (virtualRect.Width < 1 || virtualRect.Height < 1) return;
 
         SelectedRegionPx = virtualRect;
-        BareBackgroundRequested = (Modifiers & WF.Keys.Shift) == WF.Keys.Shift;
+        SelectedWindow = virtualRect == requested ? window : IntPtr.Zero;
+        BareBackgroundRequested = (_mode == SelectorMode.Window && window == IntPtr.Zero) ||
+            (_combinedElements.Count == 0 && (Modifiers & WF.Keys.Shift) == WF.Keys.Shift);
         // Crop the result from the frozen snapshot so the capture is exactly what was selected.
         _capturedRegion?.Dispose();
         _capturedRegion = CropFrozen(virtualRect);
-        TrimWindowShadow(window, wholeWindowCaptured: virtualRect == requested);
         if (_settings is not null)
             _settings.Current.LastCaptureRegion = PreviousRegion.Format(
                 new SD.Rectangle(virtualRect.X + _vs.X, virtualRect.Y + _vs.Y, virtualRect.Width, virtualRect.Height));
@@ -2970,6 +3722,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     private void Complete(WF.DialogResult result)
     {
+        ReleaseCrosshairs();
         DialogResult = result;
         StopAspectSnap();
         StopFollowMotion();
@@ -3015,6 +3768,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         Capture = false;
         DisposeFrozen(); // free the full snapshot now; _capturedRegion stays for the caller
         Park();
+        if (_mode == SelectorMode.Color)
+            UpdateColorCursor();
         _completion?.TrySetResult(result);
         _completion = null;
     }
@@ -3121,6 +3876,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
     internal WF.Cursor CursorForCurrent()
     {
+        if (_mode == SelectorMode.Color)
+            return _magnifierOn && _frozen is not null ? SelectorCursors.Blank : WF.Cursors.Cross;
+
         if (_mode == SelectorMode.Measure)
             return MeasureCursor();
 
@@ -3132,6 +3890,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             return SelectorCursors.Camera(
                 WinShot.Recording.RecordingMonitorDpi.ScaleFor(MonitorBoundsAt(_currentScreen)));
         }
+
+        if (_combinedElements.Count > 0 && CombinedBar().Button.Contains(_currentScreen))
+            return WF.Cursors.Hand;
 
         if (_pendingScreen is SD.Rectangle p)
         {
@@ -4325,6 +5086,14 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// </summary>
     internal static Func<WF.Keys>? ModifiersProvider;
 
+    // A deferred freeze can leave keyboard focus on another app. ModifierKeys
+    // reflects the local message queue and can lag behind a stationary Ctrl press.
+    private static bool ControlDown => ModifiersProvider is { } provider
+        ? (provider() & WF.Keys.Control) != 0
+        : GetAsyncKeyState(0x11) < 0;
+
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
     private static WF.Keys Modifiers => ModifiersProvider?.Invoke() ?? WF.Control.ModifierKeys;
 
     /// <summary>True physical cursor position — DPI-independent across monitors.</summary>
@@ -4434,8 +5203,17 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             base.OnKeyUp(e);
         }
 
+        internal void SetBuffering(bool enabled) => DoubleBuffered = enabled;
+
+        protected override void OnPaintBackground(WF.PaintEventArgs e)
+        {
+            if (!_owner._sessionEnded && !_owner._paintingEntrance)
+                base.OnPaintBackground(e);
+        }
+
         protected override void OnPaint(WF.PaintEventArgs e)
         {
+            if (_owner._sessionEnded) return;
             // Skip the clear once a frozen slice covers the surface — a redundant
             // full-monitor fill is expensive enough to show up in the freeze swap.
             if (!_owner.HasFullSurfaceBackground)

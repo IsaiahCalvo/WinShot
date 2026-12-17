@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WinShot — Video Editor" Width="760" Height="600" MinWidth="620" MinHeight="480"
-        Background="{StaticResource WindowBgBrush}" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource WindowBgBrush}" WindowStartupLocation="Manual"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display" KeyDown="OnWindowKeyDown">
 
@@ -15,7 +15,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="{StaticResource WindowBgBrush}" CornerRadius="8" ClipToBounds="True">
+        <Border Grid.Row="0" Background="{StaticResource WindowBgBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="4" CornerRadius="8" ClipToBounds="True">
             <MediaElement x:Name="Media" LoadedBehavior="Manual" UnloadedBehavior="Manual"
                           ScrubbingEnabled="True" Stretch="Uniform"
                           AutomationProperties.Name="Video preview"
@@ -29,12 +29,12 @@
                     AutomationProperties.HelpText="Plays or pauses the preview. Keyboard shortcut: Space."
                     AutomationProperties.AcceleratorKey="Space"/>
             <TextBlock x:Name="TimeLabel" DockPanel.Dock="Right" Foreground="{StaticResource TextPrimaryBrush}" FontSize="{StaticResource TextBody}"
-                       FontFamily="{StaticResource MonoFamily}" VerticalAlignment="Center" Margin="10,0,0,0" Text="0:00 / 0:00"
+                       FontFamily="{StaticResource MonoFamily}" VerticalAlignment="Center" Margin="10,0,0,0" Text="0:00.000 / 0:00.000"
                        AutomationProperties.Name="Current position and video duration"/>
             <TextBlock x:Name="ScrubHint" VerticalAlignment="Center"
                        Foreground="{StaticResource TextSecondaryBrush}" FontSize="{StaticResource TextCaption}"
-                       TextTrimming="CharacterEllipsis" Margin="{StaticResource LabelGutterMargin}"
-                       Text="Drag the filmstrip to scrub, or Tab to it and use the arrow keys. Space plays and pauses."/>
+                       TextTrimming="CharacterEllipsis" Margin="12,0,0,0"
+                       Text="← → step · I / O set trim · Scroll to zoom"/>
         </DockPanel>
 
         <!-- Filmstrip trim timeline: a dark frame-thumbnail track with two
@@ -57,7 +57,7 @@
                     MouseWheel="OnTimelineWheel"
                     Focusable="True" KeyboardNavigation.IsTabStop="True" KeyDown="OnTimelineKeyDown"
                     AutomationProperties.Name="Preview position"
-                    AutomationProperties.HelpText="Use Left and Right Arrow to step a frame, Shift for one second and Control for five. Home and End jump to the ends. Plus and minus zoom the timeline; 0 fits the whole clip.">
+                    AutomationProperties.HelpText="Use Left and Right Arrow to step a frame, Shift for one second and Control for five. Home and End jump to the trim points. I sets the start and O sets the end. Plus and minus zoom the timeline; 0 fits the whole clip.">
                 <Border.Style>
                     <!-- The filmstrip is the only seek control now, so keyboard focus on it
                          has to be visible: the same InfoBrush ring every templated control
@@ -73,7 +73,7 @@
                 </Border.Style>
                 <Canvas x:Name="TimelineCanvas" ClipToBounds="True">
                     <!-- Frame thumbnails (best-effort) live here, added in code. -->
-                    <ItemsControl x:Name="FilmstripItems" Canvas.Left="0" Canvas.Top="0">
+                    <ItemsControl x:Name="FilmstripItems" IsHitTestVisible="False" Canvas.Left="0" Canvas.Top="0">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <Canvas/>
@@ -97,19 +97,19 @@
                                Fill="{StaticResource TextPrimaryBrush}" IsHitTestVisible="False"/>
 
                     <!-- In / out drag handles. -->
-                    <Thumb x:Name="TrimStartThumb" Canvas.Left="0" Canvas.Top="0" Width="12" Height="54"
+                    <Thumb x:Name="TrimStartThumb" Canvas.Left="0" Canvas.Top="0" Width="16" Height="54"
                            Cursor="SizeWE" Focusable="True" IsTabStop="True"
                            AutomationProperties.Name="Trim start"
                            AutomationProperties.HelpText="Use Left and Right Arrow to adjust. Hold Shift for one-second steps or Control for five-second steps."
-                           DragDelta="OnTrimStartDrag" KeyDown="OnTrimStartKeyDown">
+                           DragCompleted="OnTrimCompleted" DragDelta="OnTrimStartDrag" KeyDown="OnTrimStartKeyDown">
                         <Thumb.Template>
                             <ControlTemplate TargetType="Thumb">
                                 <Grid Background="Transparent">
                                     <Border x:Name="KeyboardFocusRing" BorderBrush="Transparent"
-                                            BorderThickness="1" CornerRadius="3" Margin="1"/>
-                                    <Border HorizontalAlignment="Right" Width="6" CornerRadius="3,0,0,3"
+                                            BorderThickness="2" CornerRadius="3" Panel.ZIndex="1"/>
+                                    <Border HorizontalAlignment="Right" Width="9" CornerRadius="3,0,0,3"
                                             Background="{StaticResource AccentBrush}"/>
-                                    <Rectangle HorizontalAlignment="Right" Margin="0,0,2,0" Width="2" Height="18"
+                                    <Rectangle HorizontalAlignment="Right" Margin="0,0,3,0" Width="2" Height="18"
                                                RadiusX="1" RadiusY="1" Fill="{StaticResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <ControlTemplate.Triggers>
@@ -120,19 +120,19 @@
                             </ControlTemplate>
                         </Thumb.Template>
                     </Thumb>
-                    <Thumb x:Name="TrimEndThumb" Canvas.Left="0" Canvas.Top="0" Width="12" Height="54"
+                    <Thumb x:Name="TrimEndThumb" Canvas.Left="0" Canvas.Top="0" Width="16" Height="54"
                            Cursor="SizeWE" Focusable="True" IsTabStop="True"
                            AutomationProperties.Name="Trim end"
                            AutomationProperties.HelpText="Use Left and Right Arrow to adjust. Hold Shift for one-second steps or Control for five-second steps."
-                           DragDelta="OnTrimEndDrag" KeyDown="OnTrimEndKeyDown">
+                           DragCompleted="OnTrimCompleted" DragDelta="OnTrimEndDrag" KeyDown="OnTrimEndKeyDown">
                         <Thumb.Template>
                             <ControlTemplate TargetType="Thumb">
                                 <Grid Background="Transparent">
                                     <Border x:Name="KeyboardFocusRing" BorderBrush="Transparent"
-                                            BorderThickness="1" CornerRadius="3" Margin="1"/>
-                                    <Border HorizontalAlignment="Left" Width="6" CornerRadius="0,3,3,0"
+                                            BorderThickness="2" CornerRadius="3" Panel.ZIndex="1"/>
+                                    <Border HorizontalAlignment="Left" Width="9" CornerRadius="0,3,3,0"
                                             Background="{StaticResource AccentBrush}"/>
-                                    <Rectangle HorizontalAlignment="Left" Margin="2,0,0,0" Width="2" Height="18"
+                                    <Rectangle HorizontalAlignment="Left" Margin="3,0,0,0" Width="2" Height="18"
                                                RadiusX="1" RadiusY="1" Fill="{StaticResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <ControlTemplate.Triggers>
@@ -147,12 +147,12 @@
             </Border>
 
             <Grid Grid.Row="1" Margin="0,6,0,0">
-                <TextBlock x:Name="TrimStartLabel" HorizontalAlignment="Left" Style="{StaticResource FieldLabel}"
+                <TextBlock x:Name="TrimStartLabel" VerticalAlignment="Center" HorizontalAlignment="Left" Style="{StaticResource FieldLabel}"
                            FontFamily="{StaticResource MonoFamily}" Text="In 0:00"/>
-                <TextBlock x:Name="TrimRangeLabel" HorizontalAlignment="Center" Style="{StaticResource FieldLabel}"
+                <TextBlock x:Name="TrimRangeLabel" VerticalAlignment="Center" HorizontalAlignment="Center" Style="{StaticResource FieldLabel}"
                            FontFamily="{StaticResource MonoFamily}" Text="0:00"/>
                 <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
-                    <Button x:Name="BtnZoomFit" Style="{StaticResource PillButtonSecondary}"
+                    <Button x:Name="BtnZoomFit" Height="24" Padding="8,0" Style="{StaticResource PillButtonSecondary}"
                             Content="Fit" MinWidth="52" Visibility="Collapsed"
                             Margin="{StaticResource ChipGutterMargin}" Click="OnZoomFit"
                             AutomationProperties.Name="Fit the whole clip on the timeline"
@@ -169,7 +169,7 @@
                 <TextBlock Style="{StaticResource FieldLabel}" Text="Resolution"/>
                 <!-- Filled in code once the source dimensions are known, so every preset is
                      labelled with the pixels it actually produces for THIS project. -->
-                <ComboBox x:Name="ResolutionCombo" Width="150" Margin="8,0,0,0"
+                <ComboBox x:Name="ResolutionCombo" Width="164" Margin="6,0,0,0"
                           Style="{StaticResource DarkComboBox}" SelectedIndex="0"
                           AutomationProperties.Name="Export resolution"
                           AutomationProperties.HelpText="Choose the output size. Each option shows the pixel dimensions it produces."
@@ -212,7 +212,7 @@
                       Checked="OnOutputSettingsChanged" Unchecked="OnOutputSettingsChanged"/>
             <StackPanel Orientation="Horizontal" Margin="0,4,12,4">
                 <TextBlock Style="{StaticResource FieldLabel}" Text="Volume" Margin="{StaticResource ChipGutterMargin}"/>
-                <Slider x:Name="VolumeSlider" Width="90" MinWidth="90" Style="{StaticResource DarkSlider}" VerticalAlignment="Center"
+                <Slider x:Name="VolumeSlider" Width="82" MinWidth="82" Style="{StaticResource DarkSlider}" VerticalAlignment="Center"
                         Minimum="0" Maximum="1" Value="1" SmallChange="0.05" LargeChange="0.1"
                         Focusable="True" IsTabStop="True"
                         AutomationProperties.Name="Export volume"
@@ -221,7 +221,7 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,4,0,4">
                 <TextBlock Style="{StaticResource FieldLabel}" Text="Save to"/>
-                <ComboBox x:Name="DestinationCombo" Width="150" Margin="8,0,0,0"
+                <ComboBox x:Name="DestinationCombo" Width="164" Margin="6,0,0,0"
                           Style="{StaticResource DarkComboBox}" SelectedIndex="0"
                           AutomationProperties.Name="Export destination"
                           AutomationProperties.HelpText="Choose the folder the exported video is written to."
@@ -239,10 +239,10 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center" Margin="{StaticResource LabelGutterMargin}">
-                <TextBlock x:Name="OutputSummaryText" Foreground="{StaticResource TextPrimaryBrush}" FontSize="{StaticResource TextCaption}"
+                <TextBlock x:Name="OutputSummaryText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource TextPrimaryBrush}" FontSize="{StaticResource TextCaption}"
                            Margin="0,0,0,2" TextTrimming="CharacterEllipsis"
                            AutomationProperties.Name="Output summary"/>
-                <TextBlock x:Name="StatusText" Foreground="{StaticResource TextSecondaryBrush}" FontSize="{StaticResource TextCaption}" TextTrimming="CharacterEllipsis"
+                <TextBlock x:Name="StatusText" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="{StaticResource TextCaption}" TextTrimming="CharacterEllipsis"
                            AutomationProperties.Name="Export status"
                            AutomationProperties.LiveSetting="Polite"/>
                 <ProgressBar x:Name="ExportProgress" Height="6" Margin="0,4,0,0" Maximum="100"

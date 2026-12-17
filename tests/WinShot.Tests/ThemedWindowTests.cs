@@ -66,6 +66,7 @@ public class ThemedWindowTests
                 HistoryOverlayActionsBaseStateSmoke(history, settings);
                 HistoryCaptureRoundTripRefreshSmoke(settings);
                 ShowAndClose(new SettingsWindow(settings));
+                ScreenColorPickerSwatchesSmoke();
                 SettingsWindowShowCloseSmoke(settings);
                 HistoryWindowShowCloseSmoke(history, settings);
                 ShowAndClose(new FastSelfTimerWindow(1));
@@ -85,7 +86,8 @@ public class ThemedWindowTests
                 }));
                 ShowAndClose(ThemedMessageDialog.Build(null!, "Delete item", "Body text").Dialog);
 
-                CreatePrivateForm<FastDisplayPickerDialog>().Close();
+                DisplayPickerSmoke(forRecording: false, "Capture");
+                DisplayPickerSmoke(forRecording: true, "Record");
                 ShowAndClose(new ScrollDimOverlay(new SD.Rectangle(20, 20, 160, 120)));
                 ShowAndClose(new ScrollControlsBar(new SD.Rectangle(20, 20, 160, 120)));
                 ShowAndClose(new ScrollPreviewPanel(new SD.Rectangle(20, 20, 160, 120)));
@@ -152,6 +154,58 @@ public class ThemedWindowTests
         thread.Join();
 
         Assert.Null(failure);
+    }
+
+    private static void ScreenColorPickerSwatchesSmoke()
+    {
+        int newRequests = 0;
+        int settingsRequests = 0;
+        using var picker = new ScreenColorResultsWindow(() => newRequests++, () => settingsRequests++);
+        var dark = SD.Color.FromArgb(17, 43, 56);
+        picker.Prepare();
+        Assert.False(picker.IsPresented);
+        picker.Display(dark, [dark, SD.Color.White]);
+        picker.ShowResults();
+        Assert.True(picker.IsPresented);
+        var firstHandle = picker.Handle;
+        var recents = picker.Controls.OfType<WF.Panel>().Single(panel => panel.AccessibleName == "Recent colors");
+        var swatches = recents.Controls.OfType<ScreenColorResultsWindow.SwatchButton>().ToArray();
+        Assert.Equal(2, swatches.Length);
+        Assert.False(swatches[0].Checked);
+        Assert.True(swatches[1].Checked);
+        Assert.Equal(dark, swatches[1].SwatchColor);
+        swatches[0].PerformClick();
+        Assert.True(swatches[0].Checked);
+        Assert.False(swatches[1].Checked);
+        var hex = picker.Controls.OfType<WF.Panel>().SelectMany(panel => panel.Controls.OfType<WF.TextBox>())
+            .Single(box => box.AccessibleName == "HEX");
+        Assert.Equal("#FFFFFF", hex.Text);
+
+        if (Environment.GetEnvironmentVariable("WINSHOT_RENDER_SELECTOR") == "1" &&
+            Environment.GetEnvironmentVariable("WINSHOT_RENDER_OUT") is { Length: > 0 } output)
+        {
+            System.IO.Directory.CreateDirectory(output);
+            using var image = new SD.Bitmap(picker.Width, picker.Height);
+            picker.DrawToBitmap(image, new SD.Rectangle(SD.Point.Empty, image.Size));
+            image.Save(System.IO.Path.Combine(output, "color-results-native.png"));
+        }
+        picker.Close();
+        Assert.False(picker.IsPresented);
+        Assert.False(picker.IsDisposed);
+
+        picker.Display(dark, [dark]);
+        picker.ShowResults();
+        Assert.True(picker.IsPresented);
+        Assert.Equal(firstHandle, picker.Handle);
+        Assert.Equal("#112B38", hex.Text);
+        Assert.True(swatches[0].Checked);
+        Assert.False(swatches[1].Visible);
+        picker.Controls.OfType<DarkButton>().Single(button => button.AccessibleName == "New color").PerformClick();
+        picker.Controls.OfType<DarkButton>().Single(button => button.AccessibleName == "Color picker settings").PerformClick();
+        Assert.Equal(1, newRequests);
+        Assert.Equal(1, settingsRequests);
+        picker.HideResults();
+        Assert.False(picker.IsPresented);
     }
 
     private static void ShowAndClose(Window window)
@@ -1056,15 +1110,35 @@ public class ThemedWindowTests
             args: args,
             culture: null)!;
 
-    private static T CreatePrivateForm<T>(params object[] args) where T : WF.Form =>
-        (T)Activator.CreateInstance(
-            typeof(T),
-            System.Reflection.BindingFlags.Instance |
-            System.Reflection.BindingFlags.Public |
-            System.Reflection.BindingFlags.NonPublic,
-            binder: null,
-            args: args,
-            culture: null)!;
+    private static void DisplayPickerSmoke(bool forRecording, string action)
+    {
+        using var dialog = new FastDisplayPickerDialog(forRecording);
+        dialog.Show();
+        var confirm = Assert.IsType<DarkButton>(dialog.AcceptButton);
+        var cancel = Assert.IsType<DarkButton>(dialog.CancelButton);
+        Assert.Equal(action, confirm.Text);
+        Assert.False(confirm.Enabled);
+        Assert.True(confirm.Left > cancel.Right);
+
+        var rows = dialog.Controls[0].Controls.OfType<DarkButton>().ToArray();
+        Assert.Equal($"{action} all displays", rows[^1].Text);
+        rows[0].PerformClick();
+        Assert.True(confirm.Enabled);
+
+        if (Environment.GetEnvironmentVariable("WINSHOT_RENDER_SELECTOR") == "1" &&
+            Environment.GetEnvironmentVariable("WINSHOT_RENDER_OUT") is { Length: > 0 } output)
+        {
+            System.IO.Directory.CreateDirectory(output);
+            using var image = new SD.Bitmap(dialog.Width, dialog.Height);
+            dialog.DrawToBitmap(image, new SD.Rectangle(SD.Point.Empty, image.Size));
+            image.Save(System.IO.Path.Combine(output, $"display-picker-{action.ToLowerInvariant()}.png"));
+        }
+
+        confirm.PerformClick();
+        Assert.Equal(WF.DialogResult.OK, dialog.DialogResult);
+        Assert.Equal(WF.Screen.AllScreens[0].Bounds, Assert.Single(dialog.SelectedDisplays!));
+        dialog.Close();
+    }
 
     /// <summary>
     /// Drives the private ReorderSelected for all four z-order moves and an undo round-trip,
@@ -1738,17 +1812,21 @@ public class ThemedWindowTests
         Assert.Contains(overflowPanel.Children.OfType<FrameworkElement>(),
             el => el.Name == "CropCancelBtn");
 
-        // A group chip opens its own strip and arms that strip's first tool; Image is the
-        // one that arms nothing, so clicking it cannot drop the user into a crop.
+        // Image leaves drawing mode and opens its actions without starting a crop.
         ((Button)editor.FindName("DrawGroupBtn")!).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         editor.UpdateLayout();
         Assert.Equal(Visibility.Visible, ((StackPanel)editor.FindName("DrawGroupPanel")!).Visibility);
         Assert.True(((RadioButton)editor.FindName("FreehandToolBtn")!).IsChecked);
-        ((Button)editor.FindName("ImageGroupBtn")!).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        var imageButton = (Button)editor.FindName("ImageGroupBtn")!;
+        var imagePanel = (StackPanel)editor.FindName("ImageGroupPanel")!;
+        imageButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         editor.UpdateLayout();
-        Assert.True(((RadioButton)editor.FindName("FreehandToolBtn")!).IsChecked);
-
-        ((RadioButton)editor.FindName("SelectToolBtn")!).IsChecked = true;
+        Assert.True(((RadioButton)editor.FindName("SelectToolBtn")!).IsChecked);
+        Assert.True(imagePanel.IsVisible);
+        Assert.False(cropPanel.IsVisible);
+        imageButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        editor.UpdateLayout();
+        Assert.False(imagePanel.IsVisible);
 
         // The zoom readout is written in one place, on every view change — the old label +
         // combo pair went stale after a wheel zoom and never came back. The percentages
@@ -2507,6 +2585,26 @@ public class ThemedWindowTests
         Assert.True(edit);
         Assert.True(ocr);
         Assert.True(background);
+
+        bool resizeDialogOwnedByCard = false;
+        var cancelResize = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        cancelResize.Tick += (_, _) =>
+        {
+            if (Application.Current.Windows.OfType<ResizeDialog>().SingleOrDefault() is { } dialog)
+            {
+                resizeDialogOwnedByCard = new System.Windows.Interop.WindowInteropHelper(dialog).Owner == overlay.Handle;
+                dialog.Close();
+            }
+        };
+        cancelResize.Start();
+        try
+        {
+            typeof(FastQuickActionsWindow).GetMethod("ResizeImage",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(overlay, null);
+        }
+        finally { cancelResize.Stop(); }
+        Assert.True(resizeDialogOwnedByCard);
     }
 
     private static void InvokeQuickAction(FastQuickActionsWindow overlay, string tipPrefix)
@@ -2654,6 +2752,8 @@ public class ThemedWindowTests
 
             // The About pane's disclosures start closed, reveal what they name, and fade
             // back out rather than snapping — which is why this half needs animations off.
+            window.SelectAboutTab();
+            PumpDispatcherOnce();
             var diagnostics = (ToggleButton)window.FindName("AboutDiagnosticsToggle")!;
             var diagnosticsPanel = (StackPanel)window.FindName("AboutDiagnosticsPanel")!;
             var notices = (ToggleButton)window.FindName("AboutNoticesToggle")!;

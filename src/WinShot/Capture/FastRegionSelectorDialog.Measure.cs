@@ -1433,20 +1433,7 @@ public sealed partial class FastRegionSelectorDialog
         SD.Rectangle local = ToLocal(screenRect, monitorBounds);
         int room = MeasurePillRoom(WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds));
         local.Inflate(room, room);
-        return local.IntersectsWith(ClipRect(g, monitorBounds.Size));
-    }
-
-    /// <summary>The invalid region as a pane-local rect, clamped to the pane. GDI+ reports an
-    /// unclipped surface as a rect of floats far outside int range, so this cannot go through
-    /// Rectangle.Ceiling.</summary>
-    internal static SD.Rectangle ClipRect(SD.Graphics g, SD.Size clientSize)
-    {
-        SD.RectangleF c = g.ClipBounds;
-        int left = (int)Math.Clamp(Math.Floor(c.Left), 0, clientSize.Width);
-        int top = (int)Math.Clamp(Math.Floor(c.Top), 0, clientSize.Height);
-        int right = (int)Math.Clamp(Math.Ceiling(c.Right), 0, clientSize.Width);
-        int bottom = (int)Math.Clamp(Math.Ceiling(c.Bottom), 0, clientSize.Height);
-        return SD.Rectangle.FromLTRB(left, top, right, bottom);
+        return local.IntersectsWith(SelectorChrome.ClipRect(g, monitorBounds.Size));
     }
 
     private void PaintHolds(SD.Graphics g, SD.Rectangle monitorBounds, SD.Color crimson)

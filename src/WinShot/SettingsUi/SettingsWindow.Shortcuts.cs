@@ -62,17 +62,10 @@ public partial class SettingsWindow
     /// <summary>The complete list of shortcuts registered and dispatched by App.xaml.cs.</summary>
     private static ShortcutSection[] BuildShortcutCatalog() =>
     [
-        new ShortcutSection { Title = "General", Items =
+        new ShortcutSection { Title = "Capture", Items =
         [
             Real("all-in-one", "All-in-one", "All-in-one capture",
                  s => s.HotkeyAllInOne, (s, v) => s.HotkeyAllInOne = v),
-            Real("measure", "Measure on screen", "Measure on screen",
-                 s => s.HotkeyMeasure, (s, v) => s.HotkeyMeasure = v),
-            Real("history", "Capture History", "Capture history",
-                 s => s.HotkeyHistory, (s, v) => s.HotkeyHistory = v),
-        ]},
-        new ShortcutSection { Title = "Screenshots", Items =
-        [
             Real("capture-area", "Capture region", "Capture region",
                  s => s.HotkeyCaptureRegion, (s, v) => s.HotkeyCaptureRegion = v),
             Real("capture-previous", "Capture previous region", "Repeat previous region",
@@ -85,46 +78,43 @@ public partial class SettingsWindow
             Bound("capture-display", "Capture display", "Capture display"),
             Real("self-timer", "Capture fullscreen (self-timer)", "Self-timer capture",
                  s => s.HotkeySelfTimer, (s, v) => s.HotkeySelfTimer = v),
+            Real("scrolling-capture", "Scrolling capture", "Scrolling capture",
+                 s => s.HotkeyScrolling, (s, v) => s.HotkeyScrolling = v),
+            Bound("scroll-horizontal", "Horizontal scrolling capture", "Horizontal scrolling capture"),
+            Bound("scroll-up", "Upward scrolling capture", "Scrolling capture (upward)"),
+            Real("capture-text", "Capture text", "Capture text (OCR)",
+                 s => s.HotkeyOcr, (s, v) => s.HotkeyOcr = v),
         ]},
-        new ShortcutSection { Title = "Screen recording", Items =
+        new ShortcutSection { Title = "Recording", Items =
         [
             Real("record-screen", "Record screen", "Record screen",
                  s => s.HotkeyRecord, (s, v) => s.HotkeyRecord = v),
             Bound("record-display", "Record display", "Record display"),
         ]},
-        new ShortcutSection { Title = "Scrolling capture", Items =
+        new ShortcutSection { Title = "Tools", Items =
         [
-            Real("scrolling-capture", "Scrolling capture", "Scrolling capture",
-                 s => s.HotkeyScrolling, (s, v) => s.HotkeyScrolling = v),
-            Bound("scroll-horizontal", "Horizontal scrolling capture", "Horizontal scrolling capture"),
-            Bound("scroll-up", "Upward scrolling capture", "Scrolling capture (upward)"),
-        ]},
-        new ShortcutSection { Title = "Text recognition", Items =
-        [
-            Real("capture-text", "Capture text", "Capture text (OCR)",
-                 s => s.HotkeyOcr, (s, v) => s.HotkeyOcr = v),
-        ]},
-        new ShortcutSection { Title = "Pinned screenshots", Items =
-        [
+            Real("measure", "Measure on screen", "Measure on screen",
+                 s => s.HotkeyMeasure, (s, v) => s.HotkeyMeasure = v),
+            Real("pick-color", "Pick screen color", "Pick screen color",
+                 s => s.HotkeyPickColor, (s, v) => s.HotkeyPickColor = v),
             Real("pin-toggle-visibility", "Toggle pins visibility", "Toggle pins visibility",
                  s => s.HotkeyPinToggleVisibility, (s, v) => s.HotkeyPinToggleVisibility = v),
             Real("pin-close-all", "Close all pins", "Close all pins",
                  s => s.HotkeyPinCloseAll, (s, v) => s.HotkeyPinCloseAll = v),
             Real("pin-last", "Pin last screenshot", "Pin last screenshot",
                  s => s.HotkeyPinLast, (s, v) => s.HotkeyPinLast = v),
-        ]},
-        new ShortcutSection { Title = "Windows and files", Items =
-        [
-            Real("load-clipboard", "Open clipboard image", "Open clipboard image",
-                 s => s.HotkeyLoadClipboard, (s, v) => s.HotkeyLoadClipboard = v),
-            Bound("open-image", "Open image", "Open image"),
             Bound("pin-to-screen", "Pin an image to the screen", "Pin an image to the screen"),
-            Bound("restore-last", "Restore recently closed", "Restore recently closed"),
             Bound("unlock-pins", "Unlock pinned windows", "Unlock pinned windows"),
             Bound("toggle-desktop-icons", "Hide or show desktop icons", "Hide or show desktop icons"),
         ]},
         new ShortcutSection { Title = "App", Items =
         [
+            Real("history", "Capture History", "Capture history",
+                 s => s.HotkeyHistory, (s, v) => s.HotkeyHistory = v),
+            Real("load-clipboard", "Open clipboard image", "Open clipboard image",
+                 s => s.HotkeyLoadClipboard, (s, v) => s.HotkeyLoadClipboard = v),
+            Bound("open-image", "Open image", "Open image"),
+            Bound("restore-last", "Restore recently closed", "Restore recently closed"),
             Bound("settings", "Settings", "Settings"),
             Bound("about", "About WinShot", "About WinShot"),
         ]},
@@ -133,45 +123,71 @@ public partial class SettingsWindow
     private IEnumerable<ShortcutDef> AllShortcutDefs() =>
         _shortcutCatalog.SelectMany(section => section.Items);
 
+    private const string ShortcutHelp = "Press the desired key combination. Clear the field to disable this shortcut.";
+    private readonly Dictionary<HotkeyBox, Border> _shortcutWarnings = new();
+
     private void BuildShortcutsTab()
     {
         _shortcutCatalog = BuildShortcutCatalog();
         var sepStyle = (Style)FindResource("GroupSep");
-        var categoryStyle = (Style)FindResource("ShortcutCategory");
-        var rowLabelStyle = (Style)FindResource("RowLabel");
-
+        var titleStyle = (Style)FindResource("CardTitle");
+        var cardStyle = (Style)FindResource("Card");
+        var rowStyle = (Style)FindResource("Row");
+        var clearStyle = (Style)FindResource("ClearShortcut");
+        var labelStyle = (Style)FindResource("RowLabel");
         int tabIndex = 100;
-        bool firstSection = true;
         foreach (var section in _shortcutCatalog)
         {
-            if (!firstSection)
-                ShortcutsHost.Children.Add(new Rectangle { Style = sepStyle });
-            firstSection = false;
-
-            ShortcutsHost.Children.Add(new TextBlock { Style = categoryStyle, Text = section.Title });
-
+            var rows = new StackPanel();
+            ShortcutsHost.Children.Add(new TextBlock { Style = titleStyle, Text = section.Title });
+            ShortcutsHost.Children.Add(new Border { Style = cardStyle, Child = rows });
             foreach (var item in section.Items)
             {
-                // Same label + control column every other tab uses (RowLabel,
-                // SettingsRowLabelWidth / SettingsRowIndent in Theme.xaml), so
-                // switching tabs never re-anchors the content grid.
-                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4), LastChildFill = false };
-                row.Children.Add(new TextBlock
-                {
-                    Style = rowLabelStyle,
-                    Text = item.Label,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-
-                var box = new HotkeyBox { Width = 180, TabIndex = tabIndex++ };
+                if (rows.Children.Count > 0)
+                    rows.Children.Add(new Rectangle { Style = sepStyle });
+                var row = new DockPanel { Style = rowStyle };
+                var box = new HotkeyBox { Width = 212, TabIndex = tabIndex++ };
                 AutomationProperties.SetName(box, $"{item.Label} shortcut");
-                AutomationProperties.SetHelpText(
-                    box,
-                    "Press the desired key combination. Clear the field to disable this shortcut.");
-                row.Children.Add(box);
+                AutomationProperties.SetHelpText(box, ShortcutHelp);
                 _shortcutBoxes[item.Key] = box;
 
-                ShortcutsHost.Children.Add(row);
+                var clear = new Button { Style = clearStyle, TabIndex = tabIndex++, Visibility = Visibility.Hidden };
+                AutomationProperties.SetName(clear, $"Clear {item.Label} shortcut");
+                clear.ToolTip = "Clear shortcut";
+                clear.Click += (_, _) =>
+                {
+                    // Leave capture mode before clearing, or losing focus restores the old chord.
+                    clear.Focus();
+                    box.Clear();
+                    RefreshInlineHotkeyConflicts();
+                };
+                box.TextChanged += (_, _) =>
+                    clear.Visibility = box.Text.Length == 0 ? Visibility.Hidden : Visibility.Visible;
+
+                var warning = new Border
+                {
+                    Background = (Brush)FindResource("SurfaceAltBrush"),
+                    CornerRadius = new CornerRadius(6),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(0, 0, 10, 0),
+                    Visibility = Visibility.Collapsed,
+                    Child = new TextBlock
+                    {
+                        Text = "Conflict",
+                        Foreground = ErrorBrush,
+                        FontSize = (double)FindResource("TextCaption"),
+                        FontWeight = FontWeights.SemiBold,
+                    },
+                };
+                _shortcutWarnings.Add(box, warning);
+                foreach (FrameworkElement control in new FrameworkElement[] { clear, box, warning })
+                {
+                    DockPanel.SetDock(control, Dock.Right);
+                    row.Children.Add(control);
+                }
+                row.Children.Add(new TextBlock { Style = labelStyle, Width = double.NaN, Text = item.Label });
+                rows.Children.Add(row);
             }
         }
     }

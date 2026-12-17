@@ -93,6 +93,11 @@ public partial class EditorWindow
     {
         if (_lassoPoints.Count > 0 && (p - _lassoPoints[^1]).Length * _zoom < 2) return;
         _lassoPoints.Add(p);
+        DrawLasso();
+    }
+
+    private void DrawLasso()
+    {
         if (!_marqueeArmed || _lassoPoints.Count < 2) return;
         if (_lassoPath is null)
         {
@@ -108,7 +113,7 @@ public partial class EditorWindow
         // Survey getLassoModeFromTrail: the first sideways travel of 5 px picks the mode, as
         // the box does. Right = Window (blue, solid: only what is wholly inside); left =
         // Crossing (green, dashed 5 5: anything the loop touches).
-        bool crossing = LassoModeFromTrail(_lassoPoints, _zoom) == MarqueeMode.Crossing;
+        bool crossing = (_marqueeOverride ?? LassoModeFromTrail(_lassoPoints, _zoom)) == MarqueeMode.Crossing;
         _lassoPath.Stroke = new SolidColorBrush(crossing
             ? Color.FromArgb(0xCC, 0x00, 0xC8, 0x64) : Color.FromArgb(0xCC, 0x00, 0x64, 0xFF));
         _lassoPath.Fill = new SolidColorBrush(crossing
@@ -176,7 +181,7 @@ public partial class EditorWindow
         _lassoPoints.Add(release);
         if (_lassoPoints.Count < 3) return hits;
         Geometry lasso = LassoGeometry(_lassoPoints);
-        bool crossing = LassoModeFromTrail(_lassoPoints, _zoom) == MarqueeMode.Crossing;
+        bool crossing = (_marqueeOverride ?? LassoModeFromTrail(_lassoPoints, _zoom)) == MarqueeMode.Crossing;
         foreach (UIElement child in AnnotationCanvas.Children)
         {
             if (child is TextBox) continue;

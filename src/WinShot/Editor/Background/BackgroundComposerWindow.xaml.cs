@@ -43,6 +43,7 @@ public partial class BackgroundComposerWindow : Window
     private int _canvasW;
     private int _canvasH;
     private bool _ready;
+    private bool _closed;
     private bool _suppressBg;
     private bool _allowPreviewShadow;
     private bool _compositionInitialized;
@@ -78,9 +79,12 @@ public partial class BackgroundComposerWindow : Window
         {
             // Cancel before reading the state: a half-finished glide is not the
             // composition the user chose, and a live tween holds the timer clock.
+            _closed = true;
+            _ready = false;
             _stateTween?.Dispose();
             _stateTween = null;
-            RememberLastUsed();
+            try { RememberLastUsed(); }
+            catch (Exception ex) { Log.Error("Saving background preferences failed", ex); }
             // The shot-brush / blurred-backdrop conversions may still be queued on the
             // bitmap-source worker; disposing directly here races their Clone ("Parameter
             // is not valid" → blank composer/editor). Dispose behind the queue instead.
@@ -94,29 +98,40 @@ public partial class BackgroundComposerWindow : Window
         ContentRendered += (_, _) =>
         {
             Log.Info($"Perf background composer content rendered internal: {_startup.ElapsedMilliseconds} ms");
-            Dispatcher.BeginInvoke(
-                DispatcherPriority.Background,
-                new Action(() =>
-                {
-                    _allowPreviewShadow = true;
-                    EnsureCompositionInitialized();
-                    UpdateComposition();
-                    PreviewBox.Visibility = Visibility.Visible;
-                    ComposerControls.Visibility = Visibility.Visible;
-                    if (_bgSwatches.Count == 0)
+            if (_closed || Dispatcher.HasShutdownStarted) return;
+            try
+            {
+                Dispatcher.BeginInvoke(
+                    DispatcherPriority.Background, new Action(() =>
                     {
-                        BuildBackgroundPickers();
-                        if (_bgSwatches.Count > 0)
-                            _bgSwatches[0].IsChecked = true; // applies the first preset
-                        LoadPresets();
-                    }
-
-                    _ = LoadShotBrushAsync(source);
-
-                    Log.Info($"Perf background composer deferred init: {_startup.ElapsedMilliseconds} ms");
-                }));
+                        if (_closed) return;
+                        try { InitializePreview(); }
+                        catch (Exception ex) { Log.Error("Initializing background preview failed", ex); }
+                    }));
+            }
+            catch (InvalidOperationException ex) { Log.Error("Composer dispatcher unavailable", ex); }
         };
         DarkTitleBar.Apply(this);
+    }
+
+    private void InitializePreview()
+    {
+        _allowPreviewShadow = true;
+        _compositionInitialized = true;
+        UpdateComposition();
+        PreviewBox.Visibility = Visibility.Visible;
+        ComposerControls.Visibility = Visibility.Visible;
+        if (_bgSwatches.Count == 0)
+        {
+            BuildBackgroundPickers();
+            if (_bgSwatches.Count > 0)
+                _bgSwatches[0].IsChecked = true; // applies the first preset
+            LoadPresets();
+        }
+
+        _ = LoadShotBrushAsync(_source);
+
+        Log.Info($"Perf background composer deferred init: {_startup.ElapsedMilliseconds} ms");
     }
 
     private async Task LoadShotBrushAsync(SD.Bitmap source)
@@ -124,8 +139,10 @@ public partial class BackgroundComposerWindow : Window
         try
         {
             var image = await CaptureService.ToBitmapSourceSnapshotAsync(source);
+            if (_closed || Dispatcher.HasShutdownStarted) return;
             await Dispatcher.InvokeAsync(() =>
             {
+                if (_closed) return;
                 var shot = new ImageBrush(image) { Stretch = Stretch.Fill };
                 RenderOptions.SetBitmapScalingMode(shot, BitmapScalingMode.HighQuality);
                 ShotSurface.Background = shot;
@@ -173,7 +190,7 @@ public partial class BackgroundComposerWindow : Window
         ShotBorder.Height = layout.SourceSize.Height;
         ShotBorder.Padding = new Thickness(inset);
         ShotBorder.CornerRadius = new CornerRadius(radius);
-        ShotBorder.Background = inset > 0 ? InsetFrameBrush() : null;
+        ShotBorder.Background = inset > 0 ? Brushes.White : null;
         ShotSurface.CornerRadius = new CornerRadius(Math.Max(0, radius - inset));
 
         // Anchor the shot inside the (possibly oversized) canvas. The minimum
@@ -181,16 +198,15 @@ public partial class BackgroundComposerWindow : Window
         // distributed per the alignment picker.
         ApplyAnchor(EffectiveMargins(layout.Margin));
 
-        if (ShadowCheck.IsChecked == true)
+        if (ShadowCheck.IsChecked == true && _allowPreviewShadow)
         {
-            ShotBorder.Effect = _allowPreviewShadow
-                ? CreateShadowEffect(RenderingBias.Performance)
-                : null;
+            // Radius/padding changes do not need a new effect or an invalidated shadow.
+            if (ShotBorder.Effect is not DropShadowEffect shadow ||
+                shadow.BlurRadius != BlurSlider.Value || shadow.Opacity != ShadowOpacitySlider.Value)
+                ShotBorder.Effect = CreateShadowEffect(RenderingBias.Performance);
         }
-        else
-        {
+        else if (ShotBorder.Effect != null)
             ShotBorder.Effect = null;
-        }
 
         SizeLabel.Text = $"{_canvasW} x {_canvasH} px";
     }
@@ -278,17 +294,6 @@ public partial class BackgroundComposerWindow : Window
             Log.Error("Background composer content-bounds measurement failed", ex);
             return new SD.Rectangle(0, 0, _srcW, _srcH);
         }
-    }
-
-    /// <summary>
-    /// The inset frame's fill. White reads as a card on every backdrop in the set, and it
-    /// is what the shot's own rounded corner is cut out of.
-    /// </summary>
-    private static Brush InsetFrameBrush()
-    {
-        var brush = new SolidColorBrush(Colors.White);
-        brush.Freeze();
-        return brush;
     }
 
     /// <summary>
@@ -494,9 +499,13 @@ public partial class BackgroundComposerWindow : Window
             ("Blurred · dark", Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
         };
 
+        // Each swatch owns a frozen brush. Only the tint differs, so render
+        // the Gaussian once, then composite over that same immutable image.
+        BitmapSource? blurred = TryBlur(baseImage);
+        if (blurred == null) return;
         foreach (var (name, tint) in variants)
         {
-            ImageBrush? brush = TryMakeFrostedBrush(baseImage, tint);
+            ImageBrush? brush = TryMakeFrostedBrush(blurred, tint);
             if (brush == null)
                 continue;
 
@@ -510,11 +519,9 @@ public partial class BackgroundComposerWindow : Window
     }
 
     /// <summary>
-    /// Renders <paramref name="image"/> through a heavy gaussian <see cref="BlurEffect"/>
-    /// (optionally over a tint overlay) into a frozen bitmap and wraps it in a
-    /// UniformToFill ImageBrush so it scales to fill the canvas behind the shot.
+    /// Renders the common backdrop once at the bounded preview resolution.
     /// </summary>
-    private static ImageBrush? TryMakeFrostedBrush(BitmapSource image, Color? tint)
+    private static BitmapSource? TryBlur(BitmapSource image)
     {
         try
         {
@@ -544,22 +551,32 @@ public partial class BackgroundComposerWindow : Window
             var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
             rtb.Render(visual);
 
-            if (tint is Color overlay)
-            {
-                var dv = new DrawingVisual();
-                using (var dc = dv.RenderOpen())
-                {
-                    dc.DrawImage(rtb, new Rect(0, 0, w, h));
-                    dc.DrawRectangle(new SolidColorBrush(overlay), null, new Rect(0, 0, w, h));
-                }
-                var tinted = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-                tinted.Render(dv);
-                tinted.Freeze();
-                return MakeFillBrush(tinted);
-            }
-
             rtb.Freeze();
-            return MakeFillBrush(rtb);
+            return rtb;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Background composer blur failed", ex);
+            return null;
+        }
+    }
+
+    private static ImageBrush? TryMakeFrostedBrush(BitmapSource blurred, Color? tint)
+    {
+        try
+        {
+            if (tint is not Color overlay) return MakeFillBrush(blurred);
+            var rect = new Rect(0, 0, blurred.PixelWidth, blurred.PixelHeight);
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                dc.DrawImage(blurred, rect);
+                dc.DrawRectangle(new SolidColorBrush(overlay), null, rect);
+            }
+            var tinted = new RenderTargetBitmap(blurred.PixelWidth, blurred.PixelHeight, 96, 96, PixelFormats.Pbgra32);
+            tinted.Render(dv);
+            tinted.Freeze();
+            return MakeFillBrush(tinted);
         }
         catch (Exception ex)
         {
@@ -1185,13 +1202,27 @@ public partial class BackgroundComposerWindow : Window
         try
         {
             ComposeRoot.UpdateLayout();
-            return BitmapEffects.RenderVisual(ComposeRoot, _canvasW, _canvasH);
+            return RenderComposition(ComposeRoot, _canvasW, _canvasH);
         }
         finally
         {
             ShotBorder.Effect = previousEffect;
             if (transparent) ComposeRoot.Background = previousBackdrop;
         }
+    }
+
+    internal static SD.Bitmap RenderComposition(Grid root, int width, int height)
+    {
+        // Match the VisualBrush mapping in BitmapEffects.RenderVisual. WIC
+        // can convert premultiplied pixels directly, without a PNG round trip.
+        var bounds = new Rect(0, 0, width, height);
+        var brush = new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds };
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawRectangle(brush, null, bounds);
+        var rendered = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        rendered.Render(visual);
+        return CaptureService.CopyToDetachedArgb(rendered);
     }
 
     private async void OnCopy(object sender, RoutedEventArgs e)
@@ -1208,8 +1239,11 @@ public partial class BackgroundComposerWindow : Window
             Log.Error("Background composer copy failed", ex);
             // Success flashes the button; failure used to do nothing at all, so a busy
             // clipboard read as "Copy" simply not registering the click.
-            if (IsVisible)
-                ThemedMessageDialog.Show(this, "Copy failed", FriendlyError.For(ex));
+            if (IsVisible && !_closed)
+            {
+                try { ThemedMessageDialog.Show(this, "Copy failed", FriendlyError.For(ex)); }
+                catch (Exception error) { Log.Error("Composer feedback failed", error); }
+            }
         }
     }
 
@@ -1248,8 +1282,11 @@ public partial class BackgroundComposerWindow : Window
             Log.Error("Background composer save failed", ex);
             // Same reason as Copy above: a full disk, a locked file or a read-only folder
             // used to leave the pill un-flashed and say nothing at all.
-            if (IsVisible)
-                ThemedMessageDialog.Show(this, "Save failed", FriendlyError.For(ex));
+            if (IsVisible && !_closed)
+            {
+                try { ThemedMessageDialog.Show(this, "Save failed", FriendlyError.For(ex)); }
+                catch (Exception error) { Log.Error("Composer feedback failed", error); }
+            }
         }
     }
 

@@ -70,7 +70,7 @@ public partial class EditorWindow : Window
         };
         SeedTextFormatFromMeta((AnnotationData)visual.Tag);
         UpdateContextPanels(); // brings up the rich-text row for the now-open editor
-        Dispatcher.InvokeAsync(() => tb.Focus());
+        PostEditorUpdate(() => tb.Focus());
     }
 
     /// <summary>
@@ -140,6 +140,7 @@ public partial class EditorWindow : Window
         double grown = Math.Max(_calloutEditorFloorH,
             MeasureCalloutText(visual, tb.Text ?? "", layout.Box.Width));
         if (Math.Abs(grown - layout.Box.Height) < 0.5) return;
+        QueueCanvasBoundsRefresh();
         ApplyCalloutLayout(visual, layout.WithBox(
             new Rect(layout.Box.X, layout.Box.Y, layout.Box.Width, grown)));
         tb.Height = visual.Layout.RenderBox.Height;
@@ -278,7 +279,7 @@ public partial class EditorWindow : Window
         _activeText = tb;
         HookTextEditor(tb);
         UpdateContextPanels(); // brings up the rich-text row for the now-open editor
-        Dispatcher.InvokeAsync(() => tb.Focus());
+        PostEditorUpdate(() => tb.Focus());
     }
 
     /// <summary>
@@ -378,7 +379,7 @@ public partial class EditorWindow : Window
         SeedTextFormatFromMeta(meta);
         UpdateSelectionVisual(); // hides the handles while the editor owns the box
         UpdateContextPanels(); // brings up the rich-text row for the now-open editor
-        Dispatcher.InvokeAsync(() =>
+        PostEditorUpdate(() =>
         {
             tb.Focus();
             tb.SelectAll();
@@ -496,7 +497,7 @@ public partial class EditorWindow : Window
         HookTextEditor(tb);
         UpdateSelectionVisual(); // hides the handles while the editor owns the box
         UpdateContextPanels(); // brings up the rich-text row for the now-open editor
-        Dispatcher.InvokeAsync(() =>
+        PostEditorUpdate(() =>
         {
             tb.Focus();
             tb.SelectAll();
@@ -575,7 +576,7 @@ public partial class EditorWindow : Window
         if (!IsFormatChrome(newFocus)) return false;
         if (newFocus is not System.Windows.Controls.Primitives.Selector
             && newFocus is not ComboBoxItem)
-            Dispatcher.BeginInvoke(() => tb.Focus(), DispatcherPriority.Input);
+            PostEditorUpdate(() => tb.Focus(), DispatcherPriority.Input);
         return true;
     }
 
@@ -585,6 +586,7 @@ public partial class EditorWindow : Window
         double grown = Math.Max(floorH, MeasureText(tb, inner).ContentHeight + 2 * AnnotationFactory.TextPadding);
         if (Math.Abs(grown - tb.Height) >= 0.5)
         {
+            QueueCanvasBoundsRefresh();
             tb.Height = grown;
             // The commit reads _activeTextBox, so the grown height has to land there too.
             if (_activeTextBox is Rect r) _activeTextBox = new Rect(r.X, r.Y, r.Width, grown);
@@ -860,8 +862,11 @@ public partial class EditorWindow : Window
             if (partial)
             {
                 var path = (Path)fe;
-                Vector off = ElementOffset(path);
-                var world = TranslateGeometry(path.Data!, off);
+                // RenderTransform carries only rotation and translation. Move the circular
+                // eraser into that frame so resized ink keeps its own elliptical transform.
+                var local = InkLocalTransform(path);
+                var localCut = local.IsIdentity ? cut : PaperInk.EraserStroke(
+                    [local.Transform(from), local.Transform(to)], _gestureEraserSize);
                 // Survey layers these the OPPOSITE way round from what WinShot did. Candidacy
                 // for the authoritative pointer-up carve is decided by a CONSERVATIVE padded
                 // AABB that "must NEVER reject an object the real hit test would accept"
@@ -869,16 +874,16 @@ public partial class EditorWindow : Window
                 // the exact boolean is used only for the live preview. Gating the SNAPSHOT on
                 // the exact test meant one rejected - or one failed - segment dropped the
                 // stroke from the commit carve entirely, silently and permanently.
-                if (!BoundsOverlap(world.Bounds, (meta.Thickness ?? 1) / 2 + EraserBoundsPad,
-                                   cut.Bounds, _gestureEraserSize / 2 + EraserBoundsPad))
+                if (!BoundsOverlap(path.Data.Bounds, (meta.Thickness ?? 1) / 2 + EraserBoundsPad,
+                                   localCut.Bounds, _gestureEraserSize / 2 + EraserBoundsPad))
                     continue;
                 if (!_eraseBefore.ContainsKey(path))
                     _eraseBefore[path] = path.Data!.CloneCurrentValue();
                 // Preview only, and fail OPEN: Survey's partial branch has no touch pre-test at
                 // all and calls subtractPolygonRecord unconditionally (:2519-2538). A false
                 // positive costs one null-safe Subtract; a false negative would show stale ink.
-                if (GeometriesOverlap(world, cut) == false) continue;
-                var after = PaperInk.Subtract(world, cut);
+                if (GeometriesOverlap(path.Data, localCut) == false) continue;
+                var after = PaperInk.Subtract(path.Data, localCut);
                 // A failed cut is Survey's failed leaf: leave the preview alone. Deleting here
                 // (which "empty" used to mean) was silent data loss.
                 if (after is null) continue;
@@ -886,7 +891,7 @@ public partial class EditorWindow : Window
                 // subtraction (paperAnnotationGeometry.js:2258-2266); its drag preview is a mask
                 // carve that shows the same hairline residue until commit. Re-culling per sample
                 // made the surviving piece count a function of pointer sample density.
-                path.Data = TranslateGeometry(after, new Vector(-off.X, -off.Y));
+                path.Data = after;
                 changed = true;
             }
             else if (HitsEraser(fe, cut))
@@ -921,17 +926,23 @@ public partial class EditorWindow : Window
         if (_eraserPoints.Count > 0 && release != _eraserPoints[^1])
             _eraserPoints.Add(release);
 
-        var inkEdits = new List<(Path path, Geometry before, Geometry? after)>();
+        var inkEdits = new List<(Path path, Geometry before, Geometry after, InkCut[]? oldCuts, InkCut[] cuts)>();
         foreach (var (path, before) in _eraseBefore.Select(kv => (kv.Key, kv.Value)).ToList())
         {
-            Vector off = ElementOffset(path);
-            var carved = PaperInk.SubtractStroke(
-                TranslateGeometry(before, off), _eraserPoints, _gestureEraserSize);
+            var local = InkLocalTransform(path);
+            var samples = _eraserPoints.Select(p => local.Transform(p)).ToArray();
+            // A padded bounds hit alone must not leave a latent cut that appears
+            // much later when the user thickens the stroke.
+            if (GeometriesOverlap(before, PaperInk.EraserStroke(samples, _gestureEraserSize)) == false)
+            {
+                path.Data = before;
+                continue;
+            }
+            var carved = PaperInk.SubtractStroke(before, samples, _gestureEraserSize);
             // Survey culls the hairline crescents boolean subtraction leaves behind
             // (cullInkSliverPolygons, paperAnnotationGeometry.js:1586-1615) using the
             // annotation's own sourceWidth - once, here, then decides emptiness from what survives.
-            carved = PaperInk.CullSlivers(carved, (path.Tag as AnnotationData)?.Thickness ?? 1);
-            var after = TranslateGeometry(carved, new Vector(-off.X, -off.Y));
+            var after = PaperInk.CullSlivers(carved, (path.Tag as AnnotationData)?.Thickness ?? 1);
             if (PaperInk.IsEmpty(after))
             {
                 path.Data = before; // undo baseline; the element leaves the canvas instead
@@ -946,7 +957,10 @@ public partial class EditorWindow : Window
                 if (!AnnotationCanvas.Children.Contains(path))
                     AnnotationCanvas.Children.Add(path);
                 path.Data = after;
-                inkEdits.Add((path, before, after));
+                var meta = (AnnotationData)path.Tag;
+                var oldCuts = meta.InkCuts;
+                meta.InkCuts = [.. oldCuts ?? [], InkCut.Capture(samples, _gestureEraserSize)];
+                inkEdits.Add((path, before, after, oldCuts, meta.InkCuts));
             }
         }
         _eraserPoints.Clear();
@@ -967,27 +981,29 @@ public partial class EditorWindow : Window
                     if (!AnnotationCanvas.Children.Contains(el))
                         AnnotationCanvas.Children.Add(el);
                 }
-                foreach (var (path, before, _) in inkEdits)
-                    path.Data = before;
+                foreach (var edit in inkEdits)
+                {
+                    edit.path.Data = edit.before;
+                    ((AnnotationData)edit.path.Tag).InkCuts = edit.oldCuts;
+                }
             },
             redo: () =>
             {
                 foreach (var el in removed)
                     AnnotationCanvas.Children.Remove(el);
-                foreach (var (path, _, after) in inkEdits)
-                    path.Data = after;
+                foreach (var edit in inkEdits)
+                {
+                    edit.path.Data = edit.after;
+                    ((AnnotationData)edit.path.Tag).InkCuts = edit.cuts;
+                }
             }), apply: false);
     }
 
-    private static Geometry TranslateGeometry(Geometry geometry, Vector offset)
+    private static Matrix InkLocalTransform(Path path)
     {
-        if (offset.Length < 0.01) return geometry;
-        var copy = geometry.CloneCurrentValue();
-        copy.Transform = new TranslateTransform(offset.X, offset.Y);
-        // Baking a translation must not coarsen the outline, so flatten at PaperInk.Tolerance
-        // and never at WPF's 0.25 absolute default, which turned a 1px stroke's round caps into
-        // triangles every time an erase or a move round-tripped through here.
-        return copy.GetFlattenedPathGeometry(PaperInk.Tolerance, ToleranceType.Absolute);
+        Matrix matrix = path.RenderTransform?.Value ?? Matrix.Identity;
+        matrix.Invert();
+        return matrix;
     }
 
     /// <summary>
@@ -1042,40 +1058,15 @@ public partial class EditorWindow : Window
         // Deleting a whole annotation is unrecoverable inside the gesture, so this branch fails
         // CLOSED on a clipper failure, matching Survey's 'full' branch (:2493-2516), which
         // passes the annotation through untouched when every leaf fails.
-        if (fe is CalloutAnnotation)
+        Rect bounds = GetCanvasBounds(fe);
+        if (bounds.IsEmpty || !BoundsOverlap(bounds, EraserBoundsPad, cut.Bounds, 0)) return false;
+        if (fe is Shape shape)
         {
-            var bounds = GetCanvasBounds(fe);
-            return GeometriesOverlap(new RectangleGeometry(bounds), cut) == true;
+            var (fill, stroke) = PaintedCanvasGeometry(shape);
+            return fill is not null && GeometriesOverlap(fill, cut) == true
+                || stroke is not null && GeometriesOverlap(stroke, cut) == true;
         }
-        Rect b = new(
-            Canvas.GetLeft(fe) + (double.IsNaN(Canvas.GetLeft(fe)) ? 0 : 0),
-            Canvas.GetTop(fe) + (double.IsNaN(Canvas.GetTop(fe)) ? 0 : 0),
-            Math.Max(1, fe.ActualWidth > 0 ? fe.ActualWidth : fe.Width),
-            Math.Max(1, fe.ActualHeight > 0 ? fe.ActualHeight : fe.Height));
-        Vector off = ElementOffset(fe);
-        b.X = (double.IsNaN(Canvas.GetLeft(fe)) ? 0 : Canvas.GetLeft(fe)) + off.X;
-        b.Y = (double.IsNaN(Canvas.GetTop(fe)) ? 0 : Canvas.GetTop(fe)) + off.Y;
-        if (fe is Path p && p.Data is not null)
-            return GeometriesOverlap(TranslateGeometry(p.Data, off), cut) == true;
-        if (fe is Shape s)
-        {
-            // Survey: an UNFILLED shape is only erasable where its stroke actually is -
-            // isPointOnRect / isPointOnCircle gate the filled-area branch on hasFill and
-            // otherwise test the border band only (geometryHitTest.js:902-925, :1002-1015),
-            // and eraseAnnotations routes the same case down the border-centerline capsule
-            // branch (paperAnnotationGeometry.js:2415-2422). The solid bounding box used here
-            // deleted a hollow rect swiped through its empty middle, and an ellipse tapped on
-            // a bbox CORNER where no ink exists. Fill is Brushes.Transparent (never null) for
-            // an unfilled shape, so test the alpha. Widening a closed geometry yields the ring.
-            Geometry g = s is Ellipse ? new EllipseGeometry(b) : new RectangleGeometry(b);
-            if ((s.Fill as SolidColorBrush)?.Color.A is null or 0)
-                g = g.GetWidenedPathGeometry(
-                    new Pen(Brushes.Black, Math.Max(1, s.StrokeThickness)),
-                    PaperInk.Tolerance, ToleranceType.Absolute);
-            return GeometriesOverlap(g, cut) == true;
-        }
-        // Text, counters and emoji: Survey's isPointOnTextbox is a box test.
-        return GeometriesOverlap(new RectangleGeometry(b), cut) == true;
+        return GeometriesOverlap(new RectangleGeometry(bounds), cut) == true;
     }
 
     // ------------------------------------------- counter press-drag-release placement
@@ -1168,6 +1159,7 @@ public partial class EditorWindow : Window
     private void ApplyCounterDragMove(Point cursor)
     {
         if (_counterDrag is not { } drag) return;
+        QueueCanvasBoundsRefresh();
         drag.LastCursorX = cursor.X;
         drag.LastCursorY = cursor.Y;
 
@@ -1199,11 +1191,6 @@ public partial class EditorWindow : Window
             bodyY = cursor.Y + drag.CursorOffsetY;
             angle = drag.Angle;
         }
-
-        // Survey clamps the BODY (not the tip) into the page in both modes: "stays on page"
-        // wins over "perfect orbit at the edge".
-        bodyX = Math.Clamp(bodyX, drag.Radius, Math.Max(drag.Radius, _source.Width - drag.Radius));
-        bodyY = Math.Clamp(bodyY, drag.Radius, Math.Max(drag.Radius, _source.Height - drag.Radius));
 
         // Survey's gate is CURSOR travel, not the resulting pose: an off-centre Shift-click
         // can nudge the orbit pose without the user having dragged anything.
@@ -1251,6 +1238,7 @@ public partial class EditorWindow : Window
     private void CancelCounterDrag()
     {
         if (_counterDrag is not { } drag) return;
+        QueueCanvasBoundsRefresh();
         _counterDrag = null;
         if (Viewport.IsMouseCaptured) Viewport.ReleaseMouseCapture();
         if (drag.IsNew)
@@ -1403,7 +1391,9 @@ public partial class EditorWindow : Window
 
     // ------------------------------------------------------------------ crop
 
-    private async void OnApplyCrop(object sender, RoutedEventArgs e)
+    private void OnApplyCrop(object sender, RoutedEventArgs e) => RunEditorAction(OnApplyCropAsync);
+
+    private async Task OnApplyCropAsync()
     {
         if (_sourceOperationActive) return;
         if (_pendingCrop is not SD.Rectangle region)
@@ -1411,13 +1401,23 @@ public partial class EditorWindow : Window
             ClearCropPreview(restoreTool: true);
             return;
         }
+        var crop = new Rect(region.X, region.Y, region.Width, region.Height);
+        AnnotationCanvas.UpdateLayout();
+        var marks = AnnotationCanvas.Children.Cast<UIElement>().ToArray();
+        bool cutsArtwork = marks.Any(mark => !crop.Contains(GetCanvasBounds(mark)));
+        if (cutsArtwork &&
+            MessageBox.Show(this,
+                "This crop cuts through or excludes annotations. Apply the crop and flatten the visible result? You can undo this.",
+                "WinShot", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+            return;
         ClearCropPreview(restoreTool: true);
 
         SD.Bitmap before = _source;
         SD.Bitmap after;
         try
         {
-            after = CaptureService.Crop(before, region);
+            if (cutsArtwork) FlushRedactionRefresh();
+            after = cutsArtwork ? RenderCanvas(crop) : CaptureService.Crop(before, region);
         }
         catch (ArgumentException)
         {
@@ -1429,24 +1429,27 @@ public partial class EditorWindow : Window
         // exactly like rotate/flip. Pushing with apply:true would run Redo synchronously via
         // GetAwaiter().GetResult() on the UI thread, which awaits Dispatcher.InvokeAsync inside
         // RefreshImageAsync -> the UI thread blocks waiting on itself -> deadlock.
-        _source = after;
-        await OnSourceReplacedAsync();
-        if (_closed) return;
-        ShiftAnnotations(-region.X, -region.Y);
+        async Task SetCropAsync(bool cropped)
+        {
+            _source = cropped ? after : before;
+            if (cutsArtwork)
+            {
+                if (cropped) AnnotationCanvas.Children.Clear();
+                else foreach (UIElement mark in marks) AnnotationCanvas.Children.Add(mark);
+            }
+            else
+            {
+                double direction = cropped ? -1 : 1;
+                ShiftAnnotations(direction * region.X, direction * region.Y);
+            }
+            await OnSourceReplacedAsync();
+        }
 
+        await SetCropAsync(cropped: true);
+        if (_closed) return;
         Push(new EditorAction(
-            undo: async () =>
-            {
-                _source = before;
-                await OnSourceReplacedAsync();
-                ShiftAnnotations(region.X, region.Y);
-            },
-            redo: async () =>
-            {
-                _source = after;
-                await OnSourceReplacedAsync();
-                ShiftAnnotations(-region.X, -region.Y);
-            }), apply: false);
+            undo: () => SetCropAsync(cropped: false),
+            redo: () => SetCropAsync(cropped: true)), apply: false);
     }
 
     private void OnCancelCrop(object sender, RoutedEventArgs e) => ClearCropPreview(restoreTool: true);
@@ -1945,7 +1948,7 @@ public partial class EditorWindow : Window
         // has been measured — the same deferral a project reload needs.
         if (added.OfType<FrameworkElement>().Any(fe => fe.Tag is AnnotationData { Angle: not 0 }))
         {
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            PostEditorUpdate(DispatcherPriority.Loaded, new Action(() =>
             {
                 foreach (FrameworkElement fe in added.OfType<FrameworkElement>())
                     if (fe.Tag is AnnotationData { Angle: not 0 } d)

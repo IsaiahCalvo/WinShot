@@ -3,16 +3,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
-using Windows.Foundation;
-using Windows.Graphics.Capture;
-using Windows.Graphics.DirectX;
-using Windows.Graphics.DirectX.Direct3D11;
-using WinRT;
-using Vortice;
-using Vortice.Direct3D;
-using Vortice.Direct3D11;
-using Vortice.DXGI;
-using static Vortice.Direct3D11.D3D11;
+using static WinShot.Core.NativeWinRt;
+using static WinShot.Core.NativeDxgi;
 using WF = System.Windows.Forms;
 
 namespace WinShot.Core;
@@ -30,11 +22,6 @@ internal static class WindowsGraphicsCaptureCapture
     private const uint HResultNoInterface = 0x80004002;
     private const uint MonitorDefaultToNearest = 2;
     private static readonly object Gate = new();
-    // Serializes all ID3D11DeviceContext (immediate context) access. Frame pools are
-    // free-threaded, so FrameArrived can fire on arbitrary threads for several displays
-    // that share one device/context; the immediate context is NOT thread-safe.
-    private static readonly object ContextLock = new();
-    private static readonly Dictionary<string, GraphicsCaptureItem> ItemCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, DisplayCapture> Displays = new(StringComparer.OrdinalIgnoreCase);
     private static DeviceResources? _deviceResources;
     private static long _disabledUntilTick;
@@ -232,7 +219,8 @@ internal static class WindowsGraphicsCaptureCapture
     {
         try
         {
-            return GraphicsCaptureSession.IsSupported();
+            using var factory = Factory("Windows.Graphics.Capture.GraphicsCaptureSession", "2224A540-5974-49AA-B232-0882536F4CB5");
+            return factory.Get<byte>(6) != 0;
         }
         catch
         {
@@ -270,10 +258,6 @@ internal static class WindowsGraphicsCaptureCapture
         foreach (var display in Displays.Values)
             display.Dispose();
         Displays.Clear();
-        // GraphicsCaptureItem is a WinRT object (not IDisposable); dropping the references
-        // lets GC release the underlying COM handles. Cleared every capture so items never
-        // accumulate across captures.
-        ItemCache.Clear();
         _deviceResources?.Dispose();
         _deviceResources = null;
     }
@@ -351,8 +335,11 @@ internal static class WindowsGraphicsCaptureCapture
         if (Displays.TryGetValue(key, out var existing))
             return existing;
 
-        var created = new DisplayCapture(screen);
-        Displays[key] = created;
+        using var item = CreateItem(MonitorFromPoint(
+            new POINT(screen.Bounds.Left + 1, screen.Bounds.Top + 1), MonitorDefaultToNearest), window: false);
+        var created = new DisplayCapture(GetDeviceResources(), item);
+        try { Displays.Add(key, created); }
+        catch { created.Dispose(); throw; }
         return created;
     }
 
@@ -362,27 +349,37 @@ internal static class WindowsGraphicsCaptureCapture
     private sealed class DisplayCapture : IDisposable
     {
         private readonly DeviceResources _resources;
-        private readonly Direct3D11CaptureFramePool _framePool;
-        private readonly GraphicsCaptureSession _session;
-        private readonly object _frameGate = new();
-        private readonly GraphicsCaptureItem _item;
-        private ID3D11Texture2D? _staging;
-        private Bitmap? _latestBitmap;
-        private bool _disposed;
+        private readonly ComPtr _framePool;
+        private readonly ComPtr _session;
 
-        public DisplayCapture(WF.Screen screen)
+        public DisplayCapture(DeviceResources resources, ComPtr item)
         {
-            _resources = GetDeviceResources();
-            _item = GetItemForScreen(screen);
-            _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
-                _resources.WinRtDevice,
-                DirectXPixelFormat.B8G8R8A8UIntNormalized,
-                2,
-                _item.Size);
-            _framePool.FrameArrived += OnFrameArrived;
-            _session = _framePool.CreateCaptureSession(_item);
-            TryConfigureSession(_session);
-            _session.StartCapture();
+            _resources = resources;
+            _framePool = CreatePool(_resources.WinRtDevice, item.Get<long>(7)); // SizeInt32
+            try
+            {
+                _session = _framePool.Object(10, item.Ptr);
+                TryConfigureSession(_session);
+                _session.Call(6); // StartCapture
+            }
+            catch
+            {
+                try { _session?.Close(); }
+                finally { _framePool.Close(); }
+                throw;
+            }
+        }
+
+        private static unsafe ComPtr CreatePool(ComPtr device, long size)
+        {
+            if ((int)size <= 0 || (int)(size >> 32) <= 0)
+                throw new InvalidOperationException("Windows Graphics Capture returned an empty capture size.");
+            using var factory = Factory("Windows.Graphics.Capture.Direct3D11CaptureFramePool", "589B103F-6BBC-5DF5-A991-02E28B3B66D5");
+            nint pool;
+            // IDirect3D11CaptureFramePoolStatics2.CreateFreeThreaded, BGRA8_UNORM
+            Check(((delegate* unmanaged[Stdcall]<nint, nint, int, int, long, nint*, int>)factory[6])(
+                factory.Ptr, device.Ptr, 87, 2, size, &pool));
+            return new(pool);
         }
 
         public void CopyInto(
@@ -394,387 +391,162 @@ internal static class WindowsGraphicsCaptureCapture
             out long copyMs)
         {
             var frameWatch = Stopwatch.StartNew();
-            lock (_frameGate)
+            // The bounded worker owns this one-shot pool. Read the first frame
+            // here so no callback can race teardown or touch the D3D context.
+            while (true)
             {
-                Bitmap latest = GetLatestBitmapForRead();
-                frameMs = frameWatch.ElapsedMilliseconds;
-
-                var copyWatch = Stopwatch.StartNew();
-                if (latest.Width != screenBounds.Width || latest.Height != screenBounds.Height)
+                nint next = _framePool.Get<nint>(7); // TryGetNextFrame
+                if (next != 0)
                 {
-                    throw new InvalidOperationException(
-                        $"WGC frame size {latest.Width}x{latest.Height} does not match screen bounds {screenBounds.Width}x{screenBounds.Height}.");
-                }
-
-                CopyBitmapIntoTarget(latest, target, targetRegion, screenBounds, intersection);
-                copyMs = copyWatch.ElapsedMilliseconds;
-            }
-        }
-
-        private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
-        {
-            try
-            {
-                using Direct3D11CaptureFrame? frame = sender.TryGetNextFrame();
-                if (frame is null)
-                    return;
-
-                lock (_frameGate)
-                {
-                    if (_disposed)
-                        return;
-
-                    Bitmap nextBitmap = CreateBitmapFromFrame(frame);
-                    Bitmap? previous = _latestBitmap;
-                    _latestBitmap = nextBitmap;
-                    Monitor.PulseAll(_frameGate);
-                    previous?.Dispose();
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Windows Graphics Capture frame arrival failed", ex);
-            }
-        }
-
-        private Bitmap GetLatestBitmapForRead()
-        {
-            if (_latestBitmap is null)
-                Monitor.Wait(_frameGate, FirstFrameTimeoutMs);
-
-            if (_latestBitmap is null)
-                throw new TimeoutException("No frame arrived from Windows Graphics Capture.");
-
-            return _latestBitmap;
-        }
-
-        private Bitmap CreateBitmapFromFrame(Direct3D11CaptureFrame frame)
-        {
-            using ID3D11Texture2D texture = GetTextureFromSurface(frame.Surface);
-            Texture2DDescription desc = texture.Description;
-            // CreateTexture2D on the device is free-threaded; only the immediate context
-            // (CopyResource/Map/Unmap below) needs serializing across displays.
-            ID3D11Texture2D staging = GetOrCreateStaging(desc);
-
-            lock (ContextLock)
-            {
-                _resources.Context.CopyResource(staging, texture);
-                _resources.Context.Map(
-                    staging,
-                    0,
-                    MapMode.Read,
-                    Vortice.Direct3D11.MapFlags.None,
-                    out MappedSubresource mapped).CheckError();
-                try
-                {
-                    var bitmap = new Bitmap((int)desc.Width, (int)desc.Height, PixelFormat.Format32bppRgb);
-                    bool disposeBitmap = false;
-                    BitmapData? data = null;
+                    var frame = new ComPtr(next);
                     try
                     {
-                        data = bitmap.LockBits(
-                            new Rectangle(0, 0, bitmap.Width, bitmap.Height),
-                            ImageLockMode.WriteOnly,
-                            PixelFormat.Format32bppRgb);
-                        nuint rowBytes = (nuint)(bitmap.Width * 4);
-                        for (int y = 0; y < bitmap.Height; y++)
+                        nint surface = frame.Get<nint>(6);
+                        try
                         {
-                            CopyMemory(
-                                IntPtr.Add(data.Scan0, y * data.Stride),
-                                IntPtr.Add(mapped.DataPointer, y * (int)mapped.RowPitch),
-                                rowBytes);
+                            frameMs = frameWatch.ElapsedMilliseconds;
+                            var copyWatch = Stopwatch.StartNew();
+                            CopySurface(surface, target, targetRegion, screenBounds, intersection);
+                            copyMs = copyWatch.ElapsedMilliseconds;
+                            return;
                         }
-
-                        return bitmap;
+                        finally { ReleaseCom(ref surface); }
                     }
-                    catch
-                    {
-                        disposeBitmap = true;
-                        throw;
-                    }
-                    finally
-                    {
-                        if (data is not null)
-                            bitmap.UnlockBits(data);
-                        if (disposeBitmap)
-                            bitmap.Dispose();
-                    }
+                    finally { frame.Close(); }
                 }
-                finally
-                {
-                    _resources.Context.Unmap(staging, 0);
-                }
+                if (frameWatch.ElapsedMilliseconds >= FirstFrameTimeoutMs)
+                    throw new TimeoutException("No frame arrived from Windows Graphics Capture.");
+                Thread.Sleep(1);
             }
         }
 
-        private ID3D11Texture2D GetOrCreateStaging(Texture2DDescription desc)
+        private void CopySurface(nint surface, BitmapData target, Rectangle region,
+            Rectangle bounds, Rectangle intersection)
         {
-            if (_staging is not null)
-            {
-                Texture2DDescription existing = _staging.Description;
-                if (existing.Width == desc.Width &&
-                    existing.Height == desc.Height &&
-                    existing.Format == desc.Format)
-                {
-                    return _staging;
-                }
-
-                _staging.Dispose();
-                _staging = null;
-            }
-
-            _staging = _resources.Device.CreateTexture2D(new Texture2DDescription
-            {
-                Width = desc.Width,
-                Height = desc.Height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = desc.Format,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = ResourceUsage.Staging,
-                CPUAccessFlags = CpuAccessFlags.Read,
-                BindFlags = BindFlags.None,
-                MiscFlags = ResourceOptionFlags.None,
-            });
-            return _staging;
-        }
-
-        private static void CopyBitmapIntoTarget(
-            Bitmap source,
-            BitmapData target,
-            Rectangle targetRegion,
-            Rectangle screenBounds,
-            Rectangle intersection)
-        {
-            BitmapData? sourceData = null;
+            nint texture = TextureFromSurface(surface);
             try
             {
-                sourceData = source.LockBits(
-                    new Rectangle(0, 0, source.Width, source.Height),
-                    ImageLockMode.ReadOnly,
-                    PixelFormat.Format32bppRgb);
+                var desc = GetTextureDesc(texture);
+                if (desc.Width != bounds.Width || desc.Height != bounds.Height || desc.Format != 87)
+                    throw new InvalidOperationException(
+                        $"Unexpected WGC frame {desc.Width}x{desc.Height}, format {desc.Format}, expected BGRA8 {bounds.Size}.");
 
-                int sourceX = intersection.X - screenBounds.X;
-                int sourceY = intersection.Y - screenBounds.Y;
-                int targetX = intersection.X - targetRegion.X;
-                int targetY = intersection.Y - targetRegion.Y;
-                nuint rowBytes = (nuint)(intersection.Width * 4);
+                // Each pool delivers one frame. Only stage the requested part and copy
+                // directly into the caller's bitmap, without a second full-size image.
+                using var staging = new StagingTexture(_resources.Device, (uint)intersection.Width,
+                    (uint)intersection.Height, desc.Format);
+                nint context = _resources.Context;
+                if (intersection == bounds)
+                    CopyResource(context, staging.Pointer, texture);
+                else
+                    CopySubresourceRegion(context, staging.Pointer, texture, new Box
+                    {
+                        Left = (uint)(intersection.Left - bounds.Left),
+                        Top = (uint)(intersection.Top - bounds.Top),
+                        Right = (uint)(intersection.Right - bounds.Left),
+                        Bottom = (uint)(intersection.Bottom - bounds.Top),
+                        Back = 1
+                    });
 
-                for (int y = 0; y < intersection.Height; y++)
+                var mapped = Map(context, staging.Pointer);
+                try
                 {
-                    IntPtr sourceRow = IntPtr.Add(
-                        sourceData.Scan0,
-                        (sourceY + y) * sourceData.Stride + sourceX * 4);
-                    IntPtr targetRow = IntPtr.Add(
-                        target.Scan0,
-                        (targetY + y) * target.Stride + targetX * 4);
-                    CopyMemory(targetRow, sourceRow, rowBytes);
+                    DesktopDuplicationCapture.CopyMappedRows(mapped.DataPointer, (int)mapped.RowPitch,
+                        target, region, intersection, intersection);
                 }
+                finally { Unmap(context, staging.Pointer); }
             }
-            finally
-            {
-                if (sourceData is not null)
-                    source.UnlockBits(sourceData);
-            }
+            finally { ReleaseCom(ref texture); }
         }
 
-        private static void TryConfigureSession(GraphicsCaptureSession session)
+        private static void TryConfigureSession(ComPtr session)
         {
-            // IsCursorCaptureEnabled ships in the 19041 projection, so call it directly.
-            try { session.IsCursorCaptureEnabled = false; }
-            catch { /* optional polish; capture still works if Windows denies it */ }
-
-            // The yellow "this display is being captured" rectangle Windows paints around the
-            // monitor. It flashes on for the length of every capture, which reads as flicker.
-            // Windows 11 21H2+ lets a capture session opt out, but only once the process has
-            // been granted borderless access — see BorderlessCaptureAccess.
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
-                return;
-            try { session.IsBorderRequired = false; }
+            try
+            {
+                using var cursor = session.Query("2C39AE40-7D2E-5044-804E-8B6799D4CF9E");
+                cursor.Set(7, (byte)0); // IsCursorCaptureEnabled
+            }
+            catch { /* optional on older Windows */ }
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+            try
+            {
+                using var border = session.Query("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
+                border.Set(7, (byte)0); // IsBorderRequired
+            }
             catch { /* denied; the border stays but capture still works */ }
         }
 
         public void Dispose()
         {
-            lock (_frameGate)
-            {
-                _disposed = true;
-                _latestBitmap?.Dispose();
-                _latestBitmap = null;
-                Monitor.PulseAll(_frameGate);
-            }
-
-            try
-            {
-                _framePool.FrameArrived -= OnFrameArrived;
-            }
-            catch
-            {
-            }
-
-            _session.Dispose();
-            _framePool.Dispose();
-            _staging?.Dispose();
-            _staging = null;
+            try { _session.Close(); }
+            finally { _framePool.Close(); }
         }
     }
 
     private sealed class DeviceResources : IDisposable
     {
+        public nint Device;
+        public nint Context;
+        public ComPtr WinRtDevice { get; }
+
         public DeviceResources()
         {
-            D3D11CreateDevice(
-                null!,
-                DriverType.Hardware,
-                DeviceCreationFlags.BgraSupport,
-                null!,
-                out ID3D11Device device,
-                out FeatureLevel _,
-                out ID3D11DeviceContext context).CheckError();
-
-            Device = device;
-            Context = context;
-            using var dxgiDevice = Device.QueryInterface<IDXGIDevice>();
-            WinRtDevice = CreateDirect3D11Device(dxgiDevice);
+            CreateDevice(0, out Device, out Context);
+            try { WinRtDevice = CreateWinRtDevice(Device); }
+            catch
+            {
+                ReleaseCom(ref Context);
+                ReleaseCom(ref Device);
+                throw;
+            }
         }
-
-        public ID3D11Device Device { get; }
-
-        public ID3D11DeviceContext Context { get; }
-
-        public IDirect3DDevice WinRtDevice { get; }
 
         public void Dispose()
         {
-            Context.Dispose();
-            Device.Dispose();
+            try { WinRtDevice.Close(); }
+            finally
+            {
+                ReleaseCom(ref Context);
+                ReleaseCom(ref Device);
+            }
         }
     }
 
-    private static GraphicsCaptureItem GetItemForScreen(WF.Screen screen)
+    // Exercise the same free-threaded pool and readback with a caller-owned HWND.
+    internal static Bitmap CaptureWindow(nint hwnd)
     {
-        string key = GetScreenKey(screen);
-        if (ItemCache.TryGetValue(key, out GraphicsCaptureItem? existing))
-            return existing;
-
-        var created = CreateItemForMonitor(MonitorFromPoint(
-            new POINT(screen.Bounds.Left + 1, screen.Bounds.Top + 1),
-            MonitorDefaultToNearest));
-        ItemCache[key] = created;
-        return created;
-    }
-
-    private static GraphicsCaptureItem CreateItemForMonitor(IntPtr monitor)
-    {
-        if (monitor == IntPtr.Zero)
-            throw new Win32Exception("Monitor handle was not found.");
-
-        IntPtr className = IntPtr.Zero;
-        IntPtr factory = IntPtr.Zero;
-        IntPtr itemPtr = IntPtr.Zero;
-
+        using var item = CreateItem(hwnd, window: true);
+        long size = item.Get<long>(7);
+        var bounds = new Rectangle(0, 0, (int)size, (int)(size >> 32));
+        using var resources = new DeviceResources();
+        using var display = new DisplayCapture(resources, item);
+        var result = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
         try
         {
-            Marshal.ThrowExceptionForHR(WindowsCreateString(
-                "Windows.Graphics.Capture.GraphicsCaptureItem",
-                44,
-                out className));
-
-            Guid factoryIid = IGraphicsCaptureItemInteropGuid;
-            Marshal.ThrowExceptionForHR(RoGetActivationFactory(className, ref factoryIid, out factory));
-
-            IntPtr vtbl = Marshal.ReadIntPtr(factory);
-            IntPtr methodPtr = Marshal.ReadIntPtr(vtbl, IntPtr.Size * 4);
-            var createForMonitor = Marshal.GetDelegateForFunctionPointer<CreateForMonitorDelegate>(methodPtr);
-            Guid itemIid = IGraphicsCaptureItemGuid;
-            Marshal.ThrowExceptionForHR(createForMonitor(factory, monitor, ref itemIid, out itemPtr));
-
-            return MarshalInterface<GraphicsCaptureItem>.FromAbi(itemPtr);
+            var target = result.LockBits(bounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            try { display.CopyInto(target, bounds, bounds, bounds, out _, out _); }
+            finally { result.UnlockBits(target); }
+            return result;
         }
-        finally
-        {
-            if (itemPtr != IntPtr.Zero)
-                Marshal.Release(itemPtr);
-            if (factory != IntPtr.Zero)
-                Marshal.Release(factory);
-            if (className != IntPtr.Zero)
-                WindowsDeleteString(className);
-        }
+        catch { result.Dispose(); throw; }
     }
 
-    private static IDirect3DDevice CreateDirect3D11Device(IDXGIDevice dxgiDevice)
+    private static unsafe ComPtr CreateItem(nint handle, bool window)
     {
-        IntPtr winrtDevicePtr = IntPtr.Zero;
-        try
-        {
-            Marshal.ThrowExceptionForHR(CreateDirect3D11DeviceFromDXGIDeviceNative(
-                dxgiDevice.NativePointer,
-                out winrtDevicePtr));
-            return MarshalInterface<IDirect3DDevice>.FromAbi(winrtDevicePtr);
-        }
-        finally
-        {
-            if (winrtDevicePtr != IntPtr.Zero)
-                Marshal.Release(winrtDevicePtr);
-        }
+        if (handle == 0)
+            throw new Win32Exception("Capture handle was not found.");
+
+        using var factory = Factory("Windows.Graphics.Capture.GraphicsCaptureItem", "3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
+        Guid itemId = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
+        nint item;
+        // IGraphicsCaptureItemInterop.CreateForWindow / CreateForMonitor
+        Check(((delegate* unmanaged[Stdcall]<nint, nint, Guid*, nint*, int>)factory[window ? 3 : 4])(
+            factory.Ptr, handle, &itemId, &item));
+        return new(item);
     }
-
-    private static ID3D11Texture2D GetTextureFromSurface(IDirect3DSurface surface)
-    {
-        IntPtr surfacePtr = IntPtr.Zero;
-        IntPtr accessPtr = IntPtr.Zero;
-        try
-        {
-            surfacePtr = MarshalInterface<IDirect3DSurface>.FromManaged(surface);
-            Guid accessIid = IDirect3DDxgiInterfaceAccessGuid;
-            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(surfacePtr, ref accessIid, out accessPtr));
-
-            IntPtr vtbl = Marshal.ReadIntPtr(accessPtr);
-            IntPtr methodPtr = Marshal.ReadIntPtr(vtbl, IntPtr.Size * 3);
-            var getInterface = Marshal.GetDelegateForFunctionPointer<GetInterfaceDelegate>(methodPtr);
-            Guid textureIid = typeof(ID3D11Texture2D).GUID;
-            Marshal.ThrowExceptionForHR(getInterface(accessPtr, ref textureIid, out IntPtr texturePtr));
-            return new ID3D11Texture2D(texturePtr);
-        }
-        finally
-        {
-            if (accessPtr != IntPtr.Zero)
-                Marshal.Release(accessPtr);
-            if (surfacePtr != IntPtr.Zero)
-                Marshal.Release(surfacePtr);
-        }
-    }
-
-    private static readonly Guid IGraphicsCaptureItemInteropGuid = new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
-    private static readonly Guid IGraphicsCaptureItemGuid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
-    private static readonly Guid IDirect3DDxgiInterfaceAccessGuid = new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int CreateForMonitorDelegate(IntPtr thisPtr, IntPtr monitor, ref Guid iid, out IntPtr result);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int GetInterfaceDelegate(IntPtr thisPtr, ref Guid iid, out IntPtr result);
-
-    [DllImport("combase.dll")]
-    private static extern int WindowsCreateString(
-        [MarshalAs(UnmanagedType.LPWStr)] string sourceString,
-        int length,
-        out IntPtr hstring);
-
-    [DllImport("combase.dll")]
-    private static extern int WindowsDeleteString(IntPtr hstring);
-
-    [DllImport("combase.dll")]
-    private static extern int RoGetActivationFactory(IntPtr activatableClassId, ref Guid iid, out IntPtr factory);
-
-    [DllImport("d3d11.dll", EntryPoint = "CreateDirect3D11DeviceFromDXGIDevice")]
-    private static extern int CreateDirect3D11DeviceFromDXGIDeviceNative(IntPtr dxgiDevice, out IntPtr graphicsDevice);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
-
-    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
-    private static extern void CopyMemory(IntPtr destination, IntPtr source, nuint length);
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct POINT(int x, int y)

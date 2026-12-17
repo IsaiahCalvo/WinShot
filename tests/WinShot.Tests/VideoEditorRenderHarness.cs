@@ -34,9 +34,7 @@ public class VideoEditorRenderHarness
             try
             {
                 File.WriteAllBytes(tempVideo, Array.Empty<byte>());
-                if (Application.Current is null)
-                    _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                ThemeResources.EnsureLoaded();
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
 
                 var settings = new SettingsService();
                 var history = new HistoryService(settings);
@@ -89,11 +87,15 @@ public class VideoEditorRenderHarness
 
         SetField(window, "_durationSec", 65d);
         SetField(window, "_trimInitialized", true);
+        SetField(window, "_view", TimelineView.Full(65));
+        SetField(window, "_position", 15d);
+        Invoke(window, "UpdateTimeLabel");
         SetField(window, "_trimStartSec", 5d);
         SetField(window, "_trimEndSec", 58d);
         Invoke(window, "UpdateTrimUi");
         if (exporting)
         {
+            SetField(window, "_exporting", true);
             Invoke(window, "SetExportUiState", true);
             ((ProgressBar)window.FindName("ExportProgress")!).Value = 42;
             ((TextBlock)window.FindName("StatusText")!).Text = "Exporting… 42%";

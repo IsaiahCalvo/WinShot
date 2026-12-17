@@ -22,15 +22,14 @@ public class CloudPathTests
         // read back out to state the packaging rule. The round trip is what HoverGlowRing does
         // for real, and it preserves open/closed and stroked/unstroked.
         PathGeometry read = PathGeometry.CreateFromGeometry(g);
-        // One un-stroked body figure that still fills, then one open figure per crown.
-        PathFigure body = read.Figures[0];
-        Assert.True(body.IsFilled);
-        Assert.All(body.Segments, s => Assert.False(s.IsStroked));
-        Assert.True(read.Figures.Count > 1);
-        Assert.All(read.Figures.Skip(1), f =>
+        var fill = read.Figures.Where(f => f.IsFilled).ToArray();
+        var crowns = read.Figures.Where(f => !f.IsFilled).ToArray();
+        Assert.NotEmpty(fill);
+        Assert.NotEmpty(crowns);
+        Assert.All(fill, f => Assert.All(f.Segments, s => Assert.False(s.IsStroked)));
+        Assert.All(crowns, f =>
         {
             Assert.False(f.IsClosed);
-            Assert.True(f.IsFilled);
             // CreateFromGeometry coalesces a crown's consecutive cubics into one
             // PolyBezierSegment, so accept either shape — what matters is cubic and stroked.
             Assert.All(f.Segments, s => Assert.True(
@@ -38,6 +37,7 @@ public class CloudPathTests
                 $"crown segment is {s.GetType().Name} stroked={s.IsStroked}"));
         });
         Assert.Equal(FillRule.Nonzero, read.FillRule);
+        Assert.True(g.FillContains(new Point(70, 60)));
 
         // `bounds` is the box the PAINTED cloud fits in, not the ring the crowns grow out of:
         // the ring is inset by half a scallop plus half the pen so WPF's layout clip on the
@@ -47,6 +47,24 @@ public class CloudPathTests
             $"crowns escape the box top-left: {g.Bounds}");
         Assert.True(g.Bounds.Right <= 130 && g.Bounds.Bottom <= 100,
             $"crowns escape the box bottom-right: {g.Bounds}");
+    }
+
+    [Fact]
+    public void FilledEllipseFollowsTheScallopsAndLeavesTheCornersEmpty()
+    {
+        Point[] points = [new(0, 0), new(200, 0), new(200, 100), new(0, 100)];
+        var cloud = CloudPath.For(CloudKind.Ellipse, points);
+        Assert.True(cloud.FillContains(new Point(100, 50)));
+        Assert.False(cloud.FillContains(new Point(2, 2)));
+        Assert.False(cloud.FillContains(new Point(198, 98)));
+    }
+
+    [Fact]
+    public void OpenCloudPolylineNeverGetsAFill()
+    {
+        var cloud = CloudPath.ForPolyline([new(0, 0), new(200, 0), new(200, 100)]);
+        Assert.All(PathGeometry.CreateFromGeometry(cloud).Figures, figure => Assert.False(figure.IsFilled));
+        Assert.False(cloud.FillContains(new Point(150, 15)));
     }
 
     [Fact]
@@ -119,7 +137,7 @@ public class CloudPathTests
         Assert.Equal(5.7, CloudPath.HoverGlowWidth(2), 6);
         Geometry ring = CloudPath.HoverGlowRing(g, strokeWidth: 2);
         // A point dead on a crown is inside the ink band, so it is NOT in the ring.
-        PathFigure crown = PathGeometry.CreateFromGeometry(g).Figures[1];
+        PathFigure crown = PathGeometry.CreateFromGeometry(g).Figures.First(f => !f.IsFilled);
         Assert.False(ring.FillContains(crown.StartPoint));
         Assert.True(ring.Bounds.Width > g.Bounds.Width, "the ring reaches outside the ink");
     }

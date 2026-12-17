@@ -1,10 +1,12 @@
 ﻿using System.Globalization;
+using Interop = System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -39,7 +41,7 @@ public partial class EditorWindow : Window
 
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
-    private readonly Func<Task>? _afterInitialPreview;
+    private Func<Task>? _afterInitialPreview;
     private readonly TaskCompletionSource<object?> _initialPreviewReady = new(
         TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<object?> _initialCaptureReady = new(
@@ -52,7 +54,7 @@ public partial class EditorWindow : Window
     internal Func<SD.Bitmap, int, Task<IReadOnlyList<BitmapSource>>>? SourceTileConverterForTest { get; set; }
 
     /// <summary>Current source bitmap; swapped out by crop. Everything in _owned is disposed on close.</summary>
-    private SD.Bitmap _source;
+    private SD.Bitmap _source = null!; // Attached once, before the editor can be shown.
     private readonly List<SD.Bitmap> _owned = new();
 
     /// <summary>
@@ -274,28 +276,29 @@ public partial class EditorWindow : Window
     private bool _adjustingCrop;              // a handle drag is editing the pending crop rect, not an annotation
 
     public EditorWindow(SD.Bitmap source, SettingsService settings, HistoryService history)
-        : this(source, settings, history, afterInitialPreview: null)
+        : this(settings, history)
     {
+        AttachCapture(source, null);
     }
 
-    private EditorWindow(
-        SD.Bitmap source,
-        SettingsService settings,
-        HistoryService history,
-        Func<Task>? afterInitialPreview)
+    private void AttachCapture(SD.Bitmap source, Func<Task>? afterInitialPreview)
     {
-        _openClock.Start();
-        ThemeResources.EnsureLoaded();
-        InitializeComponent();
+        if (!_openClock.IsRunning) _openClock.Start();
+        SetEraserPartial(_settings.Current.EraserPartial);
         _source = source;
         _owned.Add(source);
-        _settings = settings;
-        _history = history;
         _afterInitialPreview = afterInitialPreview;
 
         SetSurfaceSize(source.Width, source.Height);
         _sourceOperationActive = true;
-        Cursor = Cursors.Wait;
+        // Populate the visual tree before the first paint. Bound both axes so a
+        // very wide panorama, like a long scroll, uses the background converter.
+        if (source.Height <= BaseTileHeight && source.Width <= 4096)
+        {
+            try { SetBaseTiles([CaptureService.ToBitmapSource(source)]); }
+            catch (Exception ex) { Log.Error("Editor preview failed, retrying with tiles", ex); }
+        }
+        if (BaseTiles.Children.Count == 0) Cursor = Cursors.Wait;
         ContentRendered += OnInitialContentRendered;
         ContentRendered += OnChromeContentRendered;
 
@@ -306,6 +309,15 @@ public partial class EditorWindow : Window
         Size want = DesiredWindowDip();
         Width = Math.Min(want.Width, wa.Width * EditorGrowLayout.MaxWorkAreaFraction);
         Height = Math.Min(want.Height, wa.Height * EditorGrowLayout.MaxWorkAreaFraction);
+    }
+
+    private EditorWindow(SettingsService settings, HistoryService history)
+    {
+        _openClock.Start();
+        ThemeResources.EnsureLoaded();
+        InitializeComponent();
+        _settings = settings;
+        _history = history;
 
         WireSelectionQuickBar();
         WireBrushAdjust();
@@ -339,17 +351,14 @@ public partial class EditorWindow : Window
         };
         Loaded += (_, _) => WireSelectModeMenu();
         Loaded += (_, _) => SyncSnappingButton();
-        SetEraserPartial(_settings.Current.EraserPartial);
-        // Survey re-runs the CURRENT non-manual zoom mode on every layout change
-        // (applyLayoutDrivenZoom, PDFViewer.jsx:7999-8009); only MANUAL opts out.
-        SizeChanged += (_, _) =>
+        // Loaded applies the saved zoom once. Only the viewport knows when
+        // the space for the image actually changes after that.
+        SizeChanged += (_, e) =>
         {
-            ReapplyFit();
-            Dispatcher.BeginInvoke(PackFormatOverflow, DispatcherPriority.Background);
+            if (e.WidthChanged && IsLoaded)
+                PostEditorUpdate(PackFormatOverflow, DispatcherPriority.Background);
         };
-        // The WINDOW can stop resizing while the VIEWPORT keeps shrinking as the toolbars / zoom
-        // bar finish laying out, so the viewport's own size changes re-fit too.
-        Viewport.SizeChanged += (_, _) => ReapplyFit();
+        Viewport.SizeChanged += (_, _) => { if (IsLoaded) ReapplyFit(); };
         Deactivated += (_, _) =>
         {
             EndBrushAdjust(commit: false);
@@ -358,22 +367,46 @@ public partial class EditorWindow : Window
         };
         Closed += (_, _) =>
         {
-            if (!_prewarm)
-            {
-                PersistZoomPreference();
-                PersistSavedColors();
-            }
             _closed = true;
+            if (ReferenceEquals(this, s_standby)) s_standby = null;
+            if (!_prewarm && _source != null)
+            {
+                try { PersistZoomPreference(); PersistSavedColors(); }
+                catch (Exception ex) { Log.Error("Saving editor preferences failed", ex); }
+            }
             // Every timer this window owns, stopped in one place. A tick that lands after the
             // template is gone is an unhandled dispatcher exception, and an unhandled
             // dispatcher exception is the whole process, not the editor.
+            _copyFeedback?.Stop();
+            _copyFeedback = null;
             StopRedactPendingTimer();
+            _redactPending.Clear();
+            _textSelectMode = false;
+            OnTextSourceChanged();
+            _textLayer?.Children.Clear();
+            _textPickPath = _textWordPath = null;
+            _dragThumbnail = null;
+            _dragFileTask = null;
             HideRotationPill();
             _dragPreview?.Dispose();
             _dragPreview = null;
             Task sourceOperationsDrained = _sourceLifetime.BeginClose();
             SD.Bitmap[] owned = _owned.ToArray();
             _owned.Clear();
+            // Release image-backed actions and WPF tiles even if a pending operation
+            // still holds the window. Borrowed source pixels drain separately below.
+            foreach (var action in _undoStack.Concat(_redoStack))
+            {
+                try { action.Discard(); }
+                catch (Exception ex) { Log.Error("Releasing editor history failed", ex); }
+            }
+            _undoStack.Clear();
+            _redoStack.Clear();
+            _selected = _magnifyElement = null;
+            _selection.Clear();
+            BaseTiles.Children.Clear();
+            AnnotationCanvas.Children.Clear();
+            ImageCommitted = null;
             if (!_initialLoadStarted)
             {
                 _initialPreviewReady.TrySetResult(null);
@@ -385,12 +418,12 @@ public partial class EditorWindow : Window
             else
                 _ = DisposeOwnedAfterAsync(sourceOperationsDrained, owned);
             MemoryCleanup.Request();
+            if (!_prewarm && _source != null)
+                QueueStandby(_settings, _history);
         };
         UpdateCursor();
         DarkTitleBar.Apply(this);
-        // Place the window before it is first shown: grown out of its origin on the origin's
-        // monitor, or with no origin centred on the monitor the pointer is on. Without this
-        // the editor always opened on the primary display (Isaiah 2026-11-03).
+        // Use the originating monitor, or the pointer monitor for History and the CLI.
         SourceInitialized += (_, _) => { if (!_prewarm) BeginGrowFromOrigin(); };
     }
 
@@ -403,20 +436,16 @@ public partial class EditorWindow : Window
     private void OnInitialContentRendered(object? sender, EventArgs e)
     {
         ContentRendered -= OnInitialContentRendered;
-        Log.Info($"Perf editor first frame: {_openClock.ElapsedMilliseconds} ms");
-        Dispatcher.BeginInvoke(
-            DispatcherPriority.Background,
-            new Action(() =>
-            {
-                if (!_closed)
-                    _ = LoadInitialSourceImageAsync();
-            }));
+        if (!_prewarm) Log.Info($"Perf editor first frame: {_openClock.ElapsedMilliseconds} ms");
+        // Publish readiness only once the populated canvas has rendered. The
+        // scrolling case awaits its worker inside LoadInitialSourceImageAsync.
+        RunEditorAction(LoadInitialSourceImageAsync);
     }
 
     private void OnChromeContentRendered(object? sender, EventArgs e)
     {
         ContentRendered -= OnChromeContentRendered;
-        Dispatcher.BeginInvoke(
+        PostEditorUpdate(
             DispatcherPriority.Background,
             new Action(() =>
             {
@@ -425,52 +454,209 @@ public partial class EditorWindow : Window
             }));
     }
 
-    /// <summary>
-    /// Pays the editor's one-time costs at app idle so the first real open is as quick as
-    /// the second (measured on a real PC: 960 ms cold against 195 ms warm). Building the
-    /// window loads its XAML, theme and templates; a layout pass and an off-screen render
-    /// warm the text, geometry and brush paths. The window is never shown, and its close
-    /// writes nothing back to settings.
-    /// </summary>
+    // Let WPF process input and paint between cold-start steps. A nested Invoke
+    // here would run arbitrary commands while a temporary editor is half built.
+    [ThreadStatic] private static bool s_preparing;
+    [ThreadStatic] private static HwndSource? s_renderHost;
+    [ThreadStatic] private static EditorWindow? s_standby;
+
+    // On Arc B390, WPF's D3D9 device keeps 57 driver threads and about
+    // 90 MiB of private memory alive even for an empty presentation target.
+    // Choose WPF's software compositor before the first target. This is a
+    // process policy, so leave other adapters and existing WPF sessions alone.
+    // Desktop duplication and recording use independent D3D11 devices.
+    private static void ConfigureRendering()
+    {
+        if (RenderOptions.ProcessRenderMode != RenderMode.Default ||
+            PresentationSource.CurrentSources.OfType<HwndSource>().Any()) return;
+
+        var display = new DisplayDevice { Size = Interop.Marshal.SizeOf<DisplayDevice>() };
+        for (uint index = 0; EnumDisplayDevices(null, index, ref display, 0); index++)
+        {
+            const int primary = 4;
+            if ((display.Flags & primary) == 0) continue;
+            if (display.Id.StartsWith(@"PCI\VEN_8086&DEV_B080&", StringComparison.OrdinalIgnoreCase))
+                RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+            break;
+        }
+    }
+
+    [Interop.StructLayout(Interop.LayoutKind.Sequential,
+        CharSet = Interop.CharSet.Unicode)]
+    private struct DisplayDevice
+    {
+        public int Size;
+        [Interop.MarshalAs(Interop.UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string Name;
+        [Interop.MarshalAs(Interop.UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Description;
+        public int Flags;
+        [Interop.MarshalAs(Interop.UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Id;
+        [Interop.MarshalAs(Interop.UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string Key;
+    }
+
+    [Interop.DllImport("user32.dll", CharSet = Interop.CharSet.Unicode)]
+    private static extern bool EnumDisplayDevices(string? device, uint index, ref DisplayDevice display, uint flags);
+
     public static void Prewarm(SettingsService settings, HistoryService history)
     {
+        if (s_preparing || s_renderHost != null ||
+            Application.Current is not { ShutdownMode: ShutdownMode.OnExplicitShutdown } app ||
+            app.Dispatcher.HasShutdownStarted) return;
+
+        s_preparing = true;
+        PrepareAsync(app, settings, history);
+    }
+
+    private static async void PrepareAsync(Application app, SettingsService settings, HistoryService history)
+    {
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var bmp = new SD.Bitmap(64, 48);
-        var w = new EditorWindow(bmp, settings, history) { _prewarm = true };
+        EditorWindow? sample = null;
+        bool Interrupted() => app.Dispatcher.HasShutdownStarted || sample is { _closed: true } ||
+            app is App { CaptureBusyForCleanup: true };
+
         try
         {
-            if (w.Content is FrameworkElement root)
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+
+            ConfigureRendering();
+            s_renderHost = new HwndSource(new HwndSourceParameters("WinShot rendering")
             {
-                var size = new Size(Math.Max(w.Width, 400), Math.Max(w.Height, 300));
-                root.Measure(size);
-                root.Arrange(new Rect(size));
-                root.UpdateLayout();
-                var rtb = new RenderTargetBitmap(
-                    (int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
-                rtb.Render(root);
-            }
+                Width = 1, Height = 1, WindowStyle = 0,
+            });
+            app.Dispatcher.ShutdownStarted += static (_, _) =>
+            {
+                s_standby = null;
+                s_renderHost?.Dispose();
+                s_renderHost = null;
+            };
+
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+            ThemeResources.EnsureLoaded();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+            sample = new EditorWindow(settings, history)
+            {
+                _prewarm = true,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = SystemParameters.VirtualScreenLeft - 4096,
+                Top = SystemParameters.VirtualScreenTop - 4096,
+            };
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+            sample.AttachCapture(new SD.Bitmap(64, 48), null);
+            var root = (FrameworkElement)sample.Content;
+            root.Measure(new Size(DefaultWidthDip, DefaultHeightDip));
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+            root.Arrange(new Rect(0, 0, DefaultWidthDip, DefaultHeightDip));
+            // Exercise actual font/layout and presentation work off screen. The
+            // replacement shell never acquires a handle or owns sample pixels.
+            var handle = new WindowInteropHelper(sample).EnsureHandle();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            if (Interrupted()) return;
+            var screen = System.Windows.Forms.Screen.FromHandle(handle);
+            _ = RecordingMonitorDpi.ScaleFor(screen.WorkingArea);
+            sample.AnimateEntry();
+            sample.Show();
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         }
+        catch (Exception ex) { Log.Error("Preparing editor failed", ex); }
         finally
         {
-            w.Close();
+            s_preparing = false;
+            try
+            {
+                if (sample is { _closed: false }) sample.Close();
+                QueueStandby(settings, history, clock);
+            }
+            catch (Exception ex) { Log.Error("Finishing editor preparation failed", ex); }
         }
-        Log.Info($"Perf editor prewarm: {clock.ElapsedMilliseconds} ms");
+    }
+
+    private static void QueueStandby(SettingsService settings, HistoryService history,
+        System.Diagnostics.Stopwatch? prewarm = null)
+    {
+        if (s_renderHost is not { } host || host.Dispatcher.HasShutdownStarted ||
+            Application.Current?.ShutdownMode != ShutdownMode.OnExplicitShutdown) return;
+        host.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+        {
+            if (s_standby != null || host.Dispatcher.HasShutdownStarted ||
+                Application.Current is App { CaptureBusyForCleanup: true }) return;
+            try
+            {
+                // Measure only the controls. The actual image dimensions and monitor
+                // determine the window size when the user opens a capture.
+                var shell = new EditorWindow(settings, history);
+                s_standby = shell;
+                var root = (FrameworkElement)shell.Content;
+                var size = new Size(DefaultWidthDip, DefaultHeightDip);
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                shell._openClock.Reset();
+                if (prewarm != null)
+                    Log.Info($"Perf editor prewarm: {prewarm.ElapsedMilliseconds} ms including standby layout");
+            }
+            catch (Exception ex)
+            {
+                s_standby?.Close();
+                Log.Error("Preparing editor controls failed", ex);
+            }
+        });
     }
 
     private bool _prewarm;
 
-    public static EditorWindow CreateForCapture(SD.Bitmap source, SettingsService settings, HistoryService history)
+    // Keep exceptions from event handlers (including after an await) off WPF's
+    // unhandled-exception path. Individual actions still own their user feedback.
+    private async void RunEditorAction(Func<Task> action,
+        [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        return new EditorWindow(source, settings, history);
+        if (_closed || Dispatcher.HasShutdownStarted) return;
+        try { await action(); }
+        catch (Exception ex) { Log.Error($"Editor {name} failed", ex); }
     }
+
+    private void PostEditorUpdate(DispatcherPriority priority, Action action) =>
+        PostEditorUpdate(action, priority);
+
+    private void PostEditorUpdate(Action action, DispatcherPriority priority = DispatcherPriority.Normal)
+    {
+        if (_closed || Dispatcher.HasShutdownStarted) return;
+        try
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_closed || Dispatcher.HasShutdownStarted) return;
+                try { action(); }
+                catch (Exception ex) { Log.Error("Deferred editor update failed", ex); }
+            }, priority);
+        }
+        catch (InvalidOperationException ex) { Log.Error("Editor dispatcher unavailable", ex); }
+    }
+
+    public static EditorWindow CreateForCapture(SD.Bitmap source, SettingsService settings, HistoryService history)
+        => CreateForDirectCapture(source, settings, history, null);
 
     internal static EditorWindow CreateForDirectCapture(
         SD.Bitmap source,
         SettingsService settings,
         HistoryService history,
-        Func<Task> afterInitialPreview)
+        Func<Task>? afterInitialPreview)
     {
-        return new EditorWindow(source, settings, history, afterInitialPreview);
+        var editor = s_standby;
+        if (editor != null && editor._settings == settings && editor._history == history)
+            s_standby = null;
+        else
+            editor = new EditorWindow(settings, history);
+        editor.AttachCapture(source, afterInitialPreview);
+        return editor;
     }
 
     internal Task InitialPreviewReady => _initialPreviewReady.Task;
@@ -496,8 +682,8 @@ public partial class EditorWindow : Window
         using IDisposable sourceOperation = _sourceLifetime.Acquire();
         try
         {
-            await RefreshImageAsync();
-            Log.Info($"Perf editor image shown: {_openClock.ElapsedMilliseconds} ms ({_source.Width}x{_source.Height})");
+            if (BaseTiles.Children.Count == 0) await RefreshImageAsync();
+            if (!_prewarm) Log.Info($"Perf editor image shown: {_openClock.ElapsedMilliseconds} ms ({_source.Width}x{_source.Height})");
         }
         catch (Exception ex)
         {
@@ -519,10 +705,14 @@ public partial class EditorWindow : Window
         }
         finally
         {
+            _afterInitialPreview = null;
             _sourceOperationActive = false;
             _initialCaptureReady.TrySetResult(null);
             if (!_closed)
+            {
+                if (Cursor == Cursors.Wait) ClearValue(CursorProperty);
                 UpdateCursor();
+            }
         }
     }
 
@@ -537,7 +727,7 @@ public partial class EditorWindow : Window
         Func<SD.Bitmap, int, Task<IReadOnlyList<BitmapSource>>> converter =
             SourceTileConverterForTest ?? CaptureService.ToBitmapSourceTilesBorrowedAsync;
         IReadOnlyList<BitmapSource> tiles = await converter(source, BaseTileHeight);
-        if (_closed)
+        if (_closed || Dispatcher.HasShutdownStarted)
             return;
 
         await Dispatcher.InvokeAsync(() =>
@@ -567,6 +757,7 @@ public partial class EditorWindow : Window
 
     private void SetSurfaceSize(double w, double h)
     {
+        _autoCanvasFill = null;
         _sourceWidth = w;
         _sourceHeight = h;
         EditorSurface.Width = w;
@@ -581,6 +772,8 @@ public partial class EditorWindow : Window
         InteractionCanvas.Height = h;
         ChromeCanvas.Width = w;
         ChromeCanvas.Height = h;
+        SetCanvasBounds(SourceBounds);
+        QueueCanvasBoundsRefresh();
     }
 
     // --------------------------------------------------------- view (zoom/pan)
@@ -603,9 +796,9 @@ public partial class EditorWindow : Window
         _zoom = Math.Clamp(fit, Math.Min(MinZoom, Math.Max(fit, 0.001)), MaxZoom);
         _viewFitMode = ViewFitMode.Fit;
         ViewScale.ScaleX = ViewScale.ScaleY = _zoom;
-        ViewTranslate.X = Math.Round((vw - _sourceWidth * _zoom) / 2);
-        ViewTranslate.Y = Math.Round((vh - _sourceHeight * _zoom) / 2);
-        Log.Info($"Editor fit: src={_sourceWidth}x{_sourceHeight} viewport={vw:0}x{vh:0} zoom={_zoom:0.000}");
+        ViewTranslate.X = Math.Round((vw - _canvasBounds.Width * _zoom) / 2 - _canvasBounds.X * _zoom);
+        ViewTranslate.Y = Math.Round((vh - _canvasBounds.Height * _zoom) / 2 - _canvasBounds.Y * _zoom);
+        if (!_prewarm) Log.Info($"Editor fit: src={_sourceWidth}x{_sourceHeight} viewport={vw:0}x{vh:0} zoom={_zoom:0.000}");
         OnViewChanged();
     }
 
@@ -637,8 +830,8 @@ public partial class EditorWindow : Window
         _zoom = Math.Clamp(fitH, Math.Min(MinZoom, Math.Max(fitH, 0.001)), MaxZoom);
         _viewFitMode = ViewFitMode.FitHeight;
         ViewScale.ScaleX = ViewScale.ScaleY = _zoom;
-        ViewTranslate.X = Math.Round((vw - _sourceWidth * _zoom) / 2);
-        ViewTranslate.Y = Math.Round((vh - _sourceHeight * _zoom) / 2);
+        ViewTranslate.X = Math.Round((vw - _canvasBounds.Width * _zoom) / 2 - _canvasBounds.X * _zoom);
+        ViewTranslate.Y = Math.Round((vh - _canvasBounds.Height * _zoom) / 2 - _canvasBounds.Y * _zoom);
         OnViewChanged();
     }
 
@@ -671,10 +864,10 @@ public partial class EditorWindow : Window
     private static double CapFit(double scale) => Math.Min(MaxFitZoom, scale);
 
     /// <summary>Survey's getFitWidthForContainer / pw (PdfjsViewerContainer.jsx:137-140, :1891).</summary>
-    private double FitWidthScale(double vw) => CapFit(Math.Max(1, vw - FitPadX * 2) / _sourceWidth);
+    private double FitWidthScale(double vw) => CapFit(Math.Max(1, vw - FitPadX * 2) / _canvasBounds.Width);
 
     /// <summary>Survey's fh: clientHeight / (ph + 2*gap) (PdfjsViewerContainer.jsx:1892-1893).</summary>
-    private double FitHeightScale(double vh) => CapFit(vh / (_sourceHeight + 2 * FitGap));
+    private double FitHeightScale(double vh) => CapFit(vh / (_canvasBounds.Height + 2 * FitGap));
 
     /// <summary>The pan bound used by <see cref="ClampView"/>; unrelated to the fit insets.</summary>
     private const double ViewMargin = 12;
@@ -727,8 +920,9 @@ public partial class EditorWindow : Window
         if (_sourceWidth < 1 || _sourceHeight < 1) return;
         double vw = Viewport.ActualWidth, vh = Viewport.ActualHeight;
         if (vw < 1 || vh < 1) return;
-        ViewTranslate.X = ClampViewAxis(ViewTranslate.X, vw, _sourceWidth * _zoom);
-        ViewTranslate.Y = ClampViewAxis(ViewTranslate.Y, vh, _sourceHeight * _zoom);
+        double left = _canvasBounds.Left * _zoom, top = _canvasBounds.Top * _zoom;
+        ViewTranslate.X = ClampViewAxis(ViewTranslate.X + left, vw, _canvasBounds.Width * _zoom) - left;
+        ViewTranslate.Y = ClampViewAxis(ViewTranslate.Y + top, vh, _canvasBounds.Height * _zoom) - top;
         SyncCaptureShadow();
     }
 
@@ -897,6 +1091,9 @@ public partial class EditorWindow : Window
     {
         newZoom = Math.Clamp(newZoom, MinZoom, MaxZoom);
         if (Math.Abs(newZoom - _zoom) < 0.00001) return;
+        // Finish in the old coordinate system before the pointer's scale changes.
+        if (_dragging && _activeShape is System.Windows.Shapes.Path { Tag: PaperInk.LiveStroke live })
+            PointerUp(new PointerArgs(live.Points[^1], anchor));
         CommitInterruptedEraser(); // Survey commitPointerForZoom (FabricEraserCanvas.jsx:2255-2286)
         _viewFitMode = ViewFitMode.Free;
 
@@ -962,10 +1159,12 @@ public partial class EditorWindow : Window
         // (raw ViewTranslate) and the image's own ScaleTransform otherwise lets the black
         // rectangle peek past the image's antialiased bottom/right edge as a hard line.
         // The blur shifts inward by 1px, which is imperceptible against a 14px radius.
-        CaptureShadow.Width = Math.Max(1, _sourceWidth * _zoom - 2);
-        CaptureShadow.Height = Math.Max(1, _sourceHeight * _zoom - 2);
-        Canvas.SetLeft(CaptureShadow, ViewTranslate.X + 1);
-        Canvas.SetTop(CaptureShadow, ViewTranslate.Y + 1);
+        double left = ViewTranslate.X + _canvasBounds.Left * _zoom;
+        double top = ViewTranslate.Y + _canvasBounds.Top * _zoom;
+        CaptureShadow.Width = Math.Max(1, _canvasBounds.Width * _zoom - 2);
+        CaptureShadow.Height = Math.Max(1, _canvasBounds.Height * _zoom - 2);
+        Canvas.SetLeft(CaptureShadow, left + 1);
+        Canvas.SetTop(CaptureShadow, top + 1);
 
         // The hairline half of the sheet's edge (see EditorWindow.xaml). Grown one DIP
         // PROUD on every side, so its 1px stroke lands on the desk rather than over the
@@ -974,16 +1173,18 @@ public partial class EditorWindow : Window
         // handle sitting on the sheet's corner still draws over the top of it.
         if (CaptureEdge is null) return;
         CaptureEdge.Visibility = Visibility.Visible;
-        CaptureEdge.Width = _sourceWidth * _zoom + 2;
-        CaptureEdge.Height = _sourceHeight * _zoom + 2;
-        Canvas.SetLeft(CaptureEdge, ViewTranslate.X - 1);
-        Canvas.SetTop(CaptureEdge, ViewTranslate.Y - 1);
+        CaptureEdge.Width = _canvasBounds.Width * _zoom + 2;
+        CaptureEdge.Height = _canvasBounds.Height * _zoom + 2;
+        Canvas.SetLeft(CaptureEdge, left - 1);
+        Canvas.SetTop(CaptureEdge, top - 1);
     }
 
     private void OnCenterView(object sender, RoutedEventArgs e) => FitToView();
 
     private void OnViewportMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (e.OriginalSource is DependencyObject source && Inside(_quickBarLineCard, source))
+        { e.Handled = true; return; }
         if ((Keyboard.Modifiers & ModifierKeys.Control) != 0)
         {
             // Ctrl+wheel zooms around the cursor; ZoomAt sets ViewFitMode.Free, which is
@@ -1048,7 +1249,7 @@ public partial class EditorWindow : Window
         // Survey's pill card is Radix align="start": its left edge under the pill's.
         SizePresetsPopup.HorizontalOffset = 0;
         // The card opens with its number ready to type over (AnnotationSizeControl SizeCard).
-        Dispatcher.BeginInvoke(() =>
+        PostEditorUpdate(() =>
         {
             if (!SizePresetsPopup.IsOpen || SizeInput is null) return;
             SizeInput.Focus();
@@ -1248,6 +1449,9 @@ public partial class EditorWindow : Window
         // nothing, so closing it never leaves a live tool with no row on screen.
         if (EditorShellContract.GroupFor(_tool, false) == "Image")
             return;
+        // Leaving a drawing tool armed would immediately reopen its group in ToolBarGroup.
+        if (_tool is not (EditorTool.Select or EditorTool.Pan))
+            CheckToolButton(EditorTool.Select);
         _imageGroupOpen = !_imageGroupOpen;
         UpdateContextPanels();
         UpdateGroupButtonChrome();
@@ -1418,6 +1622,13 @@ public partial class EditorWindow : Window
             CloudBumpPanel.Visibility = Show(cloudCapable && _lineStyle == LineBorderStyle.Cloud);
         if (CloudBumpInput is not null && !CloudBumpInput.IsKeyboardFocusWithin)
             CloudBumpInput.Text = ((int)_cloudIntensity).ToString(CultureInfo.InvariantCulture);
+        if (PolylineCurveBtn is not null)
+        {
+            PolylineCurveBtn.Visibility = Show(chrome == EditorTool.Polyline && _lineStyle != LineBorderStyle.Cloud);
+            PolylineCurveBtn.IsChecked = _polyDraft is null &&
+                _selected is FrameworkElement { Tag: AnnotationData { Type: AnnotationData.TypePolyline } poly }
+                    ? poly.PolylineCurved == true : _curveNewPolylines;
+        }
         if (StepStartInput is not null && !StepStartInput.IsKeyboardFocusWithin)
             StepStartInput.Text = _nextStep.ToString(CultureInfo.InvariantCulture);
         SyncTextEditButton();
@@ -1475,15 +1686,12 @@ public partial class EditorWindow : Window
         // not in a bar of its own, so it never leaves its home in the format row.
         bool richText = TextStylePanel.Visibility == Visibility.Visible;
         HostRichTextRow(false);
-        // Row 2 is on screen exactly when it has settings to show (toolbarRows.js
-        // showsFormatRow): Pan, and Select with nothing picked, have none, and then there is
-        // no band and no hairline — the top bar butts straight onto the canvas. The band
-        // overlays the canvas, so the picture never moves when it comes and goes.
+        // Keep the slot even when the row has no settings to show.
         bool formatRow = props || richText;
         EditorFormatHost.Visibility = Show(formatRow);
         EditorGroupBar.Visibility = Show(formatRow);
         SyncSurveyRow();
-        Dispatcher.BeginInvoke(PackFormatOverflow, DispatcherPriority.Loaded);
+        PostEditorUpdate(PackFormatOverflow, DispatcherPriority.Loaded);
     }
 
     /// <summary>
@@ -2103,7 +2311,7 @@ public partial class EditorWindow : Window
         EditorTool.Freehand => _penSize,
         EditorTool.Step => _counterSize,
         EditorTool.Rectangle or EditorTool.Ellipse or EditorTool.Line or EditorTool.Arrow
-            or EditorTool.CurvedArrow => _shapeSize,
+            or EditorTool.CurvedArrow or EditorTool.Polygon or EditorTool.Polyline => _shapeSize,
         _ => _penSize,
     };
 
@@ -2213,7 +2421,7 @@ public partial class EditorWindow : Window
         Color stroke = CurrentStrokeBrush();
         // In the ring variant the ring always paints the stroke colour and the disc the
         // fill colour, whichever well the Fill/Border tabs have selected.
-        bool ringed = chrome is EditorTool.Rectangle or EditorTool.Ellipse
+        bool ringed = chrome is EditorTool.Rectangle or EditorTool.Ellipse or EditorTool.Polygon
             or EditorTool.Text or EditorTool.Callout;
         bool counter = chrome is EditorTool.Step;
         // Ring and counter variants both put the FILL colour in the disc and the stroke
@@ -2307,7 +2515,7 @@ public partial class EditorWindow : Window
     private void ReturnFocusToEditor()
     {
         if (_activeText is not { } editor) return;
-        Dispatcher.BeginInvoke(() => editor.Focus(), DispatcherPriority.Input);
+        PostEditorUpdate(() => editor.Focus(), DispatcherPriority.Input);
     }
 
     // ---- font colour: Survey's dedicated rich-text swatch (AppShell.jsx:1780-1826) ----
@@ -2567,13 +2775,7 @@ public partial class EditorWindow : Window
         _cloudIntensity = CloudPath.ClampIntensity(parsed);
         CloudBumpInput.Text = ((int)_cloudIntensity).ToString(CultureInfo.InvariantCulture);
         if (!IsLoaded) return;
-        // The bump is per-annotation, so stamp it on the selection before the restyle
-        // rebuilds their geometry from it.
-        foreach (UIElement el in SelectionList())
-            if (el is FrameworkElement { Tag: AnnotationData m }
-                && AnnotationStyle.LineStyleFrom(m) == LineBorderStyle.Cloud)
-                m.CloudIntensity = _cloudIntensity;
-        RestyleSelectedLineStyle(_lineStyle);
+        RestyleSelectedLineStyle(LineBorderStyle.Cloud, _cloudIntensity);
     }
 
     private void OnStepStartKey(object sender, KeyEventArgs e)
@@ -2688,7 +2890,7 @@ public partial class EditorWindow : Window
 
     /// <summary>
     /// Where this editor came from on screen, in device pixels. Set it before Show() and
-    /// the window grows out of that rectangle and opens on THAT display — which for a
+    /// the window opens with a short entrance on THAT display — which for a
     /// capture taken on a second monitor is the monitor the user is looking at, not the
     /// primary. Leave it unset for History and the CLI: there is no origin to grow from,
     /// so the window just opens centred.
@@ -2727,12 +2929,12 @@ public partial class EditorWindow : Window
         Size want = EditorGrowLayout.DesiredForCapture(
             _sourceWidth, _sourceHeight,
             new Size(FitPadX * 2, FitGap * 2),
-            new Size(ChromeWidthDip, ChromeHeightDip));
+            // The measured chrome already includes both rows. Add the fixed canvas gap.
+            new Size(ChromeWidthDip, ChromeHeightDip + Viewport.Margin.Top));
         return new Size(Math.Max(DefaultWidthDip, want.Width), want.Height);
     }
 
     private SD.Rectangle? _origin;
-    private IDisposable? _growMotion;
 
     /// <summary>
     /// Lowers the declared minimum size to whatever the display can actually hold.
@@ -2760,7 +2962,7 @@ public partial class EditorWindow : Window
     }
 
     /// <summary>
-    /// Places the window on the origin's display and tweens it out of the origin rect.
+    /// Place once on the origin's display. Only the content animates.
     /// Runs once, on the first frame that has an HWND, and entirely in DEVICE PIXELS with
     /// the ORIGIN monitor's DPI: at this moment the window has not been moved yet, so its
     /// own PresentationSource still reports the primary's scale, which on a mixed-DPI
@@ -2781,50 +2983,26 @@ public partial class EditorWindow : Window
         double scale = RecordingMonitorDpi.ScaleFor(origin);
         SD.Rectangle work = System.Windows.Forms.Screen.FromRectangle(origin).WorkingArea;
 
-        // WPF enforces MinWidth/MinHeight through WM_GETMINMAXINFO, so without this every
-        // frame of the tween would paint at the 1152x520 floor and only the position would
-        // move — a full-size window sliding in from the card's corner instead of growing
-        // out of it. The floor is a resize constraint for the user, not for the entrance.
-        double minWidth = MinWidth, minHeight = MinHeight;
+        SD.Rectangle to = EditorGrowLayout.Target(work, DesiredWindowDip(), scale, new Size(MinWidth, MinHeight));
+        ClampMinimumsTo(to.Width / scale, to.Height / scale);
+        PlaceWindow(hwnd, to);
 
-        // The target has to KNOW about that floor, or the two disagree: on a display where
-        // 90 % of the work area is under 980x520 the tween lands on the smaller number and
-        // the restored minimum then yanks the window up to the larger one on the next
-        // layout pass, which is exactly the size snap the motion rule forbids.
-        SD.Rectangle to = EditorGrowLayout.Target(
-            work, DesiredWindowDip(), scale, new Size(minWidth, minHeight));
-        SD.Rectangle from = EditorGrowLayout.Origin(origin);
+        AnimateEntry();
+    }
 
-        // Restored to at most where the window actually landed, so a work area smaller than
-        // the declared floor cannot leave a minimum wider than the screen it opened on.
-        void RestoreMinimums()
+    private void AnimateEntry()
+    {
+        if (!Motion.AnimationsEnabled() || Content is not FrameworkElement root) return;
+        var zoom = new ScaleTransform();
+        root.RenderTransformOrigin = new Point(0.5, 0.5);
+        root.RenderTransform = zoom;
+        var enter = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(100))
         {
-            MinWidth = minWidth;
-            MinHeight = minHeight;
-            ClampMinimumsTo(to.Width / scale, to.Height / scale);
-        }
-
-        MinWidth = 0;
-        MinHeight = 0;
-
-        // Motion.Run applies nothing synchronously — its first frame arrives on the first
-        // timer tick — so the start rect is written here. Otherwise the window paints once
-        // at CW_USEDEFAULT on the PRIMARY monitor before the tween ever starts.
-        PlaceWindow(hwnd, from);
-
-        _growMotion?.Dispose();
-        _growMotion = Motion.Run(Motion.SwapMs, Motion.EaseOutCubic, p =>
-        {
-            if (_closed) return;
-            // Motion swallows a throwing frame and never runs onDone; without this a single
-            // bad frame would leave a LIVE editor resizable down to nothing.
-            try { PlaceWindow(hwnd, EditorGrowLayout.Lerp(from, to, p)); }
-            catch { RestoreMinimums(); throw; }
-        }, onDone: () =>
-        {
-            _growMotion = null;
-            RestoreMinimums();
-        });
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop,
+        };
+        zoom.BeginAnimation(ScaleTransform.ScaleXProperty, enter);
+        zoom.BeginAnimation(ScaleTransform.ScaleYProperty, enter);
     }
 
     /// <summary>
@@ -2844,9 +3022,9 @@ public partial class EditorWindow : Window
     }
 
     /// <summary>
-    /// One frame of the grow. Left/Top/Width/Height are DIPs in whichever monitor's scale
+    /// Left/Top/Width/Height are DIPs in whichever monitor's scale
     /// the window currently believes it is on, which is exactly what breaks when it moves
-    /// between monitors mid-tween; SetWindowPos takes the physical rect and means it.
+    /// between monitors; SetWindowPos takes the physical rect and means it.
     /// </summary>
     private static void PlaceWindow(IntPtr hwnd, SD.Rectangle rect) =>
         SetWindowPos(hwnd, IntPtr.Zero, rect.X, rect.Y, rect.Width, rect.Height,

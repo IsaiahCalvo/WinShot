@@ -49,12 +49,15 @@ internal static class Motion
     private static readonly object Gate = new();
     private static int _holders;
 
-    /// <summary>
-    /// Whether the user wants animation at all (Settings &gt; Accessibility &gt; Visual effects,
-    /// SPI_GETCLIENTAREAANIMATION). Every tween honours it by jumping straight to its end
-    /// state. Tests swap this out; nothing else should.
-    /// </summary>
-    internal static Func<bool> AnimationsEnabled { get; set; } = () => W.SystemParameters.ClientAreaAnimation;
+    private static readonly Func<bool> WindowsAnimations = () => W.SystemParameters.ClientAreaAnimation;
+
+    /// <summary>General transitions follow Windows unless the host supplies a motion policy.</summary>
+    internal static Func<bool> AnimationsEnabled { get; set; } = WindowsAnimations;
+
+    // Keep the two spatial capture cues (tracking a new target and dismissing a card)
+    // even when Windows disables client-area effects. An explicit app policy still
+    // takes precedence, including when running without motion.
+    internal static bool CaptureFeedbackEnabled => AnimationsEnabled == WindowsAnimations || AnimationsEnabled();
 
     /// <summary>
     /// Raises the system timer resolution for as long as the returned handle is alive.
@@ -124,7 +127,8 @@ internal static class Motion
         int durationMs,
         Func<double, double> ease,
         Action<double> onFrame,
-        Action? onDone = null)
+        Action? onDone = null,
+        bool startOnFirstFrame = false)
     {
         ArgumentNullException.ThrowIfNull(ease);
         ArgumentNullException.ThrowIfNull(onFrame);
@@ -136,7 +140,7 @@ internal static class Motion
             return null;
         }
 
-        return new Tween(durationMs, ease, onFrame, onDone);
+        return new Tween(durationMs, ease, onFrame, onDone, startOnFirstFrame);
     }
 
     /// <summary>
@@ -203,18 +207,21 @@ internal static class Motion
         private readonly Func<double, double> _ease;
         private readonly Action<double> _onFrame;
         private readonly Action? _onDone;
-        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly Stopwatch _clock = new();
         private readonly double _durationMs;
         private FrameTimer? _timer;
         private IDisposable? _hold;
         private bool _cancelled;
 
-        public Tween(int durationMs, Func<double, double> ease, Action<double> onFrame, Action? onDone)
+        public Tween(int durationMs, Func<double, double> ease, Action<double> onFrame, Action? onDone,
+            bool startOnFirstFrame)
         {
             _durationMs = durationMs;
             _ease = ease;
             _onFrame = onFrame;
             _onDone = onDone;
+            if (!startOnFirstFrame)
+                _clock.Start();
             _hold = Acquire();
             // Paced by the display, not a 10 ms window timer: see FrameTimer.
             _timer = new FrameTimer();
@@ -227,6 +234,8 @@ internal static class Motion
             if (_timer is null)
                 return;
 
+            if (!_clock.IsRunning)
+                _clock.Start();
             double progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / _durationMs, 0d, 1d);
             try
             {

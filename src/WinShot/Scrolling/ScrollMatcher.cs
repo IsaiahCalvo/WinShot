@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Runtime.Intrinsics;
 using System.Runtime.InteropServices;
 using SD = System.Drawing;
 
@@ -62,7 +63,7 @@ public sealed class FrameSignature
     /// scrollbar margin is still respected. This keeps a stationary inspector/sidebar from
     /// dominating vertical motion matching without changing the full-width stitched pixels.
     /// </summary>
-    public static FrameSignature Build(SD.Bitmap bmp, int leftInset, int rightInset)
+    public static unsafe FrameSignature Build(SD.Bitmap bmp, int leftInset, int rightInset)
     {
         int width = bmp.Width, height = bmp.Height;
         int margin = SideMargin(width);
@@ -89,67 +90,96 @@ public sealed class FrameSignature
             ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            var row = new byte[width * 4];
-            var luma = new int[span];
-            var prevLuma = new int[span];
-            // Allocated once, refilled per row: a stackalloc inside the loop grows the frame by
-            // one buffer per scanline and can overflow the stack on a tall capture (CA2014).
-            Span<ulong> hs = stackalloc ulong[Strips];
-            for (int y = 0; y < height; y++)
+            int workers = Math.Min(height, Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 8),
+                (int)Math.Clamp((long)span * height / 65536, 1, 8)));
+            int stride = data.Stride;
+            nint first = data.Scan0 + startX * 4;
+            void ProcessRows(int worker)
             {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
-
-                ulong hash = ImageStitcher.FnvOffsetBasis;
-                for (int i = startX * 4; i < endX * 4; i++)
-                    hash = (hash ^ row[i]) * ImageStitcher.FnvPrime;
-                rowHash[y] = hash;
-
-                long[] sum = new long[Strips];
-                long[] grad = new long[Strips];
-                hs.Fill(ImageStitcher.FnvOffsetBasis);
-                for (int x = 0; x < span; x++)
+                int begin = worker * height / workers, end = (worker + 1) * height / workers;
+                for (int y = begin; y < end; y++)
                 {
-                    int i = (startX + x) * 4;
-                    // BGRA; integer luma ≈ 0.30R + 0.59G + 0.11B
-                    int l = (row[i + 2] * 77 + row[i + 1] * 151 + row[i] * 28) >> 8;
-                    luma[x] = l;
-                    int s = Math.Min(Strips - 1, x / stripLen);
-                    sum[s] += l;
-                    if (y > 0)
-                        grad[s] += Math.Abs(l - prevLuma[x]);
-                    ulong h = hs[s];
-                    h = (h ^ row[i]) * ImageStitcher.FnvPrime;
-                    h = (h ^ row[i + 1]) * ImageStitcher.FnvPrime;
-                    h = (h ^ row[i + 2]) * ImageStitcher.FnvPrime;
-                    hs[s] = h;
+                    byte* row = (byte*)first + (nint)y * stride;
+                    byte* previous = y == 0 ? row : row - stride;
+                    ulong hash = ImageStitcher.FnvOffsetBasis;
+                    long totalSum = 0, totalGrad = 0;
+                    for (int s = 0; s < Strips; s++)
+                    {
+                        int left = Math.Min(span, s * stripLen);
+                        int right = s == Strips - 1 ? span : Math.Min(span, left + stripLen);
+                        int len = Math.Max(1, right - left);
+                        var strip = MeasureStrip(row, previous, left, right, ref hash);
+                        stripHash[s][y] = strip.Hash;
+                        stripMean[s][y] = strip.Sum / (float)len;
+                        stripEnergy[s][y] = strip.Gradient / (float)len;
+                        totalSum += strip.Sum;
+                        totalGrad += strip.Gradient;
+                    }
+                    rowHash[y] = hash;
+                    mean[y] = totalSum / (float)span;
+                    energy[y] = totalGrad / (float)span;
                 }
-                for (int s = 0; s < Strips; s++)
-                    stripHash[s][y] = hs[s];
-
-                long totalSum = 0, totalGrad = 0;
-                for (int s = 0; s < Strips; s++)
-                {
-                    // Clamped: below three columns the last strip's arithmetic length goes to
-                    // zero or negative, which used to divide the strip mean into NaN (span 2)
-                    // or a negative mean (span 1). Such a strip holds no pixels, so its sum is
-                    // zero and a length of 1 is simply a mean of 0.
-                    int len = Math.Max(1, s == Strips - 1 ? span - stripLen * (Strips - 1) : stripLen);
-                    stripMean[s][y] = sum[s] / (float)len;
-                    stripEnergy[s][y] = y == 0 ? 0f : grad[s] / (float)len;
-                    totalSum += sum[s];
-                    totalGrad += grad[s];
-                }
-                mean[y] = totalSum / (float)span;
-                energy[y] = y == 0 ? 0f : totalGrad / (float)span;
-
-                (luma, prevLuma) = (prevLuma, luma);
             }
+            if (workers == 1) ProcessRows(0);
+            else Parallel.For(0, workers, ProcessRows);
         }
         finally
         {
             bmp.UnlockBits(data);
         }
         return new FrameSignature(width, height, rowHash, mean, energy, stripMean, stripEnergy, stripHash);
+    }
+
+    private static unsafe (ulong Hash, long Sum, long Gradient) MeasureStrip(
+        byte* row, byte* previous, int left, int right, ref ulong rowHash)
+    {
+        // Row hashes include alpha. Strip hashes intentionally only include BGR.
+        ulong hash = rowHash, strip = ImageStitcher.FnvOffsetBasis;
+        const ulong prime = ImageStitcher.FnvPrime;
+        for (int i = left * 4; i < right * 4; i += 4)
+        {
+            hash = (hash ^ row[i]) * prime;
+            strip = (strip ^ row[i]) * prime;
+            hash = (hash ^ row[i + 1]) * prime;
+            strip = (strip ^ row[i + 1]) * prime;
+            hash = (hash ^ row[i + 2]) * prime;
+            strip = (strip ^ row[i + 2]) * prime;
+            hash = (hash ^ row[i + 3]) * prime;
+        }
+        rowHash = hash;
+
+        int x = left;
+        long sum = 0, gradient = 0;
+        if (Vector256.IsHardwareAccelerated)
+        {
+            var sums = Vector256<int>.Zero;
+            var gradients = Vector256<int>.Zero;
+            for (; x <= right - 8; x += 8)
+            {
+                var current = Luma(Vector256.Load((uint*)row + x));
+                var above = Luma(Vector256.Load((uint*)previous + x));
+                sums += current;
+                gradients += Vector256.Abs(current - above);
+            }
+            sum = Vector256.Sum(sums);
+            gradient = Vector256.Sum(gradients);
+        }
+        for (; x < right; x++)
+        {
+            int i = x * 4;
+            int l = (row[i + 2] * 77 + row[i + 1] * 151 + row[i] * 28) >> 8;
+            int above = (previous[i + 2] * 77 + previous[i + 1] * 151 + previous[i] * 28) >> 8;
+            sum += l;
+            gradient += Math.Abs(l - above);
+        }
+        return (strip, sum, gradient);
+    }
+
+    private static Vector256<int> Luma(Vector256<uint> pixels)
+    {
+        var mask = Vector256.Create(255u);
+        return (((pixels & mask) * 28u + ((pixels >> 8) & mask) * 151u +
+            ((pixels >> 16) & mask) * 77u) >> 8).AsInt32();
     }
 }
 

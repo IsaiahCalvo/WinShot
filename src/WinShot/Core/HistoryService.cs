@@ -1,5 +1,4 @@
 ﻿using System.Drawing;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 
@@ -15,6 +14,7 @@ public class HistoryService
     private readonly SettingsService _settings;
     private readonly Func<string> _directoryProvider;
     private readonly object _gate = new();
+    private bool _pruneQueued;
 
     public HistoryService(SettingsService settings, Func<string>? directoryProvider = null)
     {
@@ -45,6 +45,13 @@ public class HistoryService
     /// the file name, which is the only metadata channel this flat folder has.
     /// </summary>
     public string? Add(Bitmap bmp, HistoryCaptureKind kind = HistoryCaptureKind.Regular, string? sourceApp = null)
+        => AddCore(bmp, kind, sourceApp, pruneAsync: false);
+
+    // Quick Access can hand OLE the closed PNG as soon as the write finishes.
+    internal string? AddFast(Bitmap bmp, HistoryCaptureKind kind = HistoryCaptureKind.Regular, string? sourceApp = null)
+        => AddCore(bmp, kind, sourceApp, pruneAsync: true);
+
+    private string? AddCore(Bitmap bmp, HistoryCaptureKind kind, string? sourceApp, bool pruneAsync)
     {
         if (!_settings.Current.HistoryEnabled) return null;
         lock (_gate)
@@ -54,9 +61,14 @@ public class HistoryService
             string suffix = kind == HistoryCaptureKind.Scrolling ? "-scroll" : string.Empty;
             string path = Path.Combine(
                 dir, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}{suffix}{SourceAppSuffix(sourceApp)}.png");
-            bmp.Save(path, ImageFormat.Png);
-            PruneCore();
-            PruneByAgeCore(_settings.Current.HistoryRetentionDays);
+            ImageSaver.SaveFastPng(bmp, path);
+            if (!pruneAsync)
+                PruneAfterSave();
+            else if (!_pruneQueued)
+            {
+                _pruneQueued = true;
+                _ = Task.Run(PruneQueuedCaptures);
+            }
             return path;
         }
     }
@@ -73,8 +85,7 @@ public class HistoryService
             string ext = Path.GetExtension(sourcePath);
             string path = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}{ext}");
             File.Copy(sourcePath, path);
-            PruneCore();
-            PruneByAgeCore(_settings.Current.HistoryRetentionDays);
+            PruneAfterSave();
             return path;
         }
     }
@@ -204,11 +215,28 @@ public class HistoryService
             .ToList();
     }
 
-    private void PruneCore()
+    private void PruneQueuedCaptures()
+    {
+        // Coalesce saves that finish before this worker gets the gate. Never
+        // race a partially written file or hold a reference to the capture.
+        lock (_gate)
+        {
+            _pruneQueued = false;
+            try { PruneAfterSave(); }
+            catch (Exception ex) { Log.Error("Failed to prune capture history", ex); }
+        }
+    }
+
+    private void PruneAfterSave()
     {
         var items = GetItemsCore();
-        foreach (string stale in items.Skip(Math.Max(1, _settings.Current.HistoryLimit)))
+        int limit = Math.Max(1, _settings.Current.HistoryLimit);
+        int days = _settings.Current.HistoryRetentionDays;
+        DateTime cutoff = days > 0 ? DateTime.Now.AddDays(-days) : DateTime.MinValue;
+        for (int index = 0; index < items.Count; index++)
         {
+            string stale = items[index];
+            if (index < limit && (days <= 0 || FileTimestamp(stale) >= cutoff)) continue;
             try { File.Delete(stale); }
             catch (Exception ex) { Log.Error($"Failed to delete history item {stale}", ex); }
         }

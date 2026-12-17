@@ -191,19 +191,8 @@ public class SelectorGlideHarness
         }
     }
 
-    /// <summary>
-    /// The glide is self-sustaining: PaintSurface asks for its own next frame by invalidating,
-    /// and nothing else drives it — the 15 ms follow tick only repaints when the CURSOR moved,
-    /// so a pointer that comes to rest mid-sweep leaves the glide with no other heartbeat.
-    ///
-    /// The ask used to be conditional on the rounded rect having CHANGED since the last paint.
-    /// Between two windows a few pixels apart that is false on most frames (the loop paints
-    /// far faster than the rect crosses a pixel boundary), so the border stopped partway and
-    /// stayed there until the mouse moved again. Measured, not argued: this drives real paints
-    /// against a real rect and counts the frames that asked for a successor.
-    /// </summary>
     [Fact]
-    public void AGlideOverAShortDistanceKeepsAskingForItsNextFrame()
+    public void AShortGlideFinishesWithAStationaryCursorAndOnlyRepaintsChangedPixels()
     {
         Func<bool> previousAnimations = Motion.AnimationsEnabled;
         Motion.AnimationsEnabled = () => true;
@@ -222,16 +211,21 @@ public class SelectorGlideHarness
             using var surface = new SD.Bitmap(Width, Height, SD.Imaging.PixelFormat.Format32bppArgb);
             using var g = SD.Graphics.FromImage(surface);
 
-            int stalled = 0;
             for (int i = 0; i < 40 && tween.IsActive; i++)
             {
+                Thread.Sleep(8);
+                SD.Rectangle before = tween.Current;
+                log.Clear();
+                selector.AdvanceHoverFrame();
+                Assert.Equal(before != tween.Current, log.Count > 0);
+
                 log.Clear();
                 selector.PaintSurface(g, Monitor);
-                if (tween.IsActive && log.Count == 0)
-                    stalled++;
+                Assert.Empty(log);
             }
 
-            Assert.Equal(0, stalled);
+            Assert.False(tween.IsActive);
+            Assert.Equal(near, tween.Current);
         }
         finally
         {
@@ -252,53 +246,8 @@ public class SelectorGlideHarness
 
     // ------------------------------------------------------------------ round 2
 
-    /// <summary>
-    /// A highlight that spans two displays is ONE object, so both halves of it have to be
-    /// computed from the same instant. Every surface's paint calls Update(), and the glide
-    /// reads a stopwatch, so the second surface used to advance it again 1-3 ms after the
-    /// first: the border straddling a seam was drawn from two different moments and landed a
-    /// pixel apart for that frame, the whole way across.
-    /// </summary>
     [Fact]
-    public void ABurstOfSurfacePaintsAdvancesTheGlideOnce()
-    {
-        using var animations = AnimationsOn();
-        var tween = new RectangleTween();
-        tween.Retarget(WindowA, WindowB);
-
-        void PaintEightSurfaces()
-        {
-            for (int surfaces = 0; surfaces < 8; surfaces++)
-                tween.Update();
-        }
-
-        // A frame's worth of time, so the round has something to advance INTO. The sleeps are
-        // the frame clock the tween is throttled against; nothing here asserts on wall time.
-        Thread.Sleep(Motion.FrameIntervalMs * 3);
-        SD.Rectangle before = tween.Current;
-        PaintEightSurfaces();
-        SD.Rectangle afterOneRound = tween.Current;
-        Assert.True(afterOneRound != before, "the round did not advance the glide at all");
-
-        // Eight more surfaces inside the same frame: the border stays exactly where the first
-        // one put it, which is what makes a highlight spanning two displays one object.
-        PaintEightSurfaces();
-        Assert.Equal(afterOneRound, tween.Current);
-
-        // And the NEXT frame does move, so the throttle is a frame budget and not a freeze.
-        Thread.Sleep(Motion.FrameIntervalMs * 3);
-        PaintEightSurfaces();
-        Assert.True(tween.Current != afterOneRound, "the glide never advanced again");
-    }
-
-    /// <summary>
-    /// And the same, counted over a whole glide through the real paint path on a two-monitor
-    /// desktop: painting BOTH surfaces of every round may not move the border twice as far per
-    /// round as painting one would. Counted rather than compared frame by frame, so the
-    /// measurement cannot turn into an assertion about how fast this particular box paints.
-    /// </summary>
-    [Fact]
-    public void TwoSurfacesDoNotRunTheGlideAtDoubleSpeed()
+    public void BothSurfacesPaintTheSameGlideFrame()
     {
         Func<bool> previousAnimations = Motion.AnimationsEnabled;
         Motion.AnimationsEnabled = () => true;
@@ -321,27 +270,15 @@ public class SelectorGlideHarness
             using var surface = new SD.Bitmap(Width * 2, Height, SD.Imaging.PixelFormat.Format32bppArgb);
             using var g = SD.Graphics.FromImage(surface);
 
-            int moves = 0;
-            for (int round = 0; round < 400 && tween.IsActive; round++)
-            {
-                SD.Rectangle before = tween.Current;
-                selector.PaintSurface(g, left);
-                SD.Rectangle between = tween.Current;
-                selector.PaintSurface(g, right);
-                if (between != before)
-                    moves++;
-                if (tween.Current != between)
-                    moves++;
-            }
-
-            // A paint round holds its answer for RectangleTween.PaintRoundMs, so a 200 ms
-            // glide painted flat out can move at most once per round. The second surface
-            // advancing the clock a second time would double that, which is both a
-            // double-speed glide and, for the frame it happens on, a border whose two halves
-            // are a pixel apart.
-            int budget = (Motion.GlideDurationMs / RectangleTween.PaintRoundMs) + 2;
-            Assert.True(moves <= budget,
-                $"the glide moved {moves} times over one 200 ms flight, against a budget of {budget}");
+            tween.Update(0.35f);
+            SD.Rectangle frame = tween.Current;
+            Thread.Sleep(12);
+            selector.PaintSurface(g, left);
+            Thread.Sleep(12);
+            selector.PaintSurface(g, right);
+            Assert.Equal(frame, tween.Current);
+            selector.AdvanceHoverFrame();
+            Assert.NotEqual(frame, tween.Current);
         }
         finally
         {
@@ -396,30 +333,13 @@ public class SelectorGlideHarness
         Assert.Equal(third, tween.Current);
     }
 
-    /// <summary>
-    /// Why the glide stays LINEAR, recorded as a number rather than a preference.
-    ///
-    /// An ease-out is the obvious upgrade and it is the wrong one here, for a reason specific
-    /// to this control: the hover target changes MID-FLIGHT every time the pointer crosses a
-    /// window boundary, and a retarget restarts the curve at its own beginning. Ease-out's
-    /// beginning is its fastest point, so every retarget would relaunch the border at several
-    /// times the speed it was travelling at - a lurch at exactly the moment the pointer is
-    /// moving fastest and the border is most closely watched. Linear has no fast point to
-    /// restart at, which is the same reason ShareX draws it linear.
-    ///
-    /// The numbers are the first frame's step as a multiple of the glide's mean step.
-    /// </summary>
     [Fact]
-    public void TheGlideIsLinearBecauseEveryRetargetWouldRelaunchAnEaseOutAtFullSpeed()
+    public void TheHoverCurveStartsNearLinearSpeedAndSlowsAtTheEnd()
     {
-        double linear = FirstFrameStepAsMultipleOfMean(Motion.Linear);
-        double cubic = FirstFrameStepAsMultipleOfMean(Motion.EaseOutCubic);
-
-        Assert.True(linear <= 1.2d,
-            $"linear's first frame moves {linear:0.00}x the mean step - it is not linear any more");
-        Assert.True(cubic >= 2d,
-            $"ease-out cubic's first frame moves only {cubic:0.00}x the mean step; if that is " +
-            "really so mild, re-run the retarget measurement before rejecting it again");
+        double firstStep = FirstFrameStepAsMultipleOfMean(RectangleTween.EaseProgress);
+        Assert.InRange(firstStep, 0.85d, 1.2d);
+        double lastStep = 1d - RectangleTween.EaseProgress(0.95d);
+        Assert.InRange(lastStep, 0.02d, 0.035d);
     }
 
     /// <summary>How much further the first frame of a curve travels than an average frame
@@ -470,6 +390,8 @@ public class SelectorGlideHarness
             int midFlight = 0;
             while (tween.IsActive && frames < 400)
             {
+                Thread.Sleep(5);
+                selector.AdvanceHoverFrame();
                 using (var g = SD.Graphics.FromImage(surface))
                     selector.PaintSurface(g, Monitor);
                 SD.Rectangle painted = tween.IsActive ? tween.Current : WindowB;
@@ -1018,11 +940,8 @@ public class SelectorGlideHarness
     /// One real painted frame taken while the glide is in flight, plus the rect the tween was
     /// actually on when it was painted.
     ///
-    /// PaintSurface owns the glide's clock — it advances the tween from a stopwatch on the
-    /// paint it is already doing, which is the whole reason the loop is self-sustaining — so
-    /// the harness cannot pin a progress value the way it can for the geometry rows. It waits a
-    /// slice of the duration instead and re-rolls if the wait overshot the glide, which makes
-    /// the sample robust without a single wall-clock assertion.
+    /// The harness advances the frame clock after a short wait and retries if that wait
+    /// overshot the glide.
     /// </summary>
     private static (SD.Bitmap Frame, SD.Rectangle Painted) PaintMidGlideFrame()
     {
@@ -1042,6 +961,7 @@ public class SelectorGlideHarness
                 Set(selector, "_hoverWash", 1d);
 
                 Thread.Sleep(Motion.GlideDurationMs / 5);
+                selector.AdvanceHoverFrame();
                 var surface = new SD.Bitmap(Width, Height, SD.Imaging.PixelFormat.Format32bppArgb);
                 using (var g = SD.Graphics.FromImage(surface))
                     selector.PaintSurface(g, Monitor);
@@ -1079,10 +999,7 @@ public class SelectorGlideHarness
 
             var tween = (RectangleTween)Field(selector, "_hoverTween")!;
             tween.Update(progress);
-            // The glide's own rect, frozen for this frame: PaintSurface would otherwise
-            // advance the tween from its own stopwatch and every cell of the strip would show
-            // the same instant. Handing the rect over as the settled window and stopping the
-            // tween paints exactly the frame asked for, through the real paint path.
+            // Paint this sampled geometry through the settled window's render path.
             SD.Rectangle at = tween.Current;
             tween.Stop();
             Set(selector, "_hoverWindow", new WindowInfo(new IntPtr(2), "Notepad", at));

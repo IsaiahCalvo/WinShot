@@ -1,6 +1,5 @@
 using System.Drawing.Imaging;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
 using SD = System.Drawing;
 
@@ -27,12 +26,28 @@ public sealed class GifEncoder : IDisposable
     private bool _finished;
 
     // Reused per-frame buffers so a long recording does not churn the GC.
-    private byte[] _pixels = Array.Empty<byte>();
     private readonly byte[] _indices;
     private readonly byte[] _palette = new byte[256 * 3];
-    private readonly Dictionary<int, long> _colorCounts = new();
-    private readonly Dictionary<int, byte> _indexMap = new();
-    private readonly Dictionary<int, int> _lzwDict = new(4096);
+    private readonly int[] _exactKeys = new int[1024];
+    private readonly byte[] _exactIndices = new byte[1024];
+
+    // The octree has five levels. Pre-aggregate exactly those leaves, retaining
+    // full channel sums so the palette averages don't lose the low three bits.
+    private struct Bin
+    {
+        public int Count;
+        public long R, G, B;
+    }
+
+    private const int BinCount = 1 << 15;
+    private Bin[]? _bins;
+    private readonly ushort[] _touched = new ushort[BinCount];
+    private readonly byte[] _indexMap = new byte[BinCount];
+    private readonly OctreeQuantizer _quantizer;
+
+    // High 32 bits identify the dictionary, then 20 key bits and 12 code bits.
+    private readonly ulong[] _lzw = new ulong[8192];
+    private uint _generation;
 
     // LZW bit packer state.
     private readonly byte[] _block = new byte[255];
@@ -49,10 +64,11 @@ public sealed class GifEncoder : IDisposable
         _out = output;
         _width = width;
         _height = height;
-        _indices = new byte[width * height];
+        _indices = new byte[checked(width * height)];
         _delayCentiseconds = Math.Max(2, (int)Math.Round(100.0 / Math.Max(1, fps)));
         _paletteColors = Math.Clamp(paletteColors, 16, 256);
 
+        _quantizer = new OctreeQuantizer(_paletteColors);
         WriteHeader();
     }
 
@@ -84,60 +100,103 @@ public sealed class GifEncoder : IDisposable
         if (frame.Width != _width || frame.Height != _height)
             throw new ArgumentException($"Frame is {frame.Width}×{frame.Height}, expected {_width}×{_height}.", nameof(frame));
 
-        var data = frame.LockBits(new SD.Rectangle(0, 0, _width, _height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        int stride;
+        var format = frame.PixelFormat == PixelFormat.Format32bppRgb
+            ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+        var data = frame.LockBits(new SD.Rectangle(0, 0, _width, _height), ImageLockMode.ReadOnly, format);
         try
         {
-            stride = data.Stride;
-            int byteCount = stride * _height;
-            if (_pixels.Length < byteCount)
-                _pixels = new byte[byteCount];
-            Marshal.Copy(data.Scan0, _pixels, 0, byteCount);
+            Array.Clear(_palette);
+            if (!TryIndexExact(data)) Quantize(data);
         }
-        finally
-        {
-            frame.UnlockBits(data);
-        }
-
-        // Pass 1: histogram of distinct colors (screen content repeats heavily,
-        // so this keeps the octree work proportional to distinct colors).
-        _colorCounts.Clear();
-        for (int y = 0; y < _height; y++)
-        {
-            int o = y * stride;
-            for (int x = 0; x < _width; x++, o += 4)
-            {
-                int rgb = (_pixels[o + 2] << 16) | (_pixels[o + 1] << 8) | _pixels[o];
-                ref long count = ref CollectionsMarshal.GetValueRefOrAddDefault(_colorCounts, rgb, out _);
-                count++;
-            }
-        }
-
-        // Quantize to at most 256 colors and map every distinct color to a palette index.
-        var quantizer = new OctreeQuantizer(_paletteColors);
-        foreach (var kv in _colorCounts)
-            quantizer.AddColor(kv.Key, kv.Value);
-        Array.Clear(_palette, 0, _palette.Length);
-        quantizer.BuildPalette(_palette);
-        _indexMap.Clear();
-        foreach (int rgb in _colorCounts.Keys)
-            _indexMap[rgb] = (byte)quantizer.GetPaletteIndex(rgb);
-
-        // Pass 2: index every pixel.
-        int i = 0;
-        for (int y = 0; y < _height; y++)
-        {
-            int o = y * stride;
-            for (int x = 0; x < _width; x++, o += 4)
-            {
-                int rgb = (_pixels[o + 2] << 16) | (_pixels[o + 1] << 8) | _pixels[o];
-                _indices[i++] = _indexMap[rgb];
-            }
-        }
+        finally { frame.UnlockBits(data); }
 
         WriteGraphicControlExtension();
         WriteImageDescriptorAndPalette();
         WriteLzwImageData(_indices, _width * _height);
+    }
+
+    // Flat UI frames often fit the palette exactly. Stop on the first excess
+    // colour and overwrite the partial indices in the quantized path.
+    private unsafe bool TryIndexExact(BitmapData data)
+    {
+        Array.Fill(_exactKeys, -1);
+        int colors = 0, pos = 0;
+        for (int y = 0; y < _height; y++)
+        {
+            int* row = (int*)((byte*)data.Scan0 + (nint)y * data.Stride);
+            for (int x = 0; x < _width; x++)
+            {
+                int rgb = row[x] & 0xffffff;
+                int slot = (int)(((uint)rgb * 2654435761u) >> 22);
+                while (_exactKeys[slot] != rgb)
+                {
+                    if (_exactKeys[slot] == -1)
+                    {
+                        if (colors == _paletteColors) return false;
+                        _exactKeys[slot] = rgb;
+                        _palette[colors * 3] = (byte)(rgb >> 16);
+                        _palette[colors * 3 + 1] = (byte)(rgb >> 8);
+                        _palette[colors * 3 + 2] = (byte)rgb;
+                        _exactIndices[slot] = (byte)colors++;
+                        break;
+                    }
+                    slot = (slot + 1) & 1023;
+                }
+                _indices[pos++] = _exactIndices[slot];
+            }
+        }
+        return true;
+    }
+
+    private static int BinIndex(uint p) =>
+        (int)(((p >> 9) & 0x7c00) | ((p >> 6) & 0x3e0) | ((p >> 3) & 31));
+
+    private unsafe void Quantize(BitmapData data)
+    {
+        var bins = _bins ??= new Bin[BinCount];
+        int used = 0;
+        try
+        {
+            for (int y = 0; y < _height; y++)
+            {
+                uint* row = (uint*)((byte*)data.Scan0 + (nint)y * data.Stride);
+                for (int x = 0; x < _width; x++)
+                {
+                    uint rgb = row[x];
+                    int key = BinIndex(rgb);
+                    ref Bin bin = ref bins[key];
+                    if (bin.Count++ == 0) _touched[used++] = (ushort)key;
+                    bin.R += (byte)(rgb >> 16);
+                    bin.G += (byte)(rgb >> 8);
+                    bin.B += (byte)rgb;
+                }
+            }
+
+            _quantizer.Reset();
+            for (int i = 0; i < used; i++)
+            {
+                int key = _touched[i];
+                _quantizer.AddColor(key, in bins[key]);
+            }
+            _quantizer.BuildPalette(_palette);
+            for (int i = 0; i < used; i++)
+            {
+                int key = _touched[i];
+                _indexMap[key] = (byte)_quantizer.GetPaletteIndex(key);
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < used; i++) bins[_touched[i]] = default;
+        }
+
+        int pos = 0;
+        for (int y = 0; y < _height; y++)
+        {
+            uint* row = (uint*)((byte*)data.Scan0 + (nint)y * data.Stride);
+            for (int x = 0; x < _width; x++)
+                _indices[pos++] = _indexMap[BinIndex(row[x])];
+        }
     }
 
     /// <summary>Writes the GIF trailer. Idempotent.</summary>
@@ -180,10 +239,20 @@ public sealed class GifEncoder : IDisposable
 
     // ---- LZW (GIF variant: variable code size, LSB-first, 255-byte sub-blocks) ----
 
+    private ulong NextDictionary()
+    {
+        if (++_generation == 0)
+        {
+            Array.Clear(_lzw);
+            _generation = 1;
+        }
+        return (ulong)_generation << 32;
+    }
+
     private void WriteLzwImageData(byte[] indices, int count)
     {
         _out.WriteByte(MinCodeSize);
-        _lzwDict.Clear();
+        ulong generation = NextDictionary();
         _blockLen = 0;
         _bitBuffer = 0;
         _bitCount = 0;
@@ -196,14 +265,18 @@ public sealed class GifEncoder : IDisposable
         {
             int k = indices[i];
             int key = (prefix << 8) | k;
-            if (_lzwDict.TryGetValue(key, out int found))
+            int slot = (int)(((uint)key * 2654435761u) >> 19);
+            ulong tag = generation | ((ulong)(uint)key << 12);
+            while ((_lzw[slot] >> 32) == _generation && (_lzw[slot] & ~4095UL) != tag)
+                slot = (slot + 1) & 8191;
+            if ((_lzw[slot] & ~4095UL) == tag)
             {
-                prefix = found;
+                prefix = (int)(_lzw[slot] & 4095);
                 continue;
             }
 
             WriteCode(prefix, codeSize);
-            _lzwDict[key] = nextCode++;
+            _lzw[slot] = tag | (uint)nextCode++;
             // The decoder adds entries one emission behind the encoder, so it
             // bumps its code size one step later than our counter suggests:
             // grow at 2^codeSize + 1, not 2^codeSize (capped at 12 bits).
@@ -212,7 +285,7 @@ public sealed class GifEncoder : IDisposable
             if (nextCode >= MaxLzwCode)
             {
                 WriteCode(ClearCode, codeSize);
-                _lzwDict.Clear();
+                generation = NextDictionary();
                 codeSize = MinCodeSize + 1;
                 nextCode = EndCode + 1;
             }
@@ -220,6 +293,8 @@ public sealed class GifEncoder : IDisposable
         }
 
         WriteCode(prefix, codeSize);
+        // The last prefix can itself advance the decoder to a wider end code.
+        if (nextCode == (1 << codeSize) && codeSize < 12) codeSize++;
         WriteCode(EndCode, codeSize);
         if (_bitCount > 0)
         {
@@ -268,7 +343,7 @@ public sealed class GifEncoder : IDisposable
 
     private sealed class OctreeNode
     {
-        public OctreeNode?[]? Children; // null for leaves
+        public OctreeNode?[]? Children;
         public bool IsLeaf;
         public long R, G, B, Count;
         public int PaletteIndex;
@@ -296,25 +371,47 @@ public sealed class GifEncoder : IDisposable
             _levels = new List<OctreeNode>[Depth];
             for (int i = 0; i < _levels.Length; i++)
                 _levels[i] = new List<OctreeNode>();
-            _levels[0].Add(_root);
         }
 
-        public void AddColor(int rgb, long weight)
-        {
-            int r = (rgb >> 16) & 0xFF;
-            int g = (rgb >> 8) & 0xFF;
-            int b = rgb & 0xFF;
+        // Reuse the previous tree's storage even if the next frame visits
+        // different branches. Growth is bounded by the full five-level tree.
+        private readonly List<OctreeNode> _pool = new();
+        private int _used;
 
+        public void Reset()
+        {
+            _used = _leafCount = 0;
+            foreach (var level in _levels) level.Clear();
+            _levels[0].Add(_root);
+            _root.Count = _root.R = _root.G = _root.B = 0;
+            _root.IsLeaf = false;
+            Array.Clear(_root.Children!);
+        }
+
+        private OctreeNode RentNode()
+        {
+            if (_used == _pool.Count) _pool.Add(new OctreeNode());
+            var node = _pool[_used++];
+            node.Count = node.R = node.G = node.B = 0;
+            node.IsLeaf = false;
+            if (node.Children != null) Array.Clear(node.Children);
+            return node;
+        }
+
+        public void AddColor(int key, in Bin bin)
+        {
+            int r = key >> 10, g = key >> 5, b = key;
+            int weight = bin.Count;
             var node = _root;
             node.Count += weight; // Count is the subtree weight, used to merge sparse branches first
             for (int level = 0; level < Depth; level++)
             {
-                int shift = 7 - level;
+                int shift = 4 - level;
                 int idx = (((r >> shift) & 1) << 2) | (((g >> shift) & 1) << 1) | ((b >> shift) & 1);
                 var child = node.Children![idx];
                 if (child is null)
                 {
-                    child = new OctreeNode();
+                    child = RentNode();
                     if (level == Depth - 1)
                     {
                         child.IsLeaf = true;
@@ -322,7 +419,7 @@ public sealed class GifEncoder : IDisposable
                     }
                     else
                     {
-                        child.Children = new OctreeNode?[8];
+                        child.Children ??= new OctreeNode?[8];
                         _levels[level + 1].Add(child);
                     }
                     node.Children[idx] = child;
@@ -331,9 +428,9 @@ public sealed class GifEncoder : IDisposable
                 node = child;
             }
 
-            node.R += r * weight;
-            node.G += g * weight;
-            node.B += b * weight;
+            node.R += bin.R;
+            node.G += bin.G;
+            node.B += bin.B;
         }
 
         /// <summary>
@@ -375,7 +472,6 @@ public sealed class GifEncoder : IDisposable
                 node.Children[i] = null;
                 mergedChildren++;
             }
-            node.Children = null;
             node.IsLeaf = true;
             _leafCount += 1 - mergedChildren;
         }
@@ -399,16 +495,13 @@ public sealed class GifEncoder : IDisposable
             }
         }
 
-        public int GetPaletteIndex(int rgb)
+        public int GetPaletteIndex(int key)
         {
-            int r = (rgb >> 16) & 0xFF;
-            int g = (rgb >> 8) & 0xFF;
-            int b = rgb & 0xFF;
-
+            int r = key >> 10, g = key >> 5, b = key;
             var node = _root;
             for (int level = 0; !node.IsLeaf; level++)
             {
-                int shift = 7 - level;
+                int shift = 4 - level;
                 int idx = (((r >> shift) & 1) << 2) | (((g >> shift) & 1) << 1) | ((b >> shift) & 1);
                 var child = node.Children![idx];
                 if (child is null)

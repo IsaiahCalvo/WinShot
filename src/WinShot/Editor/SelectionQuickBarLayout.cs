@@ -54,7 +54,7 @@ internal static class SelectionQuickBarLayout
     private static readonly HashSet<string> CloudKinds = new(StringComparer.Ordinal)
     {
         AnnotationData.TypeRectangle, AnnotationData.TypeEllipse, AnnotationData.TypePolygon,
-        AnnotationData.TypeText, AnnotationData.TypeCallout,
+        AnnotationData.TypePolyline, AnnotationData.TypeText, AnnotationData.TypeCallout,
     };
 
     /// <summary>
@@ -78,6 +78,20 @@ internal static class SelectionQuickBarLayout
     /// <summary>Whether every picked type can take the cloud line style.</summary>
     public static bool AllowsCloud(IReadOnlyCollection<string?> types) =>
         types.Count > 0 && types.All(t => t is not null && CloudKinds.Contains(t));
+
+    internal static (Point Position, bool Above) LineCardPosition(Rect bar, Size card, Rect bounds, QuickBarSide side)
+    {
+        const double margin = 8, gap = 6;
+        double minX = bounds.Left + margin, minY = bounds.Top + margin;
+        double maxX = Math.Max(minX, bounds.Right - margin - card.Width);
+        double maxY = Math.Max(minY, bounds.Bottom - margin - card.Height);
+        double left = Math.Clamp(bar.Left + (bar.Width - card.Width) / 2, minX, maxX);
+        double above = bar.Top - gap - card.Height, below = bar.Bottom + gap;
+        bool placeAbove = side == QuickBarSide.Above
+            ? above >= minY || below > maxY && minY - above <= below - maxY
+            : below > maxY && (above >= minY || minY - above < below - maxY);
+        return (new Point(Math.Round(left), Math.Round(Math.Clamp(placeAbove ? above : below, minY, maxY))), placeAbove);
+    }
 
     /// <summary>
     /// Where the bar goes (computeSelectionQuickBarPosition): centred on the on-screen part of

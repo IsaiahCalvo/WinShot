@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Vortice.DXGI;
+using static WinShot.Core.NativeDxgi;
 using WF = System.Windows.Forms;
 
 namespace WinShot.Core;
@@ -221,7 +221,7 @@ internal sealed class FrameClock
     /// every clock waiting for it. One DXGI output instead of one per UI thread, looked up once
     /// instead of on each new selector thread, and it sleeps when no animation is asking.
     /// </summary>
-    private static class VBlankPulse
+    internal static class VBlankPulse
     {
         private static readonly object Gate = new();
         private static readonly ManualResetEventSlim Demand = new(false);
@@ -274,6 +274,7 @@ internal sealed class FrameClock
                 // first and re-check after, so a request landing in between is not lost.
                 if (Environment.TickCount64 - Volatile.Read(ref _lastDemand) > 1000)
                 {
+                    vblank.Reset();
                     Demand.Reset();
                     if (Environment.TickCount64 - Volatile.Read(ref _lastDemand) > 1000)
                         Demand.Wait();
@@ -331,64 +332,55 @@ internal sealed class FrameClock
     /// </summary>
     private sealed class VBlankSource
     {
-        private IDXGIOutput? _output;
+        private nint _output;
         private long _retryAfter;
+
+        public void Reset() => ReleaseCom(ref _output);
 
         public bool Wait()
         {
+            if (Stopwatch.GetTimestamp() < _retryAfter) return false;
             try
             {
-                if (_output is null)
-                {
-                    if (Stopwatch.GetTimestamp() < _retryAfter)
-                        return false;
-                    _output = FindPrimaryOutput();
-                    if (_output is null)
-                    {
-                        _retryAfter = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
-                        return false;
-                    }
-                }
-
-                // Throws on failure (Vortice turns the HRESULT into an exception).
-                _output.WaitForVBlank();
-                return true;
+                if (_output == 0) _output = FindPrimaryOutput();
+                if (_output != 0 && WaitForVBlank(_output)) return true;
             }
             catch (Exception)
             {
-                // Fall through: same as a failed wait.
+                // Display removed or enumeration failed. Retry on a later tick.
             }
 
-            _output?.Dispose();
-            _output = null;
+            Reset();
             _retryAfter = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2;
             return false;
         }
 
-        private static IDXGIOutput? FindPrimaryOutput()
+        private static nint FindPrimaryOutput()
         {
-            using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
-            IDXGIOutput? first = null;
-            for (uint a = 0; factory.EnumAdapters1(a, out IDXGIAdapter1? adapter).Success && adapter is not null; a++)
+            using var factory = CreateDXGIFactory1<IDXGIFactory1>();
+            nint first = 0;
+            try
             {
-                using (adapter)
+                for (uint a = 0; factory.EnumAdapters1(a, out var adapter).Found; a++)
                 {
-                    for (uint o = 0; adapter.EnumOutputs(o, out IDXGIOutput? output).Success && output is not null; o++)
+                    using (adapter)
                     {
-                        var bounds = output.Description.DesktopCoordinates;
-                        if (bounds.Left <= 0 && bounds.Top <= 0 && bounds.Right > 0 && bounds.Bottom > 0)
+                        for (uint o = 0; adapter.EnumOutputs(o, out var output); o++)
                         {
-                            first?.Dispose();
-                            return output;
+                            try
+                            {
+                                var bounds = GetOutputDesc(output).DesktopCoordinates;
+                                if (bounds.Left <= 0 && bounds.Top <= 0 && bounds.Right > 0 && bounds.Bottom > 0)
+                                    return Interlocked.Exchange(ref output, 0);
+                                if (first == 0) first = Interlocked.Exchange(ref output, 0);
+                            }
+                            finally { ReleaseCom(ref output); }
                         }
-                        if (first is null)
-                            first = output;
-                        else
-                            output.Dispose();
                     }
                 }
+                return Interlocked.Exchange(ref first, 0);
             }
-            return first;
+            finally { ReleaseCom(ref first); }
         }
     }
 

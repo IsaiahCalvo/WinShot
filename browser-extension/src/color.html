@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>WinShot Color Picker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="color-picker">
+  <header><strong>Pick screen color</strong></header>
+  <main>
+    <button id="eyedropper" type="button">Open eyedropper</button>
+    <div id="color-result" hidden>
+      <div id="sampled-color">
+        <span id="swatch" aria-hidden="true"></span>
+        <input id="hex" aria-label="Hex color" type="text" readonly>
+      </div>
+      <button id="copy-hex" type="button">Copy hex</button>
+    </div>
+  </main>
+  <p id="status" role="status">Choose a pixel to copy its hex value.</p>
+  <script type="module" src="color.js"></script>
+</body>
+</html>

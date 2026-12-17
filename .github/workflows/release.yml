@@ -2,41 +2,74 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+      destination:
+        description: Publish to
+        type: choice
+        options: [both, github, store]
+        default: both
 permissions:
   contents: write
 jobs:
   build:
-    runs-on: windows-2022
+    runs-on: windows-latest
+    outputs:
+      store: ${{ steps.ver.outputs.store }}
     steps:
+      - name: Select release tag and detect Store configuration
+        id: ver
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          STORE_ENABLED: ${{ secrets.MSSTORE_PRODUCT_ID != '' && inputs.destination != 'github' }}
+          STORE_ONLY: ${{ inputs.destination == 'store' }}
+        run: |
+          if ($env:TAG -cnotmatch '^v([1-9][0-9]*\.[0-9]+\.[0-9]+)$') { throw 'Expected vX.Y.Z' }
+          "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "store=$env:STORE_ENABLED" >> $env:GITHUB_OUTPUT
+          if ($env:STORE_ONLY -eq 'true' -and $env:STORE_ENABLED -ne 'true') { throw 'Configure MSSTORE_PRODUCT_ID first.' }
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v${{ steps.ver.outputs.version }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Install Windows 10 SDK 10.0.19041 (UAP Platform.xml for CsWinRT)
-        shell: pwsh
-        run: choco install windows-sdk-10-version-2004-all -y --no-progress
-      - name: Verify Windows SDK for CsWinRT
-        shell: pwsh
+      - name: Build full MSIX
+        shell: powershell
+        env:
+          IDENTITY: ${{ secrets.MSSTORE_IDENTITY_NAME }}
+          PUBLISHER: ${{ secrets.MSSTORE_PUBLISHER }}
+          DISPLAY_NAME: ${{ secrets.MSSTORE_PUBLISHER_DISPLAY_NAME }}
         run: |
-          $platformXml = "${env:ProgramFiles(x86)}\Windows Kits\10\Platforms\UAP\10.0.19041.0\Platform.xml"
-          if (-not (Test-Path $platformXml)) { throw "Missing Windows SDK Platform.xml at $platformXml" }
-          Write-Host "Found $platformXml"
+          $params = @{}
+          if ($env:IDENTITY) { $params.IdentityName = $env:IDENTITY }
+          if ($env:PUBLISHER) { $params.Publisher = $env:PUBLISHER }
+          if ($env:DISPLAY_NAME) { $params.PublisherDisplayName = $env:DISPLAY_NAME }
+          .\tools\build-msix.ps1 -Version '${{ steps.ver.outputs.version }}' @params
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winshot-msix
+          path: artifacts/msix/*.msix
+          if-no-files-found: error
       - name: Install Inno Setup
+        if: inputs.destination != 'store'
         shell: pwsh
         run: choco install innosetup -y --no-progress
-      - name: Derive version from tag
-        id: ver
-        shell: pwsh
-        run: |
-          $v = "${{ github.ref_name }}" -replace '^v',''
-          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Host "Version: $v"
       - name: Publish (self-contained, ReadyToRun, win-x64)
+        if: inputs.destination != 'store'
         run: dotnet publish src/WinShot/WinShot.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:PublishSingleFile=false -p:Version=${{ steps.ver.outputs.version }} -o publish/WinShot --nologo
       - name: Zip
+        if: inputs.destination != 'store'
         shell: pwsh
         run: Compress-Archive -Path publish/WinShot/* -DestinationPath WinShot-win-x64.zip -Force
       - name: Compile installer
+        if: inputs.destination != 'store'
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -44,12 +77,14 @@ jobs:
           & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" "installer\WinShot.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
       - name: Verify installer exists
+        if: inputs.destination != 'store'
         shell: pwsh
         run: |
           $setup = "artifacts\WinShot_${{ steps.ver.outputs.version }}-Setup.exe"
           if (-not (Test-Path $setup)) { throw "Missing $setup" }
           Get-Item $setup, WinShot-win-x64.zip | Format-Table Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
       - name: Compute installer SHA-256 sidecar
+        if: inputs.destination != 'store'
         shell: pwsh
         run: |
           $setup = "artifacts\WinShot_${{ steps.ver.outputs.version }}-Setup.exe"
@@ -57,18 +92,58 @@ jobs:
           $hash | Set-Content "$setup.sha256" -NoNewline -Encoding ascii
           Write-Host "SHA-256: $hash"
       - name: Copy installer to a stable name for the always-latest download link
+        if: inputs.destination != 'store'
         shell: pwsh
         run: |
           # A version-independent copy so README's
           # releases/latest/download/WinShot-Setup.exe link always fetches the newest installer.
           Copy-Item "artifacts\WinShot_${{ steps.ver.outputs.version }}-Setup.exe" "artifacts\WinShot-Setup.exe" -Force
       - name: Release
+        if: inputs.destination != 'store'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
           fail_on_unmatched_files: true
           files: |
+            artifacts/msix/*.msix
             WinShot-win-x64.zip
             artifacts/WinShot_*-Setup.exe
             artifacts/WinShot_*-Setup.exe.sha256
             artifacts/WinShot-Setup.exe
           generate_release_notes: true
+
+  publish-microsoft-store:
+    needs: build
+    if: needs.build.outputs.store == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    concurrency: winshot-store
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: winshot-msix
+          path: package
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+      - name: Submit the packaged update to Partner Center
+        shell: pwsh
+        env:
+          PRODUCT_ID: ${{ secrets.MSSTORE_PRODUCT_ID }}
+          TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          IDENTITY_NAME: ${{ secrets.MSSTORE_IDENTITY_NAME }}
+          PUBLISHER: ${{ secrets.MSSTORE_PUBLISHER }}
+          PUBLISHER_DISPLAY_NAME: ${{ secrets.MSSTORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          foreach ($key in 'PRODUCT_ID','TENANT_ID','SELLER_ID','CLIENT_ID','CLIENT_SECRET','IDENTITY_NAME','PUBLISHER','PUBLISHER_DISPLAY_NAME') {
+            if (![Environment]::GetEnvironmentVariable($key)) { throw "Missing MSSTORE_$key" }
+          }
+          $files = @(Get-ChildItem package -File -Filter '*.msix')
+          if ($files.Count -ne 1) { throw 'Expected one MSIX.' }
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE) { throw 'Store authentication failed.' }
+          msstore publish $files[0].FullName -id $env:PRODUCT_ID
+          if ($LASTEXITCODE) { throw 'Store submission failed.' }
+          msstore submission status $env:PRODUCT_ID

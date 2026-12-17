@@ -32,7 +32,7 @@ internal sealed record PolyDraft(
     public const int PolygonMinPoints = 3;
     public const int PolylineMinPoints = 2;
 
-    /// <summary>Closing ANY draft into a polygon needs a real area — three corners.</summary>
+    /// <summary>Closing a polygon needs at least three corners.</summary>
     public const int CloseMinPoints = 3;
 
     /// <summary>
@@ -48,6 +48,7 @@ internal sealed record PolyDraft(
 
     /// <summary>Drawn radius (SCREEN px) of the checkmark ring itself.</summary>
     public const double FinishControlScreenRadius = 9.5;
+    public const double TouchHitRadius = 24;
 
     public static int MinPoints(string tool) =>
         tool == AnnotationData.TypePolygon ? PolygonMinPoints : PolylineMinPoints;
@@ -66,20 +67,19 @@ internal sealed record PolyDraft(
         new(tool, [point], point, SnapToFirst: false);
 
     /// <summary>
-    /// Snap the segment from <paramref name="anchor"/> onto the nearest 45-degree ray. Survey's
-    /// Shift behaviour for polygon and polyline segments.
+    /// Snap the segment to Survey's default 15-degree increment.
     /// </summary>
     public static Point SnapSegmentAngle(Point anchor, Point point)
     {
         double dx = point.X - anchor.X, dy = point.Y - anchor.Y;
         double length = Math.Sqrt(dx * dx + dy * dy);
         if (length == 0) return anchor;
-        const double step = Math.PI / 4;
-        double angle = Math.Round(Math.Atan2(dy, dx) / step) * step;
+        const double step = Math.PI / 12;
+        double angle = Math.Floor(Math.Atan2(dy, dx) / step + 0.5) * step;
         return new Point(anchor.X + Math.Cos(angle) * length, anchor.Y + Math.Sin(angle) * length);
     }
 
-    /// <summary>Append a vertex. Shift snaps the new segment to 45 degrees.</summary>
+    /// <summary>Append a vertex. Shift snaps the new segment to the current increment.</summary>
     public PolyDraft AddPoint(Point point, bool shift = false)
     {
         Point next = shift && Points.Count > 0 ? SnapSegmentAngle(Points[^1], point) : point;
@@ -103,14 +103,22 @@ internal sealed record PolyDraft(
     /// <summary>Can this draft be finished as its own type?</summary>
     public bool CanFinish => Points.Count >= MinPoints(Tool);
 
-    /// <summary>Can this draft be closed into a polygon?</summary>
-    public bool CanClose => Points.Count >= CloseMinPoints;
+    /// <summary>Can this polygon close at its first point?</summary>
+    public bool CanClose => Tool == AnnotationData.TypePolygon && Points.Count >= CloseMinPoints;
 
     /// <summary>
     /// The two vertices that carry a finish checkmark: the FIRST point (closes the shape) and
     /// the LATEST point (finishes it where it stands). Drawboard-style.
     /// </summary>
-    public (Point First, Point Last) FinishControls => (Points[0], Points[^1]);
+    public (Point? First, Point Last) FinishControls => (CanClose ? Points[0] : null, Points[^1]);
+
+    public PolyDraft? RemoveLastPoint(bool keepPreview)
+    {
+        if (Points.Count <= 1)
+            return null;
+        var points = Points.Take(Points.Count - 1).ToArray();
+        return this with { Points = points, Preview = keepPreview ? Preview : points[^1], SnapToFirst = false };
+    }
 
     /// <summary>
     /// True when <paramref name="point"/> is inside the first vertex's magnetic close radius.
@@ -145,14 +153,16 @@ internal sealed record PolyDraft(
     /// <list type="bullet">
     /// <item>finish on a polygon draft -> closed polygon.</item>
     /// <item>finish on a polyline draft -> open polyline.</item>
-    /// <item>close on either -> polygon. This is how a polyline becomes a polygon.</item>
+    /// <item>close on a polygon draft -> closed polygon.</item>
     /// </list>
     /// Returns <c>Ok = false</c> when the draft is too short, so the caller leaves the draft
     /// ALIVE instead of silently discarding the corners the user already placed.
     /// </summary>
     public PolyFinish Resolve(bool close)
     {
-        string finalType = close ? AnnotationData.TypePolygon : Tool;
+        if (close && Tool != AnnotationData.TypePolygon)
+            return new PolyFinish(false, Tool, Points, false);
+        string finalType = Tool;
         var points = Compact(Points);
         if (points.Count < MinPoints(finalType))
             return new PolyFinish(false, finalType, points, false);

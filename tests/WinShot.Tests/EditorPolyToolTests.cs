@@ -102,23 +102,24 @@ public class EditorPolyToolTests
     }
 
     /// <summary>
-    /// Clicking back ON the first vertex closes the run. This is how a POLYLINE becomes a
-    /// polygon — the one gesture that changes the committed type.
+    /// The Polygon tool closes at its first vertex. The Polyline tool places another point there.
     /// </summary>
     [Fact]
-    public void ClickingTheFirstVertexClosesAPolylineIntoAPolygon()
+    public void ClickingTheFirstVertexClosesOnlyAPolygon()
     {
         string? closed = null, open = null;
         bool ran = false;
         WithEditor((editor, arm, click, key, marks) =>
         {
-            arm(EditorTool.Polyline);
+            arm(EditorTool.Polygon);
             click(100, 100); click(300, 100); click(300, 260);
             click(101, 101);                 // inside the first vertex's magnet
             closed = marks().LastOrDefault()?.Type;
 
             arm(EditorTool.Polyline);
             click(100, 400); click(300, 400); click(300, 560);
+            click(101, 401);
+            Assert.Single(marks());
             key(Key.Enter);
             open = marks().LastOrDefault()?.Type;
             ran = true;
@@ -126,6 +127,46 @@ public class EditorPolyToolTests
         if (!ran) return;
         Assert.Equal(AnnotationData.TypePolygon, closed);
         Assert.Equal(AnnotationData.TypePolyline, open);
+    }
+
+    [Fact]
+    public void BackspaceStepsBackInsideTheDraft()
+    {
+        WithEditor((editor, arm, click, key, marks) =>
+        {
+            arm(EditorTool.Polyline);
+            click(80, 80); click(180, 80); click(180, 180);
+            key(Key.Back);
+            Assert.Empty(marks());
+            key(Key.Enter);
+            Assert.Equal(2, Assert.Single(marks()).Points!.Length);
+        });
+    }
+
+    [Fact]
+    public void CurveControlDrawsAndRestylesAPolylineWithoutLosingItsCorners()
+    {
+        WithEditor((editor, arm, click, key, marks) =>
+        {
+            arm(EditorTool.Polyline);
+            var toggle = Assert.IsType<System.Windows.Controls.Primitives.ToggleButton>(editor.FindName("PolylineCurveBtn"));
+            SetCurve(true);
+            click(100, 100); click(180, 100); click(225, 185);
+            key(Key.Enter);
+            Assert.True(Assert.Single(marks()).PolylineCurved);
+            Assert.Equal(3, Assert.Single(marks()).Points!.Length);
+            SetCurve(false);
+            Assert.Null(Assert.Single(marks()).PolylineCurved);
+            var undo = Assert.IsType<System.Windows.Controls.Button>(editor.FindName("BtnUndo"));
+            undo.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Assert.True(Assert.Single(marks()).PolylineCurved);
+
+            void SetCurve(bool curved)
+            {
+                toggle.IsChecked = curved;
+                toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            }
+        });
     }
 
     /// <summary>
@@ -239,15 +280,15 @@ public class EditorPolyToolTests
             var meta = (AnnotationData)oval.Tag!;
             lineStyle = meta.LineStyle;
             bump = meta.CloudIntensity;
-            isPath = oval is Path;
+            isPath = oval is BoxCloudShape;
 
             // Same slot, walked as a rectangle instead: if the ellipse walk were not being
             // used, these two would be identical geometry.
-            if (oval is Path cloud && cloud.Data is not null)
+            if (oval is BoxCloudShape cloud)
             {
                 var asRect = CloudPath.ForBox(AnnotationData.TypeRectangle,
                     new Rect(0, 0, oval.Width, oval.Height), meta.CloudIntensity ?? 2,
-                    cloud.StrokeThickness);
+                    includeFill: false);
                 differsFromRectCloud = cloud.Data.ToString() != asRect.ToString();
             }
 
@@ -258,13 +299,165 @@ public class EditorPolyToolTests
 
         if (!ran) return;
         Assert.Equal("cloud", lineStyle);
-        Assert.True(isPath, "a cloud REPLACES the shape, so it commits as a Path, not an Ellipse");
+        Assert.True(isPath, "An ellipse cloud uses the cloud outline visual.");
         Assert.NotNull(bump);
         Assert.True(differsFromRectCloud, "the ellipse cloud is walking as a rectangle");
         Assert.True(bumpVisible, "the Bump field must be reachable with an ellipse cloud armed");
     }
 
     // ------------------------------------------------------------------ harness
+
+    [Fact]
+    public void SelectedShapeParityRegression()
+    {
+        if (Environment.GetEnvironmentVariable("WINSHOT_EDITOR_TESTS") != "1") return;
+        bool ran = false;
+        WithEditor((editor, arm, click, key, marks) =>
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(EditorWindow);
+            var canvas = (System.Windows.Controls.Canvas)editor.FindName("AnnotationCanvas")!;
+            var viewport = (FrameworkElement)editor.FindName("Viewport")!;
+            object? Call(string name, params object?[] args) => type.GetMethod(name, flags)!.Invoke(editor, args);
+            object? Field(string name) => type.GetField(name, flags)!.GetValue(editor);
+            void Select(UIElement mark) => Call("Select", mark);
+            void Tap(Point point, int clicks = 1, bool release = true)
+            {
+                var args = new EditorWindow.PointerArgs(point, canvas.TranslatePoint(point, viewport), clickCount: clicks);
+                editor.PointerDown(args);
+                if (release) editor.PointerUp(args);
+                Pump();
+            }
+            void Undo() => ((Task)Call("UndoAsync")!).GetAwaiter().GetResult();
+            void Redo() => ((Task)Call("RedoAsync")!).GetAwaiter().GetResult();
+
+            arm(EditorTool.Polygon);
+            click(100, 100); click(300, 100); click(300, 260); click(140, 300);
+            key(Key.Enter);
+            var polygon = canvas.Children.OfType<Path>().Single();
+            arm(EditorTool.Select);
+            Select(polygon);
+            Tap(new Point(120, 200)); // closing edge plus
+            Assert.Equal(5, marks().Single().Points!.Length);
+            Assert.Equal(new double[] { 120, 200 }, marks().Single().Points![4]);
+            Undo();
+            Assert.Equal(4, marks().Single().Points!.Length);
+            Redo();
+            Assert.Equal(5, marks().Single().Points!.Length);
+            Select(polygon);
+            Tap(new Point(200, 100), release: false);
+            Assert.Equal(6, marks().Single().Points!.Length);
+            key(Key.Escape);
+            Assert.Equal(5, marks().Single().Points!.Length);
+            Tap(new Point(245, 108));
+            Tap(new Point(245, 108), clicks: 2);
+            Assert.Equal(new double[] { 245, 100 }, marks().Single().Points![1]);
+            key(Key.Delete);
+            Assert.Equal(5, marks().Single().Points!.Length);
+
+            Call("ApplyQuickBarLineStyle", LineBorderStyle.Cloud);
+            Assert.True((int)Field("_visiblePolyInsertHandles")! >= 4);
+            Assert.Equal(LineBorderStyle.Cloud, AnnotationStyle.LineStyleFrom((AnnotationData)polygon.Tag));
+            ((System.Windows.Controls.TextBox)editor.FindName("CloudBumpInput")!).Text = "17";
+            Call("CommitCloudBump");
+            Assert.Equal(17, ((AnnotationData)polygon.Tag).CloudIntensity);
+            Undo();
+            Assert.NotEqual(17, ((AnnotationData)polygon.Tag).CloudIntensity);
+
+            var corners = new[] { new Point(420, 250), new Point(530, 125), new Point(670, 250) };
+            var polyline = AnnotationFactory.CreatePolyShape(corners, false, System.Windows.Media.Colors.Red,
+                System.Windows.Media.Colors.Transparent, 3, LineBorderStyle.Solid, curved: true);
+            var polylineMeta = AnnotationData.ForPoly(AnnotationData.TypePolyline, corners, System.Windows.Media.Colors.Red, 3, LineBorderStyle.Solid);
+            polylineMeta.PolylineCurved = true;
+            polyline.Tag = polylineMeta;
+            canvas.Children.Add(polyline);
+            editor.UpdateLayout();
+            Select(polyline);
+            var onCurve = PolylineSpline.PointAt(corners, 0, 0.5);
+            Tap(onCurve);
+            var afterCurve = (AnnotationData)polyline.Tag;
+            Point[] splitPoints = afterCurve.Points!.Select(p => new Point(p[0], p[1])).ToArray();
+            Assert.True((onCurve - splitPoints[1]).Length < 1e-8);
+            Assert.True((PolylineSpline.PointAt(corners, 0, 0.375) -
+                PolylineSpline.PointAt(splitPoints, 0, 0.75, afterCurve.PolylineCurveControls)).Length < 1e-8);
+            var restored = System.Text.Json.JsonSerializer.Deserialize<AnnotationData>(
+                System.Text.Json.JsonSerializer.Serialize(afterCurve))!;
+            Assert.Equal(afterCurve.PolylineCurveControls, restored.PolylineCurveControls);
+            Call("SelectMany", (object)new UIElement[] { polygon, polyline });
+            Call("ToggleQuickBarLineCard");
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)Field("_quickBarLineCard")!).Visibility);
+            var styleRows = (Dictionary<LineBorderStyle, System.Windows.Controls.Button>)Field("_quickBarStyleRows")!;
+            styleRows[LineBorderStyle.Dashed].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+            Assert.Equal(LineBorderStyle.Dashed, AnnotationStyle.LineStyleFrom((AnnotationData)polygon.Tag));
+            Assert.Equal(LineBorderStyle.Dashed, AnnotationStyle.LineStyleFrom((AnnotationData)polyline.Tag));
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)Field("_quickBarLineCard")!).Visibility);
+            key(Key.Escape);
+            Assert.Equal(Visibility.Collapsed, ((FrameworkElement)Field("_quickBarLineCard")!).Visibility);
+            Undo();
+            Assert.Equal(LineBorderStyle.Cloud, AnnotationStyle.LineStyleFrom((AnnotationData)polygon.Tag));
+            Assert.Equal(LineBorderStyle.Solid, AnnotationStyle.LineStyleFrom((AnnotationData)polyline.Tag));
+
+            Call("SelectMany", (object)new UIElement[] { polygon, polyline });
+            Rect groupBounds = (Rect)Call("SelectionUnion")!;
+            Call("BeginResize", 2, groupBounds.BottomRight);
+            type.GetField("_groupLineKey", flags)!.SetValue(editor, true);
+            Call("DragResize", groupBounds.BottomRight + new Vector(80, 70));
+            Call("EndResize");
+            var resized = (AnnotationData)polyline.Tag;
+            Assert.True(resized.Thickness > afterCurve.Thickness);
+            Assert.NotEqual(afterCurve.PolylineCurveControls![0], resized.PolylineCurveControls![0]);
+            Undo();
+            var undoResize = (AnnotationData)polyline.Tag;
+            Assert.Equal(afterCurve.Thickness, undoResize.Thickness);
+            Assert.Equal(afterCurve.PolylineCurveControls, undoResize.PolylineCurveControls);
+            Assert.Equal(splitPoints[1].X, undoResize.Points![1][0], 7);
+
+            var shortLinePoints = new[] { new Point(550, 380), new Point(750, 380) };
+            var shortLine = AnnotationFactory.CreatePolyShape(shortLinePoints, false, System.Windows.Media.Colors.Red,
+                System.Windows.Media.Colors.Transparent, 2, LineBorderStyle.Solid);
+            shortLine.Tag = AnnotationData.ForPoly(AnnotationData.TypePolyline, shortLinePoints,
+                System.Windows.Media.Colors.Red, 2, LineBorderStyle.Solid);
+            canvas.Children.Add(shortLine);
+            editor.UpdateLayout();
+            Select(shortLine);
+            Tap(new Point(605, 389));
+            Tap(new Point(605, 389), clicks: 2);
+            Assert.Equal(new double[] { 605, 380 }, ((AnnotationData)shortLine.Tag).Points![1]);
+
+            var manyPoints = Enumerable.Range(0, 10).Select(i => new Point(100 + i * 62, 560)).ToArray();
+            var many = AnnotationFactory.CreatePolyShape(manyPoints, false, System.Windows.Media.Colors.Red,
+                System.Windows.Media.Colors.Transparent, 2, LineBorderStyle.Solid);
+            many.Tag = AnnotationData.ForPoly(AnnotationData.TypePolyline, manyPoints,
+                System.Windows.Media.Colors.Red, 2, LineBorderStyle.Solid);
+            canvas.Children.Add(many);
+            editor.UpdateLayout();
+            Select(many);
+            Tap(manyPoints[8], release: false);
+            Call("DragResize", new Point(manyPoints[8].X, 582));
+            Call("EndResize");
+            Assert.Equal(new double[] { manyPoints[8].X, 582 }, ((AnnotationData)many.Tag).Points![8]);
+            Assert.Equal(0, AnnotationTransform.AngleOf(many));
+
+            var line = new Path
+            {
+                Data = new System.Windows.Media.LineGeometry(new Point(100, 400), new Point(400, 400)),
+                Stroke = System.Windows.Media.Brushes.Red, StrokeThickness = 4,
+            };
+            canvas.Children.Add(line);
+            editor.UpdateLayout();
+            bool EraserAt(FrameworkElement element, Point point, double radius = 0.3)
+                => (bool)Call("HitsEraser", element, new System.Windows.Media.EllipseGeometry(point, radius, radius))!;
+            Assert.True(EraserAt(line, new Point(125, 400)));
+            Assert.False(EraserAt(line, new Point(125, 410)));
+            line.StrokeDashArray = new System.Windows.Media.DoubleCollection { 2, 3 };
+            line.StrokeDashCap = System.Windows.Media.PenLineCap.Flat;
+            editor.UpdateLayout();
+            Assert.True(EraserAt(line, new Point(104, 400)));
+            Assert.False(EraserAt(line, new Point(114, 400)));
+            ran = true;
+        });
+        Assert.True(ran);
+    }
 
     private static void WithEditor(
         Action<EditorWindow, Action<EditorTool>, Action<double, double>, Action<Key>,

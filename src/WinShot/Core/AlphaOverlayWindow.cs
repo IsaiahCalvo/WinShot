@@ -6,7 +6,7 @@ using WF = System.Windows.Forms;
 namespace WinShot.Core;
 
 /// <summary>
-/// Click-through, never-activating overlay window with true per-pixel alpha
+/// Never-activating overlay window with true per-pixel alpha
 /// (UpdateLayeredWindow). Subclasses render each frame into a 32bpp ARGB bitmap
 /// and call <see cref="Present"/>; the desktop shows through wherever the bitmap
 /// is transparent, and anti-aliased edges blend correctly. This replaces the old
@@ -31,7 +31,7 @@ public abstract class AlphaOverlayWindow : WF.Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= WsExLayered | WsExTransparent | WsExNoActivate | WsExToolWindow;
+            cp.ExStyle |= WsExLayered | WsExNoActivate | WsExToolWindow | WsExTransparent;
             return cp;
         }
     }
@@ -40,11 +40,15 @@ public abstract class AlphaOverlayWindow : WF.Form
     /// Pushes <paramref name="frame"/> (32bpp ARGB) to the screen with its top-left
     /// at <paramref name="screenTopLeft"/>, resizing/moving the window to match.
     /// </summary>
-    protected void Present(SD.Bitmap frame, SD.Point screenTopLeft)
+    protected bool Present(SD.Bitmap frame, SD.Point screenTopLeft)
     {
         if (IsDisposed || !IsHandleCreated)
-            return;
+            return false;
+        return PresentFrame(Handle, frame, screenTopLeft);
+    }
 
+    internal static bool PresentFrame(IntPtr window, SD.Bitmap frame, SD.Point screenTopLeft)
+    {
         IntPtr screenDc = GetDC(IntPtr.Zero);
         IntPtr memDc = CreateCompatibleDC(screenDc);
         IntPtr hBitmap = IntPtr.Zero;
@@ -53,16 +57,7 @@ public abstract class AlphaOverlayWindow : WF.Form
         {
             hBitmap = frame.GetHbitmap(SD.Color.FromArgb(0));
             previous = SelectObject(memDc, hBitmap);
-            var size = new NativeSize(frame.Width, frame.Height);
-            var source = new NativePoint(0, 0);
-            var destination = new NativePoint(screenTopLeft.X, screenTopLeft.Y);
-            var blend = new BlendFunction
-            {
-                BlendOp = AcSrcOver,
-                SourceConstantAlpha = 255,
-                AlphaFormat = AcSrcAlpha,
-            };
-            UpdateLayeredWindow(Handle, screenDc, ref destination, ref size, memDc, ref source, 0, ref blend, UlwAlpha);
+            return PresentNative(window, screenDc, memDc, frame.Size, screenTopLeft);
         }
         finally
         {
@@ -72,6 +67,95 @@ public abstract class AlphaOverlayWindow : WF.Form
                 DeleteObject(hBitmap);
             DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    private static bool PresentNative(nint window, nint destinationDc, nint sourceDc, SD.Size frame, SD.Point topLeft)
+    {
+        var size = new NativeSize(frame.Width, frame.Height);
+        var source = new NativePoint(0, 0);
+        var destination = new NativePoint(topLeft.X, topLeft.Y);
+        var blend = new BlendFunction { BlendOp = AcSrcOver, SourceConstantAlpha = 255, AlphaFormat = AcSrcAlpha };
+        return UpdateLayeredWindow(window, destinationDc, ref destination, ref size, sourceDc,
+            ref source, 0, ref blend, UlwAlpha);
+    }
+
+    /// <summary>Draws directly into the bitmap selected in the layered window's memory DC.</summary>
+    internal sealed class ReusableFrame : IDisposable
+    {
+        private nint _dc, _dib, _previous;
+        private SD.Bitmap? _bitmap;
+        private SD.Graphics? _graphics;
+
+        internal SD.Graphics? Begin(SD.Size size)
+        {
+            if (_bitmap is null || _bitmap.Width < size.Width || _bitmap.Height < size.Height)
+            {
+                int width = Math.Max(size.Width, _bitmap?.Width ?? 0);
+                int height = Math.Max(size.Height, _bitmap?.Height ?? 0);
+                ReleaseBitmap();
+                if (_dc == 0)
+                    _dc = CreateCompatibleDC(0);
+                if (_dc == 0)
+                    return null;
+                var header = new BitmapInfoHeader
+                {
+                    Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(),
+                    Width = width, Height = -height, Planes = 1, Bits = 32,
+                };
+                _dib = CreateDIBSection(_dc, ref header, 0, out nint pixels, 0, 0);
+                if (_dib == 0)
+                    return null;
+                _previous = SelectObject(_dc, _dib);
+                if (_previous == 0 || _previous == -1)
+                {
+                    ReleaseBitmap();
+                    return null;
+                }
+                try
+                {
+                    _bitmap = new SD.Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, pixels);
+                    _graphics = SD.Graphics.FromImage(_bitmap);
+                }
+                catch
+                {
+                    ReleaseBitmap();
+                    throw;
+                }
+            }
+
+            _graphics!.Clear(SD.Color.Transparent);
+            return _graphics;
+        }
+
+        internal bool Present(nint window, SD.Size size, SD.Point topLeft)
+        {
+            if (_graphics is null || _bitmap is null || size.Width > _bitmap.Width || size.Height > _bitmap.Height)
+                return false;
+            _graphics.Flush(SD.Drawing2D.FlushIntention.Sync);
+            return PresentNative(window, 0, _dc, size, topLeft);
+        }
+
+        private void ReleaseBitmap()
+        {
+            _graphics?.Dispose();
+            _graphics = null;
+            _bitmap?.Dispose();
+            _bitmap = null;
+            if (_previous != 0 && _previous != -1)
+                SelectObject(_dc, _previous);
+            _previous = 0;
+            if (_dib != 0)
+                DeleteObject(_dib);
+            _dib = 0;
+        }
+
+        public void Dispose()
+        {
+            ReleaseBitmap();
+            if (_dc != 0)
+                DeleteDC(_dc);
+            _dc = 0;
         }
     }
 
@@ -114,6 +198,21 @@ public abstract class AlphaOverlayWindow : WF.Form
         public byte SourceConstantAlpha;
         public byte AlphaFormat;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfoHeader
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, Bits;
+        public uint Compression, SizeImage;
+        public int XPixelsPerMeter, YPixelsPerMeter;
+        public uint ColorsUsed, ColorsImportant;
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateDIBSection(nint dc, ref BitmapInfoHeader info, uint usage,
+        out nint bits, nint section, uint offset);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UpdateLayeredWindow(

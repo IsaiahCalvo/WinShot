@@ -24,12 +24,35 @@ public readonly record struct GifInfo(int Width, int Height, int FrameCount, int
 /// </summary>
 public static class GifTrim
 {
-    // FrameRange (seconds -> frame indices) lived here and nothing ever called it: the GIF
-    // editor works in frame indices end to end. It also mapped a non-finite out point to 0,
-    // so "keep everything" collapsed to one frame. Deleted rather than fixed — the trim UI
-    // never has seconds to convert.
-
     public static int FrameCount((int First, int Last) range) => Math.Max(0, range.Last - range.First + 1);
+}
+
+/// <summary>One set of dimensions and frame timing for both preview and export.</summary>
+internal readonly record struct GifEditOptions(double Aspect = 0, double Scale = 1,
+    int Fps = 0, double Speed = 1, bool Loop = true)
+{
+    public GifEditOptions() : this(0, 1, 0, 1, true) { }
+
+    internal SD.Rectangle Crop(GifInfo info)
+    {
+        int w = info.Width, h = info.Height;
+        if (Aspect > 0)
+        {
+            if (w > h * Aspect) w = Math.Max(1, (int)Math.Round(h * Aspect));
+            else h = Math.Max(1, (int)Math.Round(w / Aspect));
+        }
+        return new((info.Width - w) / 2, (info.Height - h) / 2, w, h);
+    }
+
+    internal SD.Size Size(GifInfo info)
+    {
+        var crop = Crop(info);
+        return new(Math.Max(1, (int)Math.Round(crop.Width * Scale)),
+            Math.Max(1, (int)Math.Round(crop.Height * Scale)));
+    }
+
+    internal int Delay(GifInfo info) => (int)Math.Clamp(
+        Math.Round((Fps > 0 ? 100d / Fps : info.DelayCentiseconds) / Speed), 2, ushort.MaxValue);
 }
 
 /// <summary>
@@ -75,42 +98,84 @@ public static class GifEditing
     /// </summary>
     public static int Trim(string sourcePath, string destinationPath, int firstFrame, int lastFrame)
     {
-        int written = 0;
         try
         {
-            using SD.Image image = SD.Image.FromFile(sourcePath);
-            GifInfo info = Describe(image);
-            if (!info.IsUsable)
-                return 0;
-
-            var dimension = new FrameDimension(image.FrameDimensionsList[0]);
-            int first = Math.Clamp(firstFrame, 0, info.FrameCount - 1);
-            int last = Math.Clamp(lastFrame, first, info.FrameCount - 1);
-
-            using (var output = File.Create(destinationPath))
-            using (var encoder = new GifEncoder(output, info.Width, info.Height, info.Fps))
-            {
-                for (int i = first; i <= last; i++)
-                {
-                    image.SelectActiveFrame(dimension, i);
-                    using var frame = new SD.Bitmap(image);
-                    encoder.AddFrame(frame);
-                    written++;
-                }
-                encoder.Finish();
-            }
-
-            return written;
+            return Export(sourcePath, destinationPath, firstFrame, lastFrame, new(), CancellationToken.None);
         }
         catch (Exception ex)
         {
             Log.Error($"Failed to trim {sourcePath}", ex);
-            TryDelete(destinationPath);
             return 0;
         }
     }
 
-    private static GifInfo Describe(SD.Image image)
+    internal static int Export(string sourcePath, string destinationPath, int firstFrame, int lastFrame,
+        GifEditOptions options, CancellationToken token, Action<int>? progress = null)
+    {
+        token.ThrowIfCancellationRequested();
+        using SD.Image image = SD.Image.FromFile(sourcePath);
+        GifInfo info = Describe(image);
+        if (!info.IsUsable) throw new InvalidDataException("The GIF has no frames.");
+        var dimension = new FrameDimension(image.FrameDimensionsList[0]);
+        int first = Math.Clamp(firstFrame, 0, info.FrameCount - 1);
+        int last = Math.Clamp(lastFrame, first, info.FrameCount - 1);
+        var crop = options.Crop(info);
+        var size = options.Size(info);
+        int delay = options.Delay(info);
+        int fps = Math.Max(1, (int)Math.Round(100d / delay));
+        bool patchDelay = Math.Max(2, (int)Math.Round(100d / fps)) != delay;
+        string temp = Path.Combine(Path.GetDirectoryName(destinationPath)!, $".winshot-{Guid.NewGuid():N}.tmp");
+        using var frame = new SD.Bitmap(size.Width, size.Height);
+        using var graphics = SD.Graphics.FromImage(frame);
+        graphics.CompositingMode = SD.Drawing2D.CompositingMode.SourceCopy;
+        graphics.InterpolationMode = SD.Drawing2D.InterpolationMode.HighQualityBicubic;
+        var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (output)
+            using (var encoder = new GifEncoder(output, size.Width, size.Height, fps))
+            {
+                // GifEncoder writes a 13-byte GIF89a header then the 19-byte infinite
+                // loop extension. Omit that extension entirely for a single play.
+                if (!options.Loop)
+                {
+                    if (output.Position != 32) throw new InvalidDataException("Unexpected GIF header.");
+                    output.SetLength(13);
+                    output.Position = 13;
+                }
+                for (int i = first; i <= last; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    image.SelectActiveFrame(dimension, i);
+                    graphics.DrawImage(image, new SD.Rectangle(SD.Point.Empty, size), crop, SD.GraphicsUnit.Pixel);
+                    token.ThrowIfCancellationRequested();
+                    long control = output.Position;
+                    encoder.AddFrame(frame);
+                    // Integer FPS cannot represent all GIF delays. Each AddFrame starts
+                    // with the GIF graphic control extension, delay at bytes 4 and 5.
+                    if (patchDelay)
+                    {
+                        long end = output.Position;
+                        output.Position = control + 4;
+                        output.WriteByte((byte)delay);
+                        output.WriteByte((byte)(delay >> 8));
+                        output.Position = end;
+                    }
+                    progress?.Invoke(i - first + 1);
+                }
+                encoder.Finish();
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, destinationPath); // never replace another save or the original
+            return last - first + 1;
+        }
+        finally
+        {
+            TryDelete(temp);
+        }
+    }
+
+    internal static GifInfo Describe(SD.Image image)
     {
         var dimension = new FrameDimension(image.FrameDimensionsList[0]);
         int frames = image.GetFrameCount(dimension);

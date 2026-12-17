@@ -9,7 +9,8 @@
 // repository root, which ships alongside the binary.
 // -----------------------------------------------------------------------------------------
 
-using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using SD = System.Drawing;
 using SDI = System.Drawing.Imaging;
 
@@ -76,11 +77,11 @@ public sealed class EdgeSnap : IDisposable
     }
 
     /// <summary>The 32-bit pixel at (x, y); undefined outside the bitmap.</summary>
-    public uint PixelAt(int x, int y)
+    public unsafe uint PixelAt(int x, int y)
     {
         if (_data is null || x < 0 || y < 0 || x >= Width || y >= Height)
             return 0;
-        return unchecked((uint)Marshal.ReadInt32(_scan0, (y * _stride) + (x * 4)));
+        return *(uint*)((byte*)_scan0 + (nint)y * _stride + x * 4);
     }
 
     public SD.Color ColorAt(int x, int y)
@@ -95,59 +96,66 @@ public sealed class EdgeSnap : IDisposable
     /// ends and <c>Width = right - left + 1</c>. Getting that +1 wrong is the classic off-by-one
     /// in this feature — every measurement would read one pixel short.
     /// </summary>
-    public SD.Rectangle DetectEdges(SD.Point cursor, byte tolerance, bool perChannel = false)
+    public unsafe SD.Rectangle DetectEdges(SD.Point cursor, byte tolerance, bool perChannel = false)
     {
         // The walk clamps the cursor to [1, dim-2] so it can never read out of bounds; a
         // bitmap thinner than three pixels has no room for that and is simply all one run.
-        if (_data is null || Width < 3 || Height < 3)
+        if (_data is null || Width < 3 || Height < 3 || tolerance == byte.MaxValue)
             return new SD.Rectangle(0, 0, Width, Height);
 
+        int x = Math.Clamp(cursor.X, 1, Width - 2);
+        int y = Math.Clamp(cursor.Y, 1, Height - 2);
+        byte* origin = (byte*)_scan0 + (nint)y * _stride + x * 4;
+        uint start = *(uint*)origin;
         return SD.Rectangle.FromLTRB(
-            FindEdge(cursor, tolerance, perChannel, isX: true, increment: false),
-            FindEdge(cursor, tolerance, perChannel, isX: false, increment: false),
-            FindEdge(cursor, tolerance, perChannel, isX: true, increment: true) + 1,
-            FindEdge(cursor, tolerance, perChannel, isX: false, increment: true) + 1);
+            x - Walk(origin, start, -4, x, tolerance, perChannel),
+            y - Walk(origin, start, -_stride, y, tolerance, perChannel),
+            x + 1 + Walk(origin, start, 4, Width - x - 1, tolerance, perChannel),
+            y + 1 + Walk(origin, start, _stride, Height - y - 1, tolerance, perChannel));
     }
 
-    private int FindEdge(SD.Point centre, byte tolerance, bool perChannel, bool isX, bool increment)
+    // Each ray is bounded by its distance to the last valid pixel. Always compare
+    // against the original color, even after skipping an entire matching block.
+    private static unsafe int Walk(byte* pixel, uint start, int step, int count, byte tolerance, bool perChannel)
     {
-        int maxDim = isX ? Width : Height;
-        int x = Math.Clamp(centre.X, 1, Width - 2);
-        int y = Math.Clamp(centre.Y, 1, Height - 2);
-        int other = isX ? y : x;
-        int step = increment ? 1 : -1;
-        uint startPixel = PixelAt(x, y);
-
-        uint At(int i) => isX ? PixelAt(i, other) : PixelAt(other, i);
-
-        int at = isX ? x : y;
-        while (true)
+        int matched = 0;
+        if (Avx2.IsSupported && (step == 4 || step == -4))
         {
-            int next = at + step;
-            if (increment ? next == maxDim : next < 0)
+            var reference = Vector256.Create(start).AsByte();
+            while (count - matched >= 8)
             {
-                // The ray reached the frame edge — degrade to it rather than fail.
-                //
-                // Both guards fire only AFTER the last in-bounds index has been compared:
-                // the high side stops at next == maxDim (index maxDim-1 was tested), so the
-                // low side has to stop at next < 0 (index 0 was tested). Stopping at
-                // next == 0 instead would hand back index 0 without ever comparing it, and
-                // every run whose neighbour is the first column or row of the virtual
-                // desktop would swallow one background pixel and measure a pixel too wide.
-                return increment ? maxDim - 1 : 0;
+                var block = Vector256.Load(pixel + (step < 0 ? -32 : 4));
+                if (block != reference)
+                {
+                    var delta = Avx2.SubtractSaturate(block, reference) | Avx2.SubtractSaturate(reference, block);
+                    if (perChannel)
+                    {
+                        if (Avx2.SubtractSaturate(delta, Vector256.Create(tolerance)) != Vector256<byte>.Zero)
+                            break;
+                    }
+                    else
+                    {
+                        var pairs = Avx2.MultiplyAddAdjacent(delta, Vector256.Create((sbyte)1));
+                        var sums = Avx2.MultiplyAddAdjacent(pairs, Vector256.Create((short)1));
+                        if (Vector256.GreaterThanAny(sums, Vector256.Create((int)tolerance)))
+                            break;
+                    }
+                }
+                matched += 8;
+                pixel += step * 8;
             }
-
-            // Always against the START pixel, never the neighbour: a run, not a gradient.
-            // And the LAST similar coordinate is the edge, which is where the inclusive +1
-            // in DetectEdges comes from. Both of those are §3.3 of the sweep report, and the
-            // report's §6 closes the door on tuning past them — no anti-aliasing hysteresis
-            // and no edge-confidence feedback until the shipped tolerance knob has been in a
-            // user's hands and proved insufficient.
-            if (!PixelsClose(startPixel, At(next), tolerance, perChannel))
-                return at;
-
-            at = next;
         }
+        // Columns are strided. This also resolves the first partial/mismatched
+        // block in ray order and handles machines without AVX2.
+        while (matched < count)
+        {
+            pixel += step;
+            uint next = *(uint*)pixel;
+            if (next != start && !PixelsClose(start, next, tolerance, perChannel))
+                break;
+            matched++;
+        }
+        return matched;
     }
 
     /// <summary>

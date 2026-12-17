@@ -84,6 +84,26 @@ public sealed class ToastWindow : WF.Form
         _live is { IsDisposed: false } toast && toast.IsHandleCreated ? toast.Handle : IntPtr.Zero;
 
     private readonly WF.Timer _dismiss = new();
+    private readonly List<SD.Font> _fonts = new();
+
+    // Buttons inherit this font. TextRenderer caches native handles for painted
+    // fonts, so share the immutable face across cards on the same UI thread.
+    [ThreadStatic] private static Dictionary<double, SD.Font>? _actionFonts;
+
+    private static SD.Font ActionFont(double scale)
+    {
+        _actionFonts ??= new();
+        if (!_actionFonts.TryGetValue(scale, out var font))
+            _actionFonts[scale] = font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, scale);
+        return font;
+    }
+
+    private SD.Font ToastFont(float size, SD.FontStyle style = SD.FontStyle.Regular)
+    {
+        var font = ThemePalette.ScaledUiFont(size, _scale, style);
+        _fonts.Add(font);
+        return font;
+    }
     private readonly SD.Point? _anchor;
 
     /// <summary>Entrance/exit: fade plus a short rise. A toast is a surface arriving on
@@ -205,7 +225,7 @@ public sealed class ToastWindow : WF.Form
         // Every control on the card that does not set its own face inherits this one, and a
         // point-unit default would put the buttons back at the primary monitor's size inside
         // boxes sized for this one.
-        Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale);
+        Font = ActionFont(_scale);
         FormBorderStyle = WF.FormBorderStyle.None;
         Opacity = 0;            // OnShown fades it up to RestOpacity
         Padding = new WF.Padding(S(14));
@@ -306,18 +326,21 @@ public sealed class ToastWindow : WF.Form
                 // Stays open on purpose: the point of the toggle is to look at the result
                 // and change your mind again. Awaited, not discarded: the label must not
                 // claim a re-copy that a busy clipboard refused.
-                string label;
-                try { label = await toggle(); }
+                try
+                {
+                    string label = await toggle();
+                    if (IsDisposed || Disposing || _exiting) return;
+                    _toggleButton.Text = label;
+                    HoldOpen();
+                    Announce();
+                }
                 catch (Exception ex)
                 {
                     Log.Error("Toast toggle failed", ex);
-                    ShowActionFailure(FriendlyError.For(ex));
-                    return;
+                    if (IsDisposed || Disposing || _exiting) return;
+                    try { ShowActionFailure(FriendlyError.For(ex)); }
+                    catch (Exception error) { Log.Error("Toast feedback failed", error); }
                 }
-                if (IsDisposed) return;
-                _toggleButton.Text = label;
-                HoldOpen();
-                Announce();
             };
             Controls.Add(_toggleButton);
         }
@@ -328,7 +351,7 @@ public sealed class ToastWindow : WF.Form
             {
                 Scale = _scale,
                 BackColor = Back,
-                Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale),
+                Font = ToastFont(ThemePalette.TextBodyPt),
                 ForeColor = ThemePalette.TextSecondary,
                 Text = checkboxText,
                 AccessibleName = checkboxText,
@@ -425,6 +448,20 @@ public sealed class ToastWindow : WF.Form
     internal static int LinesNeeded(string text, int columnPx) =>
         Math.Clamp(RowsFor(text, columnPx), 1, BodyMaxLines);
 
+    // TextRenderer caches a native font per managed font instance. Rebuilding
+    // the font for every Trim probe needlessly fills that cache on the UI thread.
+    [ThreadStatic] private static SD.Font? _measurementFont;
+    [ThreadStatic] private static int _measurementColumn;
+
+    private static SD.Font MeasurementFont(int columnPx, double scale)
+    {
+        if (_measurementFont is not null && _measurementColumn == columnPx) return _measurementFont;
+        var next = ThemePalette.ScaledUiFont(ThemePalette.TextBodyLgPt, scale);
+        _measurementFont?.Dispose();
+        _measurementColumn = columnPx;
+        return _measurementFont = next;
+    }
+
     /// <summary>
     /// The uncapped row count, measured exactly the way the label draws: the same point-size
     /// <see cref="ThemePalette.UiFont"/>, in the label's own pixel column.
@@ -448,7 +485,7 @@ public sealed class ToastWindow : WF.Form
             // measures with have to be the same one, which is the whole point of the paragraph
             // above — and a point-unit face is the primary monitor's size, not this toast's.
             double scale = columnPx / (double)BodyWidthDip;
-            using SD.Font ui = ThemePalette.ScaledUiFont(ThemePalette.TextBodyLgPt, scale);
+            SD.Font ui = MeasurementFont(columnPx, scale);
             const WF.TextFormatFlags flags = WF.TextFormatFlags.WordBreak | WF.TextFormatFlags.NoPrefix;
             var column = new SD.Size(Math.Max(1, columnPx), int.MaxValue);
 
@@ -678,6 +715,11 @@ public sealed class ToastWindow : WF.Form
             _motion = null;
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (var font in _fonts) font.Dispose();
+            _fonts.Clear();
+        }
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -719,6 +761,21 @@ public sealed class ToastWindow : WF.Form
     private static readonly IntPtr Swallow = new(1);
 
     private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    private void PostKeyAction(Action action)
+    {
+        if (!IsHandleCreated || Disposing || IsDisposed) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (Disposing || IsDisposed || _exiting || !ReferenceEquals(this, _live)) return;
+                try { action(); }
+                catch (Exception ex) { Log.Error("Toast keyboard action failed", ex); }
+            }));
+        }
+        catch (InvalidOperationException ex) { Log.Error("Toast closed during keyboard input", ex); }
+    }
 
     private void InstallKeyHook()
     {
@@ -765,17 +822,17 @@ public sealed class ToastWindow : WF.Form
                 var key = (WF.Keys)Marshal.PtrToStructure<KbdllHookStruct>(lParam).vkCode;
                 if (key == WF.Keys.Escape)
                 {
-                    if (down) BeginInvoke(new Action(DeclineFromKeyboard));
+                    if (down) PostKeyAction(DeclineFromKeyboard);
                 }
                 else if (key is WF.Keys.Enter or WF.Keys.Return && down
                     && EnterTarget is DarkButton enter && PointerIsOver())
                 {
-                    BeginInvoke(new Action(() => enter.PerformClick()));
+                    PostKeyAction(enter.PerformClick);
                 }
                 else if (key == WF.Keys.Space && down
                     && SpaceTarget is WF.Control space && PointerIsOver())
                 {
-                    BeginInvoke(new Action(() => PressWithSpace(space)));
+                    PostKeyAction(() => PressWithSpace(space));
                 }
 
                 if (ConsumesKey(key))
@@ -971,7 +1028,7 @@ public sealed class ToastWindow : WF.Form
         {
             AutoSize = false,
             BackColor = SD.Color.Transparent,
-            Font = ThemePalette.ScaledUiFont(size, _scale, bold ? SD.FontStyle.Bold : SD.FontStyle.Regular),
+            Font = ToastFont(size, bold ? SD.FontStyle.Bold : SD.FontStyle.Regular),
             ForeColor = color,
             Location = new SD.Point(S(x), S(y)),
             Size = new SD.Size(S(width), S(height)),

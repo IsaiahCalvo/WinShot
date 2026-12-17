@@ -30,10 +30,10 @@ public class SelectorFreezeTests
     // ---- frame-source selection (pure) ---------------------------------------------
 
     [Fact]
-    public void AFrameInHandOpensOpaqueAndAColdDeviceOpensTransparent()
+    public void AReadyFrameSkipsTheDeferredGrab()
     {
         Assert.Equal(
-            SelectorEntry.OpaqueFrozen,
+            SelectorEntry.FrozenReady,
             SelectorFreeze.ChooseEntry(freezeScreen: true, frozenInHand: true));
         Assert.Equal(
             SelectorEntry.TransparentUntilFrozen,
@@ -56,16 +56,6 @@ public class SelectorFreezeTests
     }
 
     [Fact]
-    public void EachEntryOpensAtItsOwnAlpha()
-    {
-        Assert.Equal(255, SelectorFreeze.OpenAlpha(SelectorEntry.OpaqueFrozen));
-        // Zero, not the old 45% black wash: a transparent surface composites to exactly the
-        // live desktop, which is what makes the ramp that follows it artifact-free.
-        Assert.Equal(0, SelectorFreeze.OpenAlpha(SelectorEntry.TransparentUntilFrozen));
-        Assert.Equal(SelectorChrome.LiveAlpha, SelectorFreeze.OpenAlpha(SelectorEntry.LiveTranslucent));
-    }
-
-    [Fact]
     public void TheWarmGrabIsNotEvenAttemptedWhenFreezingIsOff()
     {
         // Not a mock: TryGrabBeforeShow must short-circuit on the setting before it reaches
@@ -76,19 +66,24 @@ public class SelectorFreezeTests
     // ---- the ramp itself ------------------------------------------------------------
 
     [Fact]
-    public void TheRampCoversTheWholeRangeAndNeverGoesBackwards()
+    public void FreezeUsesAShortEntrance() => Assert.InRange(SelectorFreeze.FadeDurationMs, 80, 100);
+
+    [Theory]
+    [InlineData(SelectorFreeze.FrozenAlpha)]
+    [InlineData(SelectorChrome.LiveAlpha)]
+    public void TheRampCoversTheWholeRangeAndNeverGoesBackwards(byte targetAlpha)
     {
-        byte previous = SelectorFreeze.FadeAlpha(0d);
+        byte previous = SelectorFreeze.FadeAlpha(0d, targetAlpha);
         Assert.Equal(0, previous);
 
         for (int i = 1; i <= 100; i++)
         {
-            byte alpha = SelectorFreeze.FadeAlpha(Motion.EaseOutCubic(i / 100d));
+            byte alpha = SelectorFreeze.FadeAlpha(i / 100d, targetAlpha);
             Assert.True(alpha >= previous, $"the ramp went backwards at {i}%: {previous} -> {alpha}");
             previous = alpha;
         }
 
-        Assert.Equal(255, previous);
+        Assert.Equal(targetAlpha, previous);
     }
 
     /// <summary>
@@ -103,16 +98,18 @@ public class SelectorFreezeTests
     /// first, a brightening if the paint did.
     /// </summary>
     [Fact]
-    public void TheDimmedGroundOnlyDarkens_AndNoSingleFrameCarriesMoreThanAQuarterOfIt()
+    public void TheDimmedGroundOnlyDarkens_AndNoSingleFrameCarriesMoreThanAThirdOfIt()
     {
         using SD.Bitmap surface = PaintedSurface();
         SD.Color painted = surface.GetPixel(20, 20);
 
-        int frames = Math.Max(2, SelectorFreeze.FadeDurationMs / Motion.FrameIntervalMs);
+        // Sample actual 60 Hz ticks and the final partial interval.
+        const double tick = 1000d / 60;
+        int frames = (int)Math.Ceiling(SelectorFreeze.FadeDurationMs / tick);
         var luminance = new List<double>(frames + 1);
         for (int i = 0; i <= frames; i++)
         {
-            byte alpha = SelectorFreeze.FadeAlpha(Motion.EaseOutCubic(i / (double)frames));
+            byte alpha = SelectorFreeze.FadeAlpha(Math.Min(i * tick / SelectorFreeze.FadeDurationMs, 1d), SelectorFreeze.FrozenAlpha);
             luminance.Add(ColorMath.RelativeLuminance(Composite(painted, Desktop, alpha)));
         }
 
@@ -131,30 +128,25 @@ public class SelectorFreezeTests
             worst = Math.Max(worst, step);
         }
 
-        Assert.True(worst <= total * 0.25d,
+        Assert.True(worst <= total / 3d,
             $"one frame carried {worst / total:P0} of the whole dim — that reads as a flash, not a fade");
     }
 
-    /// <summary>
-    /// The fast path's promise: with the frame already in hand there is no ramp at all, and
-    /// the FIRST thing on screen is the finished image. So the composite at the opening alpha
-    /// has to equal the settled surface exactly — one step, no intermediate state to see.
-    /// </summary>
     [Fact]
-    public void OpeningWithTheFrameInHandPutsTheFinishedImageOnScreenInOneStep()
+    public void TheFirstAndLastFrameDoNotJump()
     {
         using SD.Bitmap surface = PaintedSurface();
         SD.Color painted = surface.GetPixel(20, 20);
+        Assert.Equal(Desktop.ToArgb(), Composite(painted, Desktop,
+            SelectorFreeze.FadeAlpha(0d, SelectorFreeze.FrozenAlpha)).ToArgb());
+        Assert.Equal(painted.ToArgb(), Composite(painted, Desktop,
+            SelectorFreeze.FadeAlpha(1d, SelectorFreeze.FrozenAlpha)).ToArgb());
 
-        byte alpha = SelectorFreeze.OpenAlpha(SelectorEntry.OpaqueFrozen);
-        SD.Color first = Composite(painted, Desktop, alpha);
-
-        Assert.Equal(painted.ToArgb(), first.ToArgb());
-        // And it is a dim, not a blackout: the desktop is still legible underneath it.
-        Assert.True(
-            ColorMath.RelativeLuminance(first) < ColorMath.RelativeLuminance(Desktop),
-            "the frozen ground should be darker than the live desktop");
-        Assert.True(first.R > 40, $"the frozen ground should not be near-black, got {first}");
+        // At 90 ms, one 60 Hz tick is about 19% of the duration. Sine easing
+        // keeps the change at either end below 9% of full opacity.
+        double frame = 17d / SelectorFreeze.FadeDurationMs;
+        Assert.InRange(SelectorFreeze.FadeAlpha(frame, SelectorFreeze.FrozenAlpha), 1, 23);
+        Assert.InRange(255 - SelectorFreeze.FadeAlpha(1d - frame, SelectorFreeze.FrozenAlpha), 1, 23);
     }
 
     /// <summary>What DWM shows for a layered window at <paramref name="alpha"/> over a

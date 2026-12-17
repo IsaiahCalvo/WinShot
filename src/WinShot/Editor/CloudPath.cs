@@ -93,7 +93,7 @@ internal static class CloudPath
         // The reach is a property of the scallop size, which does not depend on the box, so
         // one pass lands flush; only a box small enough for the engine's own rectangle-fit to
         // shrink the crowns needs the clamp below.
-        Rect reach = For(kind, Corners(b), intensity).Bounds;
+        Rect reach = For(kind, Corners(b), intensity, includeFill: false).Bounds;
         double bulge = reach.IsEmpty ? 0 : Math.Max(
             Math.Max(b.Left - reach.Left, reach.Right - b.Right),
             Math.Max(b.Top - reach.Top, reach.Bottom - b.Bottom));
@@ -118,10 +118,9 @@ internal static class CloudPath
     /// saying "rectangle".
     /// </summary>
     public static Geometry ForBox(string type, Rect bounds, double intensity = DefaultIntensity,
-        double strokeWidth = 1) =>
-        type == AnnotationData.TypeEllipse
-            ? ForEllipse(bounds, intensity, strokeWidth)
-            : ForRectangle(bounds, intensity, strokeWidth);
+        bool includeFill = true) =>
+        For(type == AnnotationData.TypeEllipse ? CloudKind.Ellipse : CloudKind.Rectangle,
+            Corners(bounds), intensity, includeFill);
 
     /// <summary>
     /// A polygon's crowns: built on the vertex ring ITSELF, not on its bounding box. This is
@@ -143,31 +142,28 @@ internal static class CloudPath
         For(CloudKind.Polyline, run, intensity);
 
     /// <summary>
-    /// The crowns for any cloud-capable shape. The body is filled but never stroked, so the
-    /// fill is the scalloped region and the ink is only the crowns; an open shape has no
-    /// interior, so it gets no body figure.
+    /// The crowns for any cloud-capable shape. The closed shapes fill a single scalloped
+    /// region. Only the separate open crowns carry a stroke.
     /// </summary>
     public static Geometry For(CloudKind kind, IReadOnlyList<Point> points,
-        double intensity = DefaultIntensity)
+        double intensity = DefaultIntensity, bool includeFill = true, CloudVertexFit? vertexFit = null)
     {
-        List<CloudCommand> outline = RevisionCloud.Outline(kind, points, ScallopSize(intensity));
+        var shape = RevisionCloud.MakeShape(kind, points, ScallopSize(intensity));
+        RevisionCloud.ApplyVertexFit(shape, vertexFit);
+        var runs = RevisionCloud.CloudRuns(shape);
         var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
-        if (outline.Count == 0) { geometry.Freeze(); return geometry; }
 
         using (StreamGeometryContext ctx = geometry.Open())
         {
-            if (kind != CloudKind.Polyline)
-            {
-                ctx.BeginFigure(points[0], isFilled: true, isClosed: true);
-                for (int i = 1; i < points.Count; i++)
-                    ctx.LineTo(points[i], isStroked: false, isSmoothJoin: false);
-            }
-            foreach (CloudCommand command in outline)
+            if (includeFill)
+                CloudFill.Write(ctx, shape, runs);
+            foreach (var run in runs)
+            foreach (var command in run.Commands)
             {
                 // One M per crown: each is its own open subpath, which is what keeps the
                 // rounded end of every full-size scallop.
                 if (command.Verb == 'M')
-                    ctx.BeginFigure(command.P1, isFilled: true, isClosed: false);
+                    ctx.BeginFigure(command.P1, isFilled: false, isClosed: false);
                 else
                     ctx.BezierTo(command.P1, command.P2, command.P3,
                         isStroked: true, isSmoothJoin: false);
@@ -215,6 +211,12 @@ internal static class CloudPath
     public static double HoverGlowWidth(double strokeWidth) =>
         Math.Max(0, strokeWidth) * HoverGlowWidthRatio;
 
+    // Repainting selection chrome can request the same two widenings many times.
+    // Retain at most one ring per UI thread and release it when the source dies.
+    [ThreadStatic]
+    private static System.Runtime.CompilerServices.ConditionalWeakTable<Geometry, Glow>? _lastGlow;
+    private sealed record Glow(double Width, Geometry Ring);
+
     /// <summary>
     /// The hover / selection glow is a RING around the ink, never a bed under it: the crowns
     /// widened to <see cref="HoverGlowWidthRatio"/> with the ink band itself knocked out, so
@@ -225,25 +227,28 @@ internal static class CloudPath
     /// </summary>
     public static Geometry HoverGlowRing(Geometry cloud, double strokeWidth)
     {
-        // The body figure fills but is never stroked, so it must not glow either; only the
-        // open crown figures carry ink. Measured, not assumed: widening the WHOLE cloud yields
-        // 403 figures against the crowns' 402 on a 3000x2000 bump-2 box — WPF widens that
-        // closed body despite every segment being unstroked, which would lay a rectangular
-        // band of glow along the inside of the box.
-        //
-        // <see cref="For"/> emits a StreamGeometry, which has no Figures to walk, so this
-        // converts back. That costs about as much as building a PathGeometry did (1.7 ms on
-        // the box above) and is why it must not happen per frame: the glow is chrome on a
-        // settled selection, and <c>PaintCloudGlow</c> puts it away for the duration of a drag.
+        double ink = strokeWidth > 0 ? strokeWidth : 1;
+        if (cloud.IsFrozen && _lastGlow is not null &&
+            _lastGlow.TryGetValue(cloud, out var cached) && cached.Width == ink)
+            return cached.Ring;
+
+        // Only the crown strokes glow. The fill can contain extra contours at joins.
         var crowns = new PathGeometry();
         foreach (PathFigure figure in PathGeometry.CreateFromGeometry(cloud).Figures)
-            if (!figure.IsClosed) crowns.Figures.Add(figure);
+            if (!figure.IsFilled) crowns.Figures.Add(figure);
 
-        double ink = strokeWidth > 0 ? strokeWidth : 1;
-        return new CombinedGeometry(
+        var ring = new CombinedGeometry(
             GeometryCombineMode.Exclude,
             crowns.GetWidenedPathGeometry(RoundPen(HoverGlowWidth(ink))),
             crowns.GetWidenedPathGeometry(RoundPen(ink)));
+        if (cloud.IsFrozen)
+        {
+            ring.Freeze();
+            _lastGlow ??= new();
+            _lastGlow.Clear();
+            _lastGlow.Add(cloud, new Glow(ink, ring));
+        }
+        return ring;
     }
 
     private static Pen RoundPen(double width)

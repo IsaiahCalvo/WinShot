@@ -96,10 +96,18 @@ internal static class Redaction
             // Part of the mark hangs off the image: compose onto a black tile of the mark's
             // own size so the covered pixels stay 1:1 under it.
             var tile = new SD.Bitmap(region.Width, region.Height, SD.Imaging.PixelFormat.Format32bppArgb);
-            using (var g = SD.Graphics.FromImage(tile))
+            try
             {
-                g.Clear(SD.Color.Black);
-                g.DrawImageUnscaled(crop, inside.X - region.X, inside.Y - region.Y);
+                using (var g = SD.Graphics.FromImage(tile))
+                {
+                    g.Clear(SD.Color.Black);
+                    g.DrawImageUnscaled(crop, inside.X - region.X, inside.Y - region.Y);
+                }
+            }
+            catch
+            {
+                tile.Dispose();
+                throw;
             }
             crop.Dispose();
             return tile;

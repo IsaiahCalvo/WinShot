@@ -706,6 +706,8 @@
          content; nothing else here is theirs to change.
          ==================================================================== -->
     <Style x:Key="PopoverCard" TargetType="Border">
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Setter Property="Background" Value="{StaticResource ChromePopoverBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource ChromeControlBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
@@ -1081,6 +1083,8 @@
     <!-- Thin vertical divider for separating tool clusters inside a toolbar.
          Use:  <Rectangle Style="{StaticResource ToolbarDivider}"/> -->
     <Style x:Key="ToolbarDivider" TargetType="Rectangle">
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
         <Setter Property="Width" Value="1"/>
         <Setter Property="Height" Value="22"/>
         <Setter Property="Margin" Value="6,0"/>
@@ -2704,6 +2708,9 @@
     <!-- Survey AnnotationDropdown.css: one 26px row, 0 6px padding, 6px radius, 600 11px.
          The current row is accent text and nothing else; hover is a surface step. -->
     <Style x:Key="SurveyDropdownItem" TargetType="ComboBoxItem">
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
         <Setter Property="MinHeight" Value="26"/>
         <Setter Property="Padding" Value="6,0"/>
@@ -2714,7 +2721,7 @@
                 <ControlTemplate TargetType="ComboBoxItem">
                     <Border x:Name="Bg" Background="Transparent" CornerRadius="6"
                             Padding="{TemplateBinding Padding}" MinHeight="{TemplateBinding MinHeight}">
-                        <ContentPresenter VerticalAlignment="Center"
+                        <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                           TextElement.Foreground="{TemplateBinding Foreground}"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -2735,6 +2742,9 @@
          after an 8px inset, a 9px chevron 6px from the right, 600 11px. Its menu is the plain
          list every chrome menu is: no heading, 5px padding, at least as wide as the pill. -->
     <Style x:Key="SurveyDropdown" TargetType="ComboBox">
+        <Setter Property="Padding" Value="8,0,21,0"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Height" Value="20"/>
         <Setter Property="MinWidth" Value="72"/>
@@ -2759,8 +2769,8 @@
                         <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False"
                                           Content="{TemplateBinding SelectionBoxItem}"
                                           ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                          Margin="8,0,21,0"
-                                          VerticalAlignment="Center" HorizontalAlignment="Left"
+                                          Margin="{TemplateBinding Padding}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" HorizontalAlignment="Left"
                                           TextElement.Foreground="{TemplateBinding Foreground}"/>
                         <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="6"
                                IsOpen="{TemplateBinding IsDropDownOpen}"

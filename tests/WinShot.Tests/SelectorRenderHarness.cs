@@ -462,14 +462,13 @@ public class SelectorRenderHarness
             foreach (Action step in steps)
             {
                 step();
-                // Paint until nothing is invalid, which is all WinForms ever does. Draining on
-                // `glide.IsActive` alone is not the same thing and hid a real defect: the frame
-                // that SETTLES the tween paints the final rect inside a clip that was computed
-                // from two mid-glide rects, and then asks for the settled rect's own region --
-                // an ask that the app honours and a tween-shaped loop dropped, so the border
-                // ring of the landed highlight was missing from the incremental image.
-                for (int frame = 0; (log.Count > 0 || glide.IsActive) && frame < 900; frame++)
+                for (int frame = 0; (log.Count > 0 || glide.IsActive) && frame < 80; frame++)
+                {
+                    if (glide.IsActive)
+                        Thread.Sleep(5);
+                    selector.AdvanceHoverFrame();
                     PaintOnlyWhatWasAskedFor(selector, incremental, monitor, log);
+                }
             }
             selector.InvalidationLog = null;
 
@@ -491,12 +490,12 @@ public class SelectorRenderHarness
         }
     }
 
-    /// <summary>One frame, clipped to exactly the region the selector asked to have repainted --
-    /// which is all WinForms would hand it. The log is taken and cleared FIRST, because
-    /// PaintSurface itself asks for the next frame's region while it paints.</summary>
+    /// <summary>One frame, clipped to the region the selector asked to repaint.</summary>
     private static void PaintOnlyWhatWasAskedFor(
         FastRegionSelectorDialog selector, SD.Bitmap surface, SD.Rectangle monitor, List<SD.Rectangle> log)
     {
+        if (log.Count == 0)
+            return;
         SD.Rectangle[] asked = log.ToArray();
         log.Clear();
         using var g = SD.Graphics.FromImage(surface);
@@ -595,7 +594,31 @@ public class SelectorRenderHarness
                 using SD.Bitmap painted = PaintState(state, scale);
                 painted.Save(Path.Combine(outDir, $"selector-{name}-{dpi}.png"), SD.Imaging.ImageFormat.Png);
             }
+
+            using SD.Bitmap allInOne = PaintAllInOne(scale);
+            allInOne.Save(Path.Combine(outDir, $"selector-all-in-one-zoom-{dpi}.png"), SD.Imaging.ImageFormat.Png);
         }
+    }
+
+    private static SD.Bitmap PaintAllInOne(double scale)
+    {
+        var previousScale = WinShot.Recording.RecordingMonitorDpi.ScaleSource;
+        WinShot.Recording.RecordingMonitorDpi.ScaleSource = _ => scale;
+        try
+        {
+            using var selector = new FastAllInOneSelectorDialog(
+                () => Task.FromResult(new List<WindowInfo>()), settings: null);
+            Set(selector, "_frozen", SyntheticDesktop());
+            Set(selector, "_vs", Monitor);
+            Set(selector, "_monitorBounds", Monitor);
+            Set(selector, "_currentScreen", new SD.Point(200, 150));
+            Set(selector, "_magnifierOn", true);
+            var surface = new SD.Bitmap(Width, Height, SD.Imaging.PixelFormat.Format32bppArgb);
+            using var graphics = SD.Graphics.FromImage(surface);
+            selector.PaintSurface(graphics, Monitor);
+            return surface;
+        }
+        finally { WinShot.Recording.RecordingMonitorDpi.ScaleSource = previousScale; }
     }
 
     /// <summary>
@@ -606,6 +629,23 @@ public class SelectorRenderHarness
     private static IEnumerable<(string Name, Action<FastRegionSelectorDialog, Pointer> Drive)> States()
     {
         yield return ("idle", static (_, _) => { });
+
+        yield return ("region-zoom", static (selector, _) => Set(selector, "_magnifierOn", true));
+
+        yield return ("color", static (selector, _) =>
+            Set(selector, "_mode", FastRegionSelectorDialog.SelectorMode.Color));
+
+        yield return ("color-zoom", static (selector, _) =>
+        {
+            Set(selector, "_mode", FastRegionSelectorDialog.SelectorMode.Color);
+            Set(selector, "_magnifierOn", true);
+        });
+
+        yield return ("measure", static (selector, pointer) =>
+        {
+            Set(selector, "_mode", FastRegionSelectorDialog.SelectorMode.Measure);
+            pointer.MoveTo(selector, 210, 165);
+        });
 
         yield return ("hover-window", static (selector, pointer) =>
         {

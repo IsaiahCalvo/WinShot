@@ -11,6 +11,56 @@ namespace WinShot.Tests;
 
 public class ProjectSerializerTests
 {
+    [Theory]
+    [InlineData(".png")]
+    [InlineData(".webp")]
+    public void SavedPixelsSurviveEditorImport(string extension)
+    {
+        const int width = 8203, height = 35;
+        using var image = new SD.Bitmap(width, height);
+        var expected = new int[width * height];
+        var random = new Random(913);
+        // Two long runs cross the VP8L repeat limit. Random rows force multiple PNG chunks.
+        random.NextBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes(expected.AsSpan()));
+        Array.Fill(expected, 0x30ffed11, 0, 4098);
+        Array.Fill(expected, 0x7f19f3ae, 4098, width - 4098);
+        var bits = image.LockBits(new SD.Rectangle(SD.Point.Empty, image.Size),
+            SD.Imaging.ImageLockMode.WriteOnly, SD.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            for (int y = 0; y < height; y++)
+                System.Runtime.InteropServices.Marshal.Copy(expected, y * width, bits.Scan0 + bits.Stride * y, width);
+        }
+        finally { image.UnlockBits(bits); }
+
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + extension);
+        try
+        {
+            if (extension == ".png") Core.ImageSaver.SaveFastPng(image, path);
+            else Core.ImageSaver.Save(image, path);
+
+            void Check(BitmapSource? source)
+            {
+                Assert.NotNull(source);
+                Assert.True(source.IsFrozen);
+                Assert.Equal((width, height), (source.PixelWidth, source.PixelHeight));
+                if (source.Format != PixelFormats.Bgra32)
+                    source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+                var actual = new int[expected.Length];
+                source.CopyPixels(actual, width * 4, 0);
+                Assert.Equal(expected, actual);
+            }
+
+            if (extension == ".webp")
+            {
+                using var stream = File.OpenRead(path);
+                Check(Core.LosslessWebp.TryRead(stream));
+            }
+            Check(ProjectSerializer.LoadImageFile(path));
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void CreateElement_RestoresDoubleArrowAndLetterStepStyles()
     {

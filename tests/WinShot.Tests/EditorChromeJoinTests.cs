@@ -22,15 +22,19 @@ namespace WinShot.Tests;
 /// </summary>
 public class EditorChromeJoinTests
 {
+    // WPF allows only one Application per test process. Render every scale on its
+    // owning dispatcher so later theory rows cannot silently lose their bitmap.
+    private static readonly Lazy<Dictionary<double, Scan>> Scans = new(RenderAll);
+
     [Theory]
     [InlineData(96)]
+    [InlineData(120)]
     [InlineData(144)]   // Isaiah's primary display runs at 150%.
     [InlineData(192)]
     public void ToolbarRailAndBottomBarShareOneHairline(double dpi)
     {
-        var r = Render(dpi);
-        // Stood down because another test owns the Application — see Render.
-        if (r is null) return;
+        if (Environment.GetEnvironmentVariable("WINSHOT_EDITOR_TESTS") != "1") return;
+        var r = Scans.Value[dpi];
         double scale = dpi / 96.0;
 
         // 1. The toolbar closes with a horizontal rule across the FULL width.
@@ -107,10 +111,10 @@ public class EditorChromeJoinTests
         int ToolbarRuleColor, int RailRuleColor, int BottomBarRuleColor,
         int ToolbarSurface, int RailSurface, int BottomBarSurface);
 
-    private static Scan? Render(double dpi)
+    private static Dictionary<double, Scan> RenderAll()
     {
         Exception? failure = null;
-        Scan? scan = null;
+        var scans = new Dictionary<double, Scan>();
         var thread = new Thread(() =>
         {
             try
@@ -124,9 +128,6 @@ public class EditorChromeJoinTests
                 // — which is exactly what these tests did to it. Same reason every render harness
                 // in this suite is env-gated: one editor-window class per host, run deliberately.
                 // The handoff lists the command.
-                if (Environment.GetEnvironmentVariable("WINSHOT_EDITOR_TESTS") != "1") return;
-                if (Application.Current is { } inherited && !inherited.CheckAccess())
-                    return;
                 var app = Application.Current ?? new Application();
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 ThemeResources.EnsureLoaded();
@@ -150,57 +151,102 @@ public class EditorChromeJoinTests
                 var rail = (FrameworkElement)editor.FindName("ZoomRail");
                 var bottom = (FrameworkElement)editor.FindName("EditorBottomBar");
 
-                double s = dpi / 96.0;
-                int pw = (int)Math.Ceiling(root.ActualWidth * s);
-                int ph = (int)Math.Ceiling(root.ActualHeight * s);
-                var rtb = new RenderTargetBitmap(pw, ph, dpi, dpi, PixelFormats.Pbgra32);
-                rtb.Render(root);
-                var px = new byte[pw * ph * 4];
-                rtb.CopyPixels(px, pw * 4, 0);
-                int At(int x, int y)
+                // A 120-DPI window rendered directly to a 96-DPI bitmap blurs a
+                // correctly snapped single device pixel. Check the live window first,
+                // then lay out its real visual tree at each requested bitmap scale.
+                double native = VisualTreeHelper.GetDpi(root).PixelsPerInchX;
+                scans[native] = ReadPixels(native);
+                editor.Content = null;
+                editor.UpdateLayout();
+                // Reparenting resumes layout after detaching the template from the HWND.
+                var host = new System.Windows.Controls.Decorator
                 {
-                    int i = (y * pw + x) * 4;
-                    return (px[i + 2] << 16) | (px[i + 1] << 8) | px[i];  // Pbgra -> rgb
-                }
-
-                Point P(FrameworkElement fe) => fe.TransformToAncestor(root).Transform(new Point(0, 0));
-
-                // The toolbar's bottom rule is the last device row of its box.
-                int barBottom = (int)Math.Round((P(bar).Y + bar.ActualHeight) * s) - 1;
-                int railLeft = (int)Math.Round(P(rail).X * s);
-                int railTop = (int)Math.Round(P(rail).Y * s);
-                int railBot = (int)Math.Round((P(rail).Y + rail.ActualHeight) * s) - 1;
-                int botTop = (int)Math.Round(P(bottom).Y * s);
-
-                int step = (int)Math.Ceiling(s);      // one logical pixel in device pixels
-                int ruleBar = At(pw / 4, barBottom);
-                int ruleRail = At(railLeft, (railTop + railBot) / 2);
-                int ruleBottom = At(pw / 4, botTop);
-                // The surface each rule sits on, sampled just inside its own box so the
-                // neighbouring panel's fill can never be picked up by mistake.
-                int surfBar = At(pw / 4, barBottom - 2 * step);
-                int surfRail = At(railLeft + 2 * step, (railTop + railBot) / 2);
-                int surfBottom = At(pw / 4, botTop + 2 * step);
-
-                int barRun = 0;
-                for (int x = 0; x < pw; x++) if (At(x, barBottom) == ruleBar) barRun++;
-                int railRun = 0;
-                for (int y = railTop; y <= railBot && y < ph; y++)
-                    if (At(railLeft, y) == ruleRail) railRun++;
-
-                // Walk down the rail's left column from the toolbar's rule and count how many
-                // rows are NOT the rule before it starts.
-                int gap = 0;
-                for (int y = barBottom + 1; y <= railBot && y < ph; y++)
+                    Child = root,
+                    UseLayoutRounding = editor.UseLayoutRounding,
+                };
+                foreach (double dpi in new double[] { 96, 120, 144, 192 })
                 {
-                    if (At(railLeft, y) == ruleRail) break;
-                    gap++;
+                    if (dpi == native) continue;
+                    var scale = new DpiScale(dpi / 96, dpi / 96);
+                    VisualTreeHelper.SetRootDpi(host, scale);
+                    InvalidateTree(root);
+                    var size = new Size(1400, 900);
+                    host.Measure(size);
+                    host.Arrange(new Rect(size));
+                    host.UpdateLayout();
+                    Assert.Equal(dpi, VisualTreeHelper.GetDpi(bar).PixelsPerInchX, 5);
+                    Assert.Equal(Math.Round(bar.ActualHeight * scale.DpiScaleY), bar.ActualHeight * scale.DpiScaleY, 4);
+                    scans[dpi] = ReadPixels(dpi);
                 }
-
-                scan = new Scan(pw, railBot - railTop + 1, barRun, railRun, gap,
-                    ruleBar, ruleRail, ruleBottom, surfBar, surfRail, surfBottom);
                 editor.Close();
                 Pump();
+
+                // SetRootDpi updates the scale, but controls can reuse measure and
+                // drawing caches from the previous monitor until explicitly invalidated.
+                static void InvalidateTree(DependencyObject node)
+                {
+                    if (node is UIElement element)
+                    {
+                        element.InvalidateMeasure();
+                        element.InvalidateArrange();
+                        element.InvalidateVisual();
+                    }
+                    for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                        InvalidateTree(VisualTreeHelper.GetChild(node, i));
+                }
+
+                Scan ReadPixels(double dpi)
+                {
+                    double s = dpi / 96.0;
+                    int pw = (int)Math.Ceiling(root.ActualWidth * s);
+                    int ph = (int)Math.Ceiling(root.ActualHeight * s);
+                    var rtb = new RenderTargetBitmap(pw, ph, dpi, dpi, PixelFormats.Pbgra32);
+                    rtb.Render(root);
+                    var px = new byte[pw * ph * 4];
+                    rtb.CopyPixels(px, pw * 4, 0);
+                    int At(int x, int y)
+                    {
+                        int i = (y * pw + x) * 4;
+                        return (px[i + 2] << 16) | (px[i + 1] << 8) | px[i];  // Pbgra -> rgb
+                    }
+
+                    Point P(FrameworkElement fe) => fe.TransformToAncestor(root).Transform(new Point(0, 0));
+
+                    // The toolbar's bottom rule is the last device row of its box.
+                    int barBottom = (int)Math.Round((P(bar).Y + bar.ActualHeight) * s) - 1;
+                    int railLeft = (int)Math.Round(P(rail).X * s);
+                    int railTop = (int)Math.Round(P(rail).Y * s);
+                    int railBot = (int)Math.Round((P(rail).Y + rail.ActualHeight) * s) - 1;
+                    int botTop = (int)Math.Round(P(bottom).Y * s);
+
+                    int step = (int)Math.Ceiling(s);      // one logical pixel in device pixels
+                    int ruleBar = At(pw / 4, barBottom);
+                    int ruleRail = At(railLeft, (railTop + railBot) / 2);
+                    int ruleBottom = At(pw / 4, botTop);
+                    // The surface each rule sits on, sampled just inside its own box so the
+                    // neighbouring panel's fill can never be picked up by mistake.
+                    int surfBar = At(pw / 4, barBottom - 2 * step);
+                    int surfRail = At(railLeft + 2 * step, (railTop + railBot) / 2);
+                    int surfBottom = At(pw / 4, botTop + 2 * step);
+
+                    int barRun = 0;
+                    for (int x = 0; x < pw; x++) if (At(x, barBottom) == ruleBar) barRun++;
+                    int railRun = 0;
+                    for (int y = railTop; y <= railBot && y < ph; y++)
+                        if (At(railLeft, y) == ruleRail) railRun++;
+
+                    // Walk down the rail's left column from the toolbar's rule and count how many
+                    // rows are NOT the rule before it starts.
+                    int gap = 0;
+                    for (int y = barBottom + 1; y <= railBot && y < ph; y++)
+                    {
+                        if (At(railLeft, y) == ruleRail) break;
+                        gap++;
+                    }
+
+                    return new Scan(pw, railBot - railTop + 1, barRun, railRun, gap,
+                        ruleBar, ruleRail, ruleBottom, surfBar, surfRail, surfBottom);
+                }
             }
             catch (Exception ex) { failure = ex; }
         });
@@ -208,7 +254,7 @@ public class EditorChromeJoinTests
         thread.Start();
         thread.Join();
         if (failure is not null) throw new Xunit.Sdk.XunitException(failure.ToString());
-        return scan;
+        return scans;
     }
 
     private static void Pump()

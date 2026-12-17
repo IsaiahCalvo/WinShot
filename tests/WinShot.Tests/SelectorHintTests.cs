@@ -57,6 +57,7 @@ public class SelectorHintTests
     public void TheAreaHintNamesTheKeysNothingOnScreenAdvertises()
     {
         string text = SelectorHint.Text(windowMode: false);
+        Assert.Contains("Shift+Click combines regions", text, StringComparison.Ordinal);
         Assert.Contains("Alt", text, StringComparison.Ordinal);
         Assert.Contains("C copies", text, StringComparison.Ordinal);
     }

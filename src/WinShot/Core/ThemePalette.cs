@@ -217,6 +217,16 @@ public static class ThemePalette
     public static SD.Font ScaledIconFont(float sizePt, double scale, SD.FontStyle style = SD.FontStyle.Regular)
         => IconFontPx(PxForPt(sizePt, scale), style);
 
+    internal static double ColorLuminance(byte r, byte g, byte b)
+    {
+        static double Linear(byte value)
+        {
+            double x = value / 255.0;
+            return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Linear(r) + 0.7152 * Linear(g) + 0.0722 * Linear(b);
+    }
+
     /// <summary>
     /// The app's one monospaced face, for numeric readouts that must not jitter as their
     /// digits change — the recording timer, the editors' time and frame counts. Named here

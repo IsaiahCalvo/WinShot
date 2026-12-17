@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.IO.Pipes;
+using System.Text;
 
 namespace WinShot.Core;
 
@@ -37,6 +38,7 @@ public sealed class CommandServer : IDisposable
         "record-display",
         "ocr",
         "measure",
+        "pick-color",
         "scrolling",
         "scroll-horizontal",
         "scroll-up",
@@ -49,65 +51,94 @@ public sealed class CommandServer : IDisposable
         "exit",
     };
 
-    // Formats GDI+ can decode — what Explorer "Open with" may hand us for the editor.
-    private static readonly HashSet<string> EditableImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    // Shared with Explorer registration. Some formats require a Windows imaging codec.
+    internal static readonly IReadOnlySet<string> EditableExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp",
+        ".png", ".jpg", ".jpeg", ".jfif", ".bmp", ".gif", ".tif", ".tiff", ".webp",
+        ".ico", ".heic", ".heif", ".avif", ".mp4", ".winshot",
     };
+    private const int ListenerCount = 4;
 
+    private readonly object _gate = new();
     private CancellationTokenSource? _cts;
+    private readonly string _pipeName;
+
+    public CommandServer() : this(PipeName) { }
+    internal CommandServer(string pipeName) => _pipeName = pipeName;
+    internal Task Completion { get; private set; } = Task.CompletedTask;
 
     public event Action<string>? CommandReceived;
 
     /// <summary>Starts the background accept loop. Safe to call once; later calls are no-ops.</summary>
     public void Start()
     {
-        if (_cts is not null) return;
-        _cts = new CancellationTokenSource();
-        CancellationToken token = _cts.Token;
-        _ = Task.Run(() => RunAsync(token), CancellationToken.None);
+        lock (_gate)
+        {
+            if (_cts is not null) return;
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;
+            Completion = Task.WhenAll(Enumerable.Range(0, ListenerCount).Select(_ => RunAsync(token)));
+        }
     }
 
     public void Dispose()
     {
-        if (_cts is null) return;
-        try
+        lock (_gate)
         {
-            _cts.Cancel();
-            _cts.Dispose();
+            if (_cts is not { } source) return;
+            _cts = null;
+            source.Cancel();
+            // The listener may still be registering cancellation on a pending read.
+            _ = Completion.ContinueWith(_ => source.Dispose(), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
-        catch
-        {
-            // Shutdown must never throw.
-        }
-        _cts = null;
     }
 
     /// <summary>
     /// Tries to hand a command to an already-running WinShot instance.
     /// Returns false when no instance is listening (2.5 s connect timeout).
     /// </summary>
-    public static bool TrySendToRunningInstance(string command)
+    public static bool TrySendToRunningInstance(string command) => TrySendToRunningInstance(command, PipeName);
+
+    internal static bool TrySendToRunningInstance(string command, string pipeName)
     {
-        try
+        // Retry connection only. Retrying after writing could open the same file twice.
+        for (int attempt = 0; attempt < 5; attempt++)
         {
-            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            client.Connect(2500);
-            using var writer = new StreamWriter(client) { AutoFlush = true };
-            writer.WriteLine(command);
-            client.WaitForPipeDrain();
-            return true;
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            try { client.Connect(500); }
+            catch (Exception ex) when (ex is TimeoutException or IOException)
+            {
+                if (attempt < 4) Thread.Sleep(30);
+                continue;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                Log.Error("Cannot connect to WinShot", ex);
+                return false;
+            }
+            try
+            {
+                if (command.StartsWith("edit:", StringComparison.Ordinal) &&
+                    GetNamedPipeServerProcessId(client.SafePipeHandle, out uint pid))
+                    AllowSetForegroundWindow(pid);
+                client.Write(Encoding.UTF8.GetBytes(command + "\n"));
+                return true;
+            }
+            catch (IOException ex)
+            {
+                Log.Error("Failed to send command to running WinShot instance", ex);
+                return false;
+            }
         }
-        catch (TimeoutException)
-        {
-            return false; // no running instance — the normal first-launch path
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to send command to running WinShot instance", ex);
-            return false;
-        }
+        return false;
     }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(uint pid);
 
     /// <summary>
     /// Probes whether a primary instance is actually listening on the pipe, independent of
@@ -125,6 +156,46 @@ public sealed class CommandServer : IDisposable
         catch
         {
             return false;
+        }
+    }
+
+    private static bool IsOpenFlag(string arg) =>
+        arg.Equals("--open", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--edit", StringComparison.OrdinalIgnoreCase);
+
+    // Only the first argument can be an automation verb. Never execute a filename
+    // fragment such as "exit" as a separate command. Prefer complete arguments;
+    // only reconstruct a split name when a token ends in a supported extension.
+    internal static IEnumerable<string> ParseArguments(string[] args)
+    {
+        int first = 0;
+        for (int i = 0; i < args.Length; ++i)
+        {
+            string arg = args[i].Trim().Trim('"');
+            if (IsOpenFlag(arg))
+            {
+                first = i + 1;
+                continue;
+            }
+            if (i == 0 && arg.StartsWith("winshot:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ParseCommand(arg) is string verb) yield return WithQuery(verb, arg);
+                yield break;
+            }
+            if (Path.IsPathRooted(arg)) first = i;
+            if (EditableExtensions.Contains(Path.GetExtension(arg)))
+            {
+                if ((first < i && TryParseEditCommand(string.Join(" ", args, first, i - first + 1), out var edit)) ||
+                    TryParseEditCommand(arg, out edit))
+                    yield return edit!;
+                first = i + 1;
+                continue;
+            }
+            if (i == 0 && ParseCommand(arg) is string command)
+            {
+                yield return WithQuery(command, arg);
+                yield break;
+            }
         }
     }
 
@@ -239,10 +310,12 @@ public sealed class CommandServer : IDisposable
     private static bool TryParseEditCommand(string s, out string? command)
     {
         command = null;
-        string path = s.StartsWith("edit:", StringComparison.OrdinalIgnoreCase)
-            ? s["edit:".Length..].Trim().Trim('"')
-            : s;
-        if (!EditableImageExtensions.Contains(Path.GetExtension(path)))
+        if (s.StartsWith("edit:", StringComparison.OrdinalIgnoreCase))
+            s = s["edit:".Length..];
+        else if (s.Length > 6 && char.IsWhiteSpace(s[6]) && IsOpenFlag(s[..6]))
+            s = s[7..];
+        string path = s.Trim().Trim('"');
+        if (!EditableExtensions.Contains(Path.GetExtension(path)))
             return false;
         try
         {
@@ -258,6 +331,30 @@ public sealed class CommandServer : IDisposable
         return true;
     }
 
+    // One command per connection. Bound both the read time and the buffer so a
+    // half-written command cannot monopolize the pipe or grow ReadLine forever.
+    private static async Task<string?> ReadCommandAsync(Stream stream, CancellationToken token)
+    {
+        const int maxChars = 32768 + 5; // includes the edit: prefix on a long path
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(1));
+        using var reader = new StreamReader(stream, new UTF8Encoding(false, true),
+            detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        var buffer = new char[512];
+        var line = new StringBuilder();
+        while (true)
+        {
+            int count = await reader.ReadAsync(buffer.AsMemory(), deadline.Token).ConfigureAwait(false);
+            if (count == 0) return null; // a broken writer never committed its command
+            int end = Array.FindIndex(buffer, 0, count, c => c is '\r' or '\n');
+            int length = end < 0 ? count : end;
+            if (line.Length + length > maxChars || Array.IndexOf(buffer, '\0', 0, length) >= 0)
+                return null;
+            line.Append(buffer, 0, length);
+            if (end >= 0) return line.ToString().TrimStart('\uFEFF').Trim();
+        }
+    }
+
     private async Task RunAsync(CancellationToken token)
     {
         while (!token.IsCancellationRequested)
@@ -265,18 +362,25 @@ public sealed class CommandServer : IDisposable
             try
             {
                 using var server = new NamedPipeServerStream(
-                    PipeName, PipeDirection.In, maxNumberOfServerInstances: 1,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    _pipeName, PipeDirection.In, maxNumberOfServerInstances: ListenerCount,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                 await server.WaitForConnectionAsync(token).ConfigureAwait(false);
 
-                using var reader = new StreamReader(server);
-                string? line = await reader.ReadLineAsync(token).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(line))
+                string? line;
+                try
+                {
+                    line = await ReadCommandAsync(server, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or DecoderFallbackException or OperationCanceledException)
+                {
+                    continue; // disconnected, malformed, timed out or shutting down
+                }
+                if (!token.IsCancellationRequested && !string.IsNullOrWhiteSpace(line))
                 {
                     try
                     {
-                        CommandReceived?.Invoke(line.Trim());
+                        CommandReceived?.Invoke(line);
                     }
                     catch (Exception ex)
                     {

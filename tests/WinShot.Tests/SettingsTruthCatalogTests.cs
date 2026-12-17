@@ -32,7 +32,7 @@ public class SettingsTruthCatalogTests
     {
         Assert.Equal(
         [
-            "all-in-one", "measure", "capture-area", "capture-previous", "capture-fullscreen",
+            "all-in-one", "measure", "pick-color", "capture-area", "capture-previous", "capture-fullscreen",
             "capture-window", "capture-window-background", "capture-display", "self-timer",
             "record-screen", "record-display", "scrolling-capture", "scroll-horizontal", "scroll-up",
             "capture-text", "pin-toggle-visibility", "pin-close-all", "pin-last",
@@ -53,10 +53,11 @@ public class SettingsTruthCatalogTests
         [
             s.HotkeyCaptureRegion, s.HotkeyCaptureWindow, s.HotkeyCaptureFullscreen,
             s.HotkeyRecord, s.HotkeyOcr, s.HotkeyScrolling, s.HotkeyCapturePrevious,
-            s.HotkeyAllInOne, s.HotkeyHistory, s.HotkeyMeasure,
+            s.HotkeyAllInOne, s.HotkeyHistory, s.HotkeyMeasure, s.HotkeyPickColor,
         ];
 
         Assert.Equal("Ctrl+Shift+0", s.HotkeyHistory);
+        Assert.Equal("Alt+C", s.HotkeyPickColor);
         Assert.Equal(defaults.Length, defaults.Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.All(defaults, gesture => Assert.True(HotkeyManager.TryParseGesture(gesture, out _, out _)));
     }
@@ -94,7 +95,7 @@ public class SettingsTruthCatalogTests
     {
         string[] fieldBacked =
         [
-            "all-in-one", "measure", "capture-area", "capture-previous", "capture-fullscreen",
+            "all-in-one", "measure", "pick-color", "capture-area", "capture-previous", "capture-fullscreen",
             "capture-window", "record-screen", "scrolling-capture", "capture-text",
             "history", "self-timer", "load-clipboard",
             "pin-toggle-visibility", "pin-close-all", "pin-last",

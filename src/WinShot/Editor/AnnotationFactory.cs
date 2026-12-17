@@ -1112,30 +1112,30 @@ internal static class AnnotationFactory
 
     /// <summary>
     /// A polygon or polyline: a <see cref="Path"/> carrying the run in ABSOLUTE canvas
-    /// coordinates with no Width/Height of its own, exactly the way a line or an arrow is
-    /// built. That is not an accident of convenience — it is what lets the Cloud border style
-    /// work here at all. A rect cloud has to be inset because WPF layout-clips a sized
-    /// Stretch.None Shape to its slot and chops the crowns flat; a Path with no slot has
-    /// nothing to clip against, so the crowns stand off the vertex ring as drawn.
+    /// coordinates with no explicit layout size. The cloud crowns can extend beyond the
+    /// clicked vertices without changing their positions.
     /// </summary>
     /// <param name="closed">Polygon. An open polyline takes no fill: a fill on an unclosed run
     /// paints a phantom chord between the last point and the first
     /// (annotationCreationCommit.js:270-273).</param>
     public static Path CreatePolyShape(
         IReadOnlyList<Point> points, bool closed, Color stroke, Color fill, double thickness,
-        LineBorderStyle lineStyle, double cloudIntensity = CloudPath.DefaultIntensity)
+        LineBorderStyle lineStyle, double cloudIntensity = CloudPath.DefaultIntensity, bool curved = false,
+        CloudVertexFit? cloudFit = null, PolylineControls[]? curveControls = null)
     {
         Geometry data;
         if (lineStyle == LineBorderStyle.Cloud)
         {
-            data = closed
-                ? CloudPath.ForPolygon(points, cloudIntensity)
-                : CloudPath.ForPolyline(points, cloudIntensity);
+            data = CloudPath.For(closed ? CloudKind.Polygon : CloudKind.Polyline, points, cloudIntensity,
+                includeFill: closed && fill.A != 0, vertexFit: cloudFit);
         }
         else
         {
             var geometry = new PathGeometry();
-            if (points.Count >= 2) geometry.Figures.Add(PolyFigure(points, closed, filled: closed));
+            if (points.Count >= 2)
+                geometry.Figures.Add(curved && !closed
+                    ? PolylineSpline.Figure(points, curveControls)
+                    : PolyFigure(points, closed, filled: closed));
             data = geometry;
         }
 
@@ -1149,10 +1149,8 @@ internal static class AnnotationFactory
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
-            // An open run gets NO fill brush at all, not a transparent one: WPF hit-tests a
-            // Transparent fill, so a transparent polyline would swallow every click inside the
-            // area it happens to bound — an area it does not even paint.
-            Fill = closed ? (fill.A != 0 ? new SolidColorBrush(fill) : Brushes.Transparent) : null,
+            // WPF treats even transparent brushes as hit surfaces.
+            Fill = closed && fill.A != 0 ? new SolidColorBrush(fill) : null,
         };
         if (lineStyle != LineBorderStyle.Cloud) ApplyDash(path, lineStyle);
         Canvas.SetLeft(path, 0);
@@ -1168,12 +1166,7 @@ internal static class AnnotationFactory
         if (type is AnnotationData.TypeRectangle or AnnotationData.TypeEllipse
             && lineStyle == LineBorderStyle.Cloud)
         {
-            shape = new Path
-            {
-                Data = CloudPath.ForBox(type,
-                    new Rect(0, 0, Math.Max(1, bounds.Width), Math.Max(1, bounds.Height)),
-                    cloudIntensity, thickness),
-            };
+            shape = new BoxCloudShape();
         }
         else
         {
@@ -1184,10 +1177,12 @@ internal static class AnnotationFactory
 
         shape.Stroke = new SolidColorBrush(stroke);
         shape.StrokeThickness = thickness;
-        shape.Fill = fill.A == 0 ? Brushes.Transparent : new SolidColorBrush(fill);
+        shape.Fill = fill.A == 0 ? null : new SolidColorBrush(fill);
         shape.Width = Math.Max(1, bounds.Width);
         shape.Height = Math.Max(1, bounds.Height);
-        if (lineStyle != LineBorderStyle.Cloud)
+        if (shape is BoxCloudShape cloud)
+            cloud.Rebuild(type, cloudIntensity);
+        else if (lineStyle != LineBorderStyle.Cloud)
             ApplyDash(shape, lineStyle);
         else
             shape.StrokeDashArray = null;
@@ -1197,14 +1192,14 @@ internal static class AnnotationFactory
     }
 
     public static Path CreateInk(IList<Point> points, Color color, double width, bool highlighter,
-        double penAspect = 1)
+        double penAspect = 1, InkCut[]? cuts = null, double scale = 1)
     {
         var path = new Path
         {
             // Survey has ONE ink geometry for both tools: a constant-width swept disk
             // (paperAnnotationGeometry.js:1542). No pressure, no taper, either tool - until a
             // non-uniform resize stretches the pen with the geometry (AnnotationData.PenAspect).
-            Data = PaperInk.Outline(points, width, aspect: penAspect),
+            Data = PaperInk.Restore(points, width, penAspect, cuts, scale),
             Fill = new SolidColorBrush(color),
             Stroke = Brushes.Transparent,
             StrokeThickness = 0,

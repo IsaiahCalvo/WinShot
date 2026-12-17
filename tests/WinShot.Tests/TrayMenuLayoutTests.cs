@@ -32,7 +32,7 @@ public class TrayMenuLayoutTests
         string[] expectedCaptures =
         {
             "capture-area", "capture-window", "capture-fullscreen", "capture-previous", "self-timer",
-            "all-in-one", "measure", "capture-window-background", "capture-display",
+            "all-in-one", "measure", "pick-color", "capture-window-background", "capture-display",
             "self-timer-region", "scroll-horizontal", "scroll-up", "ocr", "scrolling",
         };
         Assert.Equal(

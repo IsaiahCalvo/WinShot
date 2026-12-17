@@ -6,7 +6,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using SkiaSharp;
 using WinShot.Core;
 using SD = System.Drawing;
 using Shapes = System.Windows.Shapes;
@@ -75,6 +74,9 @@ internal sealed class AnnotationData
     /// <summary>Geometry points: arrow/line = [from, to]; curved arrow = [from, control, to];
     /// freehand/highlighter = the polyline points; text/emoji/step = [topLeft].</summary>
     public double[][]? Points { get; set; }
+    public bool? PolylineCurved { get; set; }
+    public PolylineControls[]? PolylineCurveControls { get; set; }
+    public CloudVertexFit? CloudFit { get; set; }
 
     /// <summary>[x, y, w, h] for rectangles, ellipses, the spotlight hole and image annotations.</summary>
     public double[]? Rect { get; set; }
@@ -97,6 +99,10 @@ internal sealed class AnnotationData
     /// Null in projects written before it existed, which read as 1.
     /// </summary>
     public double? PenAspect { get; set; }
+
+    // Partial eraser gestures in the same local frame as Points. Older projects have none.
+    public InkCut[]? InkCuts { get; set; }
+    public double? InkScale { get; set; }
 
     /// <summary><see cref="ShapeFillMode"/> name for rectangles/ellipses (None | Quarter | Solid).</summary>
     public string? Fill { get; set; }
@@ -637,7 +643,7 @@ internal static class ProjectSerializer
                     run, closed, ink,
                     closed && polyFill.A != 0 ? polyFill : Colors.Transparent,
                     RequireThickness(a), AnnotationStyle.LineStyleFrom(a),
-                    a.CloudIntensity ?? CloudPath.DefaultIntensity);
+                    a.CloudIntensity ?? CloudPath.DefaultIntensity, a.PolylineCurved == true, a.CloudFit, a.PolylineCurveControls);
                 if (closed && polyFill.A == 0)
                     poly.Fill = ShapeFillBrush.CreateFromName(a.Fill, ink);
                 return poly;
@@ -685,7 +691,7 @@ internal static class ProjectSerializer
                 return AnnotationFactory.CreateInk(
                     pts, RequireColor(a), RequireThickness(a),
                     highlighter: a.Type == AnnotationData.TypeHighlighter,
-                    penAspect: a.PenAspect ?? 1);
+                    penAspect: a.PenAspect ?? 1, cuts: a.InkCuts, scale: a.InkScale ?? 1);
             }
             case AnnotationData.TypeText:
             {
@@ -770,7 +776,7 @@ internal static class ProjectSerializer
 
     /// <summary>
     /// Decodes an image file into a frozen BitmapSource for use as an image annotation.
-    /// Tries WPF/WIC first, then SkiaSharp (which covers WebP without the OS codec pack).
+    /// Use the installed WIC codecs first, then GDI+.
     /// Returns null (and logs) when the file is not a decodable image.
     /// </summary>
     public static BitmapSource? LoadImageFile(string path)
@@ -786,24 +792,18 @@ internal static class ProjectSerializer
         {
             try
             {
-                using var sk = SKBitmap.Decode(path);
-                using var image = sk is null ? null : SKImage.FromBitmap(sk);
-                using var data = image?.Encode(SKEncodedImageFormat.Png, 100);
-                if (data is null)
-                {
-                    Log.Error($"Not a decodable image file: {path}", wicEx);
-                    return null;
-                }
-                using var ms = new MemoryStream();
-                data.SaveTo(ms);
-                ms.Position = 0;
-                var frame = BitmapFrame.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                if (frame.CanFreeze) frame.Freeze();
-                return frame;
+                using var stream = File.OpenRead(path);
+                if (LosslessWebp.TryRead(stream) is { } webp)
+                    return webp;
+                stream.Position = 0;
+                using var bitmap = new SD.Bitmap(stream);
+                using var argb = bitmap.Clone(new SD.Rectangle(SD.Point.Empty, bitmap.Size),
+                    SD.Imaging.PixelFormat.Format32bppArgb);
+                return CaptureService.ToBitmapSource(argb);
             }
             catch (Exception ex)
             {
-                Log.Error($"Failed to decode image file: {path}", ex);
+                Log.Error($"Failed to decode image file: {path}", new AggregateException(wicEx, ex));
                 return null;
             }
         }

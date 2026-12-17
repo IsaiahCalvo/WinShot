@@ -11,14 +11,7 @@ using SD = System.Drawing;
 namespace WinShot.Tests;
 
 /// <summary>
-/// AUDIT-ONLY probe (WINSHOT_RENDER_FIT=1). Isaiah: "Fit-to-page and how the page fits is
-/// weird." The arithmetic already matches Survey (PAD 20 per side, GAP 16 added to the
-/// height divisor, fit page = min of the two), so this dumps the INPUTS instead: what the
-/// editor measures as its viewport, what it actually zooms to, and how much of the picture
-/// the 34 DIP group band is covering — because Survey's scroller starts BELOW its sub-row
-/// (measured on the running app: clientHeight 823 = 900 - 77) while WinShot's band overlays
-/// the canvas, so the box the fit is computed against and the box the user can see are not
-/// the same box.
+/// Measure the actual fitted image and reserved toolbar band in a common frame.
 /// </summary>
 public class EditorFitProbe
 {
@@ -93,32 +86,19 @@ public class EditorFitProbe
                     double fitH = vh / (sh + 32);
                     double expect = Math.Min(fitW, fitH);
 
-                    double bandH = groupBar.Visibility == Visibility.Visible ? groupBar.ActualHeight : 0;
+                    var surface = (FrameworkElement)editor.FindName("EditorSurface");
+                    double top = surface.TranslatePoint(new Point(), viewport).Y;
+                    double bottom = groupBar.TranslatePoint(new Point(0, groupBar.Height), viewport).Y;
                     double shown = sh * zoom;
-                    double topCovered = Math.Max(0, bandH - Math.Max(0, (vh - shown) / 2));
 
                     lines.Add($"=== {label}  src={sw}x{sh}");
                     lines.Add($"    viewport      = {vw:F1} x {vh:F1}   (window 1400x900)");
                     lines.Add($"    mode          = {Mode()}");
                     lines.Add($"    zoom          = {zoom:F4}  ({zoom * 100:F1}%)");
                     lines.Add($"    survey fitW   = {fitW:F4}   fitH = {fitH:F4}   min = {expect:F4}");
-                    // Fit shrinks only, so Survey's raw formula and ours part company exactly
-                    // where it would magnify — that is the cap doing its job, not a drift.
-                    lines.Add($"    delta         = {Math.Abs(zoom - expect):F6}" +
-                              (Math.Abs(zoom - expect) < 1e-6 ? "  (matches Survey)"
-                               : expect > 1 ? "  (capped at 100%: Survey would magnify)"
-                               : "  <-- DIVERGES"));
+                    lines.Add($"    delta from capped fit = {Math.Abs(zoom - Math.Min(2, expect)):F6}");
                     lines.Add($"    drawn size    = {sw * zoom:F1} x {shown:F1}");
-                    lines.Add($"    group band    = {bandH:F1} DIP visible={groupBar.Visibility}" +
-                              $" -> covers {topCovered:F1} DIP of the picture");
-
-                    // What Survey would do if the band were excluded from the fit box, the
-                    // way Survey's scroller excludes its own sub-row.
-                    double vhMinusBand = vh - 34;
-                    double fitHNoBand = vhMinusBand / (sh + 32);
-                    lines.Add($"    if band excluded from the fit box: fitH = {fitHNoBand:F4}" +
-                              $"  min = {Math.Min(fitW, fitHNoBand):F4}" +
-                              $"  ({Math.Min(fitW, fitHNoBand) * 100:F1}%)");
+                    lines.Add($"    reserved toolbar clearance = {top - bottom:F1} DIP");
                     lines.Add("");
 
                     editor.Close();

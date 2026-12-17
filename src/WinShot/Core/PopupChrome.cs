@@ -16,6 +16,21 @@ public static class PopupChrome
     /// <summary>Translucent light hairline shared by every dark popup card.</summary>
     public static readonly SD.Color Hairline = ThemePalette.BorderStrong;
 
+    internal static void AttachEntrance(WF.Form popup)
+    {
+        if (!Motion.AnimationsEnabled())
+            return;
+
+        popup.Opacity = 0;
+        IDisposable? entrance = null;
+        popup.Shown += (_, _) => entrance = Motion.Run(Motion.EnterDurationMs, Motion.EaseOutCubic, amount =>
+        {
+            if (!popup.IsDisposed)
+                popup.Opacity = amount;
+        });
+        popup.Disposed += (_, _) => entrance?.Dispose();
+    }
+
     /// <summary>Rounds a popup's outline. Takes a Control, not a Form: the quick-actions
     /// context menu is a ToolStripDropDown and wants the same corners as the cards.</summary>
     public static void ApplyRegion(WF.Control popup, int cornerRadius)
@@ -37,14 +52,55 @@ public static class PopupChrome
         if (clientSize.Width <= 1 || clientSize.Height <= 1)
             return;
 
-        SmoothingMode prev = g.SmoothingMode;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new SD.Pen(color, 1f);
-        using var path = RoundedRectF(
-            new SD.RectangleF(0.5f, 0.5f, clientSize.Width - 1f, clientSize.Height - 1f),
-            cornerRadius);
-        g.DrawPath(pen, path);
-        g.SmoothingMode = prev;
+        GraphicsState state = g.Save();
+        try
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using var pen = new SD.Pen(color, 1f);
+            using var path = RoundedRectF(
+                new SD.RectangleF(0.5f, 0.5f, clientSize.Width - 1f, clientSize.Height - 1f),
+                Math.Max(0.5f, cornerRadius - 0.5f));
+            g.DrawPath(pen, path);
+        }
+        finally { g.Restore(state); }
+    }
+
+    // GDI+ samples opposite arcs differently, particularly on very small pills.
+    // Rasterize the 1px ring once at layout size and mirror identical coverage
+    // into all four corners. The interior may be transparent or an opaque face.
+    internal static SD.Bitmap RenderHairline(SD.Size size, float radius, SD.Color stroke, SD.Color? face = null)
+    {
+        int w = size.Width, h = size.Height;
+        var frame = new SD.Bitmap(w, h, SD.Imaging.PixelFormat.Format32bppPArgb);
+        SD.Color fill = face ?? SD.Color.Transparent;
+        using (var g = SD.Graphics.FromImage(frame))
+        using (var pen = new SD.Pen(stroke))
+        {
+            g.Clear(fill);
+            g.DrawRectangle(pen, 0, 0, w - 1, h - 1);
+        }
+        SD.Color edge = frame.GetPixel(w / 2, 0);
+        radius = Math.Min(radius, Math.Min(w, h) / 2f);
+        for (int y = 0; y < (int)radius; y++)
+        for (int x = 0; x < (int)radius; x++)
+        {
+            float dx = radius - x - 0.5f, dy = radius - y - 0.5f;
+            float depth = radius - MathF.Sqrt(dx * dx + dy * dy);
+            if (depth >= 1.5f) continue;
+            float outer = Math.Clamp(depth + 0.5f, 0f, 1f);
+            float inner = Math.Max(0f, depth - 0.5f);
+            int Blend(int a, int b) => (int)MathF.Round(a + (b - a) * inner);
+            var pixel = face.HasValue
+                ? SD.Color.FromArgb((int)MathF.Round(255 * outer), Blend(edge.R, fill.R),
+                    Blend(edge.G, fill.G), Blend(edge.B, fill.B))
+                : SD.Color.FromArgb((int)MathF.Round(stroke.A * (outer - inner)), stroke);
+            frame.SetPixel(x, y, pixel);
+            frame.SetPixel(w - 1 - x, y, pixel);
+            frame.SetPixel(x, h - 1 - y, pixel);
+            frame.SetPixel(w - 1 - x, h - 1 - y, pixel);
+        }
+        return frame;
     }
 
     private static GraphicsPath RoundedRectF(SD.RectangleF bounds, float radius)

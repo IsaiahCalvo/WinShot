@@ -19,6 +19,7 @@ public partial class RecordingRecoveryWindow : Window
             RecordingList.SelectedIndex = 0;
 
         DarkTitleBar.Apply(this);
+        WindowMotion.AttachDialogEntrance(this);
     }
 
     private void OnRecover(object sender, RoutedEventArgs e) => DialogResult = true;

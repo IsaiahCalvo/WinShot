@@ -18,10 +18,10 @@ public readonly record struct TimelineView(double StartSeconds, double EndSecond
     /// <summary>How far in one wheel notch moves.</summary>
     public const double WheelZoomFactor = 1.25;
 
-    public double Span => Math.Max(MinimumSpanSeconds, EndSeconds - StartSeconds);
+    public double Span => EndSeconds > StartSeconds ? EndSeconds - StartSeconds : MinimumSpanSeconds;
 
     public static TimelineView Full(double durationSeconds) =>
-        new(0, Math.Max(MinimumSpanSeconds, CleanDuration(durationSeconds)));
+        new(0, CleanDuration(durationSeconds));
 
     public bool IsFull(double durationSeconds)
     {
@@ -99,7 +99,7 @@ public readonly record struct TimelineView(double StartSeconds, double EndSecond
     }
 
     private static double CleanDuration(double durationSeconds) =>
-        double.IsFinite(durationSeconds) && durationSeconds > MinimumSpanSeconds
+        double.IsFinite(durationSeconds) && durationSeconds > 0
             ? durationSeconds
             : MinimumSpanSeconds;
 }

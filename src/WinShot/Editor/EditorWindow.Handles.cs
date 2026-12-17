@@ -32,16 +32,8 @@ public partial class EditorWindow : Window
     private enum ThumbKind { Corner, PillH, PillV, Square, Secondary }
     private ContentControl? _rotateIcon;
 
-    /// <summary>
-    /// Survey's dampened handle scale (SVGSelectionOverlay.jsx:61-64):
-    /// <c>is = sqrt(clampInverseScale(inverseScale))</c> with MAX_VISUAL_INVERSE_SCALE 3.
-    /// Handle chrome lives in content units, so multiplying a Survey screen-px constant by
-    /// this reproduces the same curve once the viewport scales it by <c>_zoom</c>.
-    /// </summary>
-    // Survey (Drawboard canvas audit 2026-10-13, selectionHandleVisibility.js
-    // getHandleZoomScale): handles keep ONE on-screen size at every zoom, capped only on
-    // extreme zoom-out. The old sqrt curve grew them ~1.4x per zoom doubling.
-    private double HandleScale => Math.Min(1.0 / _zoom, 3.0);
+    // Keep Survey's nominal sizes in screen DIPs even at the extremes of WinShot's zoom.
+    private double HandleScale => 1.0 / _zoom;
 
     /// <summary>
     /// The annotation currently in Survey's double-click "bbox" edit mode — box frame with
@@ -69,8 +61,8 @@ public partial class EditorWindow : Window
     private Rect? _resizeFrame;
     private Point? _resizePivot;
 
-    /// <summary>Handle index reserved for the rotation grip (box thumbs are 0..7).</summary>
-    private const int RotateHandleIndex = 8;
+    /// <summary>Reserved for rotation so it never collides with a vertex index.</summary>
+    private const int RotateHandleIndex = int.MaxValue;
 
     private Ellipse? _rotateThumb;
     private Line? _rotateStem;
@@ -124,8 +116,7 @@ public partial class EditorWindow : Window
 
         // The glow tracks the selection rather than each branch below, so no branch can forget
         // to put it away.
-        PaintCloudGlow(fe is Path glowPath && glowPath.Data is not null
-            && AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud ? glowPath : null);
+        PaintCloudGlow(AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud ? fe as Shape : null);
 
         switch (meta.Type)
         {
@@ -148,18 +139,13 @@ public partial class EditorWindow : Window
             // words ("never the inner box the cloud was built from"). Padding 0 below because
             // that pad is already inside the frame CloudPath hands back.
             case AnnotationData.TypeRectangle or AnnotationData.TypeEllipse
-                when fe is Path cloudPath && cloudPath.Data is not null
+                when fe is BoxCloudShape cloudPath
                      && AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud:
-                // Rotate the frame about the ELEMENT's centre, not the frame's own. They are
-                // the same point only when the crowns' hull is centred on the layout slot,
-                // which is true for a rectangle and NOT quite true for an ellipse: FitInside
-                // insets symmetrically but the ellipse crown walk does not land symmetrically,
-                // leaving the hull ~0.45 DIP off-centre at stroke 12. Rotating about the wrong
-                // point turns that into (I - R) * delta of drift — measured 0.63 DIP at 90
-                // degrees, which is the frame sitting off the ink it is supposed to wrap.
+                // The crown hull can be off-center. Its frame must rotate about
+                // the same authored center as the shape.
                 LayoutBoxHandles(
                     CloudSelectionFrameInCanvas(cloudPath), AnnotationTransform.AngleOf(fe), 0,
-                    rotationCentre: RotationCentre(fe));
+                    rotationCentre: RotationCentre(fe), cloud: true);
                 break;
             // Survey isBorderFlush (SVGAnnotationLayer.jsx:5469-5470, :5659-5660): rect and
             // text put their handles ON the shape's own stroke (padding 0); everything else
@@ -217,23 +203,46 @@ public partial class EditorWindow : Window
     /// the rotation grip. When the annotation is rotated every thumb rides the rotated
     /// frame, so the chrome keeps wrapping the mark instead of boxing it axis-aligned.
     /// </summary>
-    private void LayoutBoxHandles(Rect b, double angle, double padding = 0, Point? rotationCentre = null)
+    private void LayoutBoxHandles(Rect b, double angle, double padding = 0, Point? rotationCentre = null,
+        bool cloud = false)
     {
         _handleKind = HandleKind.Box;
         var centre = rotationCentre ?? new Point(b.Left + b.Width / 2, b.Top + b.Height / 2);
         var pts = BoxHandlePoints(b, padding);
-        var spec = AdaptiveHandleSpec(b.Width, b.Height);
+        var spec = AdaptiveHandleSpec(b.Width + padding * 2, b.Height + padding * 2);
+        bool edgeDots = cloud && !spec.AllFit;
+        if (cloud)
+        {
+            // A cloud's dashed outline and grabbers both follow its padded crown hull.
+            Canvas.SetLeft(SelectionRect, b.Left);
+            Canvas.SetTop(SelectionRect, b.Top);
+            SelectionRect.Width = b.Width;
+            SelectionRect.Height = b.Height;
+            SelectionRect.RenderTransform = new RotateTransform(angle, centre.X - b.Left, centre.Y - b.Top);
+            SelectionRect.Visibility = Visibility.Visible;
+            if (edgeDots)
+            {
+                double outsetX = EdgeDotOutset(b.Height, b.Width);
+                double outsetY = EdgeDotOutset(b.Width, b.Height);
+                pts[4].Y -= outsetY;
+                pts[5].X += outsetX;
+                pts[6].Y += outsetY;
+                pts[7].X -= outsetX;
+            }
+        }
         EnsureThumbs(pts.Length);
         for (int i = 0; i < pts.Length; i++)
         {
             // 0-3 corners, 4=T 6=B horizontal pills, 5=R 7=L vertical pills (Survey mt/mb/ml/mr).
-            if (!spec.Shows(i)) { _handleThumbs[i].Visibility = Visibility.Collapsed; continue; }
-            ThumbKind kind = i < 4 ? ThumbKind.Corner : (i is 4 or 6 ? ThumbKind.PillH : ThumbKind.PillV);
+            if (!cloud && !spec.Shows(i)) { _handleThumbs[i].Visibility = Visibility.Collapsed; continue; }
+            ThumbKind kind = i < 4 || edgeDots ? ThumbKind.Corner : (i is 4 or 6 ? ThumbKind.PillH : ThumbKind.PillV);
             PlaceThumb(i, AnnotationRotation.RotatePoint(pts[i], centre, angle), kind, angle);
         }
 
         var (grip, gripAnchor) = ResolveRotateGrip(b, padding, spec.RotationOffset, centre, angle);
-        PlaceRotateThumb(grip, gripAnchor);
+        if (edgeDots)
+            gripAnchor = AnnotationRotation.RotatePoint(pts[_rotateGripBelow ? 6 : 4], centre, angle);
+        PlaceRotateThumb(grip, gripAnchor, angle: angle);
 
         HandleLayer.Visibility = Visibility.Visible;
     }
@@ -264,21 +273,13 @@ public partial class EditorWindow : Window
             : (above, AnnotationRotation.RotatePoint(new Point(cx, b.Top - padding), centre, angle));
     }
 
-    /// <summary>
-    /// Every image point the clamped view (ClampView) can ever show, less the settings row
-    /// that lies over the top of the canvas while it is on screen.
-    /// </summary>
     private Rect ReachableContent()
     {
-        double topInset = 0;
-        if (EditorGroupBar is { IsVisible: true } bar && bar.ActualHeight > 0)
-        {
-            try { topInset = Math.Max(0, bar.TranslatePoint(new Point(0, bar.ActualHeight), Viewport).Y); }
-            catch (InvalidOperationException) { topInset = 0; }
-        }
-        return RotateGripPlacement.ReachableContent(
-            Viewport.ActualWidth, Viewport.ActualHeight, _sourceWidth, _sourceHeight,
-            _zoom, ViewMargin, topInset);
+        Rect reach = RotateGripPlacement.ReachableContent(
+            Viewport.ActualWidth, Viewport.ActualHeight, _canvasBounds.Width, _canvasBounds.Height,
+            _zoom, ViewMargin, 0);
+        if (!reach.IsEmpty) reach.Offset(_canvasBounds.X, _canvasBounds.Y);
+        return reach;
     }
 
     /// <summary>
@@ -294,35 +295,19 @@ public partial class EditorWindow : Window
         public bool Shows(int index) => AllFit || (CornersFit ? index < 4 : index == 2);
     }
 
-    /// <summary>
-    /// Survey getAdaptiveSelectionHandleSpec (selectionHandleVisibility.js:42-77): drop the
-    /// pills, then everything but the bottom-right corner, once the padded box can no longer
-    /// hold them. The tiers AND the rotation offset deliberately use the RAW inverse scale
-    /// (unclamped); only the drawn handle sizes use the clamped one, so handles keep culling
-    /// as you zoom out and the grip keeps clearing them.
-    /// </summary>
+    // Survey allows 4 px between dots, and another 4 px beyond each end of a pill.
     private HandleSpec AdaptiveHandleSpec(double width, double height)
     {
-        double rawIs = 1.0 / _zoom;
-        const double padding = 2;
-        double boxW = Math.Max(0, width) + padding * 2;
-        double boxH = Math.Max(0, height) + padding * 2;
-        double cornerR = 5.5 * rawIs, minGap = 4 * rawIs;
-        double hPillW = 28 * rawIs, hPillH = 8 * rawIs, vPillH = 28 * rawIs;
-        bool cornersFit = boxW >= cornerR * 2 + minGap && boxH >= cornerR * 2 + minGap;
-        bool allFit = cornersFit
-            && boxW >= cornerR * 2 + hPillW + minGap * 2
-            && boxH >= cornerR * 2 + vPillH + minGap * 2;
+        double span = Math.Min(width, height) * _zoom;
+        return new HandleSpec(span >= HandleScreenPx + 28 + 8, span >= HandleScreenPx + 4,
+            AnnotationRotation.HandleOffsetScreenPx * HandleScale);
+    }
 
-        // Survey computes the rotation offset inside getAdaptiveSelectionHandleSpec, which
-        // receives the RAW inverseScale (SVGSelectionOverlay.jsx:68-73) — only the drawn
-        // handle SIZES use the clamped one (selectionHandleVisibility.js:69-70).
-        double topHalf = allFit ? hPillH / 2 : cornerR;
-        // Already in content units: Survey's metrics carry `is` and the offset is applied
-        // straight to the bbox in page units (SVGSelectionOverlay.jsx:76-80).
-        // 36 SCREEN px above the frame at every zoom (ROTATION_OFFSET_PX * metrics.scale).
-        double offset = Math.Max(AnnotationRotation.HandleOffsetScreenPx * rawIs, 10 * rawIs + topHalf + minGap);
-        return new HandleSpec(allFit, cornersFit, offset);
+    private double EdgeDotOutset(double along, double across)
+    {
+        double clearance = (HandleScreenPx + 4) * HandleScale;
+        double corners = Math.Sqrt(Math.Max(0, clearance * clearance - along * along / 4));
+        return Math.Max(corners, (clearance - across) / 2);
     }
 
     /// <summary>
@@ -349,7 +334,7 @@ public partial class EditorWindow : Window
         double angle = AnnotationTransform.AngleOf(fe);
         var centre = new Point(b.Left + b.Width / 2, b.Top + b.Height / 2);
         var (grip, gripAnchor) = ResolveRotateGrip(b, 0, AdaptiveHandleSpec(b.Width, b.Height).RotationOffset, centre, angle);
-        PlaceRotateThumb(grip, gripAnchor);
+        PlaceRotateThumb(grip, gripAnchor, angle: angle);
     }
 
     /// <summary>
@@ -372,7 +357,7 @@ public partial class EditorWindow : Window
     /// the shape sits. The hull is symmetric about the authored box, so the frame's centre is
     /// still the centre the render rotates about and the two cannot drift apart.
     /// </summary>
-    private static Rect CloudSelectionFrameInCanvas(Path cloud)
+    private static Rect CloudSelectionFrameInCanvas(BoxCloudShape cloud)
     {
         Rect frame = CloudPath.SelectionFrame(cloud.Data, cloud.StrokeThickness);
         if (frame.IsEmpty) return UnrotatedCanvasBounds(cloud);
@@ -397,9 +382,10 @@ public partial class EditorWindow : Window
     /// AnnotationCanvas, would put a non-annotation into the collection that serialisation,
     /// marquee selection, z-order and export all read as the annotation list.</para>
     /// </summary>
-    private void PaintCloudGlow(Path? cloud)
+    private void PaintCloudGlow(Shape? cloud)
     {
-        if (cloud?.Data is not { } crowns || HoverHalo is null)
+        var crowns = cloud switch { Path path => path.Data, BoxCloudShape box => box.Data, _ => null };
+        if (cloud is null || crowns is null || HoverHalo is null)
         {
             if (_cloudGlow is not null) _cloudGlow.Visibility = Visibility.Collapsed;
             return;
@@ -440,7 +426,7 @@ public partial class EditorWindow : Window
     /// The rotation grip. <paramref name="counterDot"/> renders Survey's counter chrome
     /// instead: the bare 11 px handle dot on the pin tip, no icon and no stem.
     /// </summary>
-    private void PlaceRotateThumb(Point centre, Point anchor, bool counterDot = false)
+    private void PlaceRotateThumb(Point centre, Point anchor, bool counterDot = false, double angle = 0)
     {
         if (_rotateThumb is null)
         {
@@ -452,11 +438,15 @@ public partial class EditorWindow : Window
             // Survey draws the grip's tether in neutral grey, not the ring blue
             // (SVGSelectionOverlay.jsx:239-247).
             _rotateStem = new Line { Stroke = new SolidColorBrush(Color.FromRgb(0xD1, 0xD1, 0xD1)) };
+            Panel.SetZIndex(_rotateStem, -1);
             _rotateIcon = new ContentControl
             {
                 // Survey's own grabber glyph, assets/rotate-icon.svg (two arcs, each ending in
                 // an open chevron, stroked #000 at 2 in a 24 box) - not the toolbar's Rotate.
                 Content = RotateGrabberGlyph(),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                RenderTransformOrigin = new Point(0.5, 0.5),
                 IsHitTestVisible = false,
             };
             HandleLayer.Children.Add(_rotateStem);
@@ -468,10 +458,7 @@ public partial class EditorWindow : Window
         double s = (counterDot ? HandleScreenPx : RotateHandleScreenPx) * is_;
         _rotateThumb.Width = s;
         _rotateThumb.Height = s;
-        // Survey: the counter tip dot is a non-box handle — strokeWidth 1.5 with
-        // vector-effect non-scaling-stroke (SVGAnnotationLayer.jsx:5142-5143), i.e. a constant
-        // 1.5 SCREEN px. The real rotation grip is box chrome, so it keeps the damped 1*is.
-        _rotateThumb.StrokeThickness = counterDot ? ConstantRingWidth : 1 * is_;
+        _rotateThumb.StrokeThickness = counterDot ? ConstantRingWidth : is_;
         // Survey: rotation circle drop-shadow(0 2 5 rgba(0,0,0,0.1)); the counter tip
         // handle uses the heavier drop-shadow(0 1 3 rgba(0,0,0,0.25)).
         _rotateThumb.Effect = new DropShadowEffect
@@ -488,6 +475,7 @@ public partial class EditorWindow : Window
         double iconSize = s * 0.7; // Survey: 14 px icon in a 20 px circle
         _rotateIcon!.Width = iconSize;
         _rotateIcon.Height = iconSize;
+        _rotateIcon.RenderTransform = angle == 0 ? Transform.Identity : new RotateTransform(angle);
         Canvas.SetLeft(_rotateIcon, centre.X - iconSize / 2);
         Canvas.SetTop(_rotateIcon, centre.Y - iconSize / 2);
         _rotateIcon.Visibility = counterDot ? Visibility.Collapsed : Visibility.Visible;
@@ -496,10 +484,8 @@ public partial class EditorWindow : Window
         _rotateStem.Y1 = anchor.Y;
         _rotateStem.X2 = centre.X;
         _rotateStem.Y2 = centre.Y;
-        _rotateStem.StrokeThickness = 1 * is_;
-        // Survey UX 2026-10-02 (owner): no connector line to the box — the grabber floats
-        // on its own (SVGSelectionOverlay.jsx:482-483).
-        _rotateStem.Visibility = Visibility.Collapsed;
+        _rotateStem.StrokeThickness = is_;
+        _rotateStem.Visibility = counterDot ? Visibility.Collapsed : Visibility.Visible;
 
         _gripContent = centre;
         _gripAnchorContent = anchor;
@@ -584,9 +570,10 @@ public partial class EditorWindow : Window
         PlaceThumb(4, rbox.BottomRight + off, constantRing: true);
         PlaceThumb(5, rbox.BottomLeft + off, constantRing: true);
         // Survey per-part cursors: grab on knee/tip, diagonal resize on the corners.
+        var grab = PanCursors.Grab(VisualTreeHelper.GetDpi(this).DpiScaleX);
         var cursors = new[]
         {
-            Cursors.Hand, Cursors.Hand,
+            grab, grab,
             CornerCursor(0, Cursors.SizeNWSE), CornerCursor(1, Cursors.SizeNESW),
             CornerCursor(2, Cursors.SizeNWSE), CornerCursor(3, Cursors.SizeNESW),
         };
@@ -626,7 +613,9 @@ public partial class EditorWindow : Window
             var p = new Point(pts[i][0] + off.X, pts[i][1] + off.Y);
             PlaceThumb(i, angle == 0 ? p : AnnotationRotation.RotatePoint(p, pivot, angle),
                 constantRing: true);
+            _handleThumbs[i].Fill = i == _focusedPolyVertex ? PolyHandleRing : Brushes.White;
         }
+        LayoutPolyInsertHandles(meta, pts, off, pivot, angle);
         HideRotateThumb();
         HandleLayer.Visibility = Visibility.Visible;
     }
@@ -644,6 +633,7 @@ public partial class EditorWindow : Window
         to += off;
 
         _handleKind = HandleKind.Endpoints;
+        HideRotateThumb();
         bool surveyCurve = meta.Type is AnnotationData.TypeLine or AnnotationData.TypeArrow;
         EnsureThumbs(surveyCurve ? 3 : 2);
         // The stored points are UNROTATED locals; the element turns about its bounds centre,
@@ -669,8 +659,20 @@ public partial class EditorWindow : Window
     /// <summary>The element's accumulated TranslateTransform offset (moves + crop shifts), or zero.</summary>
     private static Vector ElementOffset(UIElement element) => AnnotationTransform.OffsetOf(element);
 
+    private void UseFractionalCanvasLayout()
+    {
+        // Window rounding runs before ViewScale. At 8x it can move a handle 4 screen
+        // pixels and round a 14 px glyph to 16. Keep marks and chrome in the same
+        // fractional coordinate space without changing the toolbar or source image.
+        if (ChromeCanvas.UseLayoutRounding) ChromeCanvas.UseLayoutRounding = false;
+        if (AnnotationCanvas.UseLayoutRounding) AnnotationCanvas.UseLayoutRounding = false;
+        if (ChromeCanvas.SnapsToDevicePixels) ChromeCanvas.SnapsToDevicePixels = false;
+    }
+
     private void EnsureThumbs(int count)
     {
+        UseFractionalCanvasLayout();
+        if (_handleKind != HandleKind.Vertex) HidePolyInsertHandles();
         while (_handleThumbs.Count < count)
         {
             var thumb = new Rectangle
@@ -695,7 +697,8 @@ public partial class EditorWindow : Window
         for (int i = 0; i < _handleThumbs.Count; i++)
         {
             _handleThumbs[i].Visibility = i < count ? Visibility.Visible : Visibility.Collapsed;
-            _handleThumbs[i].Stroke = new SolidColorBrush(AnnotationStyle.SelectionRingColor);
+            _handleThumbs[i].Fill = Brushes.White;
+            _handleThumbs[i].Stroke = PolyHandleRing;
             _handleThumbs[i].Cursor = null;
         }
     }
@@ -712,8 +715,7 @@ public partial class EditorWindow : Window
     {
         if (index < 0 || index >= _handleThumbs.Count) return;
         var thumb = _handleThumbs[index];
-        // Survey selectionHandleVisibility.js:24-40 — every metric is a screen-px base
-        // times the dampened, clamped inverse scale.
+        // Survey selectionHandleVisibility.js base sizes in screen DIPs.
         double is_ = HandleScale;
         double s = HandleScreenPx * is_;
         double pillLong = 28 * is_, pillShort = 8 * is_; // Survey hPill 28x8 / vPill 8x28
@@ -732,9 +734,8 @@ public partial class EditorWindow : Window
         };
         thumb.RenderTransformOrigin = new Point(0.5, 0.5);
         thumb.RenderTransform = angleDeg == 0 ? null : new RotateTransform(angleDeg);
-        // Survey: box handles use the zoom-damped cornerStrokeWidth 1*is; every non-box handle
-        // is a flat 1.5 screen px (selectionHandleVisibility.js:30 vs handleStyle.js:32).
-        thumb.StrokeThickness = constantRing ? ConstantRingWidth : 1 * is_;
+        // Box rings are 1 px. Shape-owned rings use handleStyle.js's 1.5 px.
+        thumb.StrokeThickness = constantRing ? ConstantRingWidth : is_;
         if (thumb.Effect is DropShadowEffect shadow)
         {
             // Survey corners drop-shadow(0 1 3 0.15); pills drop-shadow(0 2 4 0.15).
@@ -749,11 +750,14 @@ public partial class EditorWindow : Window
 
     private void HideHandles()
     {
+        // Apply the same layout before the first selection so selecting never moves a mark.
+        UseFractionalCanvasLayout();
         if (_adjustingCrop) return; // an in-progress crop adjust keeps its handles
         _handleKind = HandleKind.None;
         if (_bendTip is not null) _bendTip.IsOpen = false;
         HandleLayer.Visibility = Visibility.Collapsed;
         foreach (var t in _handleThumbs) t.Visibility = Visibility.Collapsed;
+        HidePolyInsertHandles();
         HideRotateThumb();
         PaintCloudGlow(null);
         if (_lockBadge is not null) _lockBadge.Visibility = Visibility.Collapsed;
@@ -815,6 +819,7 @@ public partial class EditorWindow : Window
     private int HitTestHandle(Point pos)
     {
         if (_handleKind == HandleKind.None || HandleLayer.Visibility != Visibility.Visible) return -1;
+        if (_handleKind == HandleKind.Vertex) return HitTestPolyVertex(pos);
         int best = -1;
         double bestDist = double.MaxValue;
         // Survey handleHitPad.js (w63): behind every grabber sits an invisible 20 x 20 SCREEN
@@ -864,12 +869,11 @@ public partial class EditorWindow : Window
     /// <summary>
     /// Survey getCursorForHandle (svgTransformMath.js:117-141): the 8 box thumbs walk an
     /// 8-entry cursor ring rotated by <c>round(angle / 45) % 8</c>, so the cursor follows the
-    /// annotation's own rotation. 'mtr' is the pointing hand; endpoint/bend/callout handles grab.
+    /// annotation's own rotation. 'mtr' uses a crosshair.
     /// </summary>
     private Cursor CursorForHandle(int index, double angleDegrees)
     {
-        // Survey handleCursors.js ROTATE_HANDLE_CURSOR: the pointing hand (Drawboard).
-        if (index == RotateHandleIndex) return Cursors.Hand;
+        if (index == RotateHandleIndex) return Cursors.Cross;
         // Survey resizeArrowCursor: the arrow turned to the exact pull direction. The ring of
         // system cursors below stays as the fallback, as the CSS keyword does in Survey.
         if (index >= 0 && index < 8
@@ -934,13 +938,15 @@ public partial class EditorWindow : Window
         double angle = _selected is FrameworkElement fe ? AnnotationTransform.AngleOf(fe) : 0;
         // Survey line endpoints, the curve-bend midpoint, the counter tip and the callout
         // tip/knee are all cursor:'grab' (SVGAnnotationLayer.jsx:5379, 5396, 5149).
+        Cursor Grab() => PanCursors.Grab(VisualTreeHelper.GetDpi(this).DpiScaleX);
         Cursor cursor = _handleKind switch
         {
-            HandleKind.Endpoints or HandleKind.Vertex => Cursors.Hand,
-            HandleKind.Callout => _handleThumbs[handle].Cursor ?? Cursors.Hand,
+            HandleKind.Vertex => handle >= PolyCornerCount ? Cursors.Cross : Grab(),
+            HandleKind.Endpoints => Grab(),
+            HandleKind.Callout => _handleThumbs[handle].Cursor ?? Grab(),
             _ when _selection.Count > 1 => CursorForHandle(handle, 0),
             _ when _selected is FrameworkElement { Tag: AnnotationData { Type: AnnotationData.TypeStep } }
-                => Cursors.Hand,
+                => Grab(),
             _ => CursorForHandle(handle, angle),
         };
         SetSurfaceCursor(cursor);
@@ -969,30 +975,20 @@ public partial class EditorWindow : Window
             _rotateTravelled = false;
         }
         Viewport.CaptureMouse();
-        _edgeStart = null;
-        _edgeLastGood = null;
         if (_adjustingCrop || _handleKind == HandleKind.Crop)
         {
             // Crop adjust: snapshot the pending rect so a cancel/abort can restore it.
             _resizeBefore = null;
             return;
         }
-        if (_selection.Count > 1 && handle is >= 0 and <= RotateHandleIndex && GroupCanResize())
+        if (_selection.Count > 1 && (handle is >= 0 and < 8 || handle == RotateHandleIndex) && GroupCanResize())
         {
             BeginGroupResize(handle, pos);
-            if (_groupResize is not null)
-            {
-                Rect start = GroupBoundsNow();
-                _edgeStart = start.IsEmpty ? null : start;
-                _edgeLastGood = pos;
-            }
             return;
         }
         if (_selected is FrameworkElement fe && fe.Tag is AnnotationData meta)
         {
             _resizeBefore = CaptureResizeSnapshot(_selected, meta);
-            _edgeStart = AnnotationCanvas.Children.Contains(fe) ? GetCanvasBounds(fe) : null;
-            _edgeLastGood = pos;
             // Survey freezes originalProps.angle at pointer-down and never re-reads it during
             // the drag (useSVGInteraction.js:4220-4258). Reading it live mixes frames, and the
             // shape walks away under the cursor.
@@ -1020,7 +1016,7 @@ public partial class EditorWindow : Window
             _calloutDragStart = null;
             _calloutDragInvalid = false;
             _snapOthers = null;
-            if (_resizeAngle == 0 && meta.Type is not (AnnotationData.TypeStep
+            if (_handleKind != HandleKind.Vertex && _resizeAngle == 0 && meta.Type is not (AnnotationData.TypeStep
                     or AnnotationData.TypeFreehand or AnnotationData.TypeHighlighter))
                 CollectResizeSnapTargets(fe);
             if (_handleKind == HandleKind.Callout && _selected is CalloutAnnotation dragged)
@@ -1038,80 +1034,8 @@ public partial class EditorWindow : Window
             DragCropHandle(pos);
             return;
         }
-        bool group = _groupResize is not null;
-        void ApplyAt(Point p)
-        {
-            if (group) DragGroupResize(p); else DragResizeTo(p);
-        }
-        ApplyAt(pos);
-        // Page-edge rule 4: a resize or turn stops at the image edge, the same as a move.
-        // Every branch of DragResizeTo and DragGroupResize works from the frozen pre-drag
-        // snapshot, so applying it again at an earlier pointer spot is exact. A lone callout
-        // keeps its own drop rules; a group is held as one piece by its union box.
-        if (_edgeStart is not Rect start || (!group && _handleKind == HandleKind.Callout)) return;
-        FrameworkElement? fe = _selected as FrameworkElement;
-        if (!group && fe is null) return;
-        bool Within() => group ? GroupWithinEdge(start) : MarkWithinEdge(fe!, start);
-        if (Within())
-        {
-            _edgeLastGood = pos;
-            return;
-        }
-        if (_edgeLastGood is not Point good)
-            return; // started outside what it may use (cannot happen); leave it alone
-        bool Fits(Point p)
-        {
-            ApplyAt(p);
-            return Within();
-        }
-        Point Toward(Point from, Point to)
-        {
-            if (Fits(to)) return to;
-            return from + (to - from) * PageEdgeMove.LastGood(t => Fits(from + (to - from) * t));
-        }
-        // A turn backs off along the pointer's path. A grabber slides: the across-the-edge
-        // part of the move stops and the along-the-edge part still follows the pointer.
-        Point stop;
-        if (_activeHandle == RotateHandleIndex)
-            stop = Toward(good, pos);
-        else
-        {
-            Point acrossX = Toward(good, new Point(pos.X, good.Y));
-            stop = Toward(acrossX, new Point(acrossX.X, pos.Y));
-        }
-        ApplyAt(stop);
-        _edgeLastGood = stop;
-    }
-
-    /// <summary>Page-edge rule 4: the box the mark had when the resize or turn began.</summary>
-    private Rect? _edgeStart;
-    /// <summary>The last pointer spot where the resize or turn stayed inside the edge.</summary>
-    private Point? _edgeLastGood;
-
-    private bool MarkWithinEdge(FrameworkElement fe, Rect start)
-    {
-        fe.UpdateLayout();
-        return PageEdgeMove.WithinAllowance(start, GetCanvasBounds(fe), _source.Width, _source.Height);
-    }
-
-    private bool GroupWithinEdge(Rect start)
-    {
-        Rect now = GroupBoundsNow();
-        return PageEdgeMove.WithinAllowance(start, now, _source.Width, _source.Height);
-    }
-
-    /// <summary>The union of the group members' boxes as they stand now, turns included.</summary>
-    private Rect GroupBoundsNow()
-    {
-        Rect union = Rect.Empty;
-        if (_groupResize is null) return union;
-        foreach (var m in _groupResize)
-        {
-            m.Element.UpdateLayout();
-            Rect b = GetCanvasBounds(m.Element);
-            if (!b.IsEmpty) union = union.IsEmpty ? b : Rect.Union(union, b);
-        }
-        return union;
+        if (_groupResize is not null) DragGroupResize(pos);
+        else DragResizeTo(pos);
     }
 
     private void DragResizeTo(Point pos)
@@ -1139,6 +1063,7 @@ public partial class EditorWindow : Window
 
         if (_handleKind == HandleKind.Vertex)
         {
+            local += _polyDragGrabOffset;
             ApplyVertexDrag(fe, meta, local);
             if (angle != 0)
             {
@@ -1347,8 +1272,9 @@ public partial class EditorWindow : Window
     private void EndResize()
     {
         if (_activeHandle == RotateHandleIndex && !_rotateTravelled && !_closed && _groupResize is null)
-            Dispatcher.BeginInvoke(OpenRotationBoxFromClick, DispatcherPriority.Input);
+            PostEditorUpdate(OpenRotationBoxFromClick, DispatcherPriority.Input);
         _activeHandle = -1;
+        ClearPolyDrag();
         Viewport.ReleaseMouseCapture();
         if (_groupResize is null) { _snapOthers = null; HideSnapGuides(); }
         // The rate limiter lets a resize skip repaints; the gesture is over, so pay them.
@@ -1411,7 +1337,10 @@ public partial class EditorWindow : Window
     private void AbortResize()
     {
         if (_activeHandle < 0) return;
+        QueueCanvasBoundsRefresh();
         _activeHandle = -1;
+        if (_polyInsertDragStart is not null) _focusedPolyVertex = -1;
+        ClearPolyDrag();
         if (_groupResize is not null) AbortGroupResize();
         else if (!_adjustingCrop && _selected is not null && _resizeBefore is { } snap)
             ApplyResizeSnapshot(_selected, snap);
@@ -1539,10 +1468,20 @@ public partial class EditorWindow : Window
     private void ApplyVertexDrag(FrameworkElement fe, AnnotationData meta, Point pos,
         Vector shift = default)
     {
-        if (fe is not Path poly || _resizeBefore?.Points is not { Length: >= 2 } basePts) return;
+        if (fe is not Path poly || (_polyInsertDragStart ?? _resizeBefore?.Points) is not { Length: >= 2 } basePts) return;
         Point[] next = PolyDraft.MoveVertex(basePts, _activeHandle, pos);
         if (shift != default)
             for (int i = 0; i < next.Length; i++) next[i] += shift;
+        if (AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud)
+        {
+            var kind = meta.Type == AnnotationData.TypePolygon ? CloudKind.Polygon : CloudKind.Polyline;
+            var fit = RevisionCloud.MakeShape(kind, basePts, CloudPath.ScallopSize(meta.CloudIntensity ?? _cloudIntensity));
+            if (_polyInsertDragStart is null)
+                RevisionCloud.ApplyVertexFit(fit, _resizeBefore?.Meta.CloudFit);
+            meta.CloudFit = RevisionCloud.MoveVertex(fit, next, _activeHandle);
+        }
+        else
+            meta.CloudFit = null;
         fe.RenderTransform = null;   // the points are absolute now
         RebuildPolyGeometry(poly, meta, next);
     }
@@ -1560,6 +1499,8 @@ public partial class EditorWindow : Window
         Point[] mapped = basePts.Select(p => new Point(
             newBounds.X + (p.X - baseBounds.X) * sx,
             newBounds.Y + (p.Y - baseBounds.Y) * sy)).ToArray();
+        meta.CloudFit = null;
+        meta.PolylineCurveControls = ScalePolyCurve(_resizeBefore.Meta.PolylineCurveControls, sx, sy);
         fe.RenderTransform = null;
         RebuildPolyGeometry(poly, meta, mapped);
     }
@@ -1573,8 +1514,9 @@ public partial class EditorWindow : Window
     {
         bool closed = meta.Type == AnnotationData.TypePolygon;
         var rebuilt = AnnotationFactory.CreatePolyShape(
-            points, closed, StrokeColorOf(poly), Colors.Transparent, poly.StrokeThickness,
-            AnnotationStyle.LineStyleFrom(meta), meta.CloudIntensity ?? _cloudIntensity);
+            points, closed, StrokeColorOf(poly), (poly.Fill as SolidColorBrush)?.Color ?? Colors.Transparent,
+            poly.StrokeThickness, AnnotationStyle.LineStyleFrom(meta), meta.CloudIntensity ?? _cloudIntensity,
+            meta.PolylineCurved == true, meta.CloudFit, meta.PolylineCurveControls);
         poly.Data = rebuilt.Data;
         meta.Points = points.Select(p => new[] { p.X, p.Y }).ToArray();
         meta.Tx = 0;
@@ -1674,10 +1616,9 @@ public partial class EditorWindow : Window
         // already applied, so a 400 px rect stops at 4 px and an 8 px one keeps shrinking.
         fe.Width = b.Width;
         fe.Height = b.Height;
-        if (fe is Path path && fe.Tag is AnnotationData meta &&
+        if (fe is BoxCloudShape cloud && fe.Tag is AnnotationData meta &&
             AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud)
-            path.Data = CloudPath.ForBox(meta.Type, new Rect(0, 0, fe.Width, fe.Height),
-                meta.CloudIntensity ?? cloudIntensity, path.StrokeThickness);
+            cloud.Rebuild(meta.Type, meta.CloudIntensity ?? cloudIntensity);
         if (fe.Tag is AnnotationData data &&
             data.Type is AnnotationData.TypeRectangle or AnnotationData.TypeEllipse)
         {
@@ -1768,12 +1709,18 @@ public partial class EditorWindow : Window
         // Survey's matrix() equivalent: outline ONCE at the pre-drag pen, then let the affine
         // carry the stroke width with the geometry. Re-outlining the scaled points at a fixed
         // width is what kept a 3x-enlarged stroke at hairline weight.
-        var outline = PaperInk.Outline(basePts, baseThickness, aspect: baseAspect);
-        var affine = outline.Transform?.Value ?? Matrix.Identity;   // the pre-drag pen ellipse
-        affine.Append(new Matrix(sx, 0, 0, sy,
+        var original = _resizeBefore.Meta;
+        var translation = new Matrix(1, 0, 0, 1, _resizeBefore.Tx, _resizeBefore.Ty);
+        var cuts = original.InkCuts?.Select(c => c.Transform(translation)).ToArray();
+        var outline = PaperInk.Restore(basePts, baseThickness, baseAspect, cuts, original.InkScale ?? 1);
+        var resize = new Matrix(sx, 0, 0, sy,
             anchorX - anchorX * sx + shift.X,
-            anchorY - anchorY * sy + shift.Y));
+            anchorY - anchorY * sy + shift.Y);
+        var affine = outline.Transform?.Value ?? Matrix.Identity;
+        affine.Append(resize);
         outline.Transform = new MatrixTransform(affine);
+        meta.InkScale = (original.InkScale ?? 1) * Math.Abs(sx);
+        meta.InkCuts = cuts?.Select(c => c.Transform(resize)).ToArray();
         ink.RenderTransform = null;
         ink.Data = outline;
         meta.Points = raw;
@@ -1936,6 +1883,7 @@ public partial class EditorWindow : Window
             if (Math.Abs(Tx - other.Tx) > 0.01 || Math.Abs(Ty - other.Ty) > 0.01) return false;
             if (Math.Abs(Angle - other.Angle) > 0.01) return false;
             if (FontSize is double a && other.FontSize is double b && Math.Abs(a - b) > 0.01) return false;
+            if (!(Meta.PolylineCurveControls ?? []).SequenceEqual(other.Meta.PolylineCurveControls ?? [])) return false;
             if (Points is { } p && other.Points is { } q)
             {
                 if (p.Length != q.Length) return false;
@@ -1996,9 +1944,8 @@ public partial class EditorWindow : Window
                 // any mark small enough that a legal 0.01 scale lands under a pixel.
                 fe.Width = snap.Bounds.Width;
                 fe.Height = snap.Bounds.Height;
-                if (fe is Path cloud && AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud)
-                    cloud.Data = CloudPath.ForBox(meta.Type, new Rect(0, 0, fe.Width, fe.Height),
-                        meta.CloudIntensity ?? _cloudIntensity, cloud.StrokeThickness);
+                if (fe is BoxCloudShape cloud && AnnotationStyle.LineStyleFrom(meta) == LineBorderStyle.Cloud)
+                    cloud.Rebuild(meta.Type, meta.CloudIntensity ?? _cloudIntensity);
                 meta.Rect = new[] { snap.Bounds.X, snap.Bounds.Y, snap.Bounds.Width, snap.Bounds.Height };
                 meta.Tx = 0;
                 meta.Ty = 0;
@@ -2104,7 +2051,10 @@ public partial class EditorWindow : Window
                 if (fe is Path inkPath && snap.Points is { Length: > 0 } pp)
                 {
                     inkPath.RenderTransform = null;
-                    inkPath.Data = PaperInk.Outline(pp, meta.Thickness ?? 4, aspect: meta.PenAspect ?? 1);
+                    var shift = new Matrix(1, 0, 0, 1, snap.Tx, snap.Ty);
+                    meta.InkCuts = meta.InkCuts?.Select(c => c.Transform(shift)).ToArray();
+                    inkPath.Data = PaperInk.Restore(pp, meta.Thickness ?? 4, meta.PenAspect ?? 1,
+                        meta.InkCuts, meta.InkScale ?? 1);
                     meta.Points = pp.Select(p => new[] { p.X, p.Y }).ToArray();
                     meta.Tx = 0;
                     meta.Ty = 0;
@@ -2465,20 +2415,34 @@ public partial class EditorWindow : Window
             e.Handled = true;
             return;
         }
-        var hit = HitTestAnnotation(e.GetPosition(AnnotationCanvas));
+        Point point = e.GetPosition(AnnotationCanvas);
+        if (_polyDraft is null && OpenPolyPointMenu(point)) { e.Handled = true; return; }
+        var hit = HitTestAnnotation(point);
         if (hit is null) return;
         // Right-clicking inside a multi-selection keeps it whole, so the menu's z-order
         // items reach the group path (same guard the left-click path uses).
         if (!(_selection.Count > 1 && _selection.Contains(hit))) Select(hit);
-        _annotationMenu ??= BuildAnnotationMenu();
+        ContextMenu menu = GetAnnotationMenu();
         _markMenuAt = e.GetPosition(AnnotationCanvas);
-        _annotationMenu.PlacementTarget = Viewport;
-        _annotationMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-        _annotationMenu.IsOpen = true;
+        menu.PlacementTarget = Viewport;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        menu.VerticalOffset = 0;
+        menu.IsOpen = true;
+        HideQuickBar();
         e.Handled = true;
     }
 
     private ContextMenu? _annotationMenu;
+
+    private ContextMenu GetAnnotationMenu()
+    {
+        if (_annotationMenu is null)
+        {
+            _annotationMenu = BuildAnnotationMenu();
+            _annotationMenu.Closed += (_, _) => QueueQuickBarUpdate();
+        }
+        return _annotationMenu;
+    }
 
     /// <summary>Nudges the selected annotation by a keyboard delta as one undoable move.</summary>
     private void NudgeSelected(double dx, double dy)
@@ -2487,7 +2451,7 @@ public partial class EditorWindow : Window
         var moved = SelectionList().ToArray();
         // Same page clamp as the pointer move (rule 3), so a held arrow key stops at the
         // image edge and never walks a mark off the screenshot.
-        Vector step = ClampMoveToSurface(moved, default, new Vector(dx, dy));
+        Vector step = new(dx, dy);
         dx = step.X;
         dy = step.Y;
         if (dx != 0 || dy != 0)
@@ -2690,7 +2654,7 @@ public partial class EditorWindow : Window
     {
         _pillStartAngle = SelectedRotationAngle();
         _pillHideTimer?.Stop();
-        RotationInput.Dispatcher.BeginInvoke(RotationInput.SelectAll, DispatcherPriority.Input);
+        PostEditorUpdate(RotationInput.SelectAll, DispatcherPriority.Input);
     }
 
     private void OnRotationInputKey(object sender, KeyEventArgs e)

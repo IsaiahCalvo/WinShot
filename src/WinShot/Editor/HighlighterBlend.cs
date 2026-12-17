@@ -1,3 +1,6 @@
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+using WinShot.Core;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -35,37 +38,73 @@ internal static class HighlighterBlend
     /// highlighters this is the same as a single <see cref="BitmapEffects.RenderVisual"/>.
     /// </summary>
     public static SD.Bitmap Flatten(
-        FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, int pixelWidth, int pixelHeight)
+        FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, int pixelWidth, int pixelHeight) =>
+        Flatten(canvasHost, screenshot, annotations, new Rect(0, 0, pixelWidth, pixelHeight));
+
+    internal static SD.Bitmap Flatten(
+        FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, Rect region,
+        Rect? source = null, IReadOnlyList<BitmapSource>? sourceTiles = null)
     {
         var children = annotations.Children.Cast<UIElement>().ToList();
         bool anyHighlighter = children.Any(IsHighlighter);
-        if (!anyHighlighter)
-            return BitmapEffects.RenderVisual(canvasHost, pixelWidth, pixelHeight);
+        if (!anyHighlighter && sourceTiles is null)
+            return BitmapEffects.RenderVisual(canvasHost, region, source);
 
         var previous = children.Select(el => el.Visibility).ToArray();
         var shotWas = screenshot.Visibility;
+        SD.Bitmap? dest = null;
         try
         {
-            foreach (var el in children)
-                el.Visibility = Visibility.Hidden;
-            screenshot.Visibility = Visibility.Visible;
+            if (!anyHighlighter)
+            {
+                screenshot.Visibility = Visibility.Hidden;
+                canvasHost.UpdateLayout();
+                return BitmapEffects.CopyRenderedPixels(
+                    BitmapEffects.RenderTarget(canvasHost, region, source, sourceTiles: sourceTiles), Int32Rect.Empty);
+            }
             canvasHost.UpdateLayout();
-            var dest = BitmapEffects.RenderVisual(canvasHost, pixelWidth, pixelHeight);
+            var layers = children.Where(el => el.Visibility == Visibility.Visible)
+                .Select(el => (Mark: el, Crop: OverlayRegion(canvasHost, annotations, el, region)))
+                .Where(layer => !layer.Crop.IsEmpty).ToList();
+            foreach (var el in children) el.Visibility = Visibility.Hidden;
+            screenshot.Visibility = sourceTiles is null ? Visibility.Visible : Visibility.Hidden;
+            canvasHost.UpdateLayout();
+            var target = BitmapEffects.RenderTarget(canvasHost, region, source, sourceTiles: sourceTiles);
+            dest = BitmapEffects.CopyRenderedPixels(target, Int32Rect.Empty);
 
             screenshot.Visibility = Visibility.Hidden;
-            for (int i = 0; i < children.Count; i++)
+            var batch = new List<(UIElement Mark, Int32Rect Crop)>();
+            void BlendBatch()
             {
-                if (previous[i] != Visibility.Visible) continue;
-                var el = children[i];
-                el.Visibility = Visibility.Visible;
+                if (batch.Count == 0) return;
                 canvasHost.UpdateLayout();
-                using var overlay = BitmapEffects.RenderVisual(canvasHost, pixelWidth, pixelHeight);
-                if (IsHighlighter(el)) MultiplyOnto(dest, overlay);
-                else SrcOver(dest, overlay);
-                el.Visibility = Visibility.Hidden;
+                // Changing the WPF target size can change antialiased edges.
+                // Keep the original pixel grid, render disjoint marks together,
+                // and convert only the pixels under each mark to straight ARGB.
+                BitmapEffects.RenderTarget(canvasHost, region, reuse: target);
+                foreach (var (mark, crop) in batch)
+                {
+                    using var overlay = BitmapEffects.CopyRenderedPixels(target, crop);
+                    Composite(dest, overlay, IsHighlighter(mark), offset: new SD.Point(crop.X, crop.Y));
+                    mark.Visibility = Visibility.Hidden;
+                }
+                batch.Clear();
             }
 
+            foreach (var layer in layers)
+            {
+                if (batch.Any(entry => Intersects(entry.Crop, layer.Crop))) BlendBatch();
+                layer.Mark.Visibility = Visibility.Visible;
+                batch.Add(layer);
+            }
+            BlendBatch();
+
             return dest;
+        }
+        catch
+        {
+            dest?.Dispose();
+            throw;
         }
         finally
         {
@@ -73,6 +112,31 @@ internal static class HighlighterBlend
             for (int i = 0; i < children.Count; i++)
                 children[i].Visibility = previous[i];
         }
+    }
+
+    private static bool Intersects(Int32Rect a, Int32Rect b) =>
+        a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+
+    private static Int32Rect OverlayRegion(FrameworkElement host, Canvas annotations, UIElement mark, Rect region)
+    {
+        // The editor's overlay parents are transparent. A painted background,
+        // effect, or scaled viewbox can affect pixels outside the mark's ink.
+        static bool Clear(Brush? brush) => brush is null or SolidColorBrush { Color.A: 0 };
+        if (host is not Panel panel || !Clear(panel.Background) || !Clear(annotations.Background) ||
+            host.Effect != null || annotations.Effect != null || mark.Effect != null ||
+            region.Width != (int)region.Width || region.Height != (int)region.Height)
+            return new Int32Rect(0, 0, (int)region.Width, (int)region.Height);
+
+        var bounds = VisualTreeHelper.GetDescendantBounds(mark);
+        if (bounds.IsEmpty) return Int32Rect.Empty;
+        bounds = mark.TransformToAncestor(host).TransformBounds(bounds);
+        // Round outwards on the export pixel grid, with room for antialiasing.
+        bounds.Offset(-region.X, -region.Y);
+        bounds.Inflate(2 + region.Width / 1024, 2 + region.Height / 1024);
+        bounds.Intersect(new Rect(region.Size));
+        if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return Int32Rect.Empty;
+        int x = (int)Math.Floor(bounds.Left), y = (int)Math.Floor(bounds.Top);
+        return new Int32Rect(x, y, (int)Math.Ceiling(bounds.Right) - x, (int)Math.Ceiling(bounds.Bottom) - y);
     }
 
     /// <summary>
@@ -83,8 +147,8 @@ internal static class HighlighterBlend
     /// isolation), so this - not the bare screenshot - is a highlighter's backdrop.
     /// </summary>
     public static SD.Bitmap BackdropUnder(
-        FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, UIElement target,
-        int pixelWidth, int pixelHeight)
+        FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, UIElement? target,
+        Rect region, Rect source)
     {
         var children = annotations.Children.Cast<UIElement>().ToList();
         int limit = children.IndexOf(target);
@@ -97,7 +161,7 @@ internal static class HighlighterBlend
             for (int i = limit; i < children.Count; i++)
                 children[i].Visibility = Visibility.Hidden;
             canvasHost.UpdateLayout();
-            return BitmapEffects.RenderVisual(canvasHost, pixelWidth, pixelHeight);
+            return BitmapEffects.RenderVisual(canvasHost, region, source);
         }
         finally
         {
@@ -115,17 +179,32 @@ internal static class HighlighterBlend
     /// will use (SVGAnnotationLayer.jsx:5028-5039), so the stroke must not change
     /// appearance on release. Composited once at pointer-down, then only re-clipped.
     /// </summary>
-    public static Brush PreviewBrush(SD.Bitmap screenshot, Color color)
+    public static Brush PreviewBrush(SD.Bitmap screenshot, Color color, Rect? region = null, Rect? visible = null)
     {
         if (screenshot.Width < 1 || screenshot.Height < 1)
             return new SolidColorBrush(color);
         using var dest = screenshot.Clone(
             new SD.Rectangle(0, 0, screenshot.Width, screenshot.Height), SDPixel.Format32bppArgb);
-        using var overlay = new SD.Bitmap(dest.Width, dest.Height, SDPixel.Format32bppArgb);
-        using (var g = SD.Graphics.FromImage(overlay))
-            g.Clear(SD.Color.FromArgb(color.A, color.R, color.G, color.B));
-        MultiplyOnto(dest, overlay);
-        return BlendBrush(dest, new Rect(0, 0, dest.Width, dest.Height));
+        Composite(dest, null, multiply: true, color);
+        Rect image = region ?? new Rect(0, 0, dest.Width, dest.Height);
+        if (visible is not Rect workspace || image.Contains(workspace))
+            return BlendBrush(dest, image);
+
+        workspace.Union(image);
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+        {
+            dc.DrawGeometry(new SolidColorBrush(color), null, new CombinedGeometry(GeometryCombineMode.Exclude,
+                new RectangleGeometry(workspace), new RectangleGeometry(image)));
+            dc.DrawImage(CaptureService.ToBitmapSource(dest), image);
+        }
+        var brush = new DrawingBrush(drawing)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute, Viewbox = workspace,
+            ViewportUnits = BrushMappingMode.Absolute, Viewport = workspace,
+        };
+        RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+        return brush;
     }
 
     public static bool IsHighlighter(UIElement el) =>
@@ -139,7 +218,7 @@ internal static class HighlighterBlend
     /// blend sees the annotations below the ink, not just the page. Rebuild after a move;
     /// Flatten remains authoritative.
     /// </summary>
-    public static void ApplyLiveFill(System.Windows.Shapes.Path ink, SD.Bitmap backdrop, Color color)
+    public static void ApplyLiveFill(System.Windows.Shapes.Path ink, SD.Bitmap backdrop, Color color, Point origin = default)
     {
         if (ink.Data is null)
         {
@@ -154,8 +233,8 @@ internal static class HighlighterBlend
             return;
         }
 
-        int x = (int)Math.Floor(bounds.X);
-        int y = (int)Math.Floor(bounds.Y);
+        int x = (int)Math.Floor(bounds.X - origin.X);
+        int y = (int)Math.Floor(bounds.Y - origin.Y);
         int w = Math.Max(1, (int)Math.Ceiling(bounds.Width) + 1);
         int h = Math.Max(1, (int)Math.Ceiling(bounds.Height) + 1);
         var crop = new SD.Rectangle(x, y, w, h);
@@ -167,11 +246,8 @@ internal static class HighlighterBlend
         }
 
         using var dest = backdrop.Clone(crop, SDPixel.Format32bppArgb);
-        using var overlay = new SD.Bitmap(crop.Width, crop.Height, SDPixel.Format32bppArgb);
-        using (var g = SD.Graphics.FromImage(overlay))
-            g.Clear(SD.Color.FromArgb(color.A, color.R, color.G, color.B));
-        MultiplyOnto(dest, overlay);
-        ink.Fill = BlendBrush(dest, new Rect(crop.X, crop.Y, crop.Width, crop.Height));
+        Composite(dest, null, multiply: true, color);
+        ink.Fill = BlendBrush(dest, new Rect(crop.X + origin.X, crop.Y + origin.Y, crop.Width, crop.Height));
     }
 
     /// <summary>
@@ -197,7 +273,7 @@ internal static class HighlighterBlend
     /// </summary>
     private static ImageBrush BlendBrush(SD.Bitmap blended, Rect viewport)
     {
-        var brush = new ImageBrush(ToBitmapSource(blended))
+        var brush = new ImageBrush(CaptureService.ToBitmapSource(blended))
         {
             Stretch = Stretch.Fill,
             ViewportUnits = BrushMappingMode.Absolute,
@@ -209,20 +285,6 @@ internal static class HighlighterBlend
         return brush;
     }
 
-    private static BitmapSource ToBitmapSource(SD.Bitmap bitmap)
-    {
-        using var ms = new System.IO.MemoryStream();
-        bitmap.Save(ms, SD.Imaging.ImageFormat.Png);
-        ms.Position = 0;
-        var bmp = new BitmapImage();
-        bmp.BeginInit();
-        bmp.CacheOption = BitmapCacheOption.OnLoad;
-        bmp.StreamSource = ms;
-        bmp.EndInit();
-        bmp.Freeze();
-        return bmp;
-    }
-
     /// <summary>Unit-testable pixel formula for one channel.</summary>
     public static byte MultiplyChannel(byte backdrop, byte source, byte sourceAlpha)
     {
@@ -232,58 +294,85 @@ internal static class HighlighterBlend
         return (byte)Math.Clamp(Math.Round(255 * cb * (1 - a + a * cs)), 0, 255);
     }
 
-    private static void Composite(SD.Bitmap dest, SD.Bitmap overlay, bool multiply)
+    // Graphics.Clear rounds through premultiplied alpha. Ask GDI+ for its
+    // exact rounded color once instead of allocating a full-size overlay.
+    private static int ClearedColor(Color color)
     {
-        if (dest.Width != overlay.Width || dest.Height != overlay.Height)
+        using var pixel = new SD.Bitmap(1, 1, SDPixel.Format32bppArgb);
+        using (var g = SD.Graphics.FromImage(pixel))
+            g.Clear(SD.Color.FromArgb(color.A, color.R, color.G, color.B));
+        return pixel.GetPixel(0, 0).ToArgb();
+    }
+
+    private static unsafe void Composite(SD.Bitmap dest, SD.Bitmap? overlay, bool multiply,
+        Color solid = default, SD.Point? offset = null)
+    {
+        int w = overlay?.Width ?? dest.Width, h = overlay?.Height ?? dest.Height;
+        if (offset is null && (w != dest.Width || h != dest.Height))
             throw new ArgumentException("Overlay must match dest size.");
 
-        var destData = dest.LockBits(
-            new SD.Rectangle(0, 0, dest.Width, dest.Height),
-            SD.Imaging.ImageLockMode.ReadWrite, SDPixel.Format32bppArgb);
-        var overData = overlay.LockBits(
-            new SD.Rectangle(0, 0, overlay.Width, overlay.Height),
-            SD.Imaging.ImageLockMode.ReadOnly, SDPixel.Format32bppArgb);
+        var bounds = new SD.Rectangle(0, 0, w, h);
+        var destBounds = new SD.Rectangle(offset ?? SD.Point.Empty, bounds.Size);
+        var destData = dest.LockBits(destBounds, SD.Imaging.ImageLockMode.ReadWrite, SDPixel.Format32bppArgb);
+        SD.Imaging.BitmapData? overData = null;
         try
         {
-            int h = dest.Height;
-            int destStride = destData.Stride;
-            int overStride = overData.Stride;
-            var destBuf = new byte[destStride * h];
-            var overBuf = new byte[overStride * h];
-            System.Runtime.InteropServices.Marshal.Copy(destData.Scan0, destBuf, 0, destBuf.Length);
-            System.Runtime.InteropServices.Marshal.Copy(overData.Scan0, overBuf, 0, overBuf.Length);
-            int w = dest.Width;
+            overData = overlay?.LockBits(bounds, SD.Imaging.ImageLockMode.ReadOnly, SDPixel.Format32bppArgb);
+            int ink = overlay == null ? ClearedColor(solid) : 0;
             for (int y = 0; y < h; y++)
             {
-                int dRow = y * destStride;
-                int oRow = y * overStride;
-                for (int x = 0; x < w; x++)
+                int* d = (int*)((byte*)destData.Scan0 + y * destData.Stride);
+                int* o = overData == null ? null : (int*)((byte*)overData.Scan0 + y * overData.Stride);
+                int x = 0;
+                if (Avx2.IsSupported)
                 {
-                    int i = x * 4;
-                    byte a = overBuf[oRow + i + 3];
+                    var mask = Vector256.Create(255);
+                    for (; x <= w - 8; x += 8)
+                    {
+                        var src = o == null ? Vector256.Create(ink) : Avx.LoadVector256(o + x);
+                        var alpha = src >>> 24;
+                        if (alpha == Vector256<int>.Zero) continue;
+                        var dst = Avx.LoadVector256(d + x);
+                        var blue = Blend(dst & mask, src & mask, alpha, multiply);
+                        var green = Blend((dst >>> 8) & mask, (src >>> 8) & mask, alpha, multiply);
+                        var red = Blend((dst >>> 16) & mask, (src >>> 16) & mask, alpha, multiply);
+                        var result = blue | (green << 8) | (red << 16) | Vector256.Create(-1 << 24);
+                        Avx.Store(d + x, Vector256.ConditionalSelect(Vector256.Equals(alpha, Vector256<int>.Zero), dst, result));
+                    }
+                }
+
+                for (; x < w; x++)
+                {
+                    int src = o == null ? ink : o[x];
+                    int a = src >>> 24;
                     if (a == 0) continue;
-                    if (multiply)
+                    int dst = d[x], result = -1 << 24;
+                    for (int shift = 0; shift < 24; shift += 8)
                     {
-                        destBuf[dRow + i] = MultiplyChannel(destBuf[dRow + i], overBuf[oRow + i], a);
-                        destBuf[dRow + i + 1] = MultiplyChannel(destBuf[dRow + i + 1], overBuf[oRow + i + 1], a);
-                        destBuf[dRow + i + 2] = MultiplyChannel(destBuf[dRow + i + 2], overBuf[oRow + i + 2], a);
+                        int b = (dst >> shift) & 255, s = (src >> shift) & 255;
+                        int channel = multiply
+                            ? (b * (65025 - a * (255 - s)) + 32512) / 65025
+                            : (b * (255 - a) + s * a + 127) / 255;
+                        result |= channel << shift;
                     }
-                    else
-                    {
-                        double af = a / 255.0;
-                        destBuf[dRow + i] = (byte)Math.Clamp(Math.Round(overBuf[oRow + i] * af + destBuf[dRow + i] * (1 - af)), 0, 255);
-                        destBuf[dRow + i + 1] = (byte)Math.Clamp(Math.Round(overBuf[oRow + i + 1] * af + destBuf[dRow + i + 1] * (1 - af)), 0, 255);
-                        destBuf[dRow + i + 2] = (byte)Math.Clamp(Math.Round(overBuf[oRow + i + 2] * af + destBuf[dRow + i + 2] * (1 - af)), 0, 255);
-                    }
-                    destBuf[dRow + i + 3] = 255;
+                    d[x] = result;
                 }
             }
-            System.Runtime.InteropServices.Marshal.Copy(destBuf, 0, destData.Scan0, destBuf.Length);
         }
         finally
         {
-            dest.UnlockBits(destData);
-            overlay.UnlockBits(overData);
+            try { if (overData != null) overlay!.UnlockBits(overData); }
+            finally { dest.UnlockBits(destData); }
         }
+    }
+
+    // Numerators fit in 24 bits. The odd divisors put every result at least
+    // 1/(2*65025) away from a half, more than half a float ULP even at 255.
+    private static Vector256<int> Blend(Vector256<int> b, Vector256<int> s, Vector256<int> a, bool multiply)
+    {
+        var full = Vector256.Create(255);
+        var numerator = multiply ? b * (Vector256.Create(65025) - a * (full - s)) : b * (full - a) + s * a;
+        return Avx.ConvertToVector256Int32(Avx.ConvertToVector256Single(numerator) /
+            Vector256.Create(multiply ? 65025f : 255f));
     }
 }

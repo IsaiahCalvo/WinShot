@@ -11,7 +11,7 @@
     <span class="mark" aria-hidden="true"></span>
     <div><strong>WinShot</strong><small>Browser capture</small></div>
   </header>
-  <main>
+  <main inert>
     <button id="repeat-last"><span>Repeat last capture</span><kbd>Ctrl Shift S</kbd><small id="repeat-label"></small></button>
     <button data-mode="full-page"><span>Entire page</span><kbd>Alt Shift 1</kbd></button>
     <button data-mode="visible"><span>Visible viewport</span><kbd>Alt Shift 3</kbd></button>
@@ -19,6 +19,7 @@
     <button data-picker="region"><span>Drag a selection</span><kbd>Alt Shift 4</kbd><small>Auto-scrolls at page edges</small></button>
     <button data-picker="element"><span>Select an element</span><small>Ctrl-hover for exact DOM node</small></button>
     <button data-picker="frame"><span>Capture a scrolling frame</span><small>Click inside an accessible frame or iframe</small></button>
+    <button id="pick-color"><span>Pick screen color</span><small>Copy a hex value</small></button>
     <details>
       <summary>Capture settings</summary>
       <label for="capture-delay">Delay before capture</label>

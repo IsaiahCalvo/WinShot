@@ -3,11 +3,23 @@ using System.Windows.Media;
 
 namespace WinShot.Editor;
 
+// Keep erasures editable after resize, recolor, duplicate, undo and project reload.
+// A resize scales both the gesture and its circular nib (which can become elliptical).
+internal sealed record InkCut(double[][] Points, double Width, double Height)
+{
+    public static InkCut Capture(IEnumerable<Point> samples, double diameter) =>
+        new(samples.Select(p => new[] { p.X, p.Y }).ToArray(), diameter, diameter);
+
+    public InkCut Transform(Matrix m) => new(Points.Select(p =>
+        new[] { p[0] * m.M11 + m.OffsetX, p[1] * m.M22 + m.OffsetY }).ToArray(),
+        Width * Math.Abs(m.M11), Height * Math.Abs(m.M22));
+}
+
 /// <summary>
 /// Survey paper-ink: a CONSTANT-radius swept disk built from a centerline with
 /// round caps/joins (paperAnnotationGeometry.js:1537-1556 createInkAnnotation ->
-/// sweptDiskPolygon(points, Math.max(0.5, width/2))). There is no pressure, no
-/// thinning and no smoothing: the drawn line passes through the pointer samples.
+/// sweptDiskPolygon(points, Math.max(0.5, width/2))). Live and committed ink
+/// use the same curved centerline and constant width.
 /// Survey unions the swept disks into non-overlapping rings before painting them
 /// evenodd, so a self-crossing stroke is SOLID; WPF's widen output is consistently
 /// wound, so Nonzero is that union and forcing EvenOdd would punch holes at every
@@ -59,6 +71,73 @@ internal static class PaperInk
     /// </summary>
     public static readonly double Tolerance = 0.5 * (1 - Math.Cos(Math.PI / 18));
 
+    // A span touches only four samples. When the pointer moves, the previous endpoint
+    // becomes an interior knot, so only the last two existing spans can change.
+    internal sealed class LiveStroke(Point start)
+    {
+        public List<Point> Points { get; } = [start];
+        public PathGeometry Geometry { get; } = Centerline([start]);
+
+        public void Append(IReadOnlyList<Point> samples)
+        {
+            int previous = Points.Count;
+            foreach (var p in samples)
+                if ((p - Points[^1]).Length >= CompactMinDistance)
+                    Points.Add(p);
+            if (Points.Count != previous)
+                UpdateTail(Geometry.Figures[0], Points, Math.Max(0, previous - 3));
+        }
+    }
+
+    internal static PathGeometry Centerline(IReadOnlyList<Point> points)
+    {
+        if (points.Count == 0) return new PathGeometry();
+        var figure = new PathFigure { StartPoint = points[0], IsFilled = false };
+        UpdateTail(figure, points, 0);
+        return new PathGeometry([figure]);
+    }
+
+    private static void UpdateTail(PathFigure figure, IReadOnlyList<Point> points, int first)
+    {
+        while (figure.Segments.Count > first)
+            figure.Segments.RemoveAt(figure.Segments.Count - 1);
+        if (points.Count == 1)
+            figure.Segments.Add(new LineSegment(points[0], true)); // round-cap dot on press
+
+        // A light three-point filter damps digitizer stair steps. Keep the endpoints and
+        // deliberate corners fixed. Limit displacement so sparse arcs stay on the pointer.
+        Point Knot(int i)
+        {
+            Point p = points[i];
+            if (i == 0 || i == points.Count - 1) return p;
+            Vector a = p - points[i - 1], b = points[i + 1] - p;
+            double u = a.Length, v = b.Length;
+            if (u == 0 || v == 0 || (Math.Min(u, v) >= 2 && a * b <= 0.2 * u * v))
+                return p;
+            Vector shift = (b * u - a * v) / (u + v);
+            return p + shift * (0.5 / Math.Max(1, shift.Length * 2));
+        }
+
+        // Bisect adjacent unit directions. Shorten both handles to the shorter chord
+        // at uneven packet spacing, and break the tangent at intentional sharp turns.
+        static Vector Handle(Vector incoming, Vector outgoing, Vector chord)
+        {
+            double u = incoming.Length, v = outgoing.Length;
+            if (u == 0 || v == 0 || incoming * outgoing <= 0.2 * u * v)
+                return chord / 3;
+            return (incoming / u + outgoing / v) * (Math.Min(u, v) / 6);
+        }
+
+        for (int i = first; i + 1 < points.Count; i++)
+        {
+            Point a = Knot(i), b = Knot(i + 1);
+            Vector d = b - a;
+            Vector left = i == 0 ? d / 3 : Handle(a - Knot(i - 1), d, d);
+            Vector right = i + 2 == points.Count ? d / 3 : Handle(d, Knot(i + 2) - b, d);
+            figure.Segments.Add(new BezierSegment(a + left, b - right, b, true));
+        }
+    }
+
     /// <summary>
     /// <paramref name="aspect"/> is the pen's height:width ratio (1 = Survey's round disk).
     /// A non-uniform resize scales an SVG path's stroke with its geometry, so the swept pen
@@ -66,18 +145,51 @@ internal static class PaperInk
     /// and stretching the result back, which is the same affine WPF's widen cannot take.
     /// </summary>
     public static PathGeometry Outline(IEnumerable<Point> raw, double width, double? minDistance = null,
-        double aspect = 1)
+        double aspect = 1) => Sweep(raw, Math.Max(1, width), minDistance ?? CompactMinDistance, aspect, smooth: true);
+
+    internal static Geometry Restore(IEnumerable<Point> points, double width, double aspect,
+        InkCut[]? cuts, double scale)
     {
-        // Survey's radius is Math.max(0.5, width/2) - the same clamp as a diameter floor of 1.
-        double w = Math.Max(1, width);
-        var pts = Compact(raw, minDistance ?? CompactMinDistance);
+        // Fit the spline in the original pen frame so shrinking a drawing never
+        // re-filters its samples or changes which knots count as corners.
+        if (!double.IsFinite(scale) || scale <= 0) scale = 1;
+        if (!double.IsFinite(aspect) || aspect <= 0) aspect = 1;
+        double sy = scale * aspect;
+        var original = points.Select(p => new Point(p.X / scale, p.Y / sy));
+        // The one-pixel minimum applies to the drawing tool, not to the inverse
+        // transform. A 1px restyle after a 4x enlargement needs a 0.25px source nib.
+        Geometry ink = Sweep(original, width > 0 ? width / scale : 1, double.Epsilon, 1, smooth: true);
+        if (scale != 1 || sy != 1) ink.Transform = new ScaleTransform(scale, sy);
+        if (cuts == null) return ink;
+        foreach (var cut in cuts)
+        {
+            if (cut is not { Width: > 0, Height: > 0, Points.Length: > 0 } ||
+                cut.Points.Any(p => p is not { Length: >= 2 }))
+                throw new System.IO.InvalidDataException("Invalid ink erasure.");
+            var gesture = cut.Points.Select(p => new Point(p[0], p[1])).ToArray();
+            if (cut.Width == cut.Height && cut.Width >= 1)
+                ink = SubtractStroke(ink, gesture, cut.Width);
+            else
+            {
+                var mask = Sweep(gesture, cut.Width, double.Epsilon, cut.Height / cut.Width, smooth: false);
+                ink = Subtract(ink, mask) ?? ink;
+            }
+            ink = CullSlivers(ink, width);
+        }
+        return ink;
+    }
+
+    private static PathGeometry Sweep(IEnumerable<Point> raw, double w, double minDistance,
+        double aspect, bool smooth)
+    {
+        var pts = Compact(raw, minDistance);
         // Compaction runs in WORLD space first, so a stretched stroke keeps the same samples
         // it was committed with instead of re-thinning them in the squashed frame.
         double a = double.IsFinite(aspect) && aspect > 0 ? aspect : 1;
         if (a != 1)
         {
             for (int i = 0; i < pts.Count; i++) pts[i] = new Point(pts[i].X, pts[i].Y / a);
-            var stretched = Outline(pts, w, minDistance: double.Epsilon);
+            var stretched = Sweep(pts, w, double.Epsilon, 1, smooth);
             stretched.Transform = new ScaleTransform(1, a);
             return stretched;
         }
@@ -86,11 +198,10 @@ internal static class PaperInk
         if (pts.Count == 1)
             return EllipseAt(pts[0], w / 2);
 
-        var centerline = new PathGeometry();
-        var fig = new PathFigure { StartPoint = pts[0], IsFilled = false };
-        for (int i = 1; i < pts.Count; i++)
-            fig.Segments.Add(new LineSegment(pts[i], isStroked: true));
-        centerline.Figures.Add(fig);
+        // The eraser must follow its exact polygonal sweep, including split retries.
+        var centerline = smooth ? Centerline(pts) : new PathGeometry([
+            new PathFigure(pts[0], [new PolyLineSegment(pts.Skip(1), true)], false) { IsFilled = false }
+        ]);
 
         var pen = new Pen(Brushes.Black, w)
         {
@@ -101,11 +212,7 @@ internal static class PaperInk
         };
         try
         {
-            // No tolerance argument: WPF widens round caps/joins into PolyBezierSegments, not
-            // facets, and passing a tolerance here provably changes nothing (identical segment
-            // types, vertex counts and areas at w = 1/3/12/30). The outline is exact; only the
-            // consumers that FLATTEN it need Tolerance.
-            return centerline.GetWidenedPathGeometry(pen);
+            return centerline.GetWidenedPathGeometry(pen, Tolerance, ToleranceType.Absolute);
         }
         catch (InvalidOperationException)
         {
@@ -124,7 +231,7 @@ internal static class PaperInk
     public static PathGeometry EraserStroke(IEnumerable<Point> raw, double diameter)
     {
         double d = Math.Max(1, diameter);
-        return Outline(raw, d, Math.Max(double.Epsilon, Math.Min(0.1, d / 2 * 0.1)));
+        return Sweep(raw, d, Math.Max(double.Epsilon, Math.Min(0.1, d / 2 * 0.1)), 1, smooth: false);
     }
 
     /// <summary>

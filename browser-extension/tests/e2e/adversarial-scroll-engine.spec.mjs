@@ -1,3 +1,4 @@
+import { extensionWorker } from "./extension-worker.mjs";
 // Adversarial QA spec for the scrolling capture engine.
 //
 // Focus: devicePixelRatio 2, CSS zoom, overflow:hidden body, transform-scaled
@@ -65,11 +66,7 @@ async function launchExactExtension(viewport = { width: 1200, height: 1000 }) {
     const found = [...extensions.values()].map((candidate) => `${candidate.name}:${candidate.id}`).join(", ") || "none";
     throw new Error(`The exact WinShot MV3 extension package did not load. Extensions found: ${found}`);
   }
-  const workerTarget = await browser.waitForTarget(
-    (target) => target.type() === "service_worker" && target.url().endsWith("/src/background.js"),
-    { timeout: 15_000 }
-  );
-  const worker = await workerTarget.worker();
+  const worker = await extensionWorker(browser, extensionId);
   worker.on("console", (message) => {
     if (message.type() === "error") errors.push(`worker console: ${message.text()}`);
   });
@@ -91,7 +88,7 @@ async function openPopup(run, fixturePage) {
   await run.extension.triggerAction(fixturePage);
   const popup = await (await popupTarget).asPage();
   monitorPage(popup, run.errors);
-  await popup.waitForSelector("[data-mode='full-page']");
+  await popup.waitForSelector("main:not([inert]) [data-mode='full-page']");
   return popup;
 }
 

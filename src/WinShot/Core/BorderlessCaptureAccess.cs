@@ -1,13 +1,12 @@
-using Windows.Graphics.Capture;
-using Windows.Security.Authorization.AppCapabilityAccess;
+using static WinShot.Core.NativeWinRt;
 
 namespace WinShot.Core;
 
 /// <summary>
 /// Asks Windows to let this process capture without the yellow "display is being captured"
 /// rectangle it otherwise paints around the monitor. Setting
-/// <see cref="GraphicsCaptureSession.IsBorderRequired"/> only takes effect once the process
-/// holds this grant, so it is requested once at startup and the result cached.
+/// <c>GraphicsCaptureSession.IsBorderRequired</c> only takes effect once the process
+/// holds this grant, so WinShot requests it on the first screen capture and caches the result.
 ///
 /// Windows 11 21H2 (build 22000) and up; a no-op everywhere else, and a denial is harmless —
 /// capture still works, the border just stays.
@@ -30,8 +29,10 @@ internal static class BorderlessCaptureAccess
 
         try
         {
-            var status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
-            bool granted = status == AppCapabilityAccessStatus.Allowed;
+            using var factory = Factory("Windows.Graphics.Capture.GraphicsCaptureAccess", "743ED370-06EC-5040-A58A-901F0F757095");
+            using var operation = factory.Indexed(6, 0); // RequestAccessAsync(Borderless)
+            int status = await StatusAsync(operation);
+            bool granted = status == 4; // AppCapabilityAccessStatus.Allowed
             Log.Info($"Borderless capture access: {status}");
             return granted;
         }

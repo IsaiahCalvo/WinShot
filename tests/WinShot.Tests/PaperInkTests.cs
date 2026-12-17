@@ -227,7 +227,12 @@ public class PaperInkTests
         double Area(Geometry g) => g.GetFlattenedPathGeometry().GetArea();
 
         double eraser = Area(PaperInk.EraserStroke(zig, 12));
-        Assert.Equal(Area(PaperInk.Outline(zig, 12, 0.1)), eraser, 6);
+        // A raw polyline of round capsules is the eraser reference. Ink now uses curves.
+        var line = new PathGeometry([new PathFigure(zig[0],
+            [new PolyLineSegment(zig.Skip(1), true)], false)]);
+        var pen = new Pen(Brushes.Black, 12) { StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        Assert.Equal(Area(line.GetWidenedPathGeometry(pen, PaperInk.Tolerance, ToleranceType.Absolute)), eraser, 6);
         // The ink constant would have dropped every wiggle, sweeping a strictly smaller region.
         Assert.True(eraser > Area(PaperInk.Outline(zig, 12)) + 0.5,
             $"eraser swept {eraser}, ink-compacted swept {Area(PaperInk.Outline(zig, 12))}");

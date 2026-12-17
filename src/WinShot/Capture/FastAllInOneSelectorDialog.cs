@@ -54,9 +54,20 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
     private IDisposable? _pendingGlideTween;
 
     /// <summary>The pending rect as PAINTED — eased mid-glide, settled otherwise.</summary>
-    private SD.Rectangle? DisplayPx => _pendingPx is SD.Rectangle p
-        ? (_pendingGlide.IsActive ? _pendingGlide.Current : p)
-        : null;
+    private SD.Rectangle? DisplayScreen
+    {
+        get
+        {
+            if (_pendingPx is not SD.Rectangle pending) return null;
+            var target = ScreenFromVirtual(pending);
+            if (!_pendingGlide.IsActive) return target;
+
+            // Only constrain the glide when one monitor owns the entire target.
+            var monitor = MonitorBoundsAt(target.Location);
+            var frame = ScreenFromVirtual(_pendingGlide.Current);
+            return monitor.Contains(target) ? SD.Rectangle.Intersect(frame, monitor) : frame;
+        }
+    }
     private SD.Bitmap? _frozen;          // frozen virtual-desktop snapshot shown under the overlay
     private IDisposable? _freezeFade;    // live -> frozen ramp on the deferred entry
     // Per-monitor frozen-slice-with-dim baked once, so each follow-frame is a single opaque
@@ -89,7 +100,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
     {
         _settings = settings;
         _windowsProvider = windowsProvider;
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = ActiveBounds();
         _toolbar = new ToolbarForm(this);
 
         SelectorChrome.ConfigureSurface(this);
@@ -111,6 +122,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
     }
 
     public SD.Rectangle? SelectedRegionPx { get; private set; }
+    public IntPtr SelectedWindow { get; private set; }
 
     public AllInOneAction SelectedAction { get; private set; } = AllInOneAction.Capture;
 
@@ -122,8 +134,8 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         WF.ControlStyles.ResizeRedraw |
         WF.ControlStyles.UserPaint;
 
-    private static SD.Rectangle PrimaryBounds() =>
-        (WF.Screen.PrimaryScreen ?? WF.Screen.AllScreens[0]).Bounds;
+    private static SD.Rectangle ActiveBounds() =>
+        WF.Screen.FromPoint(WF.Cursor.Position).Bounds;
 
     // One warm instance kept alive between captures — see FastRegionSelectorDialog.Rent.
     private static FastAllInOneSelectorDialog? _pooled;
@@ -170,6 +182,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         if (selector.IsDisposed)
             return;
 
+        selector.SelectedWindow = IntPtr.Zero;
         selector.DisposeFrozen();
         selector._capturedRegion?.Dispose();
         selector._capturedRegion = null;
@@ -188,13 +201,14 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     public async Task<WF.DialogResult> ShowAsync()
     {
+        SelectedWindow = IntPtr.Zero;
         _completion = new TaskCompletionSource<WF.DialogResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         _sessionEnded = false;
         TaskCompletionSource<WF.DialogResult> session = _completion;
 
         _vs = CaptureService.VirtualScreen;
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = ActiveBounds();
         Bounds = _monitorBounds;
         _options = SelectorOptions.ForAllInOne(_settings?.Current);
         // Grab the freeze BEFORE any surface is shown so the overlay opens already frozen —
@@ -203,9 +217,9 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
         SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, _frozen is not null);
         CreatePanes();
-        if (entry == SelectorEntry.OpaqueFrozen)
+        if (entry == SelectorEntry.FrozenReady)
             PrewarmDimmedSlices();
-        SelectorFreeze.Unpark(this, _panes, entry);
+        SelectorFreeze.Unpark(this, _panes);
 
         // Focus waits for a deferred frame, so the Start menu or an open menu is still on
         // screen when it is grabbed — see SelectorFreeze.HoldFocusMaxMs.
@@ -241,6 +255,9 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             StartFollowMotion();
         if (entry == SelectorEntry.TransparentUntilFrozen)
             _ = FreezeWhileShownAsync(_completion);
+        else
+            _freezeFade = SelectorFreeze.FadeIn(this, _panes,
+                entry == SelectorEntry.FrozenReady ? SelectorFreeze.FrozenAlpha : SelectorChrome.LiveAlpha);
         return await _completion.Task;
     }
 
@@ -280,17 +297,14 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         {
             // Surfaces are at alpha 0 waiting for a frame that never came; an invisible
             // overlay is an unusable one, so ramp up to the translucent wash instead.
-            _freezeFade = Core.Motion.Run(
-                SelectorFreeze.FadeDurationMs,
-                Core.Motion.EaseOutCubic,
-                progress => SetAllSurfaceAlpha((byte)Math.Round(progress * SelectorChrome.LiveAlpha)));
+            _freezeFade = SelectorFreeze.FadeIn(this, _panes, SelectorChrome.LiveAlpha);
             return;
         }
 
         // Bake the dimmed slices BEFORE anything moves — see
         // FastRegionSelectorDialog.FreezeWhileShownAsync.
         PrewarmDimmedSlices();
-        _freezeFade = SelectorFreeze.FadeToFrozen(this, _panes);
+        _freezeFade = SelectorFreeze.FadeIn(this, _panes, SelectorFreeze.FrozenAlpha);
     }
 
     private void TakeFocus()
@@ -315,7 +329,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
     // True while a deferred open waits for its frame before taking focus.
     private bool _holdFocus;
 
-    protected override bool ShowWithoutActivation => _holdFocus;
+    protected override bool ShowWithoutActivation => true;
 
     /// <summary>Bakes every surface's dimmed frozen slice — see the region selector's copy.</summary>
     private void PrewarmDimmedSlices()
@@ -328,22 +342,10 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         }
     }
 
-    /// <summary>Sets the layered alpha of the coordinator and every live pane together.</summary>
-    private void SetAllSurfaceAlpha(byte alpha)
-    {
-        if (!IsDisposed && IsHandleCreated)
-            WinShot.Scrolling.CaptureExclusion.SetLayeredAlpha(Handle, alpha);
-        foreach (var pane in _panes)
-        {
-            if (!pane.IsDisposed && pane.IsHandleCreated)
-                WinShot.Scrolling.CaptureExclusion.SetLayeredAlpha(pane.Handle, alpha);
-        }
-    }
-
     private void ResetForUse(Func<Task<List<WindowInfo>>> windowsProvider, SettingsService? settings)
     {
         _vs = CaptureService.VirtualScreen;
-        _monitorBounds = PrimaryBounds();
+        _monitorBounds = ActiveBounds();
         _settings = settings;
         _options = SelectorOptions.ForAllInOne(settings?.Current);
         _windowsProvider = windowsProvider;
@@ -365,6 +367,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         _pendingGlideTween = null;
         _pendingGlide.Stop();
         SelectedRegionPx = null;
+        SelectedWindow = IntPtr.Zero;
         SelectedAction = AllInOneAction.Capture;
         DisposeFrozen();
         _capturedRegion?.Dispose();
@@ -551,6 +554,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             _handleTween = null;
             _pendingGlideTween?.Dispose();
             _pendingGlideTween = null;
+            StopFollowMotion();
             _followTimer.Dispose();
             _capturedRegion?.Dispose();
             _capturedRegion = null;
@@ -661,7 +665,9 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         _dragging = true;
         _dragMoved = false;
         _dragRatio = _toolbar.AspectRatio;
-        _hoverWindow = null;
+        // Keep the hovered HWND until movement turns the click into a drag.
+        if (_selectedMode != ModeRegion && _pendingPx is null && _hoverWindow?.Bounds.Contains(screen) != true)
+            HitTestWindow(screen);
         InvalidateAllSurfaces();
     }
 
@@ -699,6 +705,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             if (!_dragMoved)
             {
                 _dragMoved = true;
+                _hoverWindow = null;
                 _pendingPx = null;
                 _toolbar.RefreshPendingState();
             }
@@ -1041,7 +1048,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     /// <summary>
     /// Display-only ease of the pending rect from one shape to another, in virtual px.
-    /// <see cref="DisplayPx"/> is what paint reads; every hit-test reads the destination, and
+    /// <see cref="DisplayScreen"/> is what paint reads; every hit-test reads the destination, and
     /// a press settles the glide so the two can never disagree for longer than a frame.
     /// </summary>
     private void GlidePendingTo(SD.Rectangle from, SD.Rectangle to)
@@ -1111,39 +1118,33 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         double s = WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds);
 
         // Frozen desktop slice + uniform dim, baked once and blitted as one opaque copy.
-        var dimmed = GetDimmedBackground(monitorBounds);
-        if (dimmed is not null)
-        {
-            var dest = new SD.Rectangle(0, 0, clientSize.Width, clientSize.Height);
-            // SourceCopy: the background covers the whole surface, so there is nothing to
-            // blend with and a straight copy is a lot cheaper at full-monitor size.
-            var previousCompositing = g.CompositingMode;
-            g.CompositingMode = SD.Drawing2D.CompositingMode.SourceCopy;
-            g.DrawImage(dimmed, dest, 0, 0, dimmed.Width, dimmed.Height, SD.GraphicsUnit.Pixel);
-            g.CompositingMode = previousCompositing;
-        }
-        else
-        {
-            // No frozen snapshot yet (or the capture failed): select over a plain dim.
-            using var dim = new SD.SolidBrush(SD.Color.FromArgb(115, 0, 0, 0));
-            g.FillRectangle(dim, 0, 0, clientSize.Width, clientSize.Height);
-        }
+        SelectorChrome.PaintGround(g, clientSize, GetDimmedBackground(monitorBounds));
 
         // The active selection (or hovered window) shows the frozen pixels at full brightness.
         SD.Rectangle? brightScreen = null;
         if (_dragging && _dragMoved)
             brightScreen = MakeDragRect(_currentScreen);
-        else if (DisplayPx is SD.Rectangle pending)
-            brightScreen = ScreenFromVirtual(pending);
+        else if (DisplayScreen is SD.Rectangle pending)
+            brightScreen = pending;
         else if (_hoverWindow is not null)
             brightScreen = _hoverWindow.Bounds;
 
-        if (brightScreen is SD.Rectangle bright)
+        if (brightScreen is { Width: > 0, Height: > 0 } bright && bright.IntersectsWith(monitorBounds))
         {
             var local = ToLocal(bright, monitorBounds);
             BrightenRegion(g, monitorBounds, local);
-            using (var pen = new SD.Pen(Accent, SelectorChrome.SelectionBorderWidth))
-                g.DrawRectangle(pen, local);
+            // DrawRectangle includes both endpoints. Keep the full frame across panes
+            // so a spanning selection has no internal border at the monitor seam.
+            if (local.Width == 1 || local.Height == 1)
+            {
+                using var strip = new SD.SolidBrush(Accent);
+                g.FillRectangle(strip, local);
+            }
+            else
+            {
+                using var pen = new SD.Pen(Accent, SelectorChrome.SelectionBorderWidth);
+                g.DrawRectangle(pen, local.X, local.Y, local.Width - 1, local.Height - 1);
+            }
             if (_pendingPx is not null && !_dragging)
                 SelectionHandles.Draw(g, local, _handleScale, _resizeHandle,
                     WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds));
@@ -1189,7 +1190,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         {
             g.SmoothingMode = SD.Drawing2D.SmoothingMode.None;
             DrawFrozenSlice(g, monitorBounds);
-            using var dim = new SD.SolidBrush(SD.Color.FromArgb(115, 0, 0, 0));
+            using var dim = new SD.SolidBrush(SD.Color.FromArgb(SelectorChrome.LiveAlpha, SD.Color.Black));
             g.FillRectangle(dim, 0, 0, monitorBounds.Width, monitorBounds.Height);
         }
         _dimmedCache[monitorBounds] = bmp;
@@ -1324,7 +1325,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     /// <param name="window">
     /// The window the confirmation picked, when it was a window rather than a dragged region.
-    /// Its handle is what the corner trim needs, and this is the last place that knows it.
+    /// Keep the original handle for masking after the frozen or live crop is available.
     /// </param>
     private void Confirm(SD.Rectangle virtualRect, IntPtr window = default)
     {
@@ -1333,33 +1334,17 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         if (virtualRect.Width < 1 || virtualRect.Height < 1) return;
 
         SelectedRegionPx = virtualRect;
+        SelectedWindow = virtualRect == requested ? window : IntPtr.Zero;
         // Crop the result from the frozen snapshot so a freeze-aware caller gets exactly what was
         // selected. (The all-in-one flow re-captures live for Record/Scroll; the crop is available
         // via TakeCapturedRegion for parity with the region selector.)
         _capturedRegion?.Dispose();
         _capturedRegion = CropFrozen(virtualRect);
-        TrimWindowShadow(window, wholeWindowCaptured: virtualRect == requested);
         if (_settings is not null)
             _settings.Current.LastCaptureRegion = PreviousRegion.Format(
                 new SD.Rectangle(virtualRect.X + _vs.X, virtualRect.Y + _vs.Y, virtualRect.Width, virtualRect.Height));
 
         Complete(WF.DialogResult.OK);
-    }
-
-    /// <summary>
-    /// Cuts the shadowed wedges out of the corners of a window capture, when the setting is on
-    /// and that window is rounded. A no-op for a dragged region and for a square-cornered one.
-    /// </summary>
-    private void TrimWindowShadow(IntPtr window, bool wholeWindowCaptured)
-    {
-        if (WinShot.Core.WindowShadowTrim.TrimWindowCapture(
-                _capturedRegion, window,
-                _settings?.Current.TrimWindowShadow ?? true,
-                wholeWindowCaptured) is SD.Bitmap trimmed)
-        {
-            _capturedRegion!.Dispose();
-            _capturedRegion = trimmed;
-        }
     }
 
     private void Complete(WF.DialogResult result)
@@ -1582,7 +1567,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         private const int RatioBadgeHeight = 11;
         private const int RatioBadgeMargin = 1;
 
-        private readonly double _u = WinShot.Recording.RecordingMonitorDpi.ScaleFor(PrimaryBounds());
+        private readonly double _u = WinShot.Recording.RecordingMonitorDpi.ScaleFor(ActiveBounds());
 
         private int U(int logical) => (int)Math.Round(logical * _u);
 
@@ -1634,7 +1619,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             KeyPreview = true;
             ShowInTaskbar = false;
             StartPosition = WF.FormStartPosition.Manual;
-            TopMost = true;
+            SelectorForeground.KeepAboveOnCreate(this);
             SetStyle(
                 WF.ControlStyles.AllPaintingInWmPaint |
                 WF.ControlStyles.OptimizedDoubleBuffer |

@@ -70,16 +70,16 @@ public static class CaptureService
     }
 
     /// <summary>
-    /// Tries to grab the selector's freeze frame WITHOUT blocking — succeeds only when the
-    /// duplication device is already warm. When it does, the overlay can open already frozen
-    /// and there is no live-to-frozen transition to see at all.
+    /// Tries to get a freeze frame from an already open duplication device. A ready frame
+    /// lets the selector start its entrance without scheduling another grab.
     /// </summary>
     public static Bitmap? TryCaptureFreezeFrameWarm()
     {
         var sw = Stopwatch.StartNew();
         Rectangle screenRect = VirtualScreen;
+        var reusedScreens = new List<Rectangle>();
         if (!ShouldUseDesktopDuplication(screenRect) ||
-            !DesktopDuplicationCapture.TryCaptureWarm(screenRect, out Bitmap? warm))
+            !DesktopDuplicationCapture.TryCaptureWarm(screenRect, out Bitmap? warm, reusedScreens))
         {
             Log.Info($"Perf freeze source: warm=miss ({sw.ElapsedMilliseconds} ms) — opening deferred");
             return null;
@@ -89,11 +89,8 @@ public static class CaptureService
         (Rectangle Screen, double Share)? stale = null;
         try
         {
-            stale = FreezeFrameCheck.FindStaleScreen(
-                warm!,
-                screenRect,
-                System.Windows.Forms.Screen.AllScreens.Select(s => s.Bounds),
-                row => CaptureScreenRegionWithBitBlt(row, includeLayeredWindows: true));
+            if (reusedScreens.Count != 0)
+                stale = FreezeFrameCheck.FindStaleScreen(warm!, screenRect, reusedScreens);
         }
         catch (Exception ex)
         {
@@ -114,9 +111,25 @@ public static class CaptureService
         }
 
         Log.Info(
-            $"Perf freeze source: warm=dxgi {grabMs} ms check={sw.ElapsedMilliseconds - grabMs} ms " +
+            $"Perf freeze source: warm=dxgi {grabMs} ms check={sw.ElapsedMilliseconds - grabMs} ms screensChecked={reusedScreens.Count} " +
             $"size={screenRect.Width}x{screenRect.Height}");
         return warm;
+    }
+
+    internal static Bitmap? TryCaptureFreshColorFrame(Rectangle bounds)
+    {
+        try
+        {
+            // The eyedropper needs the exact pixel, including small changes between the rows
+            // checked by the warm freeze path. Read the live desktop once before any picker
+            // windows appear, including menus and other layered surfaces.
+            return CaptureScreenRegionWithBitBlt(bounds, includeLayeredWindows: true);
+        }
+        catch (Win32Exception ex)
+        {
+            Log.Info($"Color picker live capture unavailable; opening deferred: {ex.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -166,25 +179,22 @@ public static class CaptureService
         }
     }
 
-    /// <summary>
-    /// Builds the duplication device at app idle so the very first hotkey finds it warm.
-    /// Fire-and-forget; failure just means the selector takes its deferred path.
-    /// </summary>
-    public static void PrewarmFreezeSource()
+    /// <summary>Start a background probe at startup without blocking the selector.</summary>
+    public static void WarmFreezeSource()
     {
-        Rectangle screenRect = VirtualScreen;
-        if (ShouldUseDesktopDuplication(screenRect))
-            DesktopDuplicationCapture.Prewarm(screenRect);
+        Rectangle bounds = VirtualScreen;
+        if (ShouldUseDesktopDuplication(bounds))
+            DesktopDuplicationCapture.Warm(bounds);
     }
 
     /// <summary>
     /// Rebuilds the duplication devices after Windows may have taken them away, rather than
-    /// re-reading the old ones. Fire-and-forget, like <see cref="PrewarmFreezeSource"/>.
+    /// re-reading the old ones. A session that hasn't used them yet stays idle.
     /// </summary>
     public static void RebuildFreezeSource()
     {
         Rectangle screenRect = VirtualScreen;
-        if (ShouldUseDesktopDuplication(screenRect))
+        if (DesktopDuplicationCapture.HasStarted && ShouldUseDesktopDuplication(screenRect))
             DesktopDuplicationCapture.Rebuild(screenRect);
     }
 
@@ -266,7 +276,155 @@ public static class CaptureService
         return pixels >= LargeCapturePixels;
     }
 
-    private static Bitmap CaptureScreenRegionWithBitBlt(Rectangle screenRect, bool includeLayeredWindows = true)
+    internal static bool CanCopyInParallel(Rectangle[] tiles)
+    {
+        for (int i = 0; i < tiles.Length; i++)
+            for (int j = 0; j < i; j++)
+                if (tiles[i].IntersectsWith(tiles[j]))
+                    return false;
+        return tiles.Length > 1;
+    }
+
+    internal static Bitmap CaptureScreenRegionWithBitBlt(Rectangle screenRect, bool includeLayeredWindows = true)
+    {
+        // Keep tiny reads on the single-DC path.
+        if (screenRect.Height > 1)
+        {
+            var tiles = System.Windows.Forms.Screen.AllScreens
+                .Select(screen => Rectangle.Intersect(screen.Bounds, screenRect))
+                .Where(tile => tile.Width > 0 && tile.Height > 0).ToArray();
+            if (CanCopyInParallel(tiles))
+            {
+                try
+                {
+                    return CaptureTiles(screenRect, tiles, includeLayeredWindows, CopyScreenTile);
+                }
+                catch (AggregateException ex)
+                {
+                    Log.Error("Monitor capture failed, retrying with one BitBlt", ex.GetBaseException());
+                }
+            }
+        }
+        return CaptureSingleBitBlt(screenRect, includeLayeredWindows);
+    }
+
+    internal static Bitmap CaptureTiles(Rectangle bounds, Rectangle[] tiles, bool layered,
+        Action<Rectangle, bool, IntPtr, int> copy)
+    {
+        var result = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);
+        try
+        {
+            var data = result.LockBits(new Rectangle(System.Drawing.Point.Empty, bounds.Size), ImageLockMode.WriteOnly,
+                PixelFormat.Format32bppRgb);
+            try
+            {
+                Parallel.ForEach(tiles, tile =>
+                {
+                    if (!bounds.Contains(tile))
+                        throw new ArgumentOutOfRangeException(nameof(tiles));
+                    int offset = checked((tile.Y - bounds.Y) * data.Stride + (tile.X - bounds.X) * 4);
+                    copy(tile, layered, data.Scan0 + offset, data.Stride);
+                });
+            }
+            finally { result.UnlockBits(data); }
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    // Each worker owns its DC and top-down DIB. GDI must finish writing before the
+    // CPU reads the pixels. Only the intersecting rows reach the locked destination.
+    internal static void CopyScreenTile(Rectangle tile, bool layered, IntPtr target, int stride)
+    {
+        using var buffer = new ScreenDib(tile.Width, tile.Height);
+        IntPtr pixels = buffer.Read(tile, layered);
+        for (int y = 0; y < tile.Height; y++)
+            CopyTileRow(target + y * stride, pixels + y * buffer.Stride, (nuint)buffer.Stride);
+    }
+
+    // A thread-local scratch surface. Pixels stay valid until the next read or disposal.
+    internal sealed class ScreenDib : IDisposable
+    {
+        private IntPtr _source, _memory, _dib, _old;
+        private readonly IntPtr _pixels;
+        private readonly int _height;
+        public int Stride { get; }
+
+        public ScreenDib(int width, int height)
+        {
+            Stride = checked(width * 4);
+            _height = height;
+            try
+            {
+                _source = GetDC(IntPtr.Zero);
+                if (_source == IntPtr.Zero || (_memory = CreateCompatibleDC(_source)) == IntPtr.Zero)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                var header = new BitmapHeader(width, height);
+                _dib = CreateDIBSection(_memory, ref header, 0, out _pixels, IntPtr.Zero, 0);
+                if (_dib == IntPtr.Zero || (_old = SelectObject(_memory, _dib)) == IntPtr.Zero)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public IntPtr Read(Rectangle tile, bool layered)
+        {
+            if (tile.Width > Stride / 4 || tile.Height > _height)
+                throw new ArgumentOutOfRangeException(nameof(tile));
+            int op = RasterOpSourceCopy | (layered ? RasterOpCaptureBlt : 0);
+            if (!BitBlt(_memory, 0, 0, tile.Width, tile.Height, _source, tile.X, tile.Y, op) || !GdiFlush())
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return _pixels;
+        }
+
+        public void Dispose()
+        {
+            if (_old != IntPtr.Zero) SelectObject(_memory, _old);
+            if (_dib != IntPtr.Zero) DeleteObject(_dib);
+            if (_memory != IntPtr.Zero) DeleteDC(_memory);
+            if (_source != IntPtr.Zero) ReleaseDC(IntPtr.Zero, _source);
+            _source = _memory = _dib = _old = IntPtr.Zero;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BitmapHeader
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, Bits;
+        public uint Compression, ImageSize;
+        public int XPels, YPels;
+        public uint ColorsUsed, ImportantColors;
+
+        public BitmapHeader(int width, int height)
+        {
+            Size = BitmapInfoHeaderSize;
+            Width = width;
+            Height = -height;
+            Planes = 1;
+            Bits = 32;
+        }
+    }
+
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateDIBSection(
+        IntPtr dc, ref BitmapHeader header, uint usage, out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] private static extern bool GdiFlush();
+    [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory")]
+    private static extern void CopyTileRow(IntPtr dst, IntPtr src, nuint length);
+
+    internal static Bitmap CaptureSingleBitBlt(Rectangle screenRect, bool includeLayeredWindows)
     {
         var bmp = new Bitmap(screenRect.Width, screenRect.Height, PixelFormat.Format32bppRgb);
         int rasterOp = includeLayeredWindows ? RasterOpSourceCopy | RasterOpCaptureBlt : RasterOpSourceCopy;
@@ -321,6 +479,75 @@ public static class CaptureService
         return bmp;
     }
 
+    /// <summary>
+    /// Takes ownership of a frozen or live crop. Retain exact window pixels, including
+    /// the border, and erase only the desktop outside the window. Dragged selections
+    /// have no window handle and keep their rectangular shape.
+    /// </summary>
+    internal static Bitmap MaskWindowCapture(Bitmap capture, IntPtr window, Rectangle screenRect, bool trimShadow)
+    {
+        if (window == IntPtr.Zero || capture.Size != screenRect.Size) return capture;
+        Bitmap? converted = null;
+        try
+        {
+            if (WindowEnumerator.FrameBoundsOf(window) is not Rectangle frame || !frame.Contains(screenRect))
+                return capture;
+
+            // An explicit HRGN describes the actual window, even when the user
+            // disables the optional DWM shadow trim. Never round it a second time.
+            using Region? shape = WindowEnumerator.WindowRegionInCapture(window, screenRect);
+            int radius = shape is null && trimShadow ? WindowEnumerator.CornerRadius(window) : 0;
+            if (shape is null && radius == 0) return capture;
+
+            // Live DXGI/BitBlt frames are BGRX. The unused byte isn't an alpha channel.
+            if (capture.PixelFormat != PixelFormat.Format32bppArgb)
+                converted = CropWithGraphics(capture, new Rectangle(System.Drawing.Point.Empty, capture.Size));
+            Bitmap target = converted ?? capture;
+            if (shape is not null)
+            {
+                using var g = Graphics.FromImage(target);
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.ExcludeClip(shape);
+                using var clear = new SolidBrush(Color.FromArgb(0));
+                g.FillRectangle(clear, 0, 0, target.Width, target.Height);
+            }
+            else
+            {
+                frame.Offset(-screenRect.X, -screenRect.Y);
+                ClearOutsideCorners(target, frame, radius);
+            }
+            if (converted is not null) capture.Dispose();
+            return target;
+        }
+        catch (Exception ex)
+        {
+            converted?.Dispose();
+            Log.Error("Window outline unavailable, keeping rectangular capture", ex);
+            return capture;
+        }
+    }
+
+    // Test pixel centres against the original frame, not the cropped desktop edge.
+    // An antialiased clip alone leaves some of the background in the outer pixels.
+    internal static void ClearOutsideCorners(Bitmap target, Rectangle frame, int radius)
+    {
+        if (radius <= 0 || frame.Width < 2 * radius || frame.Height < 2 * radius) return;
+        using var g = Graphics.FromImage(target);
+        g.CompositingMode = CompositingMode.SourceCopy;
+        using var clear = new SolidBrush(Color.FromArgb(0));
+        for (int row = 0; row < radius; row++)
+        {
+            double dy = radius - row - 0.5;
+            int cut = (int)Math.Round(radius - Math.Sqrt(radius * radius - dy * dy));
+            if (cut == 0) break;
+            int top = frame.Top + row, bottom = frame.Bottom - 1 - row;
+            g.FillRectangle(clear, frame.Left, top, cut, 1);
+            g.FillRectangle(clear, frame.Right - cut, top, cut, 1);
+            g.FillRectangle(clear, frame.Left, bottom, cut, 1);
+            g.FillRectangle(clear, frame.Right - cut, bottom, cut, 1);
+        }
+    }
+
     public static Bitmap Crop(Bitmap source, Rectangle region)
     {
         lock (source)
@@ -364,14 +591,17 @@ public static class CaptureService
                 ImageLockMode.WriteOnly,
                 PixelFormat.Format32bppArgb);
 
-            nuint rowBytes = (nuint)(region.Width * 4);
-            for (int y = 0; y < region.Height; y++)
+            int rowBytes = checked(region.Width * 4);
+            IntPtr start = IntPtr.Add(sourceData.Scan0, checked(region.Y * sourceData.Stride + region.X * 4));
+            if (sourceData.Stride == rowBytes && cropData.Stride == rowBytes)
             {
-                IntPtr sourceRow = IntPtr.Add(
-                    sourceData.Scan0,
-                    (region.Y + y) * sourceData.Stride + region.X * 4);
-                IntPtr cropRow = IntPtr.Add(cropData.Scan0, y * cropData.Stride);
-                CopyMemory(cropRow, sourceRow, rowBytes);
+                CopyMemory(cropData.Scan0, start, checked((nuint)rowBytes * (nuint)region.Height));
+            }
+            else
+            {
+                for (int y = 0; y < region.Height; y++)
+                    CopyMemory(IntPtr.Add(cropData.Scan0, y * cropData.Stride),
+                        IntPtr.Add(start, y * sourceData.Stride), (nuint)rowBytes);
             }
 
             return crop;
@@ -392,17 +622,56 @@ public static class CaptureService
         }
     }
 
+    // Decode directly into GDI memory. WIC produces straight BGRA. For
+    // translucent pixels retain the rounding of the former GDI+ draw step.
+    internal static Bitmap CopyToDetachedArgb(BitmapSource source)
+    {
+        bool rgb = source.Format == WpfPixelFormats.Bgr24;
+        BitmapSource pixels = source.Format == WpfPixelFormats.Bgra32 ? source :
+            new FormatConvertedBitmap(source, WpfPixelFormats.Bgra32, null, 0);
+        var bounds = new Rectangle(0, 0, source.PixelWidth, source.PixelHeight);
+        var result = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+        try
+        {
+            var data = result.LockBits(bounds, ImageLockMode.ReadWrite, result.PixelFormat);
+            bool opaque;
+            try
+            {
+                pixels.CopyPixels(Int32Rect.Empty, data.Scan0, checked(data.Stride * data.Height), data.Stride);
+                opaque = rgb || IsOpaqueArgb(data);
+            }
+            finally { result.UnlockBits(data); }
+            if (opaque) return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+        using (result) return new Bitmap(result);
+    }
+
+    private static unsafe bool IsOpaqueArgb(BitmapData data)
+    {
+        for (int y = 0; y < data.Height; y++)
+        {
+            var row = new ReadOnlySpan<uint>((byte*)data.Scan0 + y * data.Stride, data.Width);
+            if (row.IndexOfAnyInRange(0u, 0xfeffffffu) >= 0) return false;
+        }
+        return true;
+    }
+
     public static BitmapSource ToBitmapSource(Bitmap bmp)
     {
         lock (bmp)
         {
-            if (bmp.PixelFormat is PixelFormat.Format32bppArgb or PixelFormat.Format32bppPArgb or PixelFormat.Format32bppRgb)
-                return ToBitmapSourceFromLocked32Bpp(bmp);
+            if (bmp.PixelFormat is PixelFormat.Format32bppArgb or PixelFormat.Format32bppPArgb or PixelFormat.Format32bppRgb or PixelFormat.Format24bppRgb)
+                return ToBitmapSourceFromLockedPixels(bmp);
             return ToBitmapSourceViaHBitmap(bmp);
         }
     }
 
-    private static BitmapSource ToBitmapSourceFromLocked32Bpp(Bitmap bmp)
+    private static BitmapSource ToBitmapSourceFromLockedPixels(Bitmap bmp)
     {
         var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
         BitmapData data = bmp.LockBits(rect, ImageLockMode.ReadOnly, bmp.PixelFormat);
@@ -412,16 +681,14 @@ public static class CaptureService
             // size. A capture/stitch bitmap inherits the system DPI (e.g. 120 on a 125% display),
             // which would make the WPF source report a SMALLER DIU size than the pixel-dimensioned
             // editor surface it fills — and a tall capture then renders only its top portion.
-            var source = BitmapSource.Create(
-                bmp.Width,
-                bmp.Height,
-                96,
-                96,
-                bmp.PixelFormat == PixelFormat.Format32bppPArgb ? WpfPixelFormats.Pbgra32 : WpfPixelFormats.Bgra32,
-                null,
-                data.Scan0,
-                Math.Abs(data.Stride) * data.Height,
-                data.Stride);
+            var format = data.PixelFormat switch
+            {
+                PixelFormat.Format24bppRgb => WpfPixelFormats.Bgr24,
+                PixelFormat.Format32bppPArgb => WpfPixelFormats.Pbgra32,
+                PixelFormat.Format32bppRgb => WpfPixelFormats.Bgr32,
+                _ => WpfPixelFormats.Bgra32,
+            };
+            var source = CopyRows(data, 0, rect.Height, format);
             source.Freeze();
             return source;
         }
@@ -429,6 +696,28 @@ public static class CaptureService
         {
             bmp.UnlockBits(data);
         }
+    }
+
+    // WIC copies the supplied memory synchronously. Keep the lock through Create,
+    // and only stage rows when a bottom-up bitmap needs a positive WPF stride.
+    private static BitmapSource CopyRows(BitmapData data, int y, int rows, System.Windows.Media.PixelFormat format)
+    {
+        int bytes = checked((data.Width * format.BitsPerPixel + 7) / 8);
+        if (data.Stride >= bytes)
+        {
+            return BitmapSource.Create(data.Width, rows, 96, 96, format, null,
+                IntPtr.Add(data.Scan0, checked(y * data.Stride)),
+                checked((rows - 1) * data.Stride + bytes), data.Stride);
+        }
+
+        var buffer = ArrayPool<byte>.Shared.Rent(checked(rows * bytes));
+        try
+        {
+            for (int row = 0; row < rows; row++)
+                Marshal.Copy(IntPtr.Add(data.Scan0, checked((y + row) * data.Stride)), buffer, row * bytes, bytes);
+            return BitmapSource.Create(data.Width, rows, 96, 96, format, null, buffer, bytes);
+        }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
     }
 
     private static BitmapSource ToBitmapSourceViaHBitmap(Bitmap bmp)
@@ -456,13 +745,10 @@ public static class CaptureService
         return ToBitmapSource(preview);
     }
 
+    // ToBitmapSource locks the bitmap and owns a detached copy before
+    // returning. The conversion queue also orders disposal after this read.
     public static Task<BitmapSource> ToBitmapSourceSnapshotAsync(Bitmap bmp)
-        => RunBitmapSourceConversion(() =>
-        {
-            Bitmap copy = CloneBitmap(bmp);
-            using (copy)
-                return ToBitmapSource(copy);
-        });
+        => RunBitmapSourceConversion(() => ToBitmapSource(bmp));
 
     public static Bitmap CloneBitmap(Bitmap bmp)
     {
@@ -474,45 +760,8 @@ public static class CaptureService
         }
     }
 
-    private static Bitmap CloneLocked32Bpp(Bitmap bmp)
-    {
-        var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
-        var clone = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format32bppArgb);
-        clone.SetResolution(bmp.HorizontalResolution, bmp.VerticalResolution);
-
-        BitmapData? sourceData = null;
-        BitmapData? cloneData = null;
-        bool disposeClone = false;
-        try
-        {
-            sourceData = bmp.LockBits(rect, ImageLockMode.ReadOnly, bmp.PixelFormat);
-            cloneData = clone.LockBits(rect, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-
-            nuint rowBytes = (nuint)(bmp.Width * 4);
-            for (int y = 0; y < bmp.Height; y++)
-            {
-                IntPtr sourceRow = IntPtr.Add(sourceData.Scan0, y * sourceData.Stride);
-                IntPtr cloneRow = IntPtr.Add(cloneData.Scan0, y * cloneData.Stride);
-                CopyMemory(cloneRow, sourceRow, rowBytes);
-            }
-
-            return clone;
-        }
-        catch
-        {
-            disposeClone = true;
-            throw;
-        }
-        finally
-        {
-            if (cloneData is not null)
-                clone.UnlockBits(cloneData);
-            if (sourceData is not null)
-                bmp.UnlockBits(sourceData);
-            if (disposeClone)
-                clone.Dispose();
-        }
-    }
+    private static Bitmap CloneLocked32Bpp(Bitmap bmp) =>
+        CropLocked32Bpp(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
 
     public static System.Drawing.Size GetBitmapSize(Bitmap bmp)
     {
@@ -531,8 +780,8 @@ public static class CaptureService
     /// <summary>
     /// Builds frozen WPF tiles directly from a borrowed GDI bitmap. The caller must
     /// keep the bitmap alive and must not read, mutate, or dispose it until the task completes.
-    /// A 32-bit source uses one tile-sized pooled scratch buffer. Other formats add one
-    /// tile-sized conversion bitmap. No full-resolution GDI clone or intermediate full-size
+    /// Top-down 32-bit sources copy directly. Other layouts may require a tile-sized
+    /// buffer or conversion bitmap. No full-resolution GDI clone or intermediate full-size
     /// BitmapSource is created. Tiles are normalized to 96 DPI so one WPF unit remains one
     /// source pixel on the editor's pixel-sized surface, regardless of bitmap metadata.
     /// </summary>
@@ -551,48 +800,32 @@ public static class CaptureService
 
                 PixelFormat pixelFormat = bmp.PixelFormat;
                 int stride = checked(width * 4);
-                int scratchRows = Math.Min(tileHeight, height);
-                byte[] scratch = ArrayPool<byte>.Shared.Rent(checked(stride * scratchRows));
+                if (pixelFormat is not (PixelFormat.Format32bppArgb or PixelFormat.Format32bppPArgb or PixelFormat.Format32bppRgb))
+                {
+                    byte[] scratch = ArrayPool<byte>.Shared.Rent(checked(stride * Math.Min(tileHeight, height)));
+                    try { return CreateConvertedTiles(bmp, tileHeight, stride, scratch); }
+                    finally { ArrayPool<byte>.Shared.Return(scratch); }
+                }
+
                 BitmapData? data = null;
                 try
                 {
-                    if (pixelFormat is not (PixelFormat.Format32bppArgb or PixelFormat.Format32bppPArgb or PixelFormat.Format32bppRgb))
-                        return CreateConvertedTiles(bmp, tileHeight, stride, scratch);
-
                     data = bmp.LockBits(
                         new Rectangle(0, 0, width, height),
                         ImageLockMode.ReadOnly,
                         pixelFormat);
                     var tiles = new List<BitmapSource>((height + tileHeight - 1) / tileHeight);
-                    var format = pixelFormat == PixelFormat.Format32bppPArgb
-                        ? System.Windows.Media.PixelFormats.Pbgra32
-                        : System.Windows.Media.PixelFormats.Bgra32;
+                    var format = pixelFormat switch
+                    {
+                        PixelFormat.Format32bppPArgb => WpfPixelFormats.Pbgra32,
+                        PixelFormat.Format32bppRgb => WpfPixelFormats.Bgr32,
+                        _ => WpfPixelFormats.Bgra32,
+                    };
 
                     for (int y = 0; y < height; y += tileHeight)
                     {
                         int rows = Math.Min(tileHeight, height - y);
-                        if (data.Stride == stride)
-                        {
-                            // A 32-bit GDI bitmap normally has a tightly packed positive stride.
-                            // Copy a whole tile at once: thousands of per-row interop calls made
-                            // tall initial previews needlessly slow despite running off the UI thread.
-                            Marshal.Copy(
-                                IntPtr.Add(data.Scan0, y * stride),
-                                scratch,
-                                0,
-                                checked(rows * stride));
-                        }
-                        else
-                        {
-                            for (int row = 0; row < rows; row++)
-                            {
-                                IntPtr sourceRow = GetBitmapRowPointer(data, y + row, height);
-                                Marshal.Copy(sourceRow, scratch, row * stride, stride);
-                            }
-                        }
-
-                        var tile = BitmapSource.Create(
-                            width, rows, 96, 96, format, palette: null, scratch, stride);
+                        var tile = CopyRows(data, y, rows, format);
                         tile.Freeze();
                         tiles.Add(tile);
                     }
@@ -603,7 +836,6 @@ public static class CaptureService
                 {
                     if (data is not null)
                         bmp.UnlockBits(data);
-                    ArrayPool<byte>.Shared.Return(scratch);
                 }
             }
         });
@@ -1185,6 +1417,49 @@ public static class CaptureService
         return completion.Task;
     }
 
+    internal static Task CopyColorTextAsync(string text) => Task.Run(async () =>
+    {
+        await ClipboardGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            using var owner = new ClipboardOwnerWindow();
+            for (int attempt = 0; !OpenClipboard(owner.Handle); attempt++)
+            {
+                if (attempt == 19)
+                    throw ClipboardWin32Exception("OpenClipboard failed");
+                // Clipboard ownership belongs to this thread; keep the Win32 owner and
+                // all open/close calls on the same worker even if another app has it open.
+                Thread.Sleep(20);
+            }
+
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                uint bytes = checked((uint)((text.Length + 1) * sizeof(char)));
+                buffer = GlobalAlloc(GlobalMoveable | GlobalZeroInit, new UIntPtr(bytes));
+                if (buffer == IntPtr.Zero)
+                    throw ClipboardWin32Exception("Allocating the color clipboard text failed");
+                IntPtr target = GlobalLock(buffer);
+                if (target == IntPtr.Zero)
+                    throw ClipboardWin32Exception("Locking the color clipboard text failed");
+                try { Marshal.Copy(text.ToCharArray(), 0, target, text.Length); }
+                finally { GlobalUnlock(buffer); }
+
+                if (!EmptyClipboard())
+                    throw ClipboardWin32Exception("EmptyClipboard failed");
+                if (SetClipboardData(ClipboardFormatUnicodeText, buffer) == IntPtr.Zero)
+                    throw ClipboardWin32Exception("Setting the color clipboard text failed");
+                buffer = IntPtr.Zero;
+            }
+            finally
+            {
+                CloseClipboard();
+                if (buffer != IntPtr.Zero) GlobalFree(buffer);
+            }
+        }
+        finally { ClipboardGate.Release(); }
+    });
+
     public static string DefaultFileName(string extension) =>
         $"WinShot {DateTime.Now:yyyy-MM-dd 'at' HH.mm.ss}.{extension}";
 
@@ -1294,6 +1569,7 @@ public static class CaptureService
     private static extern bool DeleteObject(IntPtr hObject);
 
     private const uint ClipboardFormatDib = 8;
+    private const uint ClipboardFormatUnicodeText = 13;
     private const uint GlobalMoveable = 0x0002;
     private const uint GlobalZeroInit = 0x0040;
     private const int BitmapInfoHeaderSize = 40;

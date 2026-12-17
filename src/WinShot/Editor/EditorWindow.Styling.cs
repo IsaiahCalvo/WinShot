@@ -191,7 +191,8 @@ public partial class EditorWindow : Window
                 if (element is Path ink && snap.Meta.Points is { Length: >= 1 } ip)
                 {
                     var pts = ip.Select(q => new Point(q[0], q[1])).ToList();
-                    ink.Data = PaperInk.Outline(pts, snap.Thickness, aspect: snap.Meta.PenAspect ?? 1);
+                    ink.Data = PaperInk.Restore(pts, snap.Thickness, snap.Meta.PenAspect ?? 1,
+                        snap.Meta.InkCuts, snap.Meta.InkScale ?? 1);
                     ink.Stroke = Brushes.Transparent;
                     ink.StrokeThickness = 0;
                     if (meta.Type == AnnotationData.TypeHighlighter)
@@ -208,6 +209,8 @@ public partial class EditorWindow : Window
             case AnnotationData.TypePolyline:
                 if (element is Path poly && snap.Meta.Points is { Length: >= 2 } pv)
                 {
+                    double angle = AnnotationTransform.AngleOf(poly);
+                    Point pivot = angle == 0 ? default : AnnotationTransform.PivotOf(poly);
                     bool closed = meta.Type == AnnotationData.TypePolygon;
                     var run = pv.Select(q => new Point(q[0], q[1])).ToArray();
                     Color polyFill = closed
@@ -219,13 +222,21 @@ public partial class EditorWindow : Window
                     var rebuilt = AnnotationFactory.CreatePolyShape(
                         run, closed, snap.StrokeColor, polyFill, snap.Thickness,
                         AnnotationStyle.LineStyleFrom(snap.Meta),
-                        snap.Meta.CloudIntensity ?? _cloudIntensity);
+                        snap.Meta.CloudIntensity ?? _cloudIntensity, snap.Meta.PolylineCurved == true, snap.Meta.CloudFit,
+                        snap.Meta.PolylineCurveControls);
                     poly.Data = rebuilt.Data;
                     poly.Stroke = stroke;
                     poly.StrokeThickness = snap.Thickness;
                     poly.Fill = rebuilt.Fill;
                     poly.StrokeDashArray = rebuilt.StrokeDashArray;
                     poly.StrokeDashCap = rebuilt.StrokeDashCap;
+                    if (angle != 0)
+                    {
+                        poly.UpdateLayout();
+                        Point updatedPivot = AnnotationTransform.LocalCentre(poly);
+                        Vector shift = AnnotationRotation.RotatePoint(updatedPivot, pivot, angle) - updatedPivot;
+                        AnnotationTransform.Apply(poly, AnnotationTransform.OffsetOf(poly) + shift, angle, updatedPivot);
+                    }
                 }
                 break;
             case AnnotationData.TypeRectangle:
@@ -238,11 +249,9 @@ public partial class EditorWindow : Window
                         ? ShapeFillBrush.Create(snap.Fill, snap.StrokeColor)
                         : new SolidColorBrush(snap.FillColor);
                     var lineStyle = AnnotationStyle.LineStyleFrom(snap.Meta);
-                    if (boxLike is Path cloud && lineStyle == LineBorderStyle.Cloud)
+                    if (boxLike is BoxCloudShape cloud && lineStyle == LineBorderStyle.Cloud)
                     {
-                        cloud.Data = CloudPath.ForBox(meta.Type,
-                            new Rect(0, 0, Math.Max(1, boxLike.Width), Math.Max(1, boxLike.Height)),
-                            snap.Meta.CloudIntensity ?? _cloudIntensity, snap.Thickness);
+                        cloud.Rebuild(meta.Type, snap.Meta.CloudIntensity ?? _cloudIntensity);
                         cloud.StrokeDashArray = null;
                     }
                     else
@@ -1132,15 +1141,13 @@ public partial class EditorWindow : Window
 
     // ----------------------------------------------------- custom color picker (Gap)
 
-    /// <summary>
-    /// Custom-swatch click: applies the stored custom color (so a single click reselects it)
-    /// and opens the picker popup so a new color can be chosen from the grid or a hex value.
-    /// </summary>
+    // Opening the palette is a read. Only picking a colour should edit the selection.
     private void OnCustomSwatchClick(object sender, RoutedEventArgs e)
     {
         BuildColorPickerPalette();
-        SyncColorPickerInputs(_customColor);
-        ApplyCustomColor(_customColor); // keep current selection consistent with the swatch
+        bool fill = _colorWell == ColorWell.Fill && EditorShellContract.ContextFor(ChromeTool(),
+            ChromeFilledRectangle()).HasFlag(EditorContextControls.FillStrokeTabs);
+        SyncColorPickerInputs(fill ? CurrentFillBrush() : CurrentStrokeBrush());
         // Survey's useState('grid') resets on every mount (CompactColorPicker.jsx:86).
         PickerGridModeBtn.IsChecked = true;
         ColorPickerPopup.IsOpen = true;
@@ -1286,7 +1293,9 @@ public partial class EditorWindow : Window
     }
 
     /// <summary>Refreshes the popup's preview + hex box to a color without re-triggering the live preview handler.</summary>
-    private void SyncColorPickerInputs(Color c)
+    private bool _syncingPickerOpacity;
+
+    private void SyncColorPickerInputs(Color c, bool keepHsv = false)
     {
         // Every path that moves the picker's colour (grid, hex, spectrum, hue, opacity) lands
         // here, so this is the one place the selected-swatch ring has to be re-derived.
@@ -1295,7 +1304,8 @@ public partial class EditorWindow : Window
         ColorPickerPreview.Fill = c.A == 0 ? Brushes.Transparent : new SolidColorBrush(c);
         ColorPickerHex.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
         _suppressHexEvents = false;
-        var (h, s, v) = AnnotationStyle.ToHsv(c);
+        // RGB loses hue at zero saturation and loses both hue and saturation at black.
+        var (h, s, v) = keepHsv ? (_pickerHue, _pickerSat, _pickerVal) : AnnotationStyle.ToHsv(c);
         _pickerHue = h;
         _pickerSat = s;
         _pickerVal = v;
@@ -1316,7 +1326,11 @@ public partial class EditorWindow : Window
         if (PickerHueValue is not null)
             PickerHueValue.Text = $"{Math.Round(h)}°";
         if (PickerOpacitySlider is not null)
-            PickerOpacitySlider.Value = AnnotationStyle.OpacityOf(c) * 100;
+        {
+            _syncingPickerOpacity = true;
+            try { PickerOpacitySlider.Value = AnnotationStyle.OpacityOf(c) * 100; }
+            finally { _syncingPickerOpacity = false; }
+        }
     }
 
     /// <summary>
@@ -1345,11 +1359,12 @@ public partial class EditorWindow : Window
     {
         if (!IsLoaded || PickerOpacityValue is null) return;
         PickerOpacityValue.Text = $"{Math.Round(e.NewValue)}%";
-        SetOpacityPercent(e.NewValue, restyle: true);
+        if (!_syncingPickerOpacity) SetOpacityPercent(e.NewValue, restyle: true);
     }
 
     private void OnColorPickerSvDown(object sender, MouseButtonEventArgs e)
     {
+        ColorPickerSv.Focus();
         _svDragging = true;
         ColorPickerSv.CaptureMouse();
         SampleSv(e.GetPosition(ColorPickerSv));
@@ -1369,6 +1384,7 @@ public partial class EditorWindow : Window
 
     private void OnColorPickerHueDown(object sender, MouseButtonEventArgs e)
     {
+        ColorPickerHue.Focus();
         _hueDragging = true;
         ColorPickerHue.CaptureMouse();
         SampleHue(e.GetPosition(ColorPickerHue));
@@ -1391,126 +1407,91 @@ public partial class EditorWindow : Window
         if (ColorPickerSv.Width <= 0 || ColorPickerSv.Height <= 0) return;
         _pickerSat = Math.Clamp(p.X / ColorPickerSv.Width, 0, 1);
         _pickerVal = Math.Clamp(1 - p.Y / ColorPickerSv.Height, 0, 1);
-        ApplyCustomColor(AnnotationStyle.FromHsv(_pickerHue, _pickerSat, _pickerVal));
-        SyncColorPickerInputs(AnnotationStyle.FromHsv(_pickerHue, _pickerSat, _pickerVal));
+        ApplyPickerHsv();
     }
 
     private void SampleHue(Point p)
     {
         if (ColorPickerHue.Width <= 0) return;
         _pickerHue = Math.Clamp(p.X / ColorPickerHue.Width, 0, 1) * 360;
-        ApplyCustomColor(AnnotationStyle.FromHsv(_pickerHue, _pickerSat, _pickerVal));
-        SyncColorPickerInputs(AnnotationStyle.FromHsv(_pickerHue, _pickerSat, _pickerVal));
+        ApplyPickerHsv();
     }
 
-    private void RestyleSelectedLineStyle(LineBorderStyle style)
+    private void ApplyPickerHsv()
     {
-        if (RestyleTargets().FirstOrDefault() is not FrameworkElement fe ||
-            fe.Tag is not AnnotationData meta) return;
-        if (meta.Type is not (AnnotationData.TypeLine or AnnotationData.TypeArrow
-            or AnnotationData.TypeRectangle or AnnotationData.TypeEllipse
-            or AnnotationData.TypePolygon or AnnotationData.TypePolyline
-            or AnnotationData.TypeText or AnnotationData.TypeCallout))
-            return;
-        var before = meta.Clone();
-        var after = meta.Clone();
-        after.LineStyle = AnnotationStyle.ToStorageName(style);
-        // The Bump lives with the annotation, not the tool, so switching a rect INTO cloud
-        // stamps the current toolbar value and switching out of it drops the field.
-        after.CloudIntensity = style == LineBorderStyle.Cloud
-            ? meta.CloudIntensity ?? _cloudIntensity
-            : null;
+        var color = PickerColor();
+        ApplyCustomColor(AnnotationStyle.Opaque(color));
+        SyncColorPickerInputs(color, keepHsv: true);
+    }
 
-        // A poly shape needs no element swap: its geometry is rebuilt from the stored vertex
-        // run in place, cloud crowns included, because the Path carries no Width/Height whose
-        // meaning would change. That also keeps the selection object identity, so the vertex
-        // handles do not blink out and back on every border-style pick.
-        if (meta.Type is AnnotationData.TypePolygon or AnnotationData.TypePolyline)
+    private void OnPickerKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
         {
-            void Apply(AnnotationData state)
+            ColorPickerPopup.IsOpen = false;
+            e.Handled = true;
+            return;
+        }
+        if (!ColorPickerMath.Adjust(e.Key, sender == ColorPickerHue,
+                ref _pickerHue, ref _pickerSat, ref _pickerVal)) return;
+        ApplyPickerHsv();
+        e.Handled = true;
+    }
+
+    private void RestyleSelectedLineStyle(LineBorderStyle style, double? cloudIntensity = null)
+    {
+        var changes = new List<(Action Undo, Action Redo)>();
+        foreach (FrameworkElement element in RestyleTargets().OfType<FrameworkElement>())
+        {
+            if (element.Tag is not AnnotationData meta
+                || meta.Type is not (AnnotationData.TypeLine or AnnotationData.TypeArrow
+                    or AnnotationData.TypeRectangle or AnnotationData.TypeEllipse
+                    or AnnotationData.TypePolygon or AnnotationData.TypePolyline
+                    or AnnotationData.TypeText or AnnotationData.TypeCallout))
+                continue;
+
+            LineBorderStyle originalStyle = AnnotationStyle.LineStyleFrom(meta);
+            if (cloudIntensity is double bump)
             {
-                fe.Tag = state;
-                ApplyStyleSnapshot(fe, SnapshotStyle(fe, state));
-                if (ReferenceEquals(_selected, fe)) UpdateSelectionVisual();
+                if (originalStyle != LineBorderStyle.Cloud || meta.CloudIntensity == bump) continue;
             }
-            Apply(after);
-            Push(new EditorAction(undo: () => Apply(before), redo: () => Apply(after)), apply: false);
-            return;
-        }
-
-        if (meta.Type is AnnotationData.TypeRectangle or AnnotationData.TypeEllipse)
-        {
-            var bounds = GetCanvasBounds(fe);
-            var stroke = after.Color is string hx && TryParseColor(hx, out var sc) ? sc : Colors.White;
-            var fill = AnnotationStyle.FillColorFrom(after, stroke);
-            double thickness = after.Thickness ?? (fe is Shape live ? live.StrokeThickness : 2);
-            var rebuilt = AnnotationFactory.CreateBoxShape(
-                after.Type, bounds, stroke, fill, thickness, style,
-                after.CloudIntensity ?? _cloudIntensity);
-            if (fill.A == 0)
-                rebuilt.Fill = ShapeFillBrush.CreateFromName(after.Fill, stroke);
-            rebuilt.Tag = after;
-            var original = fe;
-            ReplaceCanvasElement(original, rebuilt);
-            Push(new EditorAction(
-                undo: () =>
-                {
-                    ReplaceCanvasElement(rebuilt, original);
-                    original.Tag = before;
-                    if (ReferenceEquals(_selected, rebuilt) || ReferenceEquals(_selected, original))
-                        Select(original);
-                },
-                redo: () =>
-                {
-                    ReplaceCanvasElement(original, rebuilt);
-                    rebuilt.Tag = after;
-                    if (ReferenceEquals(_selected, original) || ReferenceEquals(_selected, rebuilt))
-                        Select(rebuilt);
-                }),
-                apply: false);
-            Select(rebuilt);
-            return;
-        }
-
-        if (fe is Shape shape)
-            AnnotationFactory.ApplyDash(shape, style == LineBorderStyle.Cloud ? LineBorderStyle.Solid : style);
-        if (fe is Grid textGrid && meta.Type == AnnotationData.TypeText)
-        {
-            foreach (var child in textGrid.Children)
-                if (child is Shape chrome)
-                    AnnotationFactory.ApplyDash(chrome, style == LineBorderStyle.Cloud ? LineBorderStyle.Solid : style);
-            AnnotationFactory.SyncTextCloud(textGrid, style == LineBorderStyle.Cloud,
-                after.CloudIntensity ?? AnnotationFactory.DefaultTextCloudIntensity);
-        }
-        if (fe is CalloutAnnotation callout)
-            ApplyStyleSnapshot(callout, SnapshotStyle(callout, after));
-        fe.Tag = after;
-        Push(new EditorAction(
-            undo: () =>
+            else if (originalStyle == style) continue;
+            var before = SnapshotStyle(element, meta.Clone());
+            var afterMeta = meta.Clone();
+            afterMeta.LineStyle = AnnotationStyle.ToStorageName(style);
+            afterMeta.CloudIntensity = style == LineBorderStyle.Cloud ? cloudIntensity ?? meta.CloudIntensity ?? _cloudIntensity : null;
+            afterMeta.CloudFit = null;
+            var after = SnapshotStyle(element, afterMeta);
+            if (element is Shape shape && meta.Type is (AnnotationData.TypeRectangle or AnnotationData.TypeEllipse)
+                && (shape is BoxCloudShape) != (style == LineBorderStyle.Cloud))
             {
-                fe.Tag = before;
-                if (fe is Shape s) AnnotationFactory.ApplyDash(s, AnnotationStyle.LineStyleFrom(before));
-                if (fe is CalloutAnnotation c) ApplyStyleSnapshot(c, SnapshotStyle(c, before));
-            },
-            redo: () =>
+                var rebuilt = AnnotationFactory.CreateBoxShape(meta.Type, new Rect(0, 0, shape.Width, shape.Height),
+                    after.StrokeColor, after.FillColor, after.Thickness, style, afterMeta.CloudIntensity ?? _cloudIntensity);
+                if (after.FillColor.A == 0) rebuilt.Fill = ShapeFillBrush.Create(after.Fill, after.StrokeColor);
+                CopyPlacement(element, rebuilt);
+                rebuilt.RenderTransformOrigin = element.RenderTransformOrigin;
+                rebuilt.Tag = afterMeta;
+                changes.Add((() => ReplaceAnnotation(rebuilt, element), () => ReplaceAnnotation(element, rebuilt)));
+            }
+            else
             {
-                fe.Tag = after;
-                if (fe is Shape s) AnnotationFactory.ApplyDash(s, AnnotationStyle.LineStyleFrom(after));
-                if (fe is CalloutAnnotation c) ApplyStyleSnapshot(c, SnapshotStyle(c, after));
-            }),
-            apply: false);
-    }
+                void Apply(StyleSnapshot snap) => ApplyStyleSnapshot(element, snap with { Meta = snap.Meta.Clone() });
+                changes.Add((() => Apply(before), () => Apply(after)));
+            }
+        }
 
-    private void ReplaceCanvasElement(UIElement oldEl, UIElement newEl)
-    {
-        if (ReferenceEquals(oldEl, newEl)) return;
-        int idx = AnnotationCanvas.Children.IndexOf(oldEl);
-        if (idx >= 0) AnnotationCanvas.Children.RemoveAt(idx);
-        else idx = AnnotationCanvas.Children.Count;
-        if (AnnotationCanvas.Children.Contains(newEl))
-            AnnotationCanvas.Children.Remove(newEl);
-        AnnotationCanvas.Children.Insert(Math.Min(idx, AnnotationCanvas.Children.Count), newEl);
-        if (ReferenceEquals(_selected, oldEl)) _selected = newEl;
+        if (changes.Count == 0) return;
+        void ApplyAll(bool undo)
+        {
+            foreach (var change in changes)
+            {
+                if (undo) change.Undo();
+                else change.Redo();
+            }
+            UpdateSelectionVisual();
+        }
+        ApplyAll(undo: false);
+        Push(new EditorAction(undo: () => ApplyAll(undo: true), redo: () => ApplyAll(undo: false)), apply: false);
     }
 
     /// <summary>Parses "#RGB", "#RRGGBB", "#AARRGGBB" or bare hex; tolerates a missing leading '#'.</summary>

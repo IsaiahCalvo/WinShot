@@ -9,16 +9,10 @@ using SD = System.Drawing;
 
 namespace WinShot.Recording;
 
-/// <summary>
-/// A recorded GIF could not be edited at all: the video editor is a MediaElement, and the
-/// after-actions forced its editor off for GIFs, so the only way to shorten one was to record
-/// it again. This is the smallest thing that fixes that — the same filmstrip idiom as the video
-/// editor, driven by frame index rather than seconds, saving through the encoder that wrote the
-/// file in the first place.
-/// </summary>
+/// <summary>Frame-based preview and editing of WinShot GIF recordings.</summary>
 public partial class GifEditorWindow : Window
 {
-    private const double ThumbWidth = 12;
+    private const double ThumbWidth = 16;
     private const int FilmstripFrames = 8;
     private const int ThumbHeight = 54;
 
@@ -26,7 +20,17 @@ public partial class GifEditorWindow : Window
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
     private readonly DispatcherTimer _playback = new();
-    private readonly Dictionary<int, BitmapSource> _decoded = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _saveCancellation;
+    private readonly System.Threading.Channels.Channel<int> _requests =
+        System.Threading.Channels.Channel.CreateBounded<int>(new System.Threading.Channels.BoundedChannelOptions(1)
+        {
+            SingleReader = true,
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest
+        });
+    private BitmapSource? _displayed;
+    private int _displayedIndex = -1;
+    private GifEditOptions _options = new();
 
     private GifInfo _info;
     private int _first;
@@ -43,129 +47,202 @@ public partial class GifEditorWindow : Window
     private bool _dismissing;
     private IReadOnlyList<BitmapSource?> _filmstrip = Array.Empty<BitmapSource?>();
 
-    public GifEditorWindow(string gifPath, SettingsService settings, HistoryService history)
+    public GifEditorWindow(string gifPath, SettingsService settings, HistoryService history,
+        System.Drawing.Rectangle? targetWorkingArea = null)
     {
+        if (Application.Current is null) ThemeResources.EnsureLoaded(Resources);
         InitializeComponent();
+        MonitorPlacement.ForRegion(targetWorkingArea).CenterOnOpen(this);
         _gifPath = gifPath;
         _settings = settings;
         _history = history;
-        Title = $"WinShot — Trim {Path.GetFileName(gifPath)}";
+        Title = $"WinShot — Edit {Path.GetFileName(gifPath)}";
 
         _playback.Tick += (_, _) => Step();
         Closed += (_, _) =>
         {
             _closed = true;
             _playback.Stop();
-            _decoded.Clear();
+            _playing = false;
+            _lifetime.Cancel();
+            _requests.Writer.TryComplete();
+            _saveCancellation?.Cancel();
+            _lifetime.Dispose();
+            WindowMotion.StopWaitingPulse(StatusText);
+            Preview.Source = _displayed = null;
+            FilmstripItems.Items.Clear();
+            _filmstrip = Array.Empty<BitmapSource?>();
             MemoryCleanup.Request();
         };
 
         StatusText.Text = "Loading frames…";
-        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(Load));
+        BtnPlay.IsEnabled = BtnSave.IsEnabled = TimelineTrack.IsEnabled = Options.IsEnabled = false;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (!_closed) _ = LoadAsync(_lifetime.Token);
+        }));
         DarkTitleBar.Apply(this);
         // The window arrives and leaves the way every other surface in the sweep does.
         Loaded += (_, _) => WindowMotion.PlayEntrance(ShellRoot, ShellScale);
     }
 
-    private void Load()
+    private async Task LoadAsync(CancellationToken token)
     {
-        if (_closed)
-            return;
-
         try
         {
-            _info = GifEditing.Read(_gifPath);
+            await Task.Run(() => DecodeAsync(token), token);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (_closed) return;
             Log.Error($"Failed to read {_gifPath}", ex);
-            StatusText.Text = "This GIF could not be read.";
-            BtnSave.IsEnabled = false;
-            return;
+            StopPlayback();
+            StatusText.Text = "Could not read this GIF. Reopen the original and try again.";
+            BtnPlay.IsEnabled = BtnSave.IsEnabled = TimelineTrack.IsEnabled = Options.IsEnabled = false;
         }
+    }
 
-        if (!_info.IsUsable)
+    // One decoder owns the source. A drag replaces queued work instead of building
+    // a backlog of obsolete full-resolution frame requests.
+    private async Task DecodeAsync(CancellationToken token)
+    {
+        using SD.Image image = SD.Image.FromFile(_gifPath);
+        var info = GifEditing.Describe(image);
+        if (!info.IsUsable) throw new InvalidDataException("The GIF has no frames.");
+        var dimension = new SD.Imaging.FrameDimension(image.FrameDimensionsList[0]);
+        BitmapSource Decode(int index, int width, int height)
         {
-            StatusText.Text = "This GIF has no frames to trim.";
-            BtnSave.IsEnabled = false;
-            return;
+            token.ThrowIfCancellationRequested();
+            image.SelectActiveFrame(dimension, index);
+            using var bitmap = new SD.Bitmap(image, width, height);
+            var data = bitmap.LockBits(new SD.Rectangle(0, 0, width, height),
+                SD.Imaging.ImageLockMode.ReadOnly, SD.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                var source = BitmapSource.Create(width, height, 96, 96,
+                    System.Windows.Media.PixelFormats.Pbgra32, null, data.Scan0, checked(data.Stride * height), data.Stride);
+                source.Freeze();
+                return source;
+            }
+            finally { bitmap.UnlockBits(data); }
         }
 
-        _first = 0;
-        _last = _info.FrameCount - 1;
-        _current = 0;
-        _playback.Interval = TimeSpan.FromSeconds(_info.FrameSeconds);
-        StatusText.Text = "";
-        BuildFilmstrip();
-        ShowFrame(0);
-        UpdateTrimUi();
+        var first = Decode(0, info.Width, info.Height);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed) return;
+            _info = info;
+            _last = info.FrameCount - 1;
+            SetSavingUi(false);
+            StatusText.Text = "";
+            Display(0, first);
+            UpdateTrimUi();
+        }, DispatcherPriority.Normal, token);
+
+        int thumbWidth = Math.Clamp((int)Math.Round((double)ThumbHeight * info.Width / info.Height), 1, 512);
+        var frames = new BitmapSource[FilmstripFrames];
+        for (int i = 0; i < frames.Length; i++)
+            frames[i] = Decode((int)Math.Round((i + 0.5) * (info.FrameCount - 1) / frames.Length), thumbWidth, ThumbHeight);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (_closed) return;
+            _filmstrip = frames;
+            LayOutFilmstrip();
+        }, DispatcherPriority.Background, token);
+
+        // Bound retained pixels as well as frame count for high-resolution recordings.
+        int capacity = (int)Math.Clamp(32L * 1024 * 1024 / (4L * info.Width * info.Height), 1, 32);
+        var cache = new Dictionary<int, BitmapSource> { [0] = first };
+        var order = new Queue<int>();
+        order.Enqueue(0);
+        await foreach (int index in _requests.Reader.ReadAllAsync(token))
+        {
+            if (!cache.TryGetValue(index, out var source))
+            {
+                if (cache.Count >= capacity) cache.Remove(order.Dequeue());
+                source = Decode(index, info.Width, info.Height);
+                cache[index] = source;
+                order.Enqueue(index);
+            }
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (!_closed && index == _current) Display(index, source);
+            }, DispatcherPriority.Normal, token);
+        }
     }
 
-    // ---- preview -----------------------------------------------------------------
-
-    private BitmapSource? Frame(int index)
+    private void Display(int index, BitmapSource source)
     {
-        if (_decoded.TryGetValue(index, out BitmapSource? cached))
-            return cached;
-
-        using SD.Bitmap? bitmap = GifEditing.ReadFrame(_gifPath, index);
-        if (bitmap is null)
-            return null;
-
-        BitmapSource source = ToBitmapSource(bitmap);
-        // A long GIF decoded frame by frame would otherwise hold every frame at full size.
-        if (_decoded.Count > 64)
-            _decoded.Clear();
-        _decoded[index] = source;
-        return source;
-    }
-
-    private static BitmapSource ToBitmapSource(SD.Bitmap bitmap)
-    {
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, SD.Imaging.ImageFormat.Png);
-        stream.Position = 0;
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
+        _displayed = source;
+        _displayedIndex = index;
+        var rect = _options.Crop(_info);
+        Preview.Source = rect.Width == _info.Width && rect.Height == _info.Height ? source :
+            new CroppedBitmap(source, new Int32Rect(rect.X, rect.Y, rect.Width, rect.Height));
+        FrameLabel.Text = $"{index + 1} / {_info.FrameCount}";
+        _playback.Interval = TimeSpan.FromMilliseconds(_options.Delay(_info) * 10);
+        if (_playing) _playback.Start();
     }
 
     private void ShowFrame(int index)
     {
-        if (!_info.IsUsable)
-            return;
-
+        if (_closed || !_info.IsUsable) return;
         _current = Math.Clamp(index, 0, _info.FrameCount - 1);
-        Preview.Source = Frame(_current);
-        FrameLabel.Text = $"{_current + 1} / {_info.FrameCount}";
         UpdatePlayhead();
+        if (_displayedIndex != _current)
+        {
+            _playback.Stop();
+            _requests.Writer.TryWrite(_current);
+        }
+        else if (_playing) _playback.Start();
+    }
+
+    private void StopPlayback()
+    {
+        _playing = false;
+        _playback.Stop();
+        BtnPlay.Content = "Play";
+    }
+
+    private void OnOptionsChanged(object sender, RoutedEventArgs e)
+    {
+        if (_closed || !_info.IsUsable || _saving) return;
+        _options = new GifEditOptions(
+            CropCombo.SelectedIndex switch { 1 => 1, 2 => 16d / 9, 3 => 4d / 3, 4 => 9d / 16, _ => 0 },
+            ResizeCombo.SelectedIndex switch { 1 => .75, 2 => .5, 3 => .25, _ => 1 },
+            FPSCombo.SelectedIndex switch { 1 => 5, 2 => 10, 3 => 15, 4 => 20, 5 => 25, 6 => 50, _ => 0 },
+            SpeedCombo.SelectedIndex switch { 0 => .5, 2 => 1.5, 3 => 2, _ => 1 },
+            LoopCheck.IsChecked == true);
+        MarkEdited();
+        if (_displayed is not null) Display(_displayedIndex, _displayed);
+        UpdateTrimUi();
+    }
+
+    private void MarkEdited()
+    {
+        _savedCurrentRange = false;
+        BtnSave.Content = "Save GIF";
+        BtnSave.IsEnabled = true;
+        StatusText.Text = "";
     }
 
     private void OnPlayPause(object sender, RoutedEventArgs e)
     {
-        if (!_info.IsUsable || _saving)
+        if (_closed || !_info.IsUsable || _saving)
             return;
 
-        _playing = !_playing;
-        BtnPlay.Content = _playing ? "Pause" : "Play";
-        if (_playing)
-        {
-            if (_current >= _last)
-                ShowFrame(_first);
-            _playback.Start();
-        }
-        else
-        {
-            _playback.Stop();
-        }
+        if (_playing) { StopPlayback(); return; }
+        _playing = true;
+        BtnPlay.Content = "Pause";
+        ShowFrame(_current < _first || _current >= _last ? _first : _current);
     }
 
-    /// <summary>Playback loops the kept range, so what you see is what you are about to save.</summary>
-    private void Step() => ShowFrame(_current >= _last ? _first : _current + 1);
+    private void Step()
+    {
+        if (!_playing || _closed) return;
+        if (_current >= _last && !_options.Loop) StopPlayback();
+        else ShowFrame(_current >= _last ? _first : _current + 1);
+    }
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
@@ -176,34 +253,29 @@ public partial class GifEditorWindow : Window
             return;
         }
 
-        if (e.Key == Key.Escape && !_saving)
+        if (e.Key == Key.Escape)
         {
-            Dismiss();
+            if (_saving) CancelSave();
+            else Dismiss();
             e.Handled = true;
             return;
         }
 
-        if (e.Key == Key.Space &&
-            Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase &&
-            Keyboard.FocusedElement is not System.Windows.Controls.Primitives.Thumb)
+        if (_saving || !_info.IsUsable || Keyboard.FocusedElement is ComboBox ||
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return;
+        if (e.Key == Key.Space && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase)
         {
-            OnPlayPause(BtnPlay, new RoutedEventArgs());
-            e.Handled = true;
+            if (!e.IsRepeat) OnPlayPause(BtnPlay, new RoutedEventArgs());
         }
-    }
-
-    // ---- filmstrip ---------------------------------------------------------------
-
-    private void BuildFilmstrip()
-    {
-        var frames = new List<BitmapSource?>(FilmstripFrames);
-        for (int i = 0; i < FilmstripFrames; i++)
+        else if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None) SetRange(_current, _last, true);
+        else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.None) SetRange(_first, _current, false);
+        else if (TryFrameStep(e, out int step) || e.Key is Key.Home or Key.End)
         {
-            int index = (int)Math.Round((i + 0.5) * (_info.FrameCount - 1) / FilmstripFrames);
-            frames.Add(Frame(Math.Clamp(index, 0, _info.FrameCount - 1)));
+            StopPlayback();
+            ShowFrame(e.Key == Key.Home ? _first : e.Key == Key.End ? _last : _current + step);
         }
-        _filmstrip = frames;
-        LayOutFilmstrip();
+        else return;
+        e.Handled = true;
     }
 
     private void LayOutFilmstrip()
@@ -212,7 +284,7 @@ public partial class GifEditorWindow : Window
             return;
 
         FilmstripItems.Items.Clear();
-        double span = Math.Max(1, TimelineTrack.ActualWidth);
+        double span = Math.Max(1, TimelineCanvas.ActualWidth);
         double step = span / _filmstrip.Count;
         for (int i = 0; i < _filmstrip.Count; i++)
         {
@@ -233,7 +305,7 @@ public partial class GifEditorWindow : Window
 
     // ---- timeline ----------------------------------------------------------------
 
-    private double TimelineSpan => Math.Max(1, TimelineTrack.ActualWidth - (ThumbWidth * 2));
+    private double TimelineSpan => Math.Max(1, TimelineCanvas.ActualWidth - (ThumbWidth * 2));
 
     private double FrameToX(int frame)
     {
@@ -262,8 +334,9 @@ public partial class GifEditorWindow : Window
             (ReferenceEquals(fe, TrimStartThumb) || ReferenceEquals(fe, TrimEndThumb)))
             return;
 
-        _scrubbing = true;
-        TimelineTrack.CaptureMouse();
+        StopPlayback();
+        TimelineTrack.Focus();
+        _scrubbing = TimelineTrack.CaptureMouse();
         ShowFrame(XToFrame(e.GetPosition(TimelineCanvas).X));
     }
 
@@ -310,43 +383,30 @@ public partial class GifEditorWindow : Window
     private static bool TryFrameStep(KeyEventArgs e, out int step)
     {
         int direction = e.Key switch { Key.Left => -1, Key.Right => 1, _ => 0 };
-        step = direction * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1);
+        step = direction * (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? 50 :
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1);
         return direction != 0;
     }
 
     /// <summary>Applies a new kept range, keeping at least one frame and never inverting.</summary>
     private void SetRange(int first, int last, bool previewFirst)
     {
-        if (!_info.IsUsable || _saving)
+        if (_closed || !_info.IsUsable || _saving)
             return;
 
-        int max = _info.FrameCount - 1;
-        _first = Math.Clamp(first, 0, max);
-        _last = Math.Clamp(last, 0, max);
-        if (_last < _first)
-        {
-            if (previewFirst)
-                _last = _first;
-            else
-                _first = _last;
-        }
-
-        // A different range is a different file, so Save comes back. Any flash still showing
-        // restores this same label when its beat ends, so it needs no cancelling.
-        if (_savedCurrentRange)
-        {
-            _savedCurrentRange = false;
-            BtnSave.Content = "Save trimmed";
-            BtnSave.IsEnabled = true;
-        }
-
+        StopPlayback();
+        int newFirst = Math.Clamp(first, 0, _last);
+        int newLast = Math.Clamp(last, newFirst, _info.FrameCount - 1);
+        if (_first != newFirst || _last != newLast) MarkEdited();
+        _first = newFirst;
+        _last = newLast;
         ShowFrame(previewFirst ? _first : _last);
         UpdateTrimUi();
     }
 
     private void UpdateTrimUi()
     {
-        if (TimelineTrack is null || TrimStartThumb is null || TrimEndThumb is null)
+        if (!_info.IsUsable || TimelineTrack is null || TrimStartThumb is null || TrimEndThumb is null)
             return;
 
         double startX = FrameToX(_first);
@@ -361,7 +421,7 @@ public partial class GifEditorWindow : Window
         LeftDim.Width = Math.Max(0, startX);
         LeftDim.Height = height;
         Canvas.SetLeft(RightDim, endX);
-        RightDim.Width = Math.Max(0, TimelineTrack.ActualWidth - endX);
+        RightDim.Width = Math.Max(0, TimelineCanvas.ActualWidth - endX);
         RightDim.Height = height;
 
         Canvas.SetLeft(SelectionBorder, startX);
@@ -372,16 +432,17 @@ public partial class GifEditorWindow : Window
         TrimStartLabel.Text = $"In {_first + 1}";
         TrimEndLabel.Text = $"Out {_last + 1}";
         TrimRangeLabel.Text = kept == 1 ? "1 frame" : $"{kept} frames";
+        var size = _options.Size(_info);
+        int delay = _options.Delay(_info);
         OutputSummaryText.Text =
-            $"{_info.Width} × {_info.Height}  •  {_info.Fps} FPS  •  {kept} of {_info.FrameCount} frames" +
-            $"  •  {FormatSeconds(kept * _info.FrameSeconds)}";
+            $"{size.Width} × {size.Height}  ·  {100d / delay:0.#} FPS  ·  {FormatSeconds(kept * delay / 100d)}";
         UpdatePlayhead();
     }
 
     private static string FormatSeconds(double seconds)
     {
         var span = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return $"{(int)span.TotalMinutes}:{span.Seconds:00}";
+        return $"{(int)span.TotalMinutes}:{span.Seconds:00}.{span.Milliseconds / 10:00}";
     }
 
     private void UpdatePlayhead()
@@ -396,100 +457,98 @@ public partial class GifEditorWindow : Window
 
     private void OnCloseEditor(object sender, RoutedEventArgs e) => Dismiss();
 
-    /// <summary>Cancel and Escape reverse the entrance; the title-bar X stays instant, the way
-    /// every other window on Windows closes. Never during an encode — see OnClosing.</summary>
     private void Dismiss()
     {
-        if (_saving || _dismissing)
-            return;
+        if (_saving || _dismissing || _closed) return;
         _dismissing = true;
-        WindowMotion.PlayExit(ShellRoot, ShellScale, Close);
+        WindowMotion.PlayExit(ShellRoot, ShellScale, () => { if (!_closed) Close(); });
     }
 
-    /// <summary>
-    /// The encode is already running and its output is already being written, so the window has
-    /// to stay up to finish the history entry and the completion card. Close and Escape are
-    /// guarded the same way; without this the title-bar X left a trimmed GIF on disk that the
-    /// app never told the user about.
-    /// </summary>
-    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    private void OnCancelExport(object sender, RoutedEventArgs e) => CancelSave();
+
+    private void CancelSave()
     {
-        if (_saving)
-            e.Cancel = true;
-        base.OnClosing(e);
+        if (_saveCancellation is null) return;
+        _saveCancellation.Cancel();
+        BtnCancelExport.IsEnabled = false;
+        StatusText.Text = "Canceling export…";
     }
 
-    private async void OnSave(object sender, RoutedEventArgs e)
-    {
-        if (_saving || _savedCurrentRange || !_info.IsUsable)
-            return;
+    private void OnSave(object sender, RoutedEventArgs e) => _ = SaveAsync();
 
+    private async Task SaveAsync()
+    {
+        if (_closed || _dismissing || _saving || _savedCurrentRange || !_info.IsUsable) return;
+        using var cancellation = new CancellationTokenSource();
+        _saveCancellation = cancellation;
         _saving = true;
-        _playing = false;
-        _playback.Stop();
-        BtnPlay.Content = "Play";
-        SetSavingUi(true);
-        StatusText.Text = "Saving…";
-        // The encode runs on a Task with nothing on screen moving; the two sibling surfaces
-        // both animate the same wait (the control bar's arc, the video editor's percentage).
-        WindowMotion.StartWaitingPulse(StatusText);
-
-        string source = _gifPath;
-        int first = _first;
-        int last = _last;
-        string destination = Path.Combine(
-            Path.GetDirectoryName(source)!,
-            VideoExportDestination.EditedFileName(source));
-        destination = UniquePath(destination);
-
-        int written = await Task.Run(() => GifEditing.Trim(source, destination, first, last));
-
-        if (_closed)
-            return;
-
-        _saving = false;
-        WindowMotion.StopWaitingPulse(StatusText);
-        SetSavingUi(false);
-        if (written <= 0)
-        {
-            StatusText.Text = "The GIF could not be saved. Nothing was changed.";
-            ThemedMessageDialog.Show(
-                this,
-                "Save failed",
-                "WinShot could not write the trimmed GIF. The original is untouched.");
-            return;
-        }
-
-        try { _history.AddFile(destination); }
-        catch (Exception ex) { Log.Error("Failed to add the trimmed GIF to history", ex); }
-
-        // This range is on disk now. The completion card appears bottom-right, away from the
-        // window, so a user who does not spot it clicks Save again — and used to get
-        // "foo (edited) (2).gif" and a duplicate history entry for the identical trim.
-        _savedCurrentRange = true;
-        BtnSave.IsEnabled = false;
-        ButtonFlash.Show(BtnSave, "Saved", "Save trimmed");
-        StatusText.Text = $"Saved {Path.GetFileName(destination)} — {written} frames";
-        Log.Info($"Trimmed GIF written to {destination} ({written} frames)");
         try
         {
-            RecordingCompletionOverlay.Show(
-                destination,
-                _settings,
-                onEdit: () => new GifEditorWindow(destination, _settings, _history).Show());
+            StopPlayback();
+            SetSavingUi(true);
+            StatusText.Text = "Saving…";
+            WindowMotion.StartWaitingPulse(StatusText);
+            int first = _first, last = _last;
+            var options = _options;
+            string destination = UniquePath(Path.Combine(
+                Path.GetDirectoryName(_gifPath)!, VideoExportDestination.EditedFileName(_gifPath)));
+            int previous = -1;
+            var progress = new Progress<int>(percent =>
+            {
+                if (!_closed && _saveCancellation == cancellation && !cancellation.IsCancellationRequested)
+                    StatusText.Text = $"Saving… {percent}%";
+            });
+            int written = await Task.Run(() => GifEditing.Export(_gifPath, destination, first, last,
+                options, cancellation.Token, count =>
+                {
+                    int percent = (int)(100L * count / (last - first + 1));
+                    if (previous == percent) return;
+                    previous = percent;
+                    ((IProgress<int>)progress).Report(percent);
+                }));
+            try { _history.AddFile(destination); }
+            catch (Exception ex) { Log.Error("Failed to add the edited GIF to history", ex); }
+            if (_closed) return;
+            _savedCurrentRange = true;
+            BtnSave.Content = "Saved";
+            StatusText.Text = $"Saved {Path.GetFileName(destination)} · {written} frames";
+            try
+            {
+                var area = MonitorPlacement.ForWindow(this).WorkingArea;
+                RecordingCompletionOverlay.Show(destination, _settings,
+                    onEdit: () => new GifEditorWindow(destination, _settings, _history, area).Show(),
+                    targetWorkingArea: area);
+            }
+            catch (Exception ex) { Log.Error("Failed to show the GIF completion card", ex); }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!_closed) StatusText.Text = "Export canceled. The original is unchanged.";
         }
         catch (Exception ex)
         {
-            Log.Error("Failed to show the completion card for a trimmed GIF", ex);
+            Log.Error($"GIF export failed for {_gifPath}", ex);
+            if (!_closed) StatusText.Text = "Save failed. Check the file, folder permissions and free space.";
+        }
+        finally
+        {
+            _saveCancellation = null;
+            _saving = false;
+            if (!_closed)
+            {
+                WindowMotion.StopWaitingPulse(StatusText);
+                SetSavingUi(false);
+            }
         }
     }
 
     private void SetSavingUi(bool saving)
     {
         BtnSave.IsEnabled = !saving && !_savedCurrentRange;
-        BtnClose.IsEnabled = !saving;
-        BtnPlay.IsEnabled = !saving;
-        TimelineTrack.IsEnabled = !saving;
+        BtnClose.Visibility = saving ? Visibility.Collapsed : Visibility.Visible;
+        BtnCancelExport.Visibility = saving ? Visibility.Visible : Visibility.Collapsed;
+        BtnCancelExport.IsEnabled = saving;
+        BtnPlay.IsEnabled = TimelineTrack.IsEnabled = Options.IsEnabled = !saving;
     }
 
     /// <summary>Never overwrite a neighbour: the same rule the recording finalizer follows.</summary>

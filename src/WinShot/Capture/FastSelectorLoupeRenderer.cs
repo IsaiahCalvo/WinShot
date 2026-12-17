@@ -1,6 +1,5 @@
-﻿using WinShot.Core;
+using WinShot.Core;
 using SD = System.Drawing;
-using WF = System.Windows.Forms;
 
 namespace WinShot.Capture;
 
@@ -14,8 +13,9 @@ namespace WinShot.Capture;
 /// </summary>
 internal static class FastSelectorLoupeRenderer
 {
-    private const int LoupeSize = 120;
-    private const int LoupeZoom = 8;
+    internal const int Cells = 15;
+    internal static int CellSize(double scale) => Px(8, scale);
+    private static int Edge(double scale) => Cells * CellSize(scale);
     private static bool _failureLogged;
 
     private static int Px(int logical, double scale) =>
@@ -41,8 +41,8 @@ internal static class FastSelectorLoupeRenderer
             virtualScreen,
             cursorClient,
             cursorScreen,
-            Px(LoupeSize, scale),
-            Px(LoupeZoom, scale),
+            Edge(scale),
+            CellSize(scale),
             dragSize,
             scale);
         if (!loupe.IsVisible)
@@ -62,11 +62,9 @@ internal static class FastSelectorLoupeRenderer
                 : new SD.Rectangle(SD.Point.Empty, sample.Size);
             SD.Color pixel = ReadTargetPixel(sample,
                 new SD.Point(source.X + loupe.TargetSample.X, source.Y + loupe.TargetSample.Y));
-            string hex = $"#{pixel.R:X2}{pixel.G:X2}{pixel.B:X2}";
-            DrawShadow(g, loupe, scale);
-            DrawSample(g, sample, source, loupe, scale);
-            DrawFrame(g, loupe, scale);
-            DrawLabel(g, clientSize, loupe, hex, pixel, scale);
+            DrawLens(g, sample, source, loupe.Bounds, loupe, scale);
+            ScreenColorPreview.DrawLabel(g, LabelBounds(clientSize, loupe.Bounds, scale),
+                pixel, scale, loupe.Coordinates);
         }
         catch (Exception ex)
         {
@@ -90,15 +88,11 @@ internal static class FastSelectorLoupeRenderer
     {
         var loupe = FastSelectorLoupeLayout.Calculate(
             clientSize, virtualScreen, cursorClient, cursorScreen,
-            Px(LoupeSize, scale), Px(LoupeZoom, scale), default, scale);
+            Edge(scale), CellSize(scale), default, scale);
         if (!loupe.IsVisible)
             return SD.Rectangle.Empty;
 
-        int pillH = LabelHeight(scale);
-        int pillTop = Math.Clamp(
-            loupe.Bounds.Bottom + Px(PillGap, scale), 0, Math.Max(0, clientSize.Height - pillH));
-        return SD.Rectangle.FromLTRB(
-            loupe.Bounds.Left, loupe.Bounds.Top, loupe.Bounds.Right, pillTop + pillH);
+        return SD.Rectangle.Union(loupe.Bounds, LabelBounds(clientSize, loupe.Bounds, scale));
     }
 
     /// <summary>How far the drop shadow's outermost ring reaches past the box, in LOGICAL px.
@@ -126,17 +120,18 @@ internal static class FastSelectorLoupeRenderer
         // The shadow's outermost ring plus its pen width, and the one logical px it is nudged
         // down by. Applied on all four sides: over-invalidating a few px costs a repaint, and
         // under-invalidating by one leaves a hairline of the old loupe on screen.
-        int margin = Px(ShadowReach, scale) + (int)Stroke(2, scale) + Px(1, scale);
-        occupied.Inflate(margin, margin);
-        return occupied;
+        return InkBounds(occupied, scale);
     }
 
-    private static SD.Color ReadTargetPixel(SD.Bitmap sample, SD.Point target)
+    internal static SD.Rectangle InkBounds(SD.Rectangle bounds, double scale)
     {
-        int x = Math.Clamp(target.X, 0, sample.Width - 1);
-        int y = Math.Clamp(target.Y, 0, sample.Height - 1);
-        return sample.GetPixel(x, y);
+        int margin = Px(ShadowReach, scale) + (int)Stroke(2, scale) + Px(1, scale);
+        bounds.Inflate(margin, margin);
+        return bounds;
     }
+
+    private static SD.Color ReadTargetPixel(SD.Bitmap sample, SD.Point target) =>
+        WinShot.Editor.EyedropperSampler.SampleAt(sample, target);
 
     /// <summary>Soft drop shadow under the loupe, drawn as a few concentric rounded
     /// rectangles with increasing transparency to fake a blur.</summary>
@@ -158,19 +153,35 @@ internal static class FastSelectorLoupeRenderer
         g.SmoothingMode = prevSmoothing;
     }
 
-    private static void DrawSample(
-        SD.Graphics g, SD.Bitmap sample, SD.Rectangle source, FastSelectorLoupe loupe, double scale)
+    internal static void DrawLens(SD.Graphics g, SD.Bitmap sample, SD.Rectangle source, SD.Rectangle destination,
+        FastSelectorLoupe loupe, double scale)
     {
+        DrawShadow(g, loupe, scale);
         var state = g.Save();
         using var clip = GdiPaths.RoundedRect(loupe.Bounds, loupe.CornerRadius);
-        g.SetClip(clip, SD.Drawing2D.CombineMode.Intersect);
+        try
+        {
+            g.SetClip(clip, SD.Drawing2D.CombineMode.Intersect);
+            if (destination != loupe.Bounds || source.IsEmpty)
+            {
+                using var background = new SD.SolidBrush(ThemePalette.WindowBg);
+                g.FillRectangle(background, loupe.Bounds);
+            }
+            if (source.Width > 0 && source.Height > 0)
+                DrawNearestPixels(g, sample, source, destination);
+            DrawPixelGrid(g, loupe);
+            DrawCrosshair(g, loupe);
+            DrawTargetCell(g, loupe, scale);
+        }
+        finally { g.Restore(state); }
+        DrawFrame(g, loupe.Bounds, loupe.CornerRadius, scale);
+    }
+
+    private static void DrawNearestPixels(SD.Graphics g, SD.Bitmap sample, SD.Rectangle source, SD.Rectangle destination)
+    {
         g.InterpolationMode = SD.Drawing2D.InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = SD.Drawing2D.PixelOffsetMode.Half;
-        g.DrawImage(sample, loupe.Bounds, source, SD.GraphicsUnit.Pixel);
-        DrawPixelGrid(g, loupe);
-        DrawTargetCell(g, loupe, scale);
-        DrawCrosshair(g, loupe);
-        g.Restore(state);
+        g.DrawImage(sample, destination, source, SD.GraphicsUnit.Pixel);
     }
 
     /// <summary>Faint 1px gridlines every <c>zoom</c> device pixels so individual
@@ -225,7 +236,7 @@ internal static class FastSelectorLoupeRenderer
         g.DrawLine(bar, cx + gap, cy, bounds.Right, cy);
     }
 
-    private static void DrawFrame(SD.Graphics g, FastSelectorLoupe loupe, double scale)
+    private static void DrawFrame(SD.Graphics g, SD.Rectangle bounds, int cornerRadius, double scale)
     {
         var prevSmoothing = g.SmoothingMode;
         g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
@@ -235,87 +246,26 @@ internal static class FastSelectorLoupeRenderer
         // WindowBg written as a token, not as the same three bytes in decimal — this file
         // already spells it that way 46 lines down.
         using var border = new SD.Pen(SD.Color.FromArgb(190, ThemePalette.WindowBg), Stroke(1.5, scale));
-        using (var path = GdiPaths.RoundedRect(loupe.Bounds, loupe.CornerRadius))
+        using (var path = GdiPaths.RoundedRect(bounds, cornerRadius))
             g.DrawPath(border, path);
 
-        var inner = loupe.Bounds;
+        var inner = bounds;
         int hairline = Px(1, scale);
         inner.Inflate(-hairline, -hairline);
         using var innerLine = new SD.Pen(SD.Color.FromArgb(60, 255, 255, 255), Stroke(1, scale));
-        using (var innerPath = GdiPaths.RoundedRect(inner, Math.Max(2, loupe.CornerRadius - hairline)))
+        using (var innerPath = GdiPaths.RoundedRect(inner, Math.Max(2, cornerRadius - hairline)))
             g.DrawPath(innerLine, innerPath);
 
         g.SmoothingMode = prevSmoothing;
     }
 
-    /// <summary>Coordinate + hex readout in a small dark pill — the same material as
-    /// <see cref="SelectorChrome.DrawLabel"/>'s size pill — so the loupe's payload stays
-    /// readable over light desktop content, where shadowed bare text washes out.</summary>
-    private const int SwatchSize = 10;
-    private const int SwatchGap = 6;
-    private const int LineGap = 3;
-    private const int Pad = 6;
-    private const int PillRadius = 6;
-    /// <summary>Gap between the loupe box and its label pill, and the pill's left nudge.</summary>
-    private const int PillGap = 6;
-    private const int PillNudgeX = 2;
-
-    /// <summary>The caption font in PIXELS for this monitor. A Point font resolves against the
-    /// primary display's DPI, so the label grew while the box around it did not.</summary>
-    private static SD.Font CaptionFont(double scale) =>
-        ThemePalette.UiFontPx(ThemePalette.PxForPt(ThemePalette.TextCaptionPt, scale));
-
-    /// <summary>The label pill's height, which is two caption lines whatever they say.</summary>
-    private static int LabelHeight(double scale)
+    private static SD.Rectangle LabelBounds(SD.Size client, SD.Rectangle loupe, double scale)
     {
-        using var font = CaptionFont(scale);
-        int lineHeight = Math.Max(WF.TextRenderer.MeasureText("0", font).Height, Px(SwatchSize, scale));
-        return (lineHeight * 2) + Px(LineGap, scale) + (Px(Pad, scale) * 2);
-    }
-
-    private static void DrawLabel(
-        SD.Graphics g, SD.Size clientSize, FastSelectorLoupe loupe, string hex, SD.Color pixel, double scale)
-    {
-        using var font = CaptionFont(scale);
-        int swatchSize = Px(SwatchSize, scale);
-        int swatchGap = Px(SwatchGap, scale);
-        int lineGap = Px(LineGap, scale);
-        int pad = Px(Pad, scale);
-        SD.Size coordSize = WF.TextRenderer.MeasureText(loupe.Coordinates, font);
-        SD.Size hexSize = WF.TextRenderer.MeasureText(hex, font);
-
-        int lineHeight = Math.Max(coordSize.Height, Math.Max(hexSize.Height, swatchSize));
-        int blockW = Math.Max(coordSize.Width, swatchSize + swatchGap + hexSize.Width);
-        int pillW = blockW + pad * 2;
-        int pillH = lineHeight * 2 + lineGap + pad * 2;
-
-        int pillLeft = Math.Clamp(
-            loupe.Bounds.Left + Px(PillNudgeX, scale), 0, Math.Max(0, clientSize.Width - pillW));
-        int pillTop = Math.Clamp(
-            loupe.Bounds.Bottom + Px(PillGap, scale), 0, Math.Max(0, clientSize.Height - pillH));
-
-        var prevSmoothing = g.SmoothingMode;
-        g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
-        using (var path = GdiPaths.RoundedRect(
-            new SD.Rectangle(pillLeft, pillTop, pillW, pillH), Px(PillRadius, scale)))
-        using (var bgBrush = new SD.SolidBrush(SD.Color.FromArgb(235, ThemePalette.WindowBg)))
-            g.FillPath(bgBrush, path);
-        g.SmoothingMode = prevSmoothing;
-
-        int left = pillLeft + pad;
-        int top = pillTop + pad;
-
-        // Line 1: coordinates.
-        WF.TextRenderer.DrawText(g, loupe.Coordinates, font, new SD.Point(left, top), ThemePalette.TextPrimary);
-
-        // Line 2: hex swatch + value.
-        int line2Top = top + lineHeight + lineGap;
-        var swatch = new SD.Rectangle(left, line2Top + (lineHeight - swatchSize) / 2, swatchSize, swatchSize);
-        using (var swatchBrush = new SD.SolidBrush(SD.Color.FromArgb(255, pixel.R, pixel.G, pixel.B)))
-            g.FillRectangle(swatchBrush, swatch);
-        using (var swatchBorder = new SD.Pen(SD.Color.FromArgb(200, 0, 0, 0), Stroke(1, scale)))
-            g.DrawRectangle(swatchBorder, swatch);
-        WF.TextRenderer.DrawText(
-            g, hex, font, new SD.Point(left + swatchSize + swatchGap, line2Top), ThemePalette.TextPrimary);
+        var label = ScreenColorPreview.LabelSize(client, scale, showDetails: true);
+        int gap = Px(6, scale);
+        int left = Math.Clamp(loupe.Left, 0, client.Width - label.Width);
+        int below = loupe.Bottom + gap;
+        int top = below + label.Height <= client.Height ? below : loupe.Top - gap - label.Height;
+        return new SD.Rectangle(left, Math.Clamp(top, 0, client.Height - label.Height), label.Width, label.Height);
     }
 }

@@ -38,6 +38,9 @@ public partial class HistoryWindow : Window
     private readonly HashSet<string> _rotating = new(StringComparer.OrdinalIgnoreCase);
     private ObservableCollection<HistoryItem> _items => _paging.VisibleItems;
     private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _thumbnailCts;
+    private readonly HistoryThumbnailCache _thumbnails = new();
+    private readonly SemaphoreSlim _decoding = new(ThumbnailDecodeParallelism);
     private string _filter = "all";
     private string _query = string.Empty;
     private System.Windows.Threading.DispatcherTimer? _searchDelay;
@@ -85,6 +88,11 @@ public partial class HistoryWindow : Window
 
         ItemsList.ItemsSource = _items;
         ItemsList.SelectionChanged += OnSelectionChanged;
+        ItemsList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
+        {
+            if (e.OriginalSource is ScrollViewer viewer && !_closed)
+                _ = RefreshThumbnailsAsync(viewer);
+        }));
 
         Loaded += (_, _) =>
         {
@@ -106,6 +114,9 @@ public partial class HistoryWindow : Window
             // empty-state fade, which would outlive the window and hold the animation clock.
             _closed = true;
             _loadCts?.Cancel();
+            _thumbnailCts?.Cancel();
+            _thumbnailCts?.Dispose();
+            _searchDelay?.Stop();
             StopWatcher();
             // History is going away; a preview left fading has nothing to fade in front of.
             _preview?.CloseNow();
@@ -297,31 +308,7 @@ public partial class HistoryWindow : Window
         return null;
     }
 
-    private void CenterOnWorkArea()
-    {
-        SD.Rectangle area = WF.Screen.FromPoint(WF.Cursor.Position).WorkingArea;
-        double dpiScale = GetCursorMonitorDpiScale();
-        SD.Rectangle placement = HistoryWindowPlacement.CenterInWorkArea(
-            area,
-            new Size(Width, Height),
-            dpiScale);
-        IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
-        if (!SetWindowPos(
-                hwnd,
-                IntPtr.Zero,
-                placement.Left,
-                placement.Top,
-                placement.Width,
-                placement.Height,
-                SwpNoZOrder | SwpNoActivate))
-        {
-            // SetWindowPos should be available on every supported Windows version.
-            // Keep a safe primary-monitor fallback if an unusual shell rejects it.
-            var fallback = SystemParameters.WorkArea;
-            Left = fallback.Left + (fallback.Width - Width) / 2;
-            Top = fallback.Top + (fallback.Height - Height) / 2;
-        }
-    }
+    private void CenterOnWorkArea() => MonitorPlacement.Active().CenterWindow(this);
 
     private void ApplyParkedWindowStyle(bool parked)
     {
@@ -488,8 +475,8 @@ public partial class HistoryWindow : Window
 
     private void ClearLoadedItems()
     {
-        foreach (var item in _paging.AllItems)
-            item.Thumbnail = null;
+        _thumbnails.Clear();
+        _selectionAnchor = _previewItem = _dragItem = _pendingSelectionClick = null;
         _paging.Clear();
         UpdateCount();
         UpdateEmptyState();
@@ -534,9 +521,9 @@ public partial class HistoryWindow : Window
             (e.Key == Key.Right || e.Key == Key.Down || e.Key == Key.PageDown) &&
             ItemsList.SelectedIndex >= _items.Count - 1)
         {
-            IReadOnlyList<HistoryItem> added = _paging.LoadNextPage();
+            _paging.LoadNextPage();
             UpdateCollectionState();
-            _ = LoadThumbnailsSafelyAsync(added, _loadCts?.Token ?? CancellationToken.None);
+            _ = RefreshThumbnailsAsync();
         }
 
         base.OnPreviewKeyDown(e);
@@ -573,7 +560,7 @@ public partial class HistoryWindow : Window
         {
             HistoryItem item = kept.TryGetValue(file, out HistoryItem? existing) && Reusable(existing)
                 ? existing
-                : new HistoryItem(file);
+                : new HistoryItem(file) { ThumbnailInRange = false };
             newItems.Add(item);
             live.Add(item);
         }
@@ -601,6 +588,7 @@ public partial class HistoryWindow : Window
         if (_closed) return;
 
         _loadCts?.Cancel();
+        _thumbnailCts?.Cancel();
         var cts = _loadCts = new CancellationTokenSource();
         try
         {
@@ -618,7 +606,7 @@ public partial class HistoryWindow : Window
             (List<HistoryItem> newItems, HashSet<HistoryItem> live) =
                 await Task.Run(() => DiffItems(files, previousItems), cts.Token).ConfigureAwait(false);
 
-            IReadOnlyList<HistoryItem> visibleItems = Array.Empty<HistoryItem>();
+            Task thumbnails = Task.CompletedTask;
             await Dispatcher.InvokeAsync(() =>
             {
                 cts.Token.ThrowIfCancellationRequested();
@@ -656,12 +644,9 @@ public partial class HistoryWindow : Window
                 if (_items.Count > 0 && !ItemsList.IsKeyboardFocusWithin && IsActive)
                     Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => ItemsList.Focus()));
 
-                visibleItems = _items.ToList();
+                thumbnails = RefreshThumbnailsAsync(force: true);
             });
-
-            // Decode only the bounded visible page. A 5,000-file library therefore
-            // starts with at most 200 thumbnail decodes and card visuals.
-            await LoadThumbnailsAsync(visibleItems, cts.Token).ConfigureAwait(false);
+            await thumbnails.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -788,43 +773,38 @@ public partial class HistoryWindow : Window
     /// <summary>How many thumbnails decode at once. Enough to hide the latency, few enough
     /// that a 200-card page does not take the whole thread pool away from the capture flow.</summary>
     internal static readonly int ThumbnailDecodeParallelism =
-        Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
+        Math.Clamp(Environment.ProcessorCount / 2, 2, 3);
 
     /// <summary>The tile's thumbnail frame, in DIPs (HistoryWindow.xaml's card width).</summary>
     private const double TileThumbnailWidth = 260;
 
-    /// <summary>
-    /// How wide a tile thumbnail decodes, in real pixels. The frame is 260 DIP, so a fixed 180 px
-    /// decode was a 1.44× upscale at 100 %, 2.17× at 150 % and 2.89× at 200 % — a soft grid on
-    /// exactly the frame the shimmer and the fade-up put the user's eye on. The drag ghost already
-    /// sizes its decode this way; this is the call site that was left on the default.
-    ///
-    /// Capped at 2× because a page is 200 tiles and every one of them is a live bitmap: 260 DIP
-    /// at 200 % is already ~136 MB of thumbnails, and a 300 % monitor would take it past 300.
-    /// Beyond that cap the grid is very slightly soft, which is the cheaper of the two costs.
-    /// </summary>
+    // Match the 260 x 164 DIP tile up to 200% scaling.
     internal static int TileThumbnailPixelWidth(double dpiScale) =>
         (int)Math.Round(TileThumbnailWidth * Math.Clamp(dpiScale, 1d, 2d));
 
-    private static BitmapImage? TryLoadThumbnail(string path, int decodePixelWidth = 180)
+    private Task RefreshThumbnailsAsync(ScrollViewer? viewer = null, bool force = false)
     {
-        try
+        if (_closed) return Task.CompletedTask;
+        viewer ??= FindDescendant<ScrollViewer>(ItemsList);
+        int first = 0, count = 24;
+        // CanContentScroll=False gives pixel offsets in the wrap panel. Keep
+        // two spare rows on each side so a small scroll needs no new decodes.
+        if (viewer is not null && ItemsList.ItemContainerGenerator.ContainerFromIndex(0)
+            is FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 } card)
         {
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.UriSource = new Uri(path);
-            bmp.DecodePixelWidth = decodePixelWidth;
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
+            int columns = Math.Max(1, (int)Math.Floor(viewer.ViewportWidth / card.ActualWidth));
+            int row = (int)(viewer.VerticalOffset / card.ActualHeight);
+            int rows = (int)Math.Ceiling(viewer.ViewportHeight / card.ActualHeight) + 1;
+            first = Math.Max(0, row - 2) * columns;
+            count = Math.Min(HistoryThumbnailCache.Capacity, (rows + 4) * columns);
         }
-        catch (Exception ex)
-        {
-            Log.Error($"Failed to load thumbnail for {path}", ex);
-            return null;
-        }
+
+        var items = _items.Skip(first).Take(count).ToArray();
+        if (!_thumbnails.Retain(items) && !force) return Task.CompletedTask;
+        _thumbnailCts?.Cancel();
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = new CancellationTokenSource();
+        return LoadThumbnailsSafelyAsync(items, _thumbnailCts.Token);
     }
 
     private async Task LoadThumbnailsAsync(
@@ -843,21 +823,19 @@ public partial class HistoryWindow : Window
             int decodeWidth = await Dispatcher.InvokeAsync(
                 () => TileThumbnailPixelWidth(VisualTreeHelper.GetDpi(this).DpiScaleX));
 
-            // A page is 200 files; decoding them one after another is why the grid used to fill in
-            // visibly, top to bottom, over a static placeholder. They decode together instead, with
-            // a cap so a big page cannot swamp the thread pool the rest of the app shares.
-            using var decoding = new SemaphoreSlim(ThumbnailDecodeParallelism);
+            int decodeHeight = (int)Math.Round(164 * decodeWidth / TileThumbnailWidth);
             await Task.WhenAll(pending.Select(async item =>
             {
-                await decoding.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await _decoding.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
                     BitmapImage? thumbnail = await Task.Run(
-                        () => TryLoadThumbnail(item.FilePath, decodeWidth),
+                        () => HistoryImageLoader.TryLoadThumbnail(item.FilePath, decodeWidth, decodeHeight),
                         cancellationToken).ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     await Dispatcher.InvokeAsync(() =>
                     {
+                        if (_closed || cancellationToken.IsCancellationRequested) return;
                         // Set first: the flag is what collapses the shimmer and raises the
                         // "can't read this" mark when the decode came back with nothing.
                         item.ThumbnailTried = true;
@@ -866,7 +844,7 @@ public partial class HistoryWindow : Window
                 }
                 finally
                 {
-                    decoding.Release();
+                    _decoding.Release();
                 }
             })).ConfigureAwait(false);
         }
@@ -894,6 +872,7 @@ public partial class HistoryWindow : Window
             cancellationToken.ThrowIfCancellationRequested();
             await Dispatcher.InvokeAsync(() =>
             {
+                if (_closed || cancellationToken.IsCancellationRequested) return;
                 item.VideoFrameTried = true;
                 item.Duration = duration;
                 // VideoThumbnail hands back a grey play-card for a clip it could not open, so in
@@ -951,7 +930,10 @@ public partial class HistoryWindow : Window
                 continue;
             }
             cancellationToken.ThrowIfCancellationRequested();
-            await Dispatcher.InvokeAsync(() => item.SourceAppIcon = icon);
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (!_closed && !cancellationToken.IsCancellationRequested) item.SourceAppIcon = icon;
+            });
         }
     }
 
@@ -996,7 +978,7 @@ public partial class HistoryWindow : Window
         ItemsList.SelectedItem = restored ?? _items.FirstOrDefault();
         _previewItem = ItemsList.SelectedItem as HistoryItem;
         UpdateCollectionState();
-        _ = LoadThumbnailsSafelyAsync(_items.ToList(), _loadCts?.Token ?? CancellationToken.None);
+        _ = RefreshThumbnailsAsync();
     }
 
     /// <summary>
@@ -1315,9 +1297,9 @@ public partial class HistoryWindow : Window
             : index + direction;
         if (direction > 0 && next >= _items.Count && _paging.HasMore)
         {
-            IReadOnlyList<HistoryItem> added = _paging.LoadNextPage();
+            _paging.LoadNextPage();
             UpdateCollectionState();
-            _ = LoadThumbnailsSafelyAsync(added, _loadCts?.Token ?? CancellationToken.None);
+            _ = RefreshThumbnailsAsync();
         }
         if (next < 0 || next >= _items.Count) return;
 
@@ -1556,7 +1538,7 @@ public partial class HistoryWindow : Window
             SetSelectionMode(false);
         else
             UpdateCollectionState();
-        _ = LoadThumbnailsSafelyAsync(_items.ToList(), _loadCts?.Token ?? CancellationToken.None);
+        _ = RefreshThumbnailsAsync();
         if (failed.Count > 0)
             ThemedMessageDialog.Show(DialogOwner, "Delete incomplete", $"WinShot could not delete {failed.Count:N0} selected item{(failed.Count == 1 ? string.Empty : "s")}.");
     }
@@ -1573,9 +1555,9 @@ public partial class HistoryWindow : Window
 
     private async void OnLoadMore(object sender, RoutedEventArgs e)
     {
-        IReadOnlyList<HistoryItem> added = _paging.LoadNextPage();
+        _paging.LoadNextPage();
         UpdateCollectionState();
-        await LoadThumbnailsSafelyAsync(added, _loadCts?.Token ?? CancellationToken.None);
+        await RefreshThumbnailsAsync();
     }
 
     private void OnTileMouseDown(object sender, MouseButtonEventArgs e)
@@ -1743,7 +1725,7 @@ public partial class HistoryWindow : Window
         // committed to the gesture — and is now only the fallback for a tile that has none yet.
         BitmapSource? thumbnail =
             DragPreview.Fit(item.Thumbnail, dpiScale)
-            ?? DragPreview.Fit(TryLoadThumbnail(item.FilePath, DragPreview.MaxEdgePixels(dpiScale)), dpiScale);
+            ?? DragPreview.Fit(HistoryImageLoader.TryLoadThumbnail(item.FilePath, DragPreview.MaxEdgePixels(dpiScale), DragPreview.MaxEdgePixels(dpiScale)), dpiScale);
         if (thumbnail is null)
             return null;
 
@@ -2062,7 +2044,7 @@ public partial class HistoryWindow : Window
         _paging.Remove(item);
         if (ReferenceEquals(_previewItem, item)) _previewItem = null;
         UpdateCollectionState();
-        _ = LoadThumbnailsSafelyAsync(_items.ToList(), _loadCts?.Token ?? CancellationToken.None);
+        _ = RefreshThumbnailsAsync();
 
         // Keep keyboard navigation flowing: select the next (or previous) tile.
         if (_items.Count > 0 && index >= 0)
@@ -2108,63 +2090,12 @@ public partial class HistoryWindow : Window
 
     private const int GwlExStyle = -20;
     private const int WsExTransparent = 0x00000020;
-    private const uint MonitorDefaultToNearest = 2;
-    private const int EffectiveDpi = 0;
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
-
-    private static double GetCursorMonitorDpiScale()
-    {
-        try
-        {
-            SD.Point cursor = WF.Cursor.Position;
-            IntPtr monitor = MonitorFromPoint(new NativePoint(cursor.X, cursor.Y), MonitorDefaultToNearest);
-            if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, EffectiveDpi, out uint dpiX, out _) == 0)
-                return Math.Max(1, dpiX / 96d);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to read cursor monitor DPI for History placement", ex);
-        }
-
-        return 1;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly struct NativePoint
-    {
-        public NativePoint(int x, int y)
-        {
-            X = x;
-            Y = y;
-        }
-
-        public readonly int X;
-        public readonly int Y;
-    }
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(
-        IntPtr hWnd,
-        IntPtr hWndInsertAfter,
-        int x,
-        int y,
-        int width,
-        int height,
-        uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
 }
 
 /// <summary>One history file shown as a tile. GIFs deliberately count as media,
@@ -2265,6 +2196,19 @@ public sealed class HistoryItem : INotifyPropertyChanged
     {
         (long size, DateTime writtenUtc) = TryReadStamp(FilePath);
         return size == FileSize && writtenUtc == _writtenUtc;
+    }
+
+    // Off-screen placeholders must not run a perpetual loading animation.
+    private bool _thumbnailInRange = true;
+    internal bool ThumbnailInRange
+    {
+        get => _thumbnailInRange;
+        set
+        {
+            if (_thumbnailInRange == value) return;
+            _thumbnailInRange = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShimmerVisibility)));
+        }
     }
 
     /// <summary>Set once a video's first frame has been attempted, successfully or not. Without
@@ -2377,7 +2321,7 @@ public sealed class HistoryItem : INotifyPropertyChanged
     /// gradient sitting in the corner of every tile — and off once the decode has been tried
     /// and failed, because a shimmer is a promise that a picture is coming.</summary>
     public Visibility ShimmerVisibility =>
-        MissingThumbnailVisibility == Visibility.Visible && !ThumbnailTried && Motion.AnimationsEnabled()
+        ThumbnailInRange && MissingThumbnailVisibility == Visibility.Visible && !ThumbnailTried && Motion.AnimationsEnabled()
             ? Visibility.Visible
             : Visibility.Collapsed;
 

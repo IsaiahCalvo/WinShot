@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace WinShot.Editor;
 
@@ -13,6 +14,23 @@ namespace WinShot.Editor;
 /// </summary>
 internal static class ColorPickerMath
 {
+    // Survey CompactColorPicker uses degrees for hue and percentage points for S/V.
+    internal static bool Adjust(Key key, bool hue, ref double h, ref double s, ref double v)
+    {
+        if (key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown
+            or Key.Home or Key.End)) return false;
+        double step = key switch
+        {
+            Key.Home => -360, Key.End => 360,
+            Key.PageUp => 10, Key.PageDown => -10,
+            Key.Left or Key.Down => -1, _ => 1,
+        };
+        if (hue) h = Math.Clamp(h + step, 0, 360);
+        else if (key is Key.Left or Key.Right or Key.Home or Key.End) s = Math.Clamp(s + step / 100, 0, 1);
+        else v = Math.Clamp(v + step / 100, 0, 1);
+        return true;
+    }
+
     public static (double Hue, double Saturation, double Value) ToHsv(Color c)
     {
         double r = c.R / 255d, g = c.G / 255d, b = c.B / 255d;
