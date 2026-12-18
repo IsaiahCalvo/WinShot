@@ -21,6 +21,22 @@ public class MsixPackageBuildTests
     private static XElement Single(string prefix, string name) => Manifest.Descendants(Ns(prefix) + name).Single();
 
     [Fact]
+    public void BothManifestsAndStoreBuildDefaultToKalVoe()
+    {
+        var shell = XDocument.Load(Path.Combine(Src, "WinShot.ShellExt", "AppxManifest.xml"));
+        foreach (var manifest in new[] { Manifest, shell })
+        {
+            var ns = manifest.Root!.Name.Namespace;
+            Assert.Equal("Kal Voe", manifest.Root.Element(ns + "Properties")!.Element(ns + "PublisherDisplayName")!.Value);
+        }
+
+        var script = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "tools", "build-msix.ps1"));
+        Assert.Contains("$PublisherDisplayName = 'Kal Voe'", script);
+        Assert.Contains("$IdentityName = 'IsaiahCalvo.WinShotX'", script);
+        Assert.Contains("$Publisher = 'CN=1666FAED-AF3C-418C-9176-DAED5D1E1F33'", script);
+    }
+
+    [Fact]
     public void FullTrustPackageContainsItsOwnExecutable()
     {
         var ns = Manifest.Root!.Name.Namespace;

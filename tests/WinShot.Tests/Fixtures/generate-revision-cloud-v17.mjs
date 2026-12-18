@@ -8,7 +8,7 @@
 // only replace it wholesale with a newer approved upstream revision, then rerun this.
 import { writeFileSync } from 'node:fs';
 
-const ref = await import('file:///<repo-parent>/Survey/tests/fixtures/reference/cloud-v17.ts');
+const ref = await import('../../../../Survey/tests/fixtures/reference/cloud-v17.ts');
 
 const rect = (x, y, w, h) => [
   { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },

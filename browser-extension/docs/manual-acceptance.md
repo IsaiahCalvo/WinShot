@@ -7,7 +7,7 @@ Automated tests use disposable browser profiles. They cover every browser-native
 1. Open `chrome://extensions`.
 2. Turn on **Developer mode**.
 3. Choose **Load unpacked**.
-4. Select `<repo-parent>\.codex\worktrees\8d13\winshot\browser-extension\dist\winshot-capture`.
+4. Select `<repo-root>\browser-extension\dist\winshot-capture`.
 5. Pin **WinShot Capture** to the toolbar.
 
 ## Short browser acceptance

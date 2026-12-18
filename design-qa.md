@@ -4,7 +4,7 @@
 
 ### Source visual truth
 
-- User attachment: `<repo-parent>\.codex\attachments\64134e48-32f7-4468-bfc9-53ccfec2bd44\download-window-svgrepo-com.svg`
+- User attachment: `download-window-svgrepo-com.svg`
 - Embedded unchanged source: `src/WinShot/Assets/download-window-svgrepo-com.svg`
 - Source pixels: SVG declares 800 x 800 with a 32 x 32 viewBox.
 - Focused source render: `docs/evidence/quick-access-overlay/20260731/after-user-layout/save-icon-source-render.png` at 64 x 64 pixels.
@@ -55,9 +55,9 @@ final result: passed
 
 ## History redesign
 
-- Source visual: `<repo-parent>\.codex\generated_images\019fb8d1-82c7-7093-86ba-9e0e2a6471c5\exec-ef95fd6f-dae1-4872-b4c1-f5c5d106ffa3.png`
-- Implementation capture: `<repo-parent>\.codex\visualizations\2026\07\31\019fb8d1-82c7-7093-86ba-9e0e2a6471c5\history-build\history-approved-v2-selection.png`
-- Combined evidence: `<repo-parent>\.codex\visualizations\2026\07\31\019fb8d1-82c7-7093-86ba-9e0e2a6471c5\history-build\history-design-comparison.png`
+- Source visual: `exec-ef95fd6f-dae1-4872-b4c1-f5c5d106ffa3.png`
+- Implementation capture: `history-approved-v2-selection.png`
+- Combined evidence: `history-design-comparison.png`
 - State: dark theme, All tab, Date descending, selection mode, three selected files, scrolling and video badges visible.
 - Comparison viewport: both visuals normalized to 1200 x 760 at 96 DPI for the combined review.
 

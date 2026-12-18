@@ -44,6 +44,9 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         var stderr = build.StandardError.ReadToEndAsync();
         if (!build.WaitForExit(120000)) build.Kill(true);
         Assert.True(build.ExitCode == 0, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
+        var host = FileVersionInfo.GetVersionInfo(Native);
+        Assert.Equal("Kal Voe", host.CompanyName);
+        Assert.Equal("Copyright © 2026 Kal Voe", host.LegalCopyright);
         Assert.True(File.Exists(Managed), Managed);
     }
 

@@ -2,7 +2,7 @@
 
 ## Protected scope
 
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-recording-recovery-20260731\winshot`
+- Worktree: `<repo-root>`
 - Branch: `feature/cleanshot-recording-recovery`
 - Base: `7ed21de2540a657030b5a46bb392acc6e3e070de`
 - The installed app, source `main`, other worktrees, GitHub, and release artifacts were not changed.

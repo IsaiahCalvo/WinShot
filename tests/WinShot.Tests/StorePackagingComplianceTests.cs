@@ -7,6 +7,19 @@ namespace WinShot.Tests;
 
 public sealed class StorePackagingComplianceTests : IDisposable
 {
+    [Fact]
+    public void AppAndInstallerSharePublisherAndCopyright()
+    {
+        var app = System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(AppInfo).Assembly.Location);
+        Assert.Equal("Kal Voe", app.CompanyName);
+        Assert.Equal("Copyright © 2026 Kal Voe", app.LegalCopyright);
+        var installer = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "installer", "WinShot.iss"));
+        Assert.Contains("#define MyAppPublisher \"Kal Voe\"", installer);
+        Assert.Contains("AppPublisher={#MyAppPublisher}", installer);
+        Assert.Contains("VersionInfoCompany={#MyAppPublisher}", installer);
+        Assert.Contains("AppCopyright=Copyright © 2026 {#MyAppPublisher}", installer);
+    }
+
     private readonly bool? _previous = PackageIdentity.PackagedOverrideForTests;
     public void Dispose() => PackageIdentity.PackagedOverrideForTests = _previous;
 
@@ -42,7 +55,7 @@ public sealed class StorePackagingComplianceTests : IDisposable
         Assert.Equal($"\"{Environment.ProcessPath}\"", StartupRegistration.LaunchCommand);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             UpdateService.DownloadAndLaunchAsync("https://example.invalid/Setup.exe", "0"));
-        Assert.Contains("non-GitHub", error.Message);
+        Assert.Contains("matching WinShot GitHub release installer", error.Message);
     }
 
     // Check the early return before invoking each method, so removing a guard

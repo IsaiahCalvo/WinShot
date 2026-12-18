@@ -2,7 +2,7 @@
 
 ## Protected scope
 
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-scrolling-20260731\winshot`
+- Worktree: `<repo-root>`
 - Branch: `feature/cleanshot-scrolling`
 - Base: `origin/main` at `87bc2b73aee68cf45702d4fd9ed4043b57734bd1`
 - Only scrolling-owned source, tests, evidence, and this report changed.

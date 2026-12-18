@@ -10,7 +10,7 @@
   <Identity Name="WinShot.Explorer" Publisher="CN=WinShot" Version="1.0.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>WinShot</DisplayName>
-    <PublisherDisplayName>WinShot</PublisherDisplayName>
+    <PublisherDisplayName>Kal Voe</PublisherDisplayName>
     <Logo>Logo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>

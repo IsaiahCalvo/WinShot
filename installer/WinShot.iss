@@ -1,4 +1,4 @@
-; Inno Setup script for WinShot
+﻿; Inno Setup script for WinShot
 ; Builds a per-user installer (no UAC prompt) that registers in
 ; Add/Remove Programs, adds a Start-menu entry, an optional desktop
 ; shortcut, and an optional "launch at sign-in" entry. Installs to
@@ -18,6 +18,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppCopyright=Copyright © 2026 {#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
@@ -49,6 +50,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 Name: "startupentry"; Description: "Launch {#MyAppName} when I sign in to Windows"; GroupDescription: "Startup:"
+
+[InstallDelete]
+Type: files; Name: "{app}\licenses\Apache-2.0.txt"
+Type: files; Name: "{app}\licenses\SkiaSharp-NativeAssets-THIRD-PARTY-NOTICES.txt"
+Type: files; Name: "{app}\licenses\README.txt"
 
 [Files]
 Source: "..\publish\WinShot\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

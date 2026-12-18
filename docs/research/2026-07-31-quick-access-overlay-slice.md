@@ -2,7 +2,7 @@
 
 ## Protected scope
 
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-quick-access-20260731\winshot`
+- Worktree: `<repo-root>`
 - Branch: `feature/cleanshot-quick-access-overlay`
 - Base: `origin/main` at `87bc2b73aee68cf45702d4fd9ed4043b57734bd1`
 - The installed WinShot app and `main` were not changed, stopped, replaced, or launched from this candidate.
@@ -57,7 +57,7 @@ The PNGs use synthetic artwork and an in-process client render. They contain no 
 - Test compilation still reports the pre-existing nullable warning in `EditorClipSweep.cs:38`; this slice did not change that file.
 - Test result: `artifacts/quick-access/test-results/quick-access-release.trx`
 - Release build: **0 warnings, 0 errors**.
-- Release self-contained `win-x64` publish succeeded with `CsWinRTWindowsMetadata=<repo-parent>\.nuget\packages\microsoft.windows.sdk.net.ref\10.0.19041.56\winmd`.
+- Release self-contained `win-x64` publish succeeded with `CsWinRTWindowsMetadata=%USERPROFILE%\.nuget\packages\microsoft.windows.sdk.net.ref\10.0.19041.56\winmd`.
 - Publish: `artifacts/quick-access/publish/WinShot/`
 - Zip: `artifacts/quick-access/WinShot-win-x64.zip`
 - Baseline publish: 480 files, 342,407,758 bytes.

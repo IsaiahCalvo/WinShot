@@ -659,7 +659,7 @@ public partial class SettingsWindow : Window
     private void PopulateAbout()
     {
         AboutIconImage.Source = AppIcon.Large();
-        AboutVersionText.Text = $"Version {AppInfo.Version}";
+        AboutVersionText.Text = $"Version {AppInfo.Version}\n{AppInfo.Copyright}";
         AboutVersionValue.Text = AppInfo.Version;
         AboutRuntimeValue.Text = $".NET {Environment.Version}";
         AboutOsValue.Text = Environment.OSVersion.VersionString;

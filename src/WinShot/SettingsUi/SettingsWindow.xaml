@@ -1383,7 +1383,7 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SubHint}" Margin="0,8,0,4" TextWrapping="Wrap"
-                                           Text="WinShot ships thirteen MIT packages and one under Apache-2.0. Their notices travel with the app."/>
+                                           Text="WinShot is open source under the MIT License. View credits and licenses below."/>
                                 <ToggleButton x:Name="AboutNoticesToggle" Style="{StaticResource DisclosureToggle}"
                                               Content="Read the notices"
                                               AutomationProperties.Name="Show third-party notices"

@@ -32,7 +32,7 @@ Write-Host "Publishing WinShot before stopping the installed app (self-contained
 dotnet publish $proj -c Release -r win-x64 --self-contained $portable "-p:PublishReadyToRun=$($desktop.ToString().ToLowerInvariant())" "-p:PublishSingleFile=$portable" "-p:EnableCompressionInSingleFile=$portable" -o $stage --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE; the installed app was not changed." }
 & (Join-Path $PSScriptRoot 'build-host.ps1') -OutputDir $stage
-foreach ($required in 'WinShot.Host.exe','WinShot.exe','THIRD_PARTY_NOTICES.md','licenses','Theme\Icons') {
+foreach ($required in 'WinShot.Host.exe','WinShot.exe','THIRD_PARTY_NOTICES.md','licenses\WinShot.txt','Theme\Icons') {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Publish did not produce $required." }
 }
 
@@ -55,6 +55,8 @@ if (Test-Path -LiteralPath (Join-Path $InstallDir 'WinShot.exe')) {
         }
     }
     foreach ($name in 'WinShot.deps.json','WinShot.runtimeconfig.json','WinShot.pdb','libSkiaSharp.pdb',
+        'licenses\Apache-2.0.txt','licenses\SkiaSharp-NativeAssets-THIRD-PARTY-NOTICES.txt','licenses\README.txt',
+        'licenses\DotNet-LICENSE.txt','licenses\DotNet-THIRD-PARTY-NOTICES.txt','licenses\WindowsDesktop-LICENSE.txt',
         'libSkiaSharp.dll','SkiaSharp.dll','Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll',
         'Vortice.Direct3D11.dll','Vortice.DirectX.dll','Vortice.Mathematics.dll','Vortice.DXGI.dll',
         'SharpGen.Runtime.dll','SharpGen.Runtime.COM.dll','zxing.dll',

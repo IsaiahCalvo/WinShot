@@ -11,6 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>WinShot</RootNamespace>
     <AssemblyName>WinShot</AssemblyName>
+    <Authors>Kal Voe</Authors>
+    <Company>Kal Voe</Company>
+    <Copyright>Copyright © 2026 Kal Voe</Copyright>
     <!-- Local-build fallback; the release workflow overrides this with -p:Version=<tag> so the
          running assembly version matches the GitHub release tag the updater compares against. -->
     <Version>1.6.1</Version>
@@ -49,15 +52,26 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- MIT and Apache-2.0 attach their notice obligations to the DISTRIBUTED BINARY, not to
-         the repository, so these travel into the publish output (and therefore into the
-         installer payload, which copies publish\WinShot\*) and the About pane reads them
-         from beside the exe. -->
     <Content Include="..\..\THIRD_PARTY_NOTICES.md"
              Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\..\licenses\*.txt"
-             Link="licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE" Link="licenses\WinShot.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Copy the notices from the same runtime packs that supply the distributed binaries. -->
+  <Target Name="IncludeRuntimeNotices" AfterTargets="ResolveFrameworkReferences"
+          Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <Content Include="%(ResolvedRuntimePack.PackageDirectory)\LICENSE.TXT"
+               Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'"
+               Link="licenses\DotNet-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="%(ResolvedRuntimePack.PackageDirectory)\THIRD-PARTY-NOTICES.TXT"
+               Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'"
+               Link="licenses\DotNet-THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="%(ResolvedRuntimePack.PackageDirectory)\LICENSE"
+               Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.WindowsDesktop.App'"
+               Link="licenses\WindowsDesktop-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <!-- Shutter sounds, synthesised by tools\make-sounds.ps1 (no sampled audio ships). -->

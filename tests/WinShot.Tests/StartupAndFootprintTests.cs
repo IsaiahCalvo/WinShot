@@ -144,8 +144,7 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
             void CheckAsset(string source, string relative) =>
                 Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(Path.Combine(publish, relative)));
             CheckAsset(Path.Combine(root, "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES.md");
-            foreach (string file in Directory.GetFiles(Path.Combine(root, "licenses"), "*.txt"))
-                CheckAsset(file, Path.GetRelativePath(root, file));
+            CheckAsset(Path.Combine(root, "LICENSE"), Path.Combine("licenses", "WinShot.txt"));
             foreach (string file in Directory.GetFiles(Path.Combine(project, "Theme", "Icons"), "*.svg"))
                 CheckAsset(file, Path.GetRelativePath(project, file));
         }

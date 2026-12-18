@@ -98,6 +98,7 @@ public class SettingsPolishAuditTests
             Assert.Equal(Visibility.Visible, pane.Visibility);
             if (i == 7)
             {
+                Assert.Contains("Copyright © 2026 Kal Voe", ((TextBlock)window.FindName("AboutVersionText")).Text);
                 ((ToggleButton)window.FindName("AboutDiagnosticsToggle")).IsChecked = true;
                 ((ToggleButton)window.FindName("AboutNoticesToggle")).IsChecked = true;
             }

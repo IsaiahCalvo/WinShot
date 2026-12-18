@@ -8,6 +8,7 @@ const output = path.join(project, "dist", "winshot-capture");
 
 fs.rmSync(output, { recursive: true, force: true });
 fs.mkdirSync(output, { recursive: true });
+fs.copyFileSync(path.join(project, "..", "LICENSE"), path.join(output, "LICENSE"));
 for (const name of ["manifest.json", "README.md", "THIRD_PARTY_NOTICES.md"]) {
   fs.copyFileSync(path.join(project, name), path.join(output, name));
 }

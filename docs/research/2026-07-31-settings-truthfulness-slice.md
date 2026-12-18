@@ -4,7 +4,7 @@
 
 - Base: selector commit `6e36c4d495133b559ecd5438fdcd7b7d8c87152e`
 - Branch: `feature/cleanshot-settings-truth`
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-settings-truth-20260731\winshot`
+- Worktree: `<repo-root>`
 - Installed WinShot, `main`, other worktrees, GitHub, and release state were not changed.
 - Existing WPF/unpackaged architecture and dependencies were preserved.
 

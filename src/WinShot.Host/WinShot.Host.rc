@@ -1,1 +1,28 @@
 1 ICON "..\\WinShot\\Assets\\winshot.ico"
+
+#define STRINGIFY_INNER(x) #x
+#define STRINGIFY(x) STRINGIFY_INNER(x)
+#define VERSION_TEXT STRINGIFY(VER_MAJOR) "." STRINGIFY(VER_MINOR) "." STRINGIFY(VER_BUILD)
+
+1 VERSIONINFO
+FILEVERSION VER_MAJOR,VER_MINOR,VER_BUILD,0
+PRODUCTVERSION VER_MAJOR,VER_MINOR,VER_BUILD,0
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Kal Voe"
+            VALUE "FileDescription", "WinShot tray host"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "LegalCopyright", L"Copyright \x00A9 2026 Kal Voe"
+            VALUE "ProductName", "WinShot"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

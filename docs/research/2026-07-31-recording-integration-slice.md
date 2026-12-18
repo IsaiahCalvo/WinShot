@@ -3,7 +3,7 @@
 ## Scope and protections
 
 - Base: `origin/main` at `87bc2b73aee68cf45702d4fd9ed4043b57734bd1`.
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-recording-integration-20260731\winshot`.
+- Worktree: `<repo-root>`.
 - Branch: `feature/cleanshot-recording-integration`.
 - The installed app, main checkout, other worktrees, remote branches, releases, and installers were not changed.
 - No cloud/upload feature, codec, dependency, DND manipulation, video-editor change, scrolling change, or background idle hook was added.

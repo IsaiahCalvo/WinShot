@@ -57,10 +57,12 @@ Settings live in `%APPDATA%\WinShot\settings.json`; history and logs in
 
 See [docs/specs/2026-06-12-winshot-design.md](docs/specs/2026-06-12-winshot-design.md).
 
-## Licensing
+## License
 
-WinShot ships no LICENSE file yet, so no licence is granted — all rights reserved.
+Copyright © 2026 Kal Voe.
 
-Third-party code and packages, with their licences, are listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). ShareX (GPL-3) is referenced
-there for behaviour only; no ShareX code is included in WinShot.
+WinShot is open source under the [MIT License](LICENSE).
+
+See the [desktop notices](THIRD_PARTY_NOTICES.md) and
+[browser extension notices](browser-extension/THIRD_PARTY_NOTICES.md)
+for third-party credits and licenses.

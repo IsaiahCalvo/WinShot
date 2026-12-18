@@ -1,88 +1,72 @@
 using System.IO;
+using System.Xml.Linq;
 using WinShot.Core;
 using Xunit;
 
 namespace WinShot.Tests;
 
-/// <summary>
-/// MIT and Apache-2.0 attach their obligations to the distributed binary, so these check that
-/// the notices actually travel with the build rather than only living in the repository —
-/// and that the maintainer-facing tail of the file never reaches a user who opens About.
-/// </summary>
 public class ThirdPartyNoticesTests
 {
-    private static string RepoRoot() => TestPaths.RepoRoot();
+    private static string Source(params string[] parts) =>
+        File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), Path.Combine(parts)));
 
     [Fact]
-    public void TheLicenceTextsThatMustShip_AreInTheRepository()
+    public void BuildCarriesWinShotLicense()
     {
-        string licenses = Path.Combine(RepoRoot(), "licenses");
-        Assert.True(File.Exists(Path.Combine(licenses, "Apache-2.0.txt")),
-            "ZXing.Net ships no licence file of its own, so the Apache-2.0 text has to come from here");
-        Assert.True(
-            File.Exists(Path.Combine(licenses, "SkiaSharp-NativeAssets-THIRD-PARTY-NOTICES.txt")),
-            "SkiaSharp's MIT wrapper does not cover the native Skia it embeds");
-
-        string apache = File.ReadAllText(Path.Combine(licenses, "Apache-2.0.txt"));
-        Assert.Contains("Apache License", apache);
-        Assert.Contains("Version 2.0, January 2004", apache);
+        string license = Source("LICENSE");
+        Assert.StartsWith("MIT License", license);
+        Assert.Contains("Copyright (c) 2026 Kal Voe", license);
+        Assert.Contains("Permission is hereby granted", license);
+        Assert.Contains("THE SOFTWARE IS PROVIDED", license);
+        Assert.Equal(license, File.ReadAllText(Path.Combine(ThirdPartyNotices.LicensesDirectory, "WinShot.txt")));
     }
 
     [Fact]
-    public void TheBuildCarriesTheNoticesIntoItsOutput()
+    public void AboutShowsTheCompleteDistributedNotice()
     {
-        // The installer copies publish\WinShot\*, so "in the output" is "in the installer".
-        string csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", "WinShot", "WinShot.csproj"));
-        Assert.Contains("THIRD_PARTY_NOTICES.md", csproj);
-        Assert.Contains(@"licenses\*.txt", csproj);
-        Assert.Contains("CopyToOutputDirectory", csproj);
+        string notices = Source(ThirdPartyNotices.FileName);
+        Assert.Equal(notices, ThirdPartyNotices.Read());
+        Assert.Contains("Microsoft PowerToys", notices);
+        Assert.Contains("Copyright (c) Microsoft Corporation.", notices);
+        Assert.Contains("Permission is hereby granted", notices);
+        Assert.Contains("THE SOFTWARE IS PROVIDED", notices);
+        Assert.DoesNotContain("Still open", notices);
     }
 
     [Fact]
-    public void TheMaintainerFacingTailIsNotShownToUsers()
+    public void PackageInventoryMatchesDesktopProject()
     {
-        const string markdown = """
-            # Third-party notices
-
-            ## Shipped packages
-
-            Thirteen MIT, one Apache-2.0.
-
-            ## Still open
-
-            - Isaiah's call on the LICENSE file. Tracked under T7.
-            """;
-
-        string trimmed = ThirdPartyNotices.Trim(markdown);
-        Assert.Contains("Shipped packages", trimmed);
-        Assert.DoesNotContain("Still open", trimmed);
-        Assert.DoesNotContain("Isaiah", trimmed);
+        var project = XDocument.Parse(Source("src", "WinShot", "WinShot.csproj"));
+        Assert.Empty(project.Descendants("PackageReference"));
+        string notices = Source(ThirdPartyNotices.FileName);
+        Assert.Contains("no external", notices);
+        Assert.DoesNotContain("SkiaSharp", notices);
+        Assert.DoesNotContain("ScreenRecorderLib", notices);
+        Assert.Contains("test project", notices);
+        Assert.Contains("ZXing.Net", notices);
     }
 
     [Fact]
-    public void TrimLeavesAFileWithoutThatSectionAlone()
+    public void SelectAllIsAnOriginalVectorWithoutThirdPartyMetadata()
     {
-        const string markdown = "# Third-party notices\n\n## Shipped packages\n\nAll MIT.\n";
-        Assert.Contains("Shipped packages", ThirdPartyNotices.Trim(markdown));
+        string svg = Source("src", "WinShot", "Theme", "Icons", "select-all-svgrepo-com.svg");
+        var icon = XElement.Parse(svg);
+        Assert.Equal("svg", icon.Name.LocalName);
+        Assert.NotEmpty(icon.Elements());
+        Assert.All(icon.Elements(), child => Assert.Equal("path", child.Name.LocalName));
+        Assert.DoesNotContain("creativecommons", svg, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("svgrepo", svg, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void ReadNeverThrows_AndNeverReturnsNothing()
+    public void ExtensionIncludesSnapzyConditionsAndDisclaimer()
     {
-        // The About pane renders whatever comes back; a missing file must read as an
-        // explanation, not as an empty box.
-        string text = ThirdPartyNotices.Read();
-        Assert.False(string.IsNullOrWhiteSpace(text));
-    }
-
-    [Fact]
-    public void TheShippedNoticesStillNameEveryLicenceFamilyWinShotCarries()
-    {
-        string notices = File.ReadAllText(Path.Combine(RepoRoot(), "THIRD_PARTY_NOTICES.md"));
-        Assert.Contains("MIT", notices);
-        Assert.Contains("Apache-2.0", notices);
-        Assert.Contains("SkiaSharp", notices);
-        // The dead SVG Repo asset was deleted; no third-party icon art ships.
-        Assert.DoesNotContain("download-window-svgrepo-com.svg` came from", notices);
+        string notices = Source("browser-extension", ThirdPartyNotices.FileName);
+        Assert.Contains("Copyright (c) 2026, Trong Duong Duc", notices);
+        Assert.Contains("1. Redistributions of source code", notices);
+        Assert.Contains("2. Redistributions in binary form", notices);
+        Assert.Contains("3. Neither the name", notices);
+        Assert.Contains("THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS", notices);
+        Assert.Contains("EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.", notices);
     }
 }

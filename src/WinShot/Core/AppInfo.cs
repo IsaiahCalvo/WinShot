@@ -15,6 +15,9 @@ public static class AppInfo
     /// <summary>"WinShot 1.2.0" — the one-line label for menus and headers.</summary>
     public static string VersionLabel => $"{DisplayName} {Version}";
 
+    public static string Copyright { get; } =
+        typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()!.Copyright;
+
     public static string RepositoryUrl => "https://github.com/IsaiahCalvo/WinShot";
 
     private static string ResolveVersion()

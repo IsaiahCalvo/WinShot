@@ -1,8 +1,6 @@
 using System.Diagnostics;
 using System.IO;
-using System.Net;
 using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -28,7 +26,7 @@ public sealed record UpdateCheckResult(
     string? ReleaseNotes = null);
 
 /// <summary>
-/// Anonymous GitHub-Releases poller for IsaiahCalvo/WinShot, modelled on Clip's updater:
+/// Anonymous GitHub-Releases poller for WinShot, modelled on Clip's updater:
 /// hits the public "latest release" REST endpoint with a User-Agent (GitHub rejects requests
 /// without one), parses the tag, and compares it to the running assembly version.
 /// All network/parse failures collapse to <see cref="UpdateState.Error"/> — it never throws.
@@ -43,7 +41,7 @@ public static class UpdateService
     private const string LatestReleaseUrl =
         "https://api.github.com/repos/IsaiahCalvo/WinShot/releases/latest";
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
 
     /// <summary>Running version, read from the assembly (defaults to 0.0.0 if unset).</summary>
     public static string CurrentVersion => CleanVersion(
@@ -76,9 +74,9 @@ public static class UpdateService
             if (!IsNewerVersion(CurrentVersion, latest))
                 return new UpdateCheckResult(UpdateState.UpToDate, latest, ReleaseNotes: notes);
 
-            string? downloadUrl = FindSetupAssetUrl(root);
+            string? downloadUrl = FindSetupAssetUrl(root, latest);
             if (downloadUrl is null)
-                return new UpdateCheckResult(UpdateState.Error, Message: "No Setup.exe asset on the latest release.");
+                return new UpdateCheckResult(UpdateState.Error, Message: "The release has no matching WinShot installer.");
 
             return new UpdateCheckResult(UpdateState.UpdateAvailable, latest, downloadUrl,
                 $"WinShot {latest} is available.", notes);
@@ -92,86 +90,99 @@ public static class UpdateService
         }
     }
 
-    /// <summary>
-    /// First release asset whose download URL ends in "-Setup.exe" (the official installer),
-    /// served only from github.com over HTTPS. Anything else is ignored on purpose.
-    /// </summary>
-    internal static string? FindSetupAssetUrl(JsonElement root)
+    private const string DownloadRoot = "https://github.com/IsaiahCalvo/WinShot/releases/download/";
+
+    private static string? InstallerUrl(string version) =>
+        Version.TryParse(version, out var parsed) && parsed.Build >= 0 && parsed.Revision < 0 &&
+        parsed.ToString() == version
+            ? $"{DownloadRoot}v{version}/WinShot_{version}-Setup.exe"
+            : null;
+
+    internal static string? FindSetupAssetUrl(JsonElement root, string version)
     {
-        if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
-            return null;
+        string? expected = InstallerUrl(version);
+        if (expected is null || !root.TryGetProperty("assets", out var assets) ||
+            assets.ValueKind != JsonValueKind.Array) return null;
 
         foreach (var asset in assets.EnumerateArray())
-        {
-            string? url = GetString(asset, "browser_download_url");
-            if (url is null) continue;
-            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!IsGitHubHost(url)) continue;
-            if (url.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase))
-                return url;
-        }
+            if (GetString(asset, "browser_download_url") == expected) return expected;
         return null;
     }
 
-    /// <summary>
-    /// Download the installer from <paramref name="downloadUrl"/> (must be an HTTPS github.com URL)
-    /// to %TEMP%\WinShot\updates, verify its SHA-256 against the sibling "&lt;setupname&gt;.sha256"
-    /// release asset, and launch it with Inno Setup's silent switches. The installer's own
-    /// CloseApplications/RestartApplications closes and relaunches WinShot, so the caller must
-    /// shut WinShot down right after this returns (no return value — failures throw).
-    /// </summary>
-    /// <exception cref="InvalidOperationException">Non-GitHub URL.</exception>
-    /// <exception cref="UpdateVerificationException">The downloaded file's hash did not match the sidecar.</exception>
-    /// <param name="onProgress">Fraction downloaded, 0..1, or null when the server sent no
-    /// Content-Length. Called on the download thread; the caller marshals.</param>
     public static async Task DownloadAndLaunchAsync(
-        string downloadUrl,
-        string version,
-        CancellationToken ct = default,
-        Action<double?>? onProgress = null)
+        string downloadUrl, string version, CancellationToken ct = default, Action<double?>? onProgress = null)
     {
         if (IsStoreManaged) throw new InvalidOperationException(StoreMessage);
+        await DownloadAndLaunchAsync(downloadUrl, version, Http, Path.GetTempPath(), LaunchInstaller, ct, onProgress);
+    }
 
-        if (!downloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !IsGitHubHost(downloadUrl))
-            throw new InvalidOperationException("Refusing to download from a non-GitHub URL.");
+    internal static async Task DownloadAndLaunchAsync(
+        string downloadUrl, string version, HttpClient client, string tempRoot, Action<string> launch,
+        CancellationToken ct = default, Action<double?>? onProgress = null)
+    {
+        if (InstallerUrl(version) is not string expectedUrl || downloadUrl != expectedUrl)
+            throw new InvalidOperationException("Only the matching WinShot GitHub release installer is allowed.");
 
-        string dir = Path.Combine(Path.GetTempPath(), "WinShot", "updates");
-        Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, $"WinShot_{version}-Setup.exe");
-
-        using (var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl))
+        string dir = Directory.CreateDirectory(Path.Combine(tempRoot, $"WinShot-{Guid.NewGuid():N}")).FullName;
+        string name = $"WinShot_{version}-Setup.exe";
+        string path = Path.Combine(dir, name);
+        try
         {
-            request.Headers.UserAgent.ParseAdd("WinShotUpdateChecker/1.0");
-            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-            long? total = response.Content.Headers.ContentLength;
-            await using var src = await response.Content.ReadAsStreamAsync(ct);
-            await using var dst = File.Create(path);
-            await CopyWithProgressAsync(src, dst, total, onProgress, ct);
-        }
-
-        // Defense-in-depth + corruption check: the release publishes "<setupname>.sha256" next to
-        // the .exe. Fetch it (same https + github.com pin), and only launch if the local file's
-        // digest matches. Older releases have no sidecar — log and proceed for back-compat.
-        string? expected = await TryDownloadSha256Async(downloadUrl + ".sha256", ct);
-        if (expected is not null)
-        {
-            string actual = ComputeFileSha256(path);
-            if (!HashesEqual(expected, actual))
+            using (var response = await GetAssetAsync(client, new Uri(expectedUrl), ct))
             {
-                try { File.Delete(path); } catch (Exception ex) { Log.Error("Failed to delete unverified installer", ex); }
-                throw new UpdateVerificationException(
-                    $"Installer hash mismatch (expected {expected}, got {actual}).");
+                response.EnsureSuccessStatusCode();
+                await using var src = await response.Content.ReadAsStreamAsync(ct);
+                await using var dst = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await CopyWithProgressAsync(src, dst, response.Content.Headers.ContentLength, onProgress, ct);
             }
+
+            using var checksum = await GetAssetAsync(client, new Uri(expectedUrl + ".sha256"), ct);
+            if (!checksum.IsSuccessStatusCode)
+                throw new UpdateVerificationException($"Installer checksum unavailable (HTTP {(int)checksum.StatusCode}).");
+            string body = await checksum.Content.ReadAsStringAsync(ct);
+            string expected = ParseSha256(body, name)
+                ?? throw new UpdateVerificationException("The installer checksum is malformed.");
+
+            // Keep the verified file locked against writes and replacement through launch.
+            using var file = File.OpenRead(path);
+            string actual = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
+            if (!HashesEqual(expected, actual))
+                throw new UpdateVerificationException("The installer does not match its SHA-256 checksum.");
+            ct.ThrowIfCancellationRequested();
+            launch(path);
         }
-        else
+        catch
         {
-            Log.Info("No .sha256 sidecar on this release; skipping installer hash verification (back-compat).");
+            try { File.Delete(path); Directory.Delete(dir); }
+            catch (Exception ex) { Log.Error("Failed to remove the downloaded installer", ex); }
+            throw;
+        }
+    }
+
+    // GitHub redirects a release asset once to a signed URL on its storage host.
+    private static async Task<HttpResponseMessage> GetAssetAsync(HttpClient client, Uri url, CancellationToken ct)
+    {
+        async Task<HttpResponseMessage> SendAsync(Uri target)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, target);
+            request.Headers.UserAgent.ParseAdd("WinShotUpdateChecker/1.0");
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         }
 
-        // Inno Setup silent switches: install over the running app, suppress prompts, no reboot.
-        // The .iss has CloseApplications=force + RestartApplications=yes, so it swaps WinShot.exe
-        // and relaunches it; we just need to exit so our files are unlocked.
+        var response = await SendAsync(url);
+        if ((int)response.StatusCode is < 300 or >= 400) return response;
+        using (response)
+        {
+            var target = response.Headers.Location;
+            if (target is not { IsAbsoluteUri: true, Scheme: "https", Host: "release-assets.githubusercontent.com",
+                                IsDefaultPort: true, UserInfo: "" })
+                throw new UpdateVerificationException("Unexpected GitHub release download redirect.");
+            return await SendAsync(target);
+        }
+    }
+
+    private static void LaunchInstaller(string path)
+    {
         Process.Start(new ProcessStartInfo
         {
             FileName = path,
@@ -197,61 +208,21 @@ public static class UpdateService
         }
     }
 
-    /// <summary>
-    /// Fetch the "<c>.sha256</c>" sidecar and return its first hex token (lowercased), or null if the
-    /// asset is missing (404 → older release) or unreadable. Enforces the same https + github.com pin.
-    /// </summary>
-    private static async Task<string?> TryDownloadSha256Async(string sha256Url, CancellationToken ct)
+    // Accept one bare digest or a single sha256sum record for this exact installer.
+    internal static string? ParseSha256(string body, string installerName)
     {
-        if (!sha256Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || !IsGitHubHost(sha256Url))
-            throw new InvalidOperationException("Refusing to download checksum from a non-GitHub URL.");
-
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, sha256Url);
-            request.Headers.UserAgent.ParseAdd("WinShotUpdateChecker/1.0");
-            using var response = await Http.SendAsync(request, ct);
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return null;
-            response.EnsureSuccessStatusCode();
-            string body = await response.Content.ReadAsStringAsync(ct);
-            return ParseSha256(body);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to fetch installer checksum", ex);
+        string line = body.Trim();
+        if (line.Length < 64) return null;
+        string suffix = line[64..];
+        if (suffix.Length != 0 && suffix != "  " + installerName && suffix != " *" + installerName)
             return null;
-        }
-    }
-
-    /// <summary>First whitespace-delimited token of a checksum file (handles "&lt;hash&gt;  &lt;filename&gt;"
-    /// sha256sum format and a bare hash), lowercased, or null if it isn't 64 hex chars.</summary>
-    internal static string? ParseSha256(string body)
-    {
-        string token = body.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } parts
-            ? parts[0]
-            : string.Empty;
-        token = token.ToLowerInvariant();
-        if (token.Length != 64) return null;
-        foreach (char c in token)
-            if (!char.IsAsciiHexDigitLower(c)) return null;
-        return token;
+        string token = line[..64];
+        return token.All(char.IsAsciiHexDigit) ? token.ToLowerInvariant() : null;
     }
 
     /// <summary>Case-insensitive compare of two hex digests.</summary>
     internal static bool HashesEqual(string expected, string actual) =>
         string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
-
-    private static string ComputeFileSha256(string path)
-    {
-        using var stream = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
-    }
-
-    private static bool IsGitHubHost(string url) =>
-        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-        (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-         uri.Host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase));
 
     private static string? GetString(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

@@ -1,6 +1,6 @@
 # WinShot — CleanShot X equivalent for Windows
 
-**Date:** 2026-06-12 · **Owner:** Isaiah · **Status:** Approved (chat, 2026-06-12)
+**Date:** 2026-06-12 · **Owner:** Kal Voe · **Status:** Approved (chat, 2026-06-12)
 
 ## Goal
 

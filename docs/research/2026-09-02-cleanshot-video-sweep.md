@@ -412,7 +412,7 @@ Phase 3 has exactly one hard prerequisite: **the recording events sidecar.** Stu
 
 Source: shottr.cc, its knowledge base, changelog/reviews, and its one YouTube video (h_62bGYgzjc). Full inventory in `.claudehelper/cleanshot-sweep/research/shottr-features.md`; full audit in `.claudehelper/cleanshot-sweep/audit/shottr.md`. Only missing features are listed; cloud and macOS-only items excluded. Two high-severity items (content-aware erase, text-only auto-redact); six rows are just wiring settings that already exist with `// TODO: wire behavior`.
 
-Date: 2026-09-04 · Repo `<repo-parent>/winshot`, branch **`polish-sweep-2026-09`** (the requested `editor-survey-redesign` does not exist locally) · Source inventory: `.claudehelper/cleanshot-sweep/research/shottr-features.md`.
+Date: 2026-09-04 · Repo `<repo-root>`, branch **`polish-sweep-2026-09`** (the requested `editor-survey-redesign` does not exist locally) · Source inventory: `.claudehelper/cleanshot-sweep/research/shottr-features.md`.
 
 Scope rules applied: cloud/upload/share-link features excluded at source; macOS-shell-only concepts skipped (§4); anything already on the CleanShot/PixelSnap roadmap (`docs/research/2026-09-02-cleanshot-video-sweep.md`) is **not** re-listed — Shottr's version appears in §2 only where it adds something the roadmap item does not say. Every row was grepped and read in the WinShot source; §1 is the survivors of a second, adversarial pass over that evidence.
 

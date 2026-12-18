@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SURVEY = r"<repo-parent>\Survey"
+SURVEY = os.path.join(os.path.dirname(ROOT), "Survey")
 XAML = os.path.join(ROOT, "src", "WinShot", "Theme", "SurveyToolIcons.xaml")
 OUT = os.path.join(ROOT, "artifacts", "icon-diff")
 SIZE, SS = 20, 8  # 20px output, 8x8 samples per pixel

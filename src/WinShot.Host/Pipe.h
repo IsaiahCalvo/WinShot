@@ -1,6 +1,7 @@
 #pragma once
 #include "Settings.h"
 #include <sddl.h>
+#include <aclapi.h>
 
 // A single overlapped listener shares the tray's message pump. No idle reader
 // thread. Each connection commits one UTF-8 line, like CommandServer.
@@ -85,11 +86,35 @@ public:
     }
 };
 
+// Check the connected object itself before granting foreground access or sending a path.
+inline bool pipeOwnedByCurrentUser(HANDLE pipe) {
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+        &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return false;
+
+    bool matches = false;
+    HANDLE token{};
+    if (owner && IsValidSid(owner) && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        alignas(TOKEN_USER) BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
+        DWORD size{};
+        if (GetTokenInformation(token, TokenUser, user, sizeof(user), &size))
+            matches = EqualSid(owner, reinterpret_cast<TOKEN_USER*>(user)->User.Sid) != FALSE;
+        CloseHandle(token);
+    }
+    LocalFree(descriptor);
+    return matches;
+}
+
 inline bool sendLine(const std::wstring& pipe, const std::wstring& command) {
     if (command.empty() || command.find_first_of(L"\r\n") != command.npos) return false;
-    HANDLE h = CreateFileW(pipe.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+    HANDLE h = CreateFileW(pipe.c_str(), GENERIC_WRITE | READ_CONTROL, 0, nullptr, OPEN_EXISTING,
         SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
+    if (!pipeOwnedByCurrentUser(h)) {
+        CloseHandle(h);
+        return false;
+    }
     ULONG pid{};
     if (command.find(L"edit:") == 0 && GetNamedPipeServerProcessId(h, &pid)) AllowSetForegroundWindow(pid);
     std::string line(command.size() * 4 + 1, '\0');

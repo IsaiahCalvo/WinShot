@@ -6,7 +6,7 @@ Final Settings reconciliation and combined verification: 2026-08-02
 
 ## Protection and scope
 
-- Worktree: `<repo-parent>\.codex\worktrees\cleanshot-integration-20260731\winshot`
+- Worktree: `<repo-root>`
 - Branch: `integration/cleanshot-local-parity`
 - Base: `origin/main` at `87bc2b73aee68cf45702d4fd9ed4043b57734bd1`
 - Local-only candidate. Main, the installed app, GitHub, PRs, tags, installers, and releases were not changed.
@@ -54,7 +54,7 @@ Ambiguous or still-unimplemented controls remain hidden, including `RecordingSav
 
 All commands used the local SDK metadata override:
 
-`<repo-parent>\.nuget\packages\microsoft.windows.sdk.net.ref\10.0.19041.56\winmd`
+`%USERPROFILE%\.nuget\packages\microsoft.windows.sdk.net.ref\10.0.19041.56\winmd`
 
 - Final focused Settings/integration Release tests: **10 passed, 0 failed, 0 skipped**.
 - Complete Release suite: **493 passed, 0 failed, 0 skipped**.
