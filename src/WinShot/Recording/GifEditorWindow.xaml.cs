@@ -172,6 +172,10 @@ public partial class GifEditorWindow : Window
         }
     }
 
+    private int _playOffset;
+    private int _completedRepeats;
+    private bool _validRepeats = true;
+
     private void Display(int index, BitmapSource source)
     {
         _displayed = source;
@@ -180,7 +184,7 @@ public partial class GifEditorWindow : Window
         Preview.Source = rect.Width == _info.Width && rect.Height == _info.Height ? source :
             new CroppedBitmap(source, new Int32Rect(rect.X, rect.Y, rect.Width, rect.Height));
         FrameLabel.Text = $"{index + 1} / {_info.FrameCount}";
-        _playback.Interval = TimeSpan.FromMilliseconds(_options.Delay(_info) * 10);
+        _playback.Interval = TimeSpan.FromMilliseconds(_options.Delay(_info, index) * 10);
         if (_playing) _playback.Start();
     }
 
@@ -207,12 +211,17 @@ public partial class GifEditorWindow : Window
     private void OnOptionsChanged(object sender, RoutedEventArgs e)
     {
         if (_closed || !_info.IsUsable || _saving) return;
+        StopPlayback();
+        RepeatCount.Visibility = LoopPolicy.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+        ushort repeats = 0;
+        _validRepeats = LoopPolicy.SelectedIndex != 2 ||
+            (ushort.TryParse(RepeatCount.Text, out repeats) && repeats > 0);
         _options = new GifEditOptions(
             CropCombo.SelectedIndex switch { 1 => 1, 2 => 16d / 9, 3 => 4d / 3, 4 => 9d / 16, _ => 0 },
             ResizeCombo.SelectedIndex switch { 1 => .75, 2 => .5, 3 => .25, _ => 1 },
-            FPSCombo.SelectedIndex switch { 1 => 5, 2 => 10, 3 => 15, 4 => 20, 5 => 25, 6 => 50, _ => 0 },
+            FPSCombo.SelectedIndex switch { 1 => 5, 2 => 10, 3 => 15, 4 => 20, 5 => 25, 6 => 30, 7 => 50, _ => 0 },
             SpeedCombo.SelectedIndex switch { 0 => .5, 2 => 1.5, 3 => 2, _ => 1 },
-            LoopCheck.IsChecked == true);
+            LoopPolicy.SelectedIndex != 1, LoopCheck.IsChecked == true, repeats);
         MarkEdited();
         if (_displayed is not null) Display(_displayedIndex, _displayed);
         UpdateTrimUi();
@@ -222,26 +231,37 @@ public partial class GifEditorWindow : Window
     {
         _savedCurrentRange = false;
         BtnSave.Content = "Save GIF";
-        BtnSave.IsEnabled = true;
-        StatusText.Text = "";
+        BtnSave.IsEnabled = _validRepeats;
+        StatusText.Text = _validRepeats ? "" : "Enter 1 to 65535 repeats.";
     }
 
     private void OnPlayPause(object sender, RoutedEventArgs e)
     {
-        if (_closed || !_info.IsUsable || _saving)
+        if (_closed || !_info.IsUsable || _saving || !_validRepeats)
             return;
 
         if (_playing) { StopPlayback(); return; }
         _playing = true;
         BtnPlay.Content = "Pause";
-        ShowFrame(_current < _first || _current >= _last ? _first : _current);
+        _completedRepeats = 0;
+        _playOffset = _current < _first || _current >= _last ? 0 : _current - _first;
+        ShowFrame(_first + _playOffset);
     }
 
     private void Step()
     {
         if (!_playing || _closed) return;
-        if (_current >= _last && !_options.Loop) StopPlayback();
-        else ShowFrame(_current >= _last ? _first : _current + 1);
+        if (++_playOffset >= _options.FrameCount(_last - _first + 1))
+        {
+            if (!_options.Loop || (_options.Repeats > 0 && _completedRepeats >= _options.Repeats))
+            {
+                StopPlayback();
+                return;
+            }
+            _completedRepeats++;
+            _playOffset = 0;
+        }
+        ShowFrame(_options.FrameAt(_first, _last, _playOffset));
     }
 
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
@@ -261,7 +281,7 @@ public partial class GifEditorWindow : Window
             return;
         }
 
-        if (_saving || !_info.IsUsable || Keyboard.FocusedElement is ComboBox ||
+        if (_saving || !_info.IsUsable || Keyboard.FocusedElement is TextBox or ComboBox ||
             Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) return;
         if (e.Key == Key.Space && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.ButtonBase)
         {
@@ -391,7 +411,7 @@ public partial class GifEditorWindow : Window
     /// <summary>Applies a new kept range, keeping at least one frame and never inverting.</summary>
     private void SetRange(int first, int last, bool previewFirst)
     {
-        if (_closed || !_info.IsUsable || _saving)
+        if (_closed || !_info.IsUsable || _saving || !_validRepeats)
             return;
 
         StopPlayback();
@@ -433,9 +453,10 @@ public partial class GifEditorWindow : Window
         TrimEndLabel.Text = $"Out {_last + 1}";
         TrimRangeLabel.Text = kept == 1 ? "1 frame" : $"{kept} frames";
         var size = _options.Size(_info);
-        int delay = _options.Delay(_info);
+        int outputCount = _options.FrameCount(kept);
+        double duration = _options.Duration(_info, _first, _last);
         OutputSummaryText.Text =
-            $"{size.Width} × {size.Height}  ·  {100d / delay:0.#} FPS  ·  {FormatSeconds(kept * delay / 100d)}";
+            $"{size.Width} × {size.Height}  ·  {100d * outputCount / duration:0.#} FPS  ·  {FormatSeconds(Math.Round(duration) / 100d)}";
         UpdatePlayhead();
     }
 
@@ -478,7 +499,7 @@ public partial class GifEditorWindow : Window
 
     private async Task SaveAsync()
     {
-        if (_closed || _dismissing || _saving || _savedCurrentRange || !_info.IsUsable) return;
+        if (_closed || _dismissing || _saving || _savedCurrentRange || !_info.IsUsable || !_validRepeats) return;
         using var cancellation = new CancellationTokenSource();
         _saveCancellation = cancellation;
         _saving = true;
@@ -501,7 +522,7 @@ public partial class GifEditorWindow : Window
             int written = await Task.Run(() => GifEditing.Export(_gifPath, destination, first, last,
                 options, cancellation.Token, count =>
                 {
-                    int percent = (int)(100L * count / (last - first + 1));
+                    int percent = (int)(100L * count / options.FrameCount(last - first + 1));
                     if (previous == percent) return;
                     previous = percent;
                     ((IProgress<int>)progress).Report(percent);

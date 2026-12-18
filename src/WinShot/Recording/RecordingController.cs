@@ -1,4 +1,6 @@
 ﻿using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using System.IO;
@@ -31,6 +33,7 @@ public sealed class RecordingController
     private bool _discard;      // cancel pressed: throw the file away
     private bool _restarting;   // stop requested as part of a restart
     private bool _paused;
+    private string? _restartBackup; // recoverable until the next take has finalized successfully
     private bool _isGif;
     private bool _desktopIconsHidden; // we hid the desktop icons; restore them on teardown
     private bool _notificationsSilenced; // we turned notification banners off; restore on teardown
@@ -115,6 +118,7 @@ public sealed class RecordingController
         StopElapsedTimer();
         CloseOverlays();
         CloseDimOverlay();
+        bool pendingRestart = _restarting;
         _restarting = false; // never spin up a fresh recording while tearing down
         try
         {
@@ -140,7 +144,7 @@ public sealed class RecordingController
         // app): the temp file is that recording's ONLY copy, and startup recovery restores
         // it next launch. Only delete when the user never asked to keep it.
         CloseBar();
-        if (_stopping && !_discard)
+        if (_stopping && (!_discard || pendingRestart))
             Log.Info($"Exiting during recording finalization; keeping {_tempPath} for startup recovery");
         else
             TryDelete(_tempPath);
@@ -245,7 +249,8 @@ public sealed class RecordingController
                 elementHover: true,
                 hint: "Drag to record part of the screen, or click a window to record it.",
                 recordingHud: RecordingHudToggles.FromSettings(s),
-                initialSelection: initialSelection);
+                initialSelection: initialSelection,
+                recordingSettings: s);
             if (_shutdown || result != WF.DialogResult.OK ||
                 selector.SelectedRegionPx is not SD.Rectangle selected ||
                 selector.RecordingChoice is not RecordingHudChoice picked)
@@ -280,7 +285,11 @@ public sealed class RecordingController
     /// </summary>
     private async Task StartDisplayFlowAsync(Settings s)
     {
+        SD.Rectangle[]? displays = FastDisplayPickerDialog.ChooseDisplays(forRecording: true);
+        if (displays is null || displays.Length == 0 || _shutdown) return;
         var dialog = FastRecordingOptionsDialog.Create(s);
+        dialog.SetDisplayBounds(RecordingRegionSelection.FromDisplays(displays).ScreenRect);
+        RecordingRegionSelection selection;
         PerfLog.TrackFirstShown(dialog, "record options");
         bool isGif;
         RecordingHudToggles toggles;
@@ -289,6 +298,7 @@ public sealed class RecordingController
             if (await dialog.ShowAsync() != WF.DialogResult.OK || _shutdown)
                 return;
 
+            selection = dialog.Selection;
             isGif = dialog.IsGif;
             toggles = new RecordingHudToggles(
                 dialog.RecordMicrophone,
@@ -318,13 +328,9 @@ public sealed class RecordingController
             FastRecordingOptionsDialog.Return(dialog);
         }
 
-        SD.Rectangle[]? displays = FastDisplayPickerDialog.ChooseDisplays(forRecording: true);
-        if (displays is null || displays.Length == 0)
-            return;
-
         await BeginTakeAsync(
             s,
-            RecordingRegionSelection.FromDisplays(displays),
+            selection,
             displays,
             isGif,
             toggles);
@@ -515,13 +521,22 @@ public sealed class RecordingController
         {
             _bar = new FastRecordingControlBar(screenRect, p.ShowTimer, _settings.Current.HotkeyRecord);
             _bar.StopRequested += () => StopRecording(discard: false);
-            _bar.CancelRequested += () => StopRecording(discard: true);
+            _bar.CancelRequested += () => ConfirmEndTake(restart: false);
             _bar.PauseRequested += PauseRecording;
             _bar.ResumeRequested += ResumeRecording;
-            _bar.RestartRequested += RestartRecording;
+            _bar.RestartRequested += () => ConfirmEndTake(restart: true);
             if (trackBarPerf)
                 PerfLog.TrackFirstShown(_bar, "record control bar");
-            _bar.Show();
+            // Set affinity before the first visible paint. If the OS cannot
+            // exclude this window, the tray and stop hotkey remain available.
+            if (SetWindowDisplayAffinity(_bar.Handle, 0x11) &&
+                GetWindowDisplayAffinity(_bar.Handle, out uint affinity) && affinity == 0x11)
+                _bar.Show();
+            else
+            {
+                Log.Info("Recording controls hidden because Windows cannot exclude them from capture.");
+                CloseBar();
+            }
         }
 
         StartElapsedTimer(p.ShowTimer);
@@ -713,10 +728,6 @@ public sealed class RecordingController
         FadeOutDimOverlay();
         if (discard || _restarting)
             FadeOutBar();
-        // Throwing the take away is the one irreversible branch and it was the only silent
-        // one: the bar and the marker faded and the screen looked exactly as it does after a
-        // stop-and-save with the completion card turned off. A toast, not a confirm dialog —
-        // the discard cell is deliberately a one-press affordance.
         try
         {
             if (discard && !_restarting)
@@ -786,13 +797,15 @@ public sealed class RecordingController
             _gifRecorder = null;
             try
             {
-                if (discard)
+                if (discard && !_restarting)
                     await Task.Run(() => TryDelete(tempPath));
                 else if (ok)
-                    await FinalizeFileAsync(tempPath, "gif", _lastCapture?.ScreenRect);
+                    await CompleteTakeAsync(tempPath, "gif");
+                else
+                    _restarting = false;
             }
             finally { EndSession(); }
-            if (!discard && !ok)
+            if (!ok && (!discard || File.Exists(tempPath)))
             {
                 Log.Error($"GIF recording failed to finish (file kept at {tempPath})");
                 ShowRecordingFailure(RecordingFailureMessage.ForRecorderFailure(
@@ -833,10 +846,10 @@ public sealed class RecordingController
             _stopping = true;
             try
             {
-                if (_discard)
+                if (_discard && !_restarting)
                     await Task.Run(() => TryDelete(filePath));
                 else
-                    await FinalizeFileAsync(filePath, "mp4", _lastCapture?.ScreenRect);
+                    await CompleteTakeAsync(filePath, "mp4");
             }
             finally { EndSession(); }
         });
@@ -848,12 +861,13 @@ public sealed class RecordingController
         {
             if (!ReferenceEquals(sender, _recorder))
                 return Task.CompletedTask;
-            if (_discard)
+            if (_discard && !_restarting)
             {
-                // Discard or Restart can arrive while the encoder is still opening.
+                // Discard can arrive while the encoder is still opening.
                 CleanupAfterFailure();
                 return Task.CompletedTask;
             }
+            _restarting = false;
             Log.Error("MP4 recording failed", error);
             string? tempPath = _tempPath;
             CleanupAfterFailure(preserveTemp: true);
@@ -944,6 +958,18 @@ public sealed class RecordingController
         editor.Show();
     }
 
+    private async Task CompleteTakeAsync(string path, string extension)
+    {
+        // Record() returns before the encoder opens. Keep the preceding take
+        // in startup recovery until the next writer actually finalizes a file.
+        string? previous = _restartBackup;
+        _restartBackup = _restarting ? path : null;
+        if (!_restarting)
+            await FinalizeFileAsync(path, extension, _lastCapture?.ScreenRect);
+        if (previous is not null)
+            await Task.Run(() => TryDelete(previous));
+    }
+
     private void EndSession()
     {
         bool wasRecording = IsRecording;
@@ -963,14 +989,24 @@ public sealed class RecordingController
         if (wasRecording)
             NotifyTray(RecordingActiveChanged, false);
 
+        if (!_restarting && _restartBackup is { } backup)
+        {
+            Log.Info($"Keeping previous take for startup recovery: {backup}");
+            _restartBackup = null;
+        }
+
         if (!_shutdown && _restarting && _lastCapture is { } capture)
         {
             _restarting = false;
             // Re-enter on a fresh dispatcher turn so the stop chain fully unwinds
-            // (recorder disposed, file deleted) before the new recorder starts.
+            // before the new recorder starts.
             _ = DispatchRecordingAsync(() =>
             {
-                if (_flowActive || IsRecording) return Task.CompletedTask;
+                if (_flowActive || IsRecording)
+                {
+                    _restartBackup = null; // leave the old file for recovery
+                    return Task.CompletedTask;
+                }
                 try
                 {
                     StartCapture(capture, trackBarPerf: false);
@@ -979,22 +1015,61 @@ public sealed class RecordingController
                 {
                     Log.Error("Failed to restart recording", ex);
                     CleanupAfterFailure();
+                    ShowRecordingFailure("Restart failed. The previous take is available in recording recovery.");
                 }
                 return Task.CompletedTask;
             });
         }
     }
 
-    /// <summary>
-    /// Discards the in-progress recording and starts a fresh one over the same
-    /// region with the same options — no options/region/countdown dialogs.
-    /// </summary>
-    private void RestartRecording()
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowDisplayAffinity(nint window, out uint affinity);
+
+    // The bar latches terminal clicks before raising the request. Release
+    // that latch on cancel without replacing its running clock or position.
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_actionTaken")]
+    private static extern ref bool ActionTaken(FastRecordingControlBar bar);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_dim")]
+    private static extern ref StateAmount DimAmount(FastRecordingControlBar bar);
+
+    internal static void RestoreControls(FastRecordingControlBar bar)
     {
-        if (!IsRecording || _stopping || _lastCapture is null) return;
-        _restarting = true;
-        Log.Info("Recording restart requested");
-        StopRecording(discard: true);
+        ActionTaken(bar) = false;
+        DimAmount(bar).To(0);
+        bar.Invalidate();
+    }
+
+    private void ConfirmEndTake(bool restart)
+    {
+        if (!IsRecording || _stopping || _lastCapture is null || _bar is not { } bar) return;
+        bool wasPaused = _paused;
+        try
+        {
+            // Do not record the confirmation or count the time spent answering it.
+            if (!wasPaused) PauseRecording();
+            if (!_paused) return;
+            bool confirmed = ThemedMessageDialog.Confirm(null,
+                restart ? "Restart recording?" : "Discard recording?",
+                restart ? "Start over with the same area and options? This replaces the current take."
+                        : "Delete this take without saving it?",
+                restart ? "Restart" : "Discard", destructive: true);
+            if (!confirmed || _shutdown || _stopping || !ReferenceEquals(bar, _bar)) return;
+            _restarting = restart;
+            StopRecording(discard: true);
+        }
+        catch (Exception ex) { Log.Error("Could not confirm recording action", ex); }
+        finally
+        {
+            if (!_shutdown && !_stopping && ReferenceEquals(bar, _bar) && !bar.IsDisposed)
+            {
+                RestoreControls(bar);
+                if (!wasPaused && _paused) ResumeRecording();
+            }
+        }
     }
 
     private void RestoreDesktopIcons()
@@ -1015,6 +1090,8 @@ public sealed class RecordingController
 
     private void CleanupAfterFailure(bool preserveTemp = false)
     {
+        if (_restarting) preserveTemp = true;
+        _restarting = false;
         DisposeRecorder();
         string? temp = _tempPath;
         if (_gifRecorder is not null)

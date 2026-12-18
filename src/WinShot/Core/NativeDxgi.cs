@@ -90,6 +90,12 @@ internal static unsafe class NativeDxgi
         ? (*(nint**)ptr)[index]
         : throw new InvalidOperationException("The native graphics interface is unavailable.");
 
+    internal static nint Retain(nint ptr)
+    {
+        ((delegate* unmanaged[Stdcall]<nint, uint>)Slot(ptr, 1))(ptr);
+        return ptr;
+    }
+
     internal static uint ReleaseCom(ref nint ptr)
     {
         nint owned = Interlocked.Exchange(ref ptr, 0);
@@ -291,6 +297,130 @@ internal static unsafe class NativeDxgi
 
     // Match the decoder's SD/HD defaults when an encoder omits H.264 color metadata.
     internal static bool UsesBt709(int height) => height > 576;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SwapChainDesc1
+    {
+        internal uint Width, Height, Format, Stereo, Samples, Quality, BufferUsage,
+            BufferCount, Scaling, SwapEffect, AlphaMode, Flags;
+    }
+
+    internal static nint WindowChain(nint device, nint hwnd, int width, int height)
+    {
+        // Blt model keeps the HWND's existing layered alpha, capture affinity
+        // and GDI fallback. Flip-model presentation would replace its redirection.
+        Guid iid = new("50c83a1c-e072-4c48-87b0-3630fa36a6d0"); // IDXGIFactory2
+        Check(CreateFactory(iid, out nint factory));
+        try
+        {
+            SwapChainDesc1 desc = new()
+            {
+                Width = (uint)width, Height = (uint)height, Format = Bgra,
+                Samples = 1, BufferUsage = 0x20, BufferCount = 1, SwapEffect = 1
+            };
+            nint chain = 0;
+            Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, SwapChainDesc1*, nint, nint, nint*, int>)
+                Slot(factory, 15))(factory, device, hwnd, &desc, 0, 0, &chain));
+            return chain;
+        }
+        finally { ReleaseCom(ref factory); }
+    }
+
+    internal static nint BackBuffer(nint chain)
+    {
+        Guid iid = TextureId;
+        nint target = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, uint, Guid*, nint*, int>)Slot(chain, 9))(chain, 0, &iid, &target));
+        return target;
+    }
+
+    internal static bool Present(nint chain)
+    {
+        int hr = ((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Slot(chain, 8))(chain, 0, 0);
+        Check(hr);
+        return hr != 0x087A0001; // DXGI_STATUS_OCCLUDED is normal on a hidden desktop.
+    }
+
+    [DllImport("d3dcompiler_47.dll", CharSet = CharSet.Ansi, ExactSpelling = true)]
+    private static extern int D3DCompile(byte[] source, nuint length, nint name, nint defines, nint include,
+        string entry, string profile, uint flags, uint effectFlags, out nint code, out nint errors);
+
+    internal static byte[] CompileShader(string source, string entry, string profile)
+    {
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(source);
+        int hr = D3DCompile(utf8, (nuint)utf8.Length, 0, 0, 0, entry, profile, 0, 0, out nint code, out nint errors);
+        static nint Bytes(nint blob) => ((delegate* unmanaged[Stdcall]<nint, nint>)Slot(blob, 3))(blob);
+        try
+        {
+            if (hr < 0 && errors != 0) throw new InvalidOperationException(Marshal.PtrToStringAnsi(Bytes(errors)));
+            Check(hr);
+            nuint size = ((delegate* unmanaged[Stdcall]<nint, nuint>)Slot(code, 4))(code);
+            return new ReadOnlySpan<byte>((void*)Bytes(code), checked((int)size)).ToArray();
+        }
+        finally { ReleaseCom(ref errors); ReleaseCom(ref code); }
+    }
+
+    internal static nint CreateShader(nint device, byte[] code, bool vertex)
+    {
+        nint shader = 0;
+        fixed (byte* p = code)
+            Check(((delegate* unmanaged[Stdcall]<nint, byte*, nuint, nint, nint*, int>)Slot(device, vertex ? 12 : 15))(
+                device, p, (nuint)code.Length, 0, &shader));
+        return shader;
+    }
+
+    internal static nint TextureView(nint device, nint texture, bool target = false)
+    {
+        nint view = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, nint, nint, nint*, int>)Slot(device, target ? 9 : 7))(
+            device, texture, 0, &view));
+        return view;
+    }
+
+    internal static nint SelectorConstants(nint device)
+    {
+        uint* desc = stackalloc uint[] { 48, 0, 4, 0, 0, 0 }; // three int4, DEFAULT, BIND_CONSTANT_BUFFER
+        nint buffer = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, uint*, nint, nint*, int>)Slot(device, 3))(device, desc, 0, &buffer));
+        return buffer;
+    }
+
+    // The immediate context belongs to the duplication adapter. Caller holds
+    // its lock and unbinds all pipeline references before returning it.
+    internal static void DrawSelector(nint context, nint vertex, nint pixel, nint constants,
+        nint image, nint overlay, nint target, int width, int height, Rect bright, Rect ink,
+        int borderAlpha, int washAlpha)
+    {
+        if (constants != 0)
+        {
+            Rect* data = stackalloc Rect[] { bright, ink, new Rect { Left = borderAlpha, Top = washAlpha } };
+            UploadPixels(context, constants, (nint)data, 0);
+        }
+        float* viewport = stackalloc float[] { 0, 0, width, height, 0, 1 };
+        nint* views = stackalloc nint[] { image, overlay };
+        ((delegate* unmanaged[Stdcall]<nint, uint, float*, void>)Slot(context, 44))(context, 1, viewport);
+        ((delegate* unmanaged[Stdcall]<nint, uint, void>)Slot(context, 24))(context, 4); // TRIANGLELIST
+        ((delegate* unmanaged[Stdcall]<nint, nint, nint, uint, void>)Slot(context, 11))(context, vertex, 0, 0);
+        ((delegate* unmanaged[Stdcall]<nint, nint, nint, uint, void>)Slot(context, 9))(context, pixel, 0, 0);
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)Slot(context, 16))(context, 0, 1, &constants);
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)Slot(context, 8))(context, 0, 2, views);
+        ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint, void>)Slot(context, 33))(context, 1, &target, 0);
+        ((delegate* unmanaged[Stdcall]<nint, uint, uint, void>)Slot(context, 13))(context, 3, 0);
+        ((delegate* unmanaged[Stdcall]<nint, void>)Slot(context, 110))(context); // ClearState
+    }
+
+    internal static nint ShaderTexture(nint device, int width, int height)
+    {
+        TextureDesc desc = new()
+        {
+            Width = (uint)width, Height = (uint)height, MipLevels = 1, ArraySize = 1,
+            Format = Bgra, SampleCount = 1, BindFlags = 8 // D3D11_BIND_SHADER_RESOURCE
+        };
+        nint texture = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, TextureDesc*, nint, nint*, int>)Slot(device, 5))(
+            device, &desc, 0, &texture));
+        return texture;
+    }
 
     internal static nint RenderTexture(nint device, int width, int height, uint format, bool gdi = false)
     {

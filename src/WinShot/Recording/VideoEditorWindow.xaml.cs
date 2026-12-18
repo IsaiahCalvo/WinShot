@@ -1,4 +1,6 @@
 ﻿using System.IO;
+using System.Buffers.Binary;
+using System.Windows.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -9,6 +11,20 @@ using static WinShot.Core.NativeWinRt;
 using WinShot.Core;
 
 namespace WinShot.Recording;
+
+public static class StudioPalette
+{
+    public static SolidColorBrush Chrome { get; } = Gray(0x21);
+    public static SolidColorBrush Stage { get; } = Gray(0x17);
+    public static SolidColorBrush Controls { get; } = Gray(0x2A);
+
+    private static SolidColorBrush Gray(byte value)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(value, value, value));
+        brush.Freeze();
+        return brush;
+    }
+}
 
 /// <summary>
 /// Lightweight MP4 editor: preview with play/pause and a position slider,
@@ -39,7 +55,7 @@ public partial class VideoEditorWindow : Window
     private bool _exportCancellationRequested;
     private bool _exportCompleted;
     private string? _pendingOutputPath;
-    private ComPtr? _activeRender;
+    private CancellationTokenSource? _exportCancellation;
 
     // Filmstrip-timeline trim state (seconds). Replaces the old trim sliders;
     // every edit is run through VideoTrimRange so clamping stays centralized.
@@ -62,6 +78,7 @@ public partial class VideoEditorWindow : Window
     private IReadOnlyList<VideoResolutionPreset> _resolutions =
         VideoResolutionPresets.For(1920, 1080);
     private long _sourceBytes;
+    private long _mediaBytes;
     private string? _chosenFolder;      // remembered for the session when "Choose folder…" is used
     private int _lastDestinationIndex;  // to restore the picker when a folder choice is cancelled
 
@@ -259,8 +276,11 @@ public partial class VideoEditorWindow : Window
 
         if (e.Key == Key.E && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
-            if (!_exporting)
-                _ = RunExportAsync(trimOnly: false);
+            if (!_exporting && !e.IsRepeat)
+            {
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) OnSaveFrame(sender, e);
+                else _ = RunExportAsync(trimOnly: false);
+            }
             e.Handled = true;
             return;
         }
@@ -298,8 +318,11 @@ public partial class VideoEditorWindow : Window
         catch (Exception ex) { PreviewFailed(ex); }
     }
 
+    private int FrameIndex => Math.Clamp((int)Math.Floor(_position * _sourceFps + 1e-6),
+        0, Math.Max(0, (int)Math.Round(_durationSec * _sourceFps) - 1));
+
     private void UpdateTimeLabel() =>
-        TimeLabel.Text = $"{FormatTime(_position)} / {FormatTime(_durationSec)}";
+        TimeLabel.Text = $"Frame {FrameIndex}  |  {FormatTime(_position)} / {FormatTime(_durationSec)}";
 
     private static string FormatTime(double seconds)
     {
@@ -362,9 +385,7 @@ public partial class VideoEditorWindow : Window
         if (_exporting || _durationSec <= 0)
             return;
 
-        double step = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? 5
-            : Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 1
-            : 1 / _sourceFps;
+        double step = StepSeconds();
 
         switch (e.Key)
         {
@@ -563,9 +584,7 @@ public partial class VideoEditorWindow : Window
         }
         else if (TryGetTrimDirection(e.Key, out double direction))
         {
-            double step = VideoEditorInteraction.TrimStepSeconds(
-                Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
-                Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            double step = StepSeconds();
             range = VideoEditorInteraction.AdjustTrimStart(
                 _trimStartSec, _trimEndSec, _durationSec, direction * step);
         }
@@ -596,9 +615,7 @@ public partial class VideoEditorWindow : Window
         }
         else if (TryGetTrimDirection(e.Key, out double direction))
         {
-            double step = VideoEditorInteraction.TrimStepSeconds(
-                Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
-                Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            double step = StepSeconds();
             range = VideoEditorInteraction.AdjustTrimEnd(
                 _trimStartSec, _trimEndSec, _durationSec, direction * step);
         }
@@ -610,6 +627,9 @@ public partial class VideoEditorWindow : Window
         ApplyTrimRange(range, range.EndSeconds);
         e.Handled = true;
     }
+
+    private double StepSeconds() => Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? 5
+        : (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 10 : 1) / _sourceFps;
 
     private static bool TryGetTrimDirection(Key key, out double direction)
     {
@@ -720,6 +740,7 @@ public partial class VideoEditorWindow : Window
             if (_closed || token.IsCancellationRequested) return;
             _frameImages = strip.images;
             _sourceFps = strip.FrameRate;
+            UpdateTimeLabel();
             _layoutWidth = -1;
             LayOutFilmstrip();
             UpdateOutputSummary();
@@ -787,7 +808,7 @@ public partial class VideoEditorWindow : Window
     private void OnVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_closed || Media is null) return;
-        try { Media.Volume = VolumeSlider.Value; }
+        try { Media.Volume = VolumeSlider.Value; UpdateOutputSummary(); }
         catch (Exception ex) { PreviewFailed(ex); }
     }
 
@@ -803,9 +824,9 @@ public partial class VideoEditorWindow : Window
             return;
 
         bool hasTrim = VideoExportLabels.HasTrim(_trimStartSec, _trimEndSec, _durationSec);
-        BtnExport.Content = VideoExportLabels.PrimaryLabel(hasTrim);
+        BtnExport.Content = "Save as new";
         System.Windows.Automation.AutomationProperties.SetHelpText(
-            BtnExport, VideoExportLabels.PrimaryHelp(hasTrim) + " Keyboard shortcut: Control E.");
+            BtnExport, "Save a new MP4 in the selected folder (Ctrl+E).");
         BtnTrimOnly.Visibility = hasTrim && !_exporting ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -868,10 +889,10 @@ public partial class VideoEditorWindow : Window
         // Recomputed on every quality, size, frame-rate and trim change, because the whole
         // point of an estimate is that it moves when the thing it estimates moves.
         double seconds = _durationSec > 0 ? Math.Max(0, _trimEndSec - _trimStartSec) : 0;
-        long estimate = VideoExportEstimate.Bytes(
-            video.Bitrate,
-            muted ? 0 : VideoExportEstimate.AudioBitrate,
-            seconds);
+        if (_mediaBytes == 0 && _durationSec > 0 && !CopyOriginal)
+            _mediaBytes = NativeVideo.PayloadBytes(_mp4Path);
+        long estimate = NativeVideo.Estimate(CopyOriginal || _mediaBytes <= 0 ? SourceBytes() : _mediaBytes, _durationSec, seconds, _resolutions[0],
+            _sourceFps, video, QualityCombo.SelectedIndex, muted, CopyOriginal);
         string size = estimate > 0 ? $"~{VideoExportEstimate.FormatBytes(estimate)}  ·  " : "";
         OutputSummaryText.Text =
             $"{size}{video.Width} × {video.Height}  ·  {quality}  ·  {frameRate}  ·  {audio}";
@@ -916,12 +937,54 @@ public partial class VideoEditorWindow : Window
 
     // ---- export ----
 
+    private bool CopyOriginal => ResolutionCombo.SelectedIndex == 0 && QualityCombo.SelectedIndex == 0 &&
+        FrameRateCombo.SelectedIndex == 0 && MuteCheck.IsChecked != true && MonoCheck.IsChecked != true &&
+        VolumeSlider.Value == 1 && _trimStartSec == 0 && _trimEndSec >= _durationSec;
+
+    private string Destination => VideoExportDestination.Resolve(DestinationCombo.SelectedIndex, _mp4Path,
+        _settings.Current.SaveFolder, _chosenFolder, Directory.Exists);
+
+    private async void OnSaveFrame(object sender, RoutedEventArgs e)
+    {
+        if (_closed || _exporting || _durationSec <= 0) return;
+        PausePreview();
+        int index = FrameIndex;
+        string directory = Destination;
+        using var cancel = new CancellationTokenSource();
+        _exportCancellation = cancel;
+        _exportCancellationRequested = _exportCompleted = false;
+        _exporting = true;
+        try
+        {
+            SetExportUiState(true);
+            ExportProgress.IsIndeterminate = true;
+            StatusText.Text = $"Saving frame {index}...";
+            string saved = await Task.Run(() => NativeVideo.SaveFrame(_mp4Path, directory, index, cancel.Token));
+            if (!_closed) StatusText.Text = $"Saved {Path.GetFileName(saved)}";
+        }
+        catch (OperationCanceledException) { if (!_closed) StatusText.Text = "Frame export canceled."; }
+        catch (Exception ex)
+        {
+            Log.Error("Frame export failed", ex);
+            if (!_closed) StatusText.Text = "Could not save this frame. Check the file and save folder.";
+        }
+        finally
+        {
+            _exporting = false;
+            _exportCancellation = null;
+            if (!_closed)
+            {
+                ExportProgress.IsIndeterminate = false;
+                SetExportUiState(false);
+            }
+        }
+    }
+
     private void OnExport(object sender, RoutedEventArgs e) => _ = RunExportAsync(trimOnly: false);
 
     private void OnTrimOnly(object sender, RoutedEventArgs e) => _ = RunExportAsync(trimOnly: true);
 
-    /// <param name="trimOnly">Cut to the trimmed range keeping the source encoding — no
-    /// re-compression, and a fraction of the time.</param>
+    // Both modes require a precise cut. Trim only uses the source profile.
     private async Task RunExportAsync(bool trimOnly)
     {
         if (_closed || _exporting) return;
@@ -945,6 +1008,8 @@ public partial class VideoEditorWindow : Window
         }
 
         _exporting = true;
+        using var cancel = new CancellationTokenSource();
+        _exportCancellation = cancel;
         _exportCancellationRequested = false;
         _exportCompleted = false;
         _pendingOutputPath = null;
@@ -959,7 +1024,8 @@ public partial class VideoEditorWindow : Window
             ThrowIfExportCanceled();
             await RenderAsync(trimOnly, trimRange);
             ThrowIfExportCanceled();
-            string savedPath = _pendingOutputPath!;
+            string savedPath = NativeVideo.Publish(_pendingOutputPath!,
+                VideoExportDestination.EditedFileName(_mp4Path), cancel.Token);
             _exportCompleted = true;
             _pendingOutputPath = null;
 
@@ -1014,7 +1080,7 @@ public partial class VideoEditorWindow : Window
         }
         finally
         {
-            _activeRender = null;
+            _exportCancellation = null;
             _exporting = false;
             _pendingOutputPath = null;
             if (!_closed)
@@ -1025,72 +1091,22 @@ public partial class VideoEditorWindow : Window
         }
     }
 
-    // Dispose every native reference before offering to move or replace either file.
     private async Task RenderAsync(bool trimOnly, VideoTrimRange trimRange)
     {
-        using var srcFile = await FileAsync(_mp4Path);
-        ThrowIfExportCanceled();
-        using var clip = await NativeVideo.CreateClipAsync(srcFile);
-        ThrowIfExportCanceled();
-        clip.Set(7, TimeSpan.FromSeconds(trimRange.StartSeconds).Ticks);
-        clip.Set(9, TimeSpan.FromSeconds(trimRange.TrimFromEndSeconds(_durationSec)).Ticks);
-        var audioSettings = VideoExportAudioSettings.FromControls(
-            MuteCheck.IsChecked == true,
-            VolumeSlider.Value,
-            MonoCheck.IsChecked == true);
-        clip.Set(19, audioSettings.ClipVolume);
-
-        using var composition = NativeVideo.Compose(clip);
-        using var props = clip.Object(21); // GetVideoEncodingProperties
-        using var rate = props.Object(12);
-        uint denominator = rate.Get<uint>(9);
-        double sourceFps = denominator > 0 ? (double)rate.Get<uint>(7) / denominator : 30;
-        VideoResolutionPreset preset = SelectedResolution;
-        var videoSettings = VideoExportVideoSettings.FromSize(
-            preset.Width,
-            preset.Height,
-            sourceFps,
-            QualityCombo.SelectedIndex,
-            FrameRateCombo.SelectedIndex);
-
-        // Trim-only keeps the source encoding: the whole point is that nothing is
-        // re-compressed, so the size and quality controls do not apply to it.
-        using var profile = await NativeVideo.ProfileAsync(srcFile, trimOnly, videoSettings, audioSettings);
-        ThrowIfExportCanceled();
-
-        string dir = VideoExportDestination.Resolve(
-            DestinationCombo?.SelectedIndex ?? VideoExportDestination.BesideOriginal,
-            _mp4Path,
-            _settings.Current.SaveFolder,
-            _chosenFolder,
-            Directory.Exists);
-        using var outFile = await NativeVideo.CreateFileAsync(dir, VideoExportDestination.EditedFileName(_mp4Path));
-        using var item = outFile.Query("4207A996-CA2F-42F7-BDE8-8B10457A7F30");
-        _pendingOutputPath = item.Text(12);
-        ThrowIfExportCanceled();
-
-        using var render = NativeVideo.Render(composition, outFile, trimOnly, profile);
-        _activeRender = render;
-        int previous = -1;
-        try
+        var preset = SelectedResolution;
+        var settings = VideoExportVideoSettings.FromSize(preset.Width, preset.Height, _sourceFps,
+            QualityCombo.SelectedIndex, FrameRateCombo.SelectedIndex);
+        var audio = VideoExportAudioSettings.FromControls(MuteCheck.IsChecked == true,
+            VolumeSlider.Value, MonoCheck.IsChecked == true);
+        var cancel = _exportCancellation;
+        var progress = new Progress<int>(percent =>
         {
-            render.SetHandler<IVideoRenderProgress>(6, new NativeVideo.Progress(progress =>
-            {
-                if (!double.IsFinite(progress) || Dispatcher.HasShutdownStarted) return;
-                int percent = (int)Math.Round(Math.Clamp(progress, 0, 100));
-                if (Interlocked.Exchange(ref previous, percent) == percent) return;
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (_closed || _exportCancellationRequested || _activeRender != render) return;
-                    ExportProgress.Value = percent;
-                    StatusText.Text = $"Exporting… {percent}%";
-                }));
-            }));
-            var result = await StatusAsync(render, progress: true);
-            ThrowIfExportCanceled();
-            if (result != 0) throw new InvalidOperationException($"Render failed: {result}");
-        }
-        finally { _activeRender = null; }
+            if (!_exporting || _closed || _exportCancellationRequested || _exportCancellation != cancel) return;
+            ExportProgress.Value = percent;
+            StatusText.Text = $"Exporting... {percent}%";
+        });
+        _pendingOutputPath = await NativeVideo.StageAsync(_mp4Path, Destination, trimRange, _durationSec,
+            CopyOriginal, trimOnly, settings, audio, cancel?.Token ?? CancellationToken.None, progress);
     }
 
     /// <summary>
@@ -1119,7 +1135,7 @@ public partial class VideoEditorWindow : Window
         {
             File.Move(exportedPath, _mp4Path, overwrite: true);
             Log.Info($"Replaced {_mp4Path} with the edited video");
-            _sourceBytes = 0;
+            _mediaBytes = _sourceBytes = 0;
             _trimInitialized = false;
             _position = _durationSec = _trimStartSec = _trimEndSec = 0;
             _sourceFps = 30;
@@ -1165,7 +1181,7 @@ public partial class VideoEditorWindow : Window
             return;
 
         _exportCancellationRequested = true;
-        try { _activeRender?.Cancel(); }
+        try { _exportCancellation?.Cancel(); }
         catch (Exception ex) { Log.Error("Failed to request video export cancellation", ex); }
     }
 
@@ -1184,7 +1200,7 @@ public partial class VideoEditorWindow : Window
         BtnCancelExport.IsEnabled = exporting;
         ExportProgress.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
 
-        BtnPlay.IsEnabled = !exporting;
+        BtnFrame.IsEnabled = BtnPlay.IsEnabled = !exporting;
         BtnZoomFit.IsEnabled = TimelineTrack.IsEnabled = !exporting;
         ResolutionCombo.IsEnabled = !exporting;
         QualityCombo.IsEnabled = !exporting;
@@ -1208,6 +1224,206 @@ public partial class VideoEditorWindow : Window
 /// <summary>Windows.Media.Editing ABI. All trim times are in 100 ns units.</summary>
 internal static class NativeVideo
 {
+    internal static long Estimate(long sourceBytes, double duration, double seconds,
+        VideoResolutionPreset original, double fps, VideoExportVideoSettings output,
+        int quality, bool muted, bool copy)
+    {
+        long target = VideoExportEstimate.Bytes(output.Bitrate, muted ? 0 : VideoExportEstimate.AudioBitrate, seconds);
+        if (sourceBytes <= 0 || duration <= 0) return target;
+        if (copy) return sourceBytes;
+
+        // Use the observed source rate as a complexity estimate. The target
+        // bitrate is a ceiling, particularly for mostly static desktops.
+        double rate = sourceBytes * 8d / duration;
+        double audio = Math.Min(VideoExportEstimate.AudioBitrate, rate * .4);
+        double pixels = output.Width * (double)output.Height / Math.Max(1, original.Width * (double)original.Height);
+        double scale = pixels * output.FrameRate / Math.Max(1, fps) *
+            (quality switch { 1 => .08 / .13, 2 => .045 / .13, _ => 1 });
+        double predicted = ((rate - audio) * scale + (muted ? 0 : audio)) * seconds / 8;
+        return (long)Math.Round(Math.Min(target, predicted));
+    }
+
+    internal static string Publish(string candidate, string name, CancellationToken token)
+    {
+        string folder = Path.GetDirectoryName(candidate)!;
+        for (int n = 1; ; n++)
+        {
+            token.ThrowIfCancellationRequested();
+            string path = Path.Combine(folder, n == 1 ? name :
+                $"{Path.GetFileNameWithoutExtension(name)} ({n}){Path.GetExtension(name)}");
+            try { File.Move(candidate, path); return path; }
+            catch (IOException) when (File.Exists(path) && n < 10000) { }
+        }
+    }
+
+    internal static string SaveFrame(string source, string folder, int index, CancellationToken token)
+    {
+        using var reader = new VideoFrameReader(source);
+        // A random seek can return the preceding keyframe. Read sequentially
+        // from frame zero so this index identifies the same decoded sample.
+        for (int i = 0; i < index; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            using var skipped = reader.Frame(TimeSpan.Zero, 1, 1);
+        }
+        token.ThrowIfCancellationRequested();
+        using var frame = reader.Frame(TimeSpan.Zero, reader.Width, reader.Height);
+        string path = Path.Combine(folder, $".winshot-{Guid.NewGuid():N}.png");
+        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (output) frame.Save(output, System.Drawing.Imaging.ImageFormat.Png);
+            using (var check = System.Drawing.Image.FromFile(path))
+                if (check.Size != frame.Size) throw new InvalidDataException("Incomplete PNG.");
+            return Publish(path, $"{Path.GetFileNameWithoutExtension(source)} (frame {index}).png", token);
+        }
+        finally { File.Delete(path); }
+    }
+
+    internal static async Task<string> StageAsync(string source, string folder, VideoTrimRange range,
+        double duration, bool copyOriginal, bool trimOnly, VideoExportVideoSettings video,
+        VideoExportAudioSettings audio, CancellationToken token, IProgress<int>? progress = null)
+    {
+        token.ThrowIfCancellationRequested();
+        bool copy = copyOriginal && range.StartSeconds == 0 && range.EndSeconds >= duration;
+        string path = Path.Combine(folder, $".winshot-{Guid.NewGuid():N}.mp4");
+        using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        try
+        {
+            if (copy)
+            {
+                await using var input = File.OpenRead(source);
+                await using var output = File.OpenWrite(path);
+                await input.CopyToAsync(output, token);
+            }
+            else
+            {
+                using var src = await FileAsync(source);
+                using var clip = await CreateClipAsync(src);
+                token.ThrowIfCancellationRequested();
+                // Compute both cuts against the same native clock. Player duration can
+                // differ by an AAC packet and leak the first frame beyond the out point.
+                long length = clip.Get<long>(10); // IMediaClip.OriginalDuration (100 ns)
+                clip.Set(7, TimeSpan.FromSeconds(range.StartSeconds).Ticks);
+                clip.Set(9, range.EndSeconds >= duration ? 0L :
+                    Math.Max(0, length - TimeSpan.FromSeconds(range.EndSeconds).Ticks));
+                clip.Set(19, audio.ClipVolume);
+                using var composition = Compose(clip);
+                using var profile = await ProfileAsync(src, trimOnly, video, audio);
+                using var file = await FileAsync(path);
+                token.ThrowIfCancellationRequested();
+                // Fast trimming rounds to sync samples, even with a source profile.
+                using var render = Render(composition, file, false, profile);
+                int previous = -1;
+                render.SetHandler<IVideoRenderProgress>(6, new Progress(value =>
+                {
+                    if (!double.IsFinite(value)) return;
+                    int percent = (int)Math.Round(Math.Clamp(value, 0, 100));
+                    if (Interlocked.Exchange(ref previous, percent) != percent) progress?.Report(percent);
+                }));
+                using var registration = token.Register(render.Cancel);
+                int result = await StatusAsync(render, progress: true);
+                token.ThrowIfCancellationRequested();
+                if (result != 0) throw new InvalidOperationException($"Render failed: {result}");
+            }
+
+            await Task.Run(() =>
+            {
+                if (!copy) LimitAudioPadding(path);
+                using var reader = new VideoFrameReader(path);
+                using var first = reader.Frame(TimeSpan.Zero, 16, 16);
+                if (reader.Duration is not { } actual ||
+                    Math.Abs(actual.TotalSeconds - (range.EndSeconds - range.StartSeconds)) > 1 / reader.FrameRate + .005)
+                    throw new InvalidDataException("The saved video has an unexpected duration.");
+            }, token);
+            token.ThrowIfCancellationRequested();
+            return path;
+        }
+        catch
+        {
+            if (!await VideoEditorInteraction.TryDeletePartialOutputAsync(path))
+                Log.Info($"Could not remove temporary video {path}");
+            throw;
+        }
+    }
+
+    private static uint ReadUInt(Stream stream, long offset)
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        stream.Position = offset;
+        stream.ReadExactly(bytes);
+        return BinaryPrimitives.ReadUInt32BigEndian(bytes);
+    }
+
+    private static IEnumerable<(long Start, long End, uint Type)> Boxes(Stream file, long start, long end)
+    {
+        for (long pos = start; pos + 8 <= end;)
+        {
+            long length = ReadUInt(file, pos);
+            uint type = ReadUInt(file, pos + 4);
+            int header = 8;
+            if (length == 1 && pos + 16 <= end)
+            {
+                header = 16;
+                length = ((long)ReadUInt(file, pos + 8) << 32) | ReadUInt(file, pos + 12);
+            }
+            else if (length == 0) length = end - pos;
+            if (length < header || length > end - pos) yield break;
+            yield return (pos + header, pos + length, type);
+            pos += length;
+        }
+    }
+
+    // Exclude the source index, metadata and padding from the measured codec
+    // rate. A byte-for-byte copy uses the whole file size instead.
+    internal static long PayloadBytes(string source)
+    {
+        try
+        {
+            using var file = File.OpenRead(source);
+            return Boxes(file, 0, file.Length).Where(box => box.Type == 0x6D646174) // mdat
+                .Sum(box => box.End - box.Start);
+        }
+        catch (IOException) { return -1; }
+        catch (UnauthorizedAccessException) { return -1; }
+    }
+
+    // MediaComposition rounds AAC up to a complete packet. Cap only the movie
+    // and audio presentation durations at the video track's end. Do not edit
+    // payloads, sample timing, or any imported/source file.
+    private static void LimitAudioPadding(string path)
+    {
+        using var file = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        uint Read(long offset) => ReadUInt(file, offset);
+        void Write(long offset, uint value)
+        {
+            Span<byte> bytes = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+            file.Position = offset;
+            file.Write(bytes);
+        }
+
+        // Only the native writer's v0 movie and two v0 track headers.
+        var moov = Boxes(file, 0, file.Length).FirstOrDefault(b => b.Type == 0x6D6F6F76);
+        long movie = 0, sound = 0, video = 0;
+        foreach (var box in Boxes(file, moov.Start, moov.End))
+        {
+            if (box.Type == 0x6D766864 && box.End - box.Start >= 100 && Read(box.Start) >> 24 == 0)
+                movie = box.Start; // mvhd
+            if (box.Type != 0x7472616B) continue; // trak
+            var header = Boxes(file, box.Start, box.End).FirstOrDefault(b => b.Type == 0x746B6864); // tkhd
+            if (header.End - header.Start != 84 || Read(header.Start) >> 24 != 0) return;
+            if (Read(header.Start + 76) != 0 && video == 0) video = header.Start;
+            else if ((Read(header.Start + 36) >> 16) != 0 && sound == 0) sound = header.Start;
+            else return;
+        }
+        if (movie == 0 || sound == 0 || video == 0) return;
+        uint end = Read(video + 20), audio = Read(sound + 20), scale = Read(movie + 12);
+        if (end == 0 || audio <= end || audio - end > scale / 30 || Read(movie + 16) != audio) return;
+        Write(movie + 16, end);
+        Write(sound + 20, end);
+    }
+
     internal static Task<ComPtr> CreateClipAsync(ComPtr file)
     {
         using var factory = Factory("Windows.Media.Editing.MediaClip", "FA402B68-928F-43C4-BC6E-783A1A359656");

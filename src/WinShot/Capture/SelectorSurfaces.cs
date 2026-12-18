@@ -36,7 +36,11 @@ internal static class SelectorSurfaces
         if (form.IsDisposed) return;
         IntPtr handle = form.Handle;
         SetClickThrough(handle, false);
-        ScrollCaptureChromeAlpha(handle, alpha);
+        // A parked HWND already has alpha zero. Setting it again can force
+        // a synchronous DWM update on each full-monitor window.
+        if (!GetLayeredWindowAttributes(handle, out _, out byte current, out uint flags) ||
+            (flags & 2) == 0 || current != alpha)
+            ScrollCaptureChromeAlpha(handle, alpha);
     }
 
     private static void ScrollCaptureChromeAlpha(IntPtr handle, byte alpha)
@@ -49,6 +53,9 @@ internal static class SelectorSurfaces
         if (updated != style)
             SetWindowLongPtr(handle, GwlExStyle, updated);
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(nint hwnd, out uint key, out byte alpha, out uint flags);
 
     private const int GwlExStyle = -20;
     private const nint WsExTransparent = 0x00000020;

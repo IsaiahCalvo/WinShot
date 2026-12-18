@@ -82,6 +82,8 @@ public static class RecordingAspectPresets
         new("16:9", 16.0 / 9),
         new("1.85:1", 1.85),
         new("2.35:1", 2.35),
+        new("4:5", 4.0 / 5),
+        new("3:4", 3.0 / 4),
         new("2:3", 2.0 / 3),
         new("9:16", 9.0 / 16),
     ];
@@ -166,7 +168,7 @@ public static class RecordingHudLayout
     public const int ActionRowHeightDip = 34;
     public const int CardPadDip = 8;
     public const int CardGapDip = 10;
-    public const int DimensionsWidthDip = 108;
+    public const int DimensionsWidthDip = 128;
     public const int AspectWidthDip = 92;
     public const int ToggleWidthDip = 48;
     public const int MenuRowHeightDip = 26;
@@ -182,6 +184,18 @@ public static class RecordingHudLayout
     public const int LabelFontDip = 12;
     public const int ValueFontDip = 15;
     public const int GlyphFontDip = 18;
+
+    internal static string OutputLabel(SD.Rectangle region, Settings settings, bool isGif, double? dpiScale = null)
+    {
+        // Use the same even-sized rectangle as the recorder when choosing the DPI
+        // on a selection that straddles two displays.
+        var source = RecordingRegionSelection.FromScreenSelection(region).ScreenRect;
+        var size = isGif
+            ? RecordingOutputSize.CalculateGif(source.Size, settings.GifSize)
+            : RecordingOutputSize.CalculateVideo(source.Size, settings.RecordingMaxResolution,
+                settings.ScaleHiDpiVideo, dpiScale ?? RecordingMonitorDpi.ScaleFor(source));
+        return $"{size.Width} \u00d7 {size.Height} px";
+    }
 
     private static readonly RecordingHudCell[] Toggles =
     [

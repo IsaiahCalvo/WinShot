@@ -1,15 +1,13 @@
 using System.Diagnostics;
+using System.IO;
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace WinShot.Core;
 
 /// <summary>
-/// Owns the "launch at Windows startup" entry. Two mechanisms exist: the installer
-/// registers a logon Scheduled Task ("WinShot Autostart", durable against Run-key
-/// throttling), while portable/dev installs use the HKCU Run key. Only one may be
-/// active — both firing at logon launches WinShot twice, and the loser pops the
-/// "already running" box. Centralized so the Settings window and the boot-time
-/// self-heal agree on which mechanism owns autostart.
+/// The desktop installer uses a logon task. Portable installs use the Run key.
+/// Only one should launch the tray. Store packages use WinRT exclusively.
 /// </summary>
 public static class StartupRegistration
 {
@@ -17,39 +15,48 @@ public static class StartupRegistration
     private const string RunValueName = "WinShot";
     private const string AutostartTaskName = "WinShot Autostart";
 
-    /// <summary>The exact command Windows should run at login: the quoted current exe path.</summary>
-    public static string? LaunchCommand =>
-        Environment.ProcessPath is { } exe ? $"\"{exe}\"" : null;
+    internal static string PreferredExecutable(string exe)
+    {
+        string host = Path.Combine(Path.GetDirectoryName(exe)!, "WinShot.Host.exe");
+        return File.Exists(host) ? host : exe;
+    }
 
-    /// <summary>
-    /// Applies the Settings toggle. Enabled: the installer's Scheduled Task keeps
-    /// ownership when present (Run key cleared), otherwise the Run key is written
-    /// with the current exe path. Disabled: both mechanisms are removed.
-    /// Returns false when the registration did not take — the caller says so, because
-    /// "Start at login" is a checkbox that otherwise stays ticked over nothing.
-    /// </summary>
+    public static string? LaunchCommand => Environment.ProcessPath is { } exe
+        ? $"\"{(PackageIdentity.IsPackaged ? exe : PreferredExecutable(exe))}\"" : null;
+
+    internal static bool MatchesExecutable(string? command, string exe)
+    {
+        string? path = command?.Trim().Trim('"');
+        return string.Equals(path, exe, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(path, Path.Combine(Path.GetDirectoryName(exe)!, "WinShot.Host.exe"),
+                StringComparison.OrdinalIgnoreCase);
+    }
+
+    // Return null when Windows cannot report state. Keep the saved preference
+    // for packaged installs, where only WinRT owns the startup task.
+    public static bool? IsEnabled()
+    {
+        if (PackageIdentity.IsPackaged || Environment.ProcessPath is not { } exe) return null;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
+            if (MatchesExecutable(key?.GetValue(RunValueName) as string, exe)) return true;
+            return ReadTask() is { Enabled: true } task && MatchesExecutable(task.Command, exe);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not read startup state", ex);
+            return null;
+        }
+    }
+
     public static bool Apply(bool enabled)
     {
         try
         {
-            // Settings runs Apply on a worker. Keep the blocking API independent
-            // of the caller's synchronization context for other callers too.
             if (PackageIdentity.IsPackaged)
                 return Task.Run(() => ApplyPackagedAsync(enabled)).GetAwaiter().GetResult();
-
-            bool taskOwnsAutostart = AutostartTaskExists();
-            if (!enabled && taskOwnsAutostart)
-                DeleteAutostartTask();
-
-            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
-            if (key is null) return false;
-
-            string? command = LaunchCommand;
-            if (enabled && !taskOwnsAutostart && command is not null)
-                key.SetValue(RunValueName, command);
-            else
-                key.DeleteValue(RunValueName, throwOnMissingValue: false);
-            return true;
+            return UpdateDesktop(enabled, reconcile: false);
         }
         catch (Exception ex)
         {
@@ -58,45 +65,43 @@ public static class StartupRegistration
         }
     }
 
-    /// <summary>
-    /// Reconciles autostart at app startup: when the Scheduled Task exists it owns
-    /// autostart, so a duplicate Run entry is deleted (heals the double-launch);
-    /// otherwise the Run key is rewritten only if it drifted from the current exe
-    /// path. When disabled, does nothing (the user may have removed startup
-    /// elsewhere on purpose).
-    /// </summary>
     public static void Reconcile(bool enabled)
     {
         if (!enabled || PackageIdentity.IsPackaged) return;
-
         try
         {
-            string? command = LaunchCommand;
-            if (command is null) return;
-
-            if (AutostartTaskExists())
-            {
-                using var runKey = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
-                if (runKey?.GetValue(RunValueName) is not null)
-                {
-                    runKey.DeleteValue(RunValueName, throwOnMissingValue: false);
-                    Log.Info("Startup reconcile: removed duplicate Run entry — the Scheduled Task owns autostart.");
-                }
-                return;
-            }
-
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true)
-                            ?? Registry.CurrentUser.CreateSubKey(RunKeyPath);
-            if (key is null) return;
-
-            string? current = key.GetValue(RunValueName) as string;
-            if (!string.Equals(current, command, StringComparison.OrdinalIgnoreCase))
-                key.SetValue(RunValueName, command);
+            if (!UpdateDesktop(true, reconcile: true))
+                Log.Error("Failed to reconcile launch-at-startup registration", null);
         }
-        catch (Exception ex)
+        catch (Exception ex) { Log.Error("Failed to reconcile startup", ex); }
+    }
+
+    private static bool UpdateDesktop(bool enabled, bool reconcile)
+    {
+        if (LaunchCommand is not { } command) return false;
+        using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
+        if (key is null) return false;
+        var task = ReadTask();
+        if (task is not null)
         {
-            Log.Error("Failed to reconcile launch-at-startup registration", ex);
+            if (!enabled)
+            {
+                if (!RunSchtasks("/delete", out _, "/f")) return false;
+            }
+            else
+            {
+                // Preserve the installer's triggers and power settings, and respect
+                // a task disabled externally unless the user checks the box again.
+                if (!task.Value.Command.Equals(command.Trim('"'), StringComparison.OrdinalIgnoreCase) &&
+                    !RunSchtasks("/change", out _, "/tr", command)) return false;
+                if (!task.Value.Enabled && !reconcile && !RunSchtasks("/change", out _, "/enable")) return false;
+            }
         }
+        if (!enabled || task is not null)
+            key.DeleteValue(RunValueName, throwOnMissingValue: false);
+        else if (!string.Equals(key.GetValue(RunValueName) as string, command, StringComparison.OrdinalIgnoreCase))
+            key.SetValue(RunValueName, command);
+        return true;
     }
 
     // Windows.ApplicationModel.StartupTaskState (windows.applicationmodel.h)
@@ -133,40 +138,37 @@ public static class StartupRegistration
         return false;
     }
 
-    private static bool AutostartTaskExists() =>
-        RunSchtasks($"/query /tn \"{AutostartTaskName}\"");
-
-    private static void DeleteAutostartTask()
+    private static (string Command, bool Enabled)? ReadTask()
     {
-        if (!RunSchtasks($"/delete /tn \"{AutostartTaskName}\" /f"))
-            Log.Error("Failed to delete the autostart Scheduled Task", null);
+        if (!RunSchtasks("/query", out string xml, "/xml")) return null;
+        XElement root = XElement.Parse(xml);
+        XNamespace ns = root.Name.Namespace;
+        var action = root.Element(ns + "Actions")?.Element(ns + "Exec");
+        return (action?.Element(ns + "Command")?.Value.Trim('"') ?? "",
+            (bool?)root.Element(ns + "Settings")?.Element(ns + "Enabled") ?? true);
     }
 
-    /// <summary>Runs schtasks.exe hidden; true on exit code 0. Never throws.</summary>
-    private static bool RunSchtasks(string arguments)
+    private static bool RunSchtasks(string operation, out string output, params string[] args)
     {
-        try
+        output = "";
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
         {
-            var psi = new ProcessStartInfo("schtasks.exe", arguments)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            using var process = Process.Start(psi);
-            if (process is null) return false;
-            if (!process.WaitForExit(5000))
-            {
-                try { process.Kill(); } catch { }
-                return false;
-            }
-            return process.ExitCode == 0;
-        }
-        catch (Exception ex)
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            ArgumentList = { operation, "/tn", AutostartTaskName },
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var process = Process.Start(psi);
+        if (process is null) return false;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(5000))
         {
-            Log.Error("schtasks invocation failed", ex);
-            return false;
+            process.Kill();
+            throw new TimeoutException("Task Scheduler did not respond.");
         }
+        output = stdout.GetAwaiter().GetResult();
+        stderr.GetAwaiter().GetResult();
+        return process.ExitCode == 0;
     }
 }

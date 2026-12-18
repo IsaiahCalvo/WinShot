@@ -104,7 +104,8 @@ public partial class App : Application
         var startup = Stopwatch.StartNew();
         base.OnStartup(e);
 
-        string[] incoming = CommandServer.ParseArguments(e.Args).ToArray();
+        string[] incoming = (_startup?.IsWorker == true
+            ? CommandServer.WorkerArguments(e.Args) : CommandServer.ParseArguments(e.Args)).ToArray();
 
         if (_startup is null)
         {
@@ -122,25 +123,48 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             Log.Error("Unhandled exception", args.ExceptionObject as Exception);
 
-        _history = new HistoryService(_settings);
+        _history = _startup.Isolated
+            ? new HistoryService(_settings, () => Path.Combine(SettingsService.Dir, "History"))
+            : new HistoryService(_settings);
+        if (_startup.IsWorker)
+        {
+            _workerSettingsStamp = SettingsStamp();
+            if (!_startup.Isolated)
+            {
+                Core.FocusAssist.RecoverFromCrash();
+                _ = Task.Run(() =>
+                {
+                    ProtocolRegistrar.EnsureRegistered();
+                    ProtocolRegistrar.EnsureOpenWithRegistered();
+                });
+                Dispatcher.BeginInvoke(() => RunRecordingRecoveryAtStartup(startupCommandActive: false),
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+            _startup.Attach(this);
+            StartWorkerIdleTimer();
+            foreach (string raw in incoming) RunWorkerCommand(raw);
+            return;
+        }
+
         _settings.Changed += RegisterHotkeys;
         SetupTray();
         HandleRegistrationFailures(_startup.FailedHotkeys);
 
         // Recovery must never race a new recording writing its own breadcrumb.
-        Core.FocusAssist.RecoverFromCrash();
+        if (!_startup.Isolated) Core.FocusAssist.RecoverFromCrash();
         _startup.Attach(this);
         Dispatcher.BeginInvoke(EnsureCommandHooks, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
         bool launchAtStartup = _settings.Current.LaunchAtStartup;
-        _ = Task.Run(() =>
+        if (!_startup.Isolated) _ = Task.Run(() =>
         {
             ProtocolRegistrar.EnsureRegistered();
             ProtocolRegistrar.EnsureOpenWithRegistered();
             StartupRegistration.Reconcile(launchAtStartup);
         });
         _ = Task.Run(() => CaptureSound.Warm(_settings.Current));
-        Dispatcher.BeginInvoke(AnnounceCompletedUpdate, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        if (!_startup.Isolated)
+            Dispatcher.BeginInvoke(AnnounceCompletedUpdate, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         Dispatcher.BeginInvoke(PrepareCaptureTools, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
 
         // After the tray icon exists (it is what the bubble points at) and after any startup
@@ -150,7 +174,7 @@ public partial class App : Application
             Dispatcher.BeginInvoke(ShowFirstRunWelcome, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
 
-        if (!UpdateService.IsStoreManaged && _settings.Current.CheckForUpdatesOnStartup)
+        if (!_startup.Isolated && !UpdateService.IsStoreManaged && _settings.Current.CheckForUpdatesOnStartup)
             _ = Task.Run(StartupUpdateCheckAsync);
 
         Log.Info("WinShot started");
@@ -162,9 +186,98 @@ public partial class App : Application
 
         // Recovery stays behind normal startup initialization and never interrupts an
         // activation that immediately opens a capture/recording/settings surface.
-        Dispatcher.BeginInvoke(
+        if (!_startup.Isolated) Dispatcher.BeginInvoke(
             () => RunRecordingRecoveryAtStartup(startupCommandActive: incoming.Length != 0),
             System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private long _workerIdleSince;
+    private int _workerJobs;
+    private DateTime _workerSettingsStamp;
+
+    private static DateTime SettingsStamp() =>
+        File.GetLastWriteTimeUtc(Path.Combine(SettingsService.Dir, "settings.json"));
+
+    private void StartWorkerIdleTimer()
+    {
+        int grace = int.TryParse(Environment.GetEnvironmentVariable("WINSHOT_WORKER_IDLE_MS"), out int ms)
+            && ms > 0 ? ms : 90_000;
+        var timer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(Math.Clamp(grace / 5, 50, 500)),
+        };
+        timer.Tick += (_, _) =>
+        {
+            // Editors retain their window through export. Ignore hidden standby shells,
+            // but keep pins that the user has temporarily hidden with the toggle key.
+            if (CaptureBusyForCleanup || _pendingCaptureDrainActive || _pendingCaptureCommand != null ||
+                _updateInProgress ||
+                Volatile.Read(ref _workerJobs) != 0 || FastPinWindow.AnyOpen ||
+                Windows.Cast<Window>().Any(w => w.IsVisible) ||
+                WF.Application.OpenForms.Cast<WF.Form>().Any(f => f.Visible) ||
+                HasVisibleNativeWindow())
+            {
+                _workerIdleSince = 0;
+                return;
+            }
+            long now = Environment.TickCount64;
+            if (_workerIdleSince == 0) _workerIdleSince = now;
+            if (now - _workerIdleSince < grace) return;
+            timer.Stop();
+            Shutdown();
+        };
+        timer.Start();
+    }
+
+    // EnumThreadWindows also returns false when the thread has no windows.
+    // Only the callback's observation proves a native popup is still showing.
+    private static bool HasVisibleNativeWindow()
+    {
+        bool visible = false;
+        EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
+        {
+            visible = IsWindowVisible(hwnd);
+            return !visible;
+        }, 0);
+        return visible;
+    }
+
+    private delegate bool WindowCallback(nint hwnd, nint data);
+    [DllImport("user32.dll")]
+    private static extern bool EnumThreadWindows(uint thread, WindowCallback callback, nint data);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint hwnd);
+
+    private void RunWorkerCommand(string raw)
+    {
+        _workerIdleSince = 0;
+        if (raw == "welcome") { ShowFirstRunWelcome(); return; }
+        if (raw == "tray-double-click") { TrayDoubleClick(); return; }
+        if (raw == "--quit") { Shutdown(); return; }
+        if (raw.StartsWith("hotkey:", StringComparison.Ordinal))
+        {
+            if (!HotkeyInputCapture.IsActive) DispatchHotkey(raw[7..]);
+            if (_startup?.Isolated == true && Environment.GetEnvironmentVariable("WINSHOT_HANDLED_EVENT") is string name &&
+                EventWaitHandle.TryOpenExisting(name, out var handled))
+                using (handled) handled.Set();
+            return;
+        }
+        if (CommandServer.ParseCommand(raw) is string command)
+            RunCommand(command, CommandServer.ParseOptions(raw));
+    }
+
+    private T TrackWorkerJob<T>(T job) where T : Task
+    {
+        if (_startup?.IsWorker == true)
+        {
+            Interlocked.Increment(ref _workerJobs);
+            _ = job.ContinueWith(_ => Interlocked.Decrement(ref _workerJobs),
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        return job;
     }
 
     private bool _commandHooksReady;
@@ -398,11 +511,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        StopKeepingFreezeSourceWarm();
+        if (_startup?.IsWorker != true) StopKeepingFreezeSourceWarm();
         // Persist in-memory settings (e.g. FileNamer's counter) without re-triggering hotkey registration.
         _settings.Changed -= RegisterHotkeys;
         // A second instance shuts down before Load() ever runs — nothing to persist there.
-        if (_settings.IsLoaded)
+        // An external save can already have changed the host's hotkeys while a
+        // worker is warm. Never roll those changes back with our stale copy.
+        if (_settings.IsLoaded && (_startup?.IsWorker != true || SettingsStamp() == _workerSettingsStamp))
             try { _settings.Save(); } catch (Exception ex) { Log.Error("Failed to persist settings on exit", ex); }
 
         try { _recording?.Shutdown(); } catch (Exception ex) { Log.Error("Failed to stop recording on exit", ex); }
@@ -425,16 +540,18 @@ public partial class App : Application
         Dispatcher.BeginInvoke(EnsureTrayMenu, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         // While a take is running the icon IS a stop square, so double-clicking it has to stop
         // the recording. It used to launch a region screenshot over the live take instead.
-        _tray.DoubleClick += (_, _) =>
-        {
-            EnsureCommandHooks();
-            if (_recording is { IsRecording: true } recording)
-                recording.RequestStop();
-            else
-                QueueCaptureCommand("capture-area");
-        };
+        _tray.DoubleClick += (_, _) => TrayDoubleClick();
         _tray.BalloonTipClicked += (_, _) => { if (_pendingUpdate is not null) _ = InstallPendingUpdateAsync(); };
         _settings.Changed += ApplyTrayVisibility;
+    }
+
+    private void TrayDoubleClick()
+    {
+        EnsureCommandHooks();
+        if (_recording is { IsRecording: true } recording)
+            recording.RequestStop();
+        else
+            QueueCaptureCommand("capture-area");
     }
 
     internal void EnsureTrayMenu()
@@ -1051,6 +1168,11 @@ public partial class App : Application
 
     internal void OnCommandReceived(string raw)
     {
+        if (_startup?.IsWorker == true)
+        {
+            Dispatcher.BeginInvoke(() => RunWorkerCommand(raw));
+            return;
+        }
         string? cmd = CommandServer.ParseCommand(raw);
         if (cmd is null)
             return;
@@ -2108,7 +2230,7 @@ public partial class App : Application
         }
 
         string? sourceApp = _captureSourceApp;
-        return Task.Run(() =>
+        return TrackWorkerJob(Task.Run(() =>
         {
             try
             {
@@ -2120,7 +2242,7 @@ public partial class App : Application
                 Log.Error("Failed to add capture to history", ex);
                 return null;
             }
-        });
+        }));
     }
 
     private Task<string?> AddHistoryCopyAsync(
@@ -2128,7 +2250,7 @@ public partial class App : Application
         HistoryCaptureKind historyKind = HistoryCaptureKind.Regular)
     {
         string? sourceApp = _captureSourceApp;
-        return Task.Run(() =>
+        return TrackWorkerJob(Task.Run(() =>
         {
             using (copy)
             {
@@ -2139,7 +2261,7 @@ public partial class App : Application
                     return null;
                 }
             }
-        });
+        }));
     }
 
     private RecordingController Recording
@@ -2278,7 +2400,7 @@ public partial class App : Application
         long wireMs = sw.ElapsedMilliseconds - createMs;
         // Start before returning to the input pump. A target can request HDROP on
         // DragEnter, and that synchronous OLE call must never wait on a UI callback.
-        _ = RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind);
+        _ = TrackWorkerJob(RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind));
         long queueMs = sw.ElapsedMilliseconds - createMs - wireMs;
         overlay.Show();
         long totalMs = sw.ElapsedMilliseconds;
@@ -2427,7 +2549,7 @@ public partial class App : Application
             }
         }
 
-        _ = Task.Run(() =>
+        _ = TrackWorkerJob(Task.Run(() =>
         {
             using (bmp)
             {
@@ -2446,7 +2568,7 @@ public partial class App : Application
                     Dispatcher.InvokeAsync(() => ShowBalloon("Save failed", FriendlyError.For(ex), ToastSeverity.Error));
                 }
             }
-        });
+        }));
     }
 
     // ---- Feature entry points ----
@@ -2983,7 +3105,7 @@ public partial class App : Application
         try
         {
             ThemeResources.EnsureLoaded();
-            var editor = await CreateFileEditorAsync(path, _settings, _history);
+            var editor = await TrackWorkerJob(CreateFileEditorAsync(path, _settings, _history));
             TrackFirstRender(editor, "editor window");
             editor.Show();
             if (editor.WindowState == WindowState.Minimized) editor.WindowState = WindowState.Normal;

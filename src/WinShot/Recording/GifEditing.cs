@@ -8,12 +8,14 @@ namespace WinShot.Recording;
 /// <summary>What a recorded GIF is made of, as the trim editor needs to see it.</summary>
 public readonly record struct GifInfo(int Width, int Height, int FrameCount, int DelayCentiseconds)
 {
-    public double FrameSeconds => Math.Max(0.01, DelayCentiseconds / 100.0);
+    internal int[]? VariableDelays { get; init; }
+    internal double AverageDelay => VariableDelays?.Average() ?? Math.Max(1, DelayCentiseconds);
+    public double FrameSeconds => AverageDelay / 100.0;
 
     public double DurationSeconds => FrameCount * FrameSeconds;
 
     /// <summary>Frames per second, rounded to something the encoder will accept.</summary>
-    public int Fps => Math.Clamp((int)Math.Round(100.0 / Math.Max(1, DelayCentiseconds)), 1, 50);
+    public int Fps => Math.Clamp((int)Math.Round(100.0 / AverageDelay), 1, 50);
 
     public bool IsUsable => Width > 0 && Height > 0 && FrameCount > 0;
 }
@@ -29,7 +31,7 @@ public static class GifTrim
 
 /// <summary>One set of dimensions and frame timing for both preview and export.</summary>
 internal readonly record struct GifEditOptions(double Aspect = 0, double Scale = 1,
-    int Fps = 0, double Speed = 1, bool Loop = true)
+    int Fps = 0, double Speed = 1, bool Loop = true, bool PingPong = false, ushort Repeats = 0)
 {
     public GifEditOptions() : this(0, 1, 0, 1, true) { }
 
@@ -51,8 +53,22 @@ internal readonly record struct GifEditOptions(double Aspect = 0, double Scale =
             Math.Max(1, (int)Math.Round(crop.Height * Scale)));
     }
 
-    internal int Delay(GifInfo info) => (int)Math.Clamp(
-        Math.Round((Fps > 0 ? 100d / Fps : info.DelayCentiseconds) / Speed), 2, ushort.MaxValue);
+    internal int FrameCount(int count) => PingPong && count > 1 ? checked(count * 2 - 2) : count;
+
+    internal int FrameAt(int first, int last, int offset) =>
+        offset <= last - first ? first + offset : last - (offset - (last - first));
+
+    internal double Delay(GifInfo info, int index) => Math.Clamp(
+        (Fps > 0 ? 100d / Fps : info.VariableDelays?[index] ?? info.DelayCentiseconds) / Speed, 2, ushort.MaxValue);
+
+    internal double Duration(GifInfo info, int first, int last)
+    {
+        int count = FrameCount(last - first + 1);
+        if (Fps > 0 || info.VariableDelays is null) return count * Delay(info, first);
+        double total = 0;
+        for (int i = 0; i < count; i++) total += Delay(info, FrameAt(first, last, i));
+        return total;
+    }
 }
 
 /// <summary>
@@ -121,9 +137,7 @@ public static class GifEditing
         int last = Math.Clamp(lastFrame, first, info.FrameCount - 1);
         var crop = options.Crop(info);
         var size = options.Size(info);
-        int delay = options.Delay(info);
-        int fps = Math.Max(1, (int)Math.Round(100d / delay));
-        bool patchDelay = Math.Max(2, (int)Math.Round(100d / fps)) != delay;
+        int count = options.FrameCount(last - first + 1);
         string temp = Path.Combine(Path.GetDirectoryName(destinationPath)!, $".winshot-{Guid.NewGuid():N}.tmp");
         using var frame = new SD.Bitmap(size.Width, size.Height);
         using var graphics = SD.Graphics.FromImage(frame);
@@ -133,41 +147,24 @@ public static class GifEditing
         try
         {
             using (output)
-            using (var encoder = new GifEncoder(output, size.Width, size.Height, fps))
+            using (var encoder = new GifEncoder(output, size.Width, size.Height, info.Fps,
+                       repeats: options.Loop ? options.Repeats : null))
             {
-                // GifEncoder writes a 13-byte GIF89a header then the 19-byte infinite
-                // loop extension. Omit that extension entirely for a single play.
-                if (!options.Loop)
-                {
-                    if (output.Position != 32) throw new InvalidDataException("Unexpected GIF header.");
-                    output.SetLength(13);
-                    output.Position = 13;
-                }
-                for (int i = first; i <= last; i++)
+                for (int offset = 0; offset < count; offset++)
                 {
                     token.ThrowIfCancellationRequested();
-                    image.SelectActiveFrame(dimension, i);
+                    int index = options.FrameAt(first, last, offset);
+                    image.SelectActiveFrame(dimension, index);
                     graphics.DrawImage(image, new SD.Rectangle(SD.Point.Empty, size), crop, SD.GraphicsUnit.Pixel);
                     token.ThrowIfCancellationRequested();
-                    long control = output.Position;
-                    encoder.AddFrame(frame);
-                    // Integer FPS cannot represent all GIF delays. Each AddFrame starts
-                    // with the GIF graphic control extension, delay at bytes 4 and 5.
-                    if (patchDelay)
-                    {
-                        long end = output.Position;
-                        output.Position = control + 4;
-                        output.WriteByte((byte)delay);
-                        output.WriteByte((byte)(delay >> 8));
-                        output.Position = end;
-                    }
-                    progress?.Invoke(i - first + 1);
+                    encoder.AddFrame(frame, options.Delay(info, index));
+                    progress?.Invoke(offset + 1);
                 }
                 encoder.Finish();
             }
             token.ThrowIfCancellationRequested();
             File.Move(temp, destinationPath); // never replace another save or the original
-            return last - first + 1;
+            return count;
         }
         finally
         {
@@ -179,33 +176,25 @@ public static class GifEditing
     {
         var dimension = new FrameDimension(image.FrameDimensionsList[0]);
         int frames = image.GetFrameCount(dimension);
-        return new GifInfo(image.Width, image.Height, frames, ReadDelayCentiseconds(image));
-    }
-
-    /// <summary>
-    /// The per-frame delay, taken from the first frame. WinShot writes one uniform delay for
-    /// the whole file, so reading frame 0 describes every frame; a GIF from elsewhere with
-    /// varying delays is re-timed to its first, which is the honest limit of a re-encode
-    /// through a fixed-fps encoder.
-    /// </summary>
-    private static int ReadDelayCentiseconds(SD.Image image)
-    {
         try
         {
             PropertyItem? item = image.PropertyItems.FirstOrDefault(p => p.Id == FrameDelayPropertyId);
-            if (item?.Value is { Length: >= 4 } value)
+            if (frames > 0 && item?.Value is { } bytes && bytes.Length / 4 >= frames)
             {
-                int delay = BitConverter.ToInt32(value, 0);
-                if (delay > 0)
-                    return delay;
+                var delays = new int[frames];
+                for (int i = 0; i < frames; i++)
+                {
+                    int delay = BitConverter.ToInt32(bytes, i * 4);
+                    delays[i] = delay > 0 ? delay : 10;
+                }
+                return new GifInfo(image.Width, image.Height, frames, delays[0])
+                {
+                    VariableDelays = delays.Any(d => d != delays[0]) ? delays : null
+                };
             }
         }
-        catch (Exception ex)
-        {
-            Log.Error("Failed to read GIF frame delay; assuming 10 fps", ex);
-        }
-
-        return 10; // GIF default when nothing says otherwise
+        catch (Exception ex) { Log.Error("Failed to read GIF delays; assuming 10 fps", ex); }
+        return new GifInfo(image.Width, image.Height, frames, 10);
     }
 
     private static void TryDelete(string path)

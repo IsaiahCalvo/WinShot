@@ -85,13 +85,16 @@ public static class ScrollingStatusWindow
             if (cancelled || !await started.Task)
                 return (null, cancelled);
 
-            SD.Bitmap? result = await ScrollingCaptureService.RunAsync(
+            keyboard.Register("Enter", () => controls.PerformAction(ScrollChromeAction.Done));
+            keyboard.Register("Escape", () => controls.PerformAction(ScrollChromeAction.Cancel));
+            keyboard.Register("Alt+P", () => controls.PerformAction(ScrollChromeAction.Pause));
+            SD.Bitmap? result = await ScrollingCaptureService.RunControlledAsync(
                 screenRegion,
                 presetDirection,
                 () => Volatile.Read(ref autoFlag[0]),
                 text => MarshalStatus(controls, preview, text),
                 hint => MarshalHint(controls, preview, hint),
-                cts.Token,
+                cts.Token, controls.Session,
                 thumb => PushPreview(preview, thumb),
                 paneScoped: paneScoped,
                 reverse: reverse);

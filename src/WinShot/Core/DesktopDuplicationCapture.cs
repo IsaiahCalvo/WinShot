@@ -39,6 +39,36 @@ internal static class DesktopDuplicationCapture
 
     internal static bool HasStarted => Volatile.Read(ref _started) != 0;
 
+    // Never create a duplication on the hotkey thread. The existing warm probe
+    // owns cold start, failure cooldowns and the deferred CPU fallback.
+    internal static GpuDesktopSnapshot? CaptureGpuSnapshot()
+    {
+        if (IsTemporarilyUnavailable || !Monitor.TryEnter(Gate)) return null;
+        var snapshot = new GpuDesktopSnapshot();
+        try
+        {
+            if (!HasWarmDisplaysFor(CaptureService.VirtualScreen)) return null;
+            foreach (var screen in WF.Screen.AllScreens.DistinctBy(s => s.Bounds))
+            {
+                var display = Displays[screen.DeviceName];
+                lock (display.Adapter) display.Freeze(snapshot);
+            }
+            return snapshot;
+        }
+        catch (Exception ex)
+        {
+            snapshot.Dispose();
+            Log.Error("GPU freeze unavailable, retrying with CPU capture", ex);
+            if (ex is DuplicationLostException)
+            {
+                Reset();
+                StartBackgroundProbe(CaptureService.VirtualScreen);
+            }
+            return null;
+        }
+        finally { Monitor.Exit(Gate); }
+    }
+
     public static void Warm(Rectangle screenRect)
     {
         if (!IsTemporarilyDisabled() && Volatile.Read(ref _lastAttemptFailed) != 0)
@@ -525,6 +555,19 @@ internal static class DesktopDuplicationCapture
         private Duplication _duplication;
         private StagingTexture _staging;
         private bool _hasFrame;
+        private readonly GpuDesktopSnapshot.Frame _gpuFrame = new();
+
+        internal void Freeze(GpuDesktopSnapshot snapshot)
+        {
+            RefreshFrameIfAvailable(gpu: true);
+            if (!_hasFrame) throw new InvalidOperationException("No desktop image available.");
+            // An idle monitor may still have its last image in the CPU path's
+            // staging resource. Promote it once without mapping it.
+            nint device = Adapter.Device.NativePointer;
+            if (_gpuFrame.Texture == 0) _gpuFrame.Copy(device, Context, ScreenBounds, _staging.Pointer);
+            snapshot.Add(ScreenBounds, Adapter, device, Context, _gpuFrame.Texture, _gpuFrame);
+        }
+
         public FrameAction LastAction { get; private set; }
 
         private readonly string _deviceName;
@@ -562,6 +605,7 @@ internal static class DesktopDuplicationCapture
             lock (Adapter)
             {
                 if (!_hasFrame) Seed();
+                if (_gpuFrame.Texture != 0) CopyResource(Context, _staging.Pointer, _gpuFrame.Texture);
                 mapped = Map(Context, _staging.Pointer);
             }
             try
@@ -575,7 +619,7 @@ internal static class DesktopDuplicationCapture
             }
         }
 
-        public void RefreshFrameIfAvailable()
+        public void RefreshFrameIfAvailable(bool gpu = false)
         {
             int hr = _duplication.AcquireNextFrame(
                 _hasFrame ? 0u : FirstFrameTimeoutMs, out var info, out var resource);
@@ -587,7 +631,14 @@ internal static class DesktopDuplicationCapture
                 if (LastAction == FrameAction.Copy)
                 {
                     texture = QueryTexture(resource);
-                    CopyResource(Context, _staging.Pointer, texture);
+                    // Never overwrite a published texture. Subsequent CPU
+                    // captures and other selectors may run during this session.
+                    if (gpu) _gpuFrame.Copy(Adapter.Device.NativePointer, Context, ScreenBounds, texture);
+                    else
+                    {
+                        CopyResource(Context, _staging.Pointer, texture);
+                        _gpuFrame.Dispose();
+                    }
                     _hasFrame = true;
                 }
             }
@@ -618,6 +669,7 @@ internal static class DesktopDuplicationCapture
 
         public void Dispose()
         {
+            _gpuFrame.Dispose();
             _staging.Dispose();
             _duplication.Dispose();
         }

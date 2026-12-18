@@ -3,8 +3,7 @@
   Uses the installed x64 .NET 8 Desktop Runtime when available. Pass
   -SelfContained to include a compressed runtime. Publishes to a
   stable per-user location, creates Desktop + Start Menu shortcuts pointing there,
-  and launches it. Autostart (the HKCU Run key) is owned by the app itself and is
-  written on launch when "Launch at startup" is enabled in Settings.
+  and launches the native tray. Preserve the user's logon preference.
 
 .NOTES
   Because the exe lives at a fixed install path, you can move/delete the shortcuts
@@ -32,7 +31,8 @@ $portable = (-not $desktop).ToString().ToLowerInvariant()
 Write-Host "Publishing WinShot before stopping the installed app (self-contained: $portable) ..."
 dotnet publish $proj -c Release -r win-x64 --self-contained $portable "-p:PublishReadyToRun=$($desktop.ToString().ToLowerInvariant())" "-p:PublishSingleFile=$portable" "-p:EnableCompressionInSingleFile=$portable" -o $stage --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE; the installed app was not changed." }
-foreach ($required in 'WinShot.exe','THIRD_PARTY_NOTICES.md','licenses','Theme\Icons') {
+& (Join-Path $PSScriptRoot 'build-host.ps1') -OutputDir $stage
+foreach ($required in 'WinShot.Host.exe','WinShot.exe','THIRD_PARTY_NOTICES.md','licenses','Theme\Icons') {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Publish did not produce $required." }
 }
 
@@ -79,11 +79,21 @@ if (Test-Path -LiteralPath (Join-Path $InstallDir 'WinShot.exe')) {
 }
 
 Write-Host "Stopping the installed WinShot ..."
-Get-Process WinShot -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -eq (Join-Path $InstallDir 'WinShot.exe')
-} | ForEach-Object {
-    Stop-Process -Id $_.Id -Force
-    if (-not $_.WaitForExit(10000)) { throw "WinShot process $($_.Id) did not exit." }
+$exe = Join-Path $InstallDir 'WinShot.exe'
+$native = Join-Path $InstallDir 'WinShot.Host.exe'
+$running = @(Get-Process -Name 'WinShot.Host','WinShot' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -in $native,$exe })
+# The old tray keeps untitled selector and quick-action windows around at idle.
+if ($running | Where-Object { $_.MainWindowTitle }) {
+    throw 'WinShot has an open window. Finish editing or recording before installing.'
+}
+if ($running.Count) {
+    # The host also shuts down its worker. Older installs listen for --exit.
+    $target = if ($running.Path -contains $native) { $native } else { $exe }
+    $stopper = Start-Process -FilePath $target -ArgumentList '--exit' -WindowStyle Hidden -PassThru
+    foreach ($process in @($stopper) + $running) {
+        if (!$process.WaitForExit(15000)) { throw "WinShot process $($process.Id) did not exit. Installation cancelled." }
+    }
 }
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -126,7 +136,6 @@ if ((Resolve-Path -LiteralPath $stage).Path -eq $stage -and
     (Split-Path -Parent $stage) -eq (Join-Path $repo 'artifacts')) {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-$exe = Join-Path $InstallDir 'WinShot.exe'
 if (-not (Test-Path $exe)) { throw "Publish failed: $exe not found." }
 
 function Set-Shortcut([string]$Path) {
@@ -134,7 +143,7 @@ function Set-Shortcut([string]$Path) {
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $ws = New-Object -ComObject WScript.Shell
     $sc = $ws.CreateShortcut($Path)
-    $sc.TargetPath = $exe
+    $sc.TargetPath = $native
     $sc.WorkingDirectory = $InstallDir
     $sc.IconLocation = "$exe,0"
     $sc.Description = 'WinShot'
@@ -145,5 +154,16 @@ Set-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'WinShot.lnk')
 Set-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'WinShot.lnk')
 Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden  # refresh icon cache
 
-if (-not $NoLaunch) { Start-Process -FilePath $exe -WindowStyle Hidden }
-Write-Host "Installed WinShot -> $exe"
+$registration = Start-Process -FilePath $exe -ArgumentList '--install-desktop' -WindowStyle Hidden -PassThru -Wait
+if ($registration.ExitCode) { throw "WinShot registration failed: $($registration.ExitCode)" }
+if (-not $NoLaunch) {
+    $tray = Start-Process -FilePath $native -WorkingDirectory $InstallDir -WindowStyle Hidden -PassThru
+    Start-Sleep -Seconds 5
+    $tray.Refresh()
+    if ($tray.HasExited) { throw "Native tray exited: $($tray.ExitCode)" }
+    Write-Host "Host PID $($tray.Id), private $($tray.PrivateMemorySize64) bytes, working set $($tray.WorkingSet64) bytes, $($tray.Threads.Count) threads"
+    if ($tray.PrivateMemorySize64 -ge 15MB -or $tray.Threads.Count -notin (1..6)) {
+        throw "Native tray exceeds its idle resource budget."
+    }
+}
+Write-Host "Installed WinShot -> $native"

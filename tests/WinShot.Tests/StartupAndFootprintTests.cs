@@ -100,6 +100,22 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
             await process.WaitForExitAsync();
             Assert.True(process.ExitCode == 0, await stdout + await stderr);
 
+            var exe = Path.Combine(publish, "WinShot.exe");
+            var host = Path.Combine(publish, "WinShot.Host.exe");
+            Assert.Equal(exe, StartupRegistration.PreferredExecutable(exe));
+            using var native = Process.Start(new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                ArgumentList = { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                    Path.Combine(root, "tools", "build-host.ps1"), "-OutputDir", publish },
+            })!;
+            await native.WaitForExitAsync();
+            Assert.Equal(0, native.ExitCode);
+            Assert.Equal(host, StartupRegistration.PreferredExecutable(exe));
+            Assert.True(StartupRegistration.MatchesExecutable($"\"{host}\"", exe));
+            Assert.True(StartupRegistration.MatchesExecutable(exe, exe));
+            Assert.False(StartupRegistration.MatchesExecutable(Path.Combine(temp, "WinShot.exe"), exe));
+
             var files = new DirectoryInfo(publish).GetFiles("*", SearchOption.AllDirectories);
             long bytes = files.Sum(file => file.Length);
             output.WriteLine($"{files.Length} files, {bytes:N0} bytes ({bytes / 1048576d:F3} MiB)");
@@ -123,6 +139,8 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
                 Assert.Contains(Path.GetFileName(dir), new[] { "licenses", "Theme", "en" }));
             Assert.True(File.Exists(Path.Combine(publish, "WinShot.exe")));
 
+            await VerifyHostForwarding(publish, exe, host);
+
             void CheckAsset(string source, string relative) =>
                 Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(Path.Combine(publish, relative)));
             CheckAsset(Path.Combine(root, "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES.md");
@@ -134,6 +152,54 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
         finally
         {
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    // Run both published entry points against a private worker pipe. No real
+    // capture, hotkeys or changes to the signed-in user's file associations.
+    private static async Task VerifyHostForwarding(string folder, string exe, string host)
+    {
+        string id = $"WinShot.Tests.{Guid.NewGuid():N}";
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id);
+        using var worker = new CommandServer(id);
+        var received = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        worker.CommandReceived += line => received.Writer.TryWrite(line);
+        worker.Start();
+        Process Launch(string binary, params string[] args)
+        {
+            var start = new ProcessStartInfo(binary) { UseShellExecute = false, WorkingDirectory = folder };
+            foreach (string arg in args) start.ArgumentList.Add(arg);
+            start.Environment["WINSHOT_TEST_MODE"] = "1";
+            start.Environment["WINSHOT_PIPE_NAME"] = id;
+            start.Environment["WINSHOT_HOST_INSTANCE"] = @"Local\" + id + ".Instance";
+            start.Environment["WINSHOT_SETTINGS_PATH"] = Path.Combine(folder, "settings.json");
+            start.Environment["WINSHOT_NO_TRAY"] = "1";
+            start.Environment["WINSHOT_READY_EVENT"] = id;
+            return Process.Start(start)!;
+        }
+        using var tray = Launch(host);
+        try
+        {
+            Assert.True(ready.WaitOne(10000));
+            NativeHostArchitectureTests.CheckTrayCallbacks(tray);
+            Assert.Equal("tray-double-click", await received.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+            foreach (var binary in new[] { exe, host })
+            foreach (var name in new[] { "still #1.png", "clip #2.mp4" })
+            {
+                string file = Path.Combine(folder, name);
+                File.WriteAllBytes(file, []);
+                using var client = Launch(binary, name.EndsWith(".png") ? [name] : ["--open", name]);
+                await client.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Equal(0, client.ExitCode);
+                Assert.Equal("edit:" + file, await received.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+            }
+            using var quit = Launch(host, "--quit");
+            await tray.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, tray.ExitCode);
+        }
+        finally
+        {
+            if (!tray.HasExited) { tray.Kill(true); tray.WaitForExit(); }
         }
     }
 }

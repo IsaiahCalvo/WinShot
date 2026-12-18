@@ -74,8 +74,11 @@ internal static class FixedRegionDetector
             int index = trailing ? length - 1 - distance : distance;
             byte* p = (byte*)prev.Scan0 + (nint)index * prevAxis;
             byte* c = (byte*)curr.Scan0 + (nint)index * currAxis;
-            bool hasShift = offset > 0 && offset < length - index;
-            byte* shifted = hasShift ? p + (nint)offset * prevAxis : null;
+            // At the trailing edge the old footer hides the source. Test
+            // against the earlier position in the NEW frame instead.
+            bool hasShift = offset > 0 && (trailing ? offset <= index : offset < length - index);
+            byte* shifted = !hasShift ? null : trailing
+                ? c - (nint)offset * currAxis : p + (nint)offset * prevAxis;
             int same = 0, moved = 0, edges = 0, priorLuma = -1;
             long sum = 0;
             for (int j = 0; j < samples; j++, p += prevStep, c += currStep)
@@ -83,8 +86,8 @@ internal static class FixedRegionDetector
                 if (Similar(p, c)) same++;
                 if (hasShift)
                 {
-                    if (Similar(shifted, c)) moved++;
-                    shifted += prevStep;
+                    if (Similar(shifted, trailing ? p : c)) moved++;
+                    shifted += trailing ? currStep : prevStep;
                 }
                 int luma = (c[2] * 77 + c[1] * 151 + c[0] * 28) >> 8;
                 sum += luma;
@@ -100,7 +103,12 @@ internal static class FixedRegionDetector
             priorNeedsBorder = false;
 
             double ratio = same / (double)samples;
-            if (ratio >= StableRatio && (!hasShift || ratio - moved / (double)samples >= ShiftAdvantage))
+            // A broad fixed band can be partially covered by an animated
+            // side rail. Only relax the threshold with strong shift evidence.
+            bool fixedBehindRail = hasShift && ratio >= 0.75 &&
+                ratio - moved / (double)samples >= 0.60;
+            if (fixedBehindRail ||
+                (ratio >= StableRatio && (!hasShift || ratio - moved / (double)samples >= ShiftAdvantage)))
             {
                 gap = 0;
                 lastAccepted = distance + 1;

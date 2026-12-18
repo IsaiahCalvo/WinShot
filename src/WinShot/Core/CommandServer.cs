@@ -24,6 +24,16 @@ public sealed record CaptureCommandOptions(PostCaptureSet? Then, int DelaySecond
 public sealed class CommandServer : IDisposable
 {
     public const string PipeName = "WinShot.Commands";
+    internal static string WorkerPipeName =>
+        Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME") ?? PipeName + ".Worker";
+
+    internal static IEnumerable<string> WorkerArguments(string[] args)
+    {
+        if (args.Length < 2) return [];
+        if (args[1] == "--quit") return ["exit"];
+        if (args[1] == "--action" && args.Length == 3) return [args[2]];
+        return ParseArguments(args[1..]);
+    }
 
     private static readonly HashSet<string> ValidCommands = new(StringComparer.OrdinalIgnoreCase)
     {

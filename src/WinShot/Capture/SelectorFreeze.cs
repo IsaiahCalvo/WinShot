@@ -48,6 +48,10 @@ internal static class SelectorFreeze
 
     // Test seams for a ready frame and a delayed frame.
     internal static Func<SD.Bitmap?> WarmGrab = CaptureService.TryCaptureFreezeFrameWarm;
+    internal static Func<GpuDesktopSnapshot?> GpuGrab = DesktopDuplicationCapture.CaptureGpuSnapshot;
+
+    internal static GpuDesktopSnapshot? TryGpuGrab(bool freezeScreen) =>
+        freezeScreen && WarmGrab == CaptureService.TryCaptureFreezeFrameWarm ? GpuGrab() : null;
     internal static Func<SD.Bitmap> DeferredGrab = CaptureService.CaptureFreezeFrame;
 
     public static bool HoldsFocusUntilFrozen(SelectorEntry entry) =>
@@ -62,6 +66,7 @@ internal static class SelectorFreeze
             {
                 using var frame = new SD.Bitmap(512, 128, PixelFormat.Format32bppRgb);
                 using var slice = DimSlice(frame, new SD.Rectangle(SD.Point.Empty, frame.Size));
+                GpuSelectorSurface.WarmShaders();
             }
             catch (Exception ex) { Log.Error("Could not prewarm selector dimming", ex); }
         });
@@ -136,7 +141,7 @@ internal static class SelectorFreeze
             SelectorSurfaces.Unpark(pane, TransparentAlpha);
     }
 
-    public static IDisposable? FadeIn(WF.Form coordinator, IReadOnlyList<WF.Form> panes, byte targetAlpha)
+    public static IDisposable? FadeIn(WF.Form coordinator, IReadOnlyList<WF.Form> panes, byte targetAlpha, Action<byte>? afterAlpha = null)
     {
         var surfaces = new List<WF.Form>(panes.Count + 1);
         if (!coordinator.IsDisposed && coordinator.IsHandleCreated)
@@ -171,6 +176,7 @@ internal static class SelectorFreeze
                     if (!surface.IsDisposed && surface.IsHandleCreated)
                         CaptureExclusion.SetLayeredAlpha(surface.Handle, alpha);
                 }
+                afterAlpha?.Invoke(alpha);
             },
             startOnFirstFrame: true);
     }

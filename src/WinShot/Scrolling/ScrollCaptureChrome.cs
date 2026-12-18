@@ -299,6 +299,9 @@ public sealed class ScrollControlsBar : WF.Form
     private readonly DarkButton _start;
     private readonly DarkButton _auto;
     private readonly DarkButton _done;
+    private readonly DarkButton _pause;
+    private readonly DarkButton _speed;
+    internal ScrollingCaptureService.Controls Session { get; } = new();
     private readonly SD.Rectangle _region;
     private bool _started;
     private bool _autoOn;
@@ -339,7 +342,8 @@ public sealed class ScrollControlsBar : WF.Form
         {
             Name = "ScrollCaptureStatus",
             AutoSize = false,
-            Size = new SD.Size(S(250), S(24)),
+            Size = new SD.Size(S(310), S(28)),
+            BackColor = ThemePalette.SurfaceAlt,
             AutoEllipsis = true,
             ForeColor = ThemePalette.TextSecondary,
             Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale),
@@ -355,13 +359,15 @@ public sealed class ScrollControlsBar : WF.Form
             AccessibleRole = WF.AccessibleRole.StaticText,
         };
 
-        var cancel = MakeButton("Cancel", "ScrollCaptureCancel", "Cancel scrolling capture",
+        _status.Resize += (_, _) => RoundStatus();
+        RoundStatus();
+        var cancel = MakeButton("Cancel · Esc", "ScrollCaptureCancel", "Cancel scrolling capture",
             "Discard the capture. Keyboard shortcut: Alt+X or Escape.",
             ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
         cancel.Click += (_, _) => PerformAction(ScrollChromeAction.Cancel);
 
         _auto = MakeButton("Auto-Scroll", "ScrollCaptureAuto", "Toggle automatic scrolling",
-            "Start or pause automatic scrolling. Auto-scroll runs only while the pointer is over the region. Keyboard shortcut: Alt+A.",
+            "Switch between manual and automatic scrolling. Auto-scroll runs only while the pointer is over the region. Keyboard shortcut: Alt+A.",
             ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
         _auto.Visible = false; // revealed with the status line when capture starts
         _auto.Click += (_, _) => PerformAction(ScrollChromeAction.ToggleAuto);
@@ -373,8 +379,22 @@ public sealed class ScrollControlsBar : WF.Form
             ThemePalette.AccentDeep, SD.Color.White);
         _start.Click += (_, _) => PerformAction(ScrollChromeAction.Start);
 
-        _done = MakeButton("Done", "ScrollCaptureDone", "Finish scrolling capture",
-            "Keep the captured result. Keyboard shortcut: Alt+D.",
+        _pause = MakeButton("Pause", "ScrollCapturePause", "Pause or resume capture",
+            "Hold the current capture and stop automatic scrolling. Alt+P resumes.",
+            ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
+        _pause.Visible = false;
+        _pause.Click += (_, _) => PerformAction(ScrollChromeAction.Pause);
+        _speed = MakeButton("Fast", "ScrollCaptureSpeed", "Automatic scroll speed",
+            "Cycle the maximum wheel step between fast, slow and medium.",
+            ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
+        _speed.Visible = false;
+        _speed.Click += (_, _) =>
+        {
+            Session.MaxNotches = Session.MaxNotches switch { 8 => 1, 1 => 3, _ => 8 };
+            _speed.Text = Session.MaxNotches switch { 1 => "Slow", 3 => "Medium", _ => "Fast" };
+        };
+        _done = MakeButton("Done · Enter", "ScrollCaptureDone", "Finish scrolling capture",
+            "Keep the captured result. Keyboard shortcut: Enter or Alt+D.",
             ThemePalette.AccentDeep, SD.Color.White);
         _done.Visible = false;
         _done.Click += (_, _) => PerformAction(ScrollChromeAction.Done);
@@ -383,7 +403,7 @@ public sealed class ScrollControlsBar : WF.Form
         {
             AutoSize = true,
             AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
-            ColumnCount = 5,
+            ColumnCount = 7,
             RowCount = 1,
             Dock = WF.DockStyle.Fill,
             BackColor = SD.Color.Transparent,
@@ -391,8 +411,10 @@ public sealed class ScrollControlsBar : WF.Form
         table.Controls.Add(_status, 0, 0);
         table.Controls.Add(_auto, 1, 0);
         table.Controls.Add(_start, 2, 0);
-        table.Controls.Add(_done, 3, 0);
-        table.Controls.Add(cancel, 4, 0);
+        table.Controls.Add(_speed, 3, 0);
+        table.Controls.Add(_pause, 4, 0);
+        table.Controls.Add(_done, 5, 0);
+        table.Controls.Add(cancel, 6, 0);
 
         Controls.Add(table);
         AutoSize = true;
@@ -458,7 +480,7 @@ public sealed class ScrollControlsBar : WF.Form
         if (_started) return;
         _started = true;
         _start.Visible = false;
-        _done.Visible = true;
+        _done.Visible = _pause.Visible = _speed.Visible = true;
         RevealCaptureControls();
         StartRequested?.Invoke();
     }
@@ -504,10 +526,21 @@ public sealed class ScrollControlsBar : WF.Form
             });
     }
 
+    private void RoundStatus()
+    {
+        int h = _status.Height;
+        using var path = new SD.Drawing2D.GraphicsPath();
+        path.AddArc(0, 0, h, h, 90, 180);
+        path.AddArc(_status.Width - h, 0, h, h, 270, 180);
+        path.CloseFigure();
+        _status.Region = new SD.Region(path);
+        _status.TextAlign = SD.ContentAlignment.MiddleCenter;
+    }
+
     private void ToggleAuto()
     {
         _autoOn = !_autoOn;
-        _auto.Text = _autoOn ? "Pause Auto" : "Auto-Scroll";
+        _auto.Text = _autoOn ? "Manual" : "Auto-Scroll";
         if (_autoOn && !_started)
             Start();
         AutoScrollToggled?.Invoke(_autoOn);
@@ -523,6 +556,10 @@ public sealed class ScrollControlsBar : WF.Form
                 break;
             case ScrollChromeAction.ToggleAuto:
                 ToggleAuto();
+                break;
+            case ScrollChromeAction.Pause when _started:
+                Session.Paused = !Session.Paused;
+                _pause.Text = Session.Paused ? "Resume" : "Pause";
                 break;
             case ScrollChromeAction.Done when _started:
                 DoneRequested?.Invoke();
@@ -542,7 +579,12 @@ public sealed class ScrollControlsBar : WF.Form
 
     public void SetStatus(string text)
     {
-        if (IsDisposed || _hint != ScrollHint.None) return; // hints take precedence
+        if (IsDisposed) return;
+        if (_hint != ScrollHint.None && !Session.Paused)
+        {
+            SetHint(_hint);
+            return;
+        }
         _status.ForeColor = ThemePalette.TextSecondary;
         _status.Text = text;
         Announce(text);
@@ -555,7 +597,7 @@ public sealed class ScrollControlsBar : WF.Form
     {
         if (IsDisposed) return;
         _hint = hint;
-        if (hint == ScrollHint.None) return;
+        if (hint == ScrollHint.None || Session.Paused) return;
         _status.ForeColor = ScrollHintText.ColorFor(hint);
         _status.Text = ScrollHintText.For(hint) ?? _status.Text;
         Announce(_status.Text);
@@ -670,7 +712,7 @@ public sealed class ScrollControlsBar : WF.Form
 
 }
 
-internal enum ScrollChromeAction { Start, ToggleAuto, Done, Cancel }
+internal enum ScrollChromeAction { Start, ToggleAuto, Done, Cancel, Pause }
 
 internal static class ScrollKeyboardShortcuts
 {
@@ -687,7 +729,7 @@ internal static class ScrollHintText
 {
     public static string? For(ScrollHint hint) => hint switch
     {
-        ScrollHint.SlowDown => "⚠ Please slow down — scroll back up a little",
+        ScrollHint.SlowDown => "Uncertain join · Scroll back a little",
         ScrollHint.AlreadyCaptured => "Already captured — scroll down to continue",
         ScrollHint.MoveCursorHere => "Move the pointer over the region to keep scrolling",
         _ => null,

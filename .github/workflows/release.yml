@@ -64,6 +64,10 @@ jobs:
       - name: Publish (self-contained, ReadyToRun, win-x64)
         if: inputs.destination != 'store'
         run: dotnet publish src/WinShot/WinShot.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:PublishSingleFile=false -p:Version=${{ steps.ver.outputs.version }} -o publish/WinShot --nologo
+      - name: Build native tray host for installer and ZIP
+        if: inputs.destination != 'store'
+        shell: powershell
+        run: .\tools\build-host.ps1 -OutputDir publish\WinShot
       - name: Zip
         if: inputs.destination != 'store'
         shell: pwsh

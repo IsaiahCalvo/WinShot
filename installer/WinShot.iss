@@ -60,6 +60,7 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--register-shell"; Flags: runhidden
 ; Durable autostart: register a per-user logon Scheduled Task instead of the HKCU "Run"
 ; key. Windows 11 throttles/delays Run-key startup apps, and the in-app updater runs this
 ; same installer, so a Run key here would silently regress the task-based fix on every update.

@@ -17,10 +17,8 @@ public static class ImageStitcher
     private const int MinMatchedRows = 24;
 
     /// <summary>
-    /// Returns how many pixels the content moved UP between <paramref name="previous"/> and
-    /// <paramref name="current"/> (0 = no movement detected). Rows are compared via 64-bit
-    /// hashes. The longest contiguous match must have at least 24 rows and include
-    /// a row unique to the current window. Side margins exclude scrollbars.
+    /// Returns the upward movement in pixels, or zero without agreement
+    /// between at least two independent strips of document content.
     /// </summary>
     public static int FindScrollOffset(SD.Bitmap previous, SD.Bitmap current)
         => FindScrollOffset(previous, current, 0, 0);
@@ -40,7 +38,7 @@ public static class ImageStitcher
         if (previous.Height < 2 || previous.Width < 1)
             return 0;
 
-        return FindScrollOffsetFromHashes(ComputeRowHashes(previous), ComputeRowHashes(current), topBand, bottomBand);
+        return ScrollConsensus.Measure(previous, current, false, topBand, bottomBand).Offset;
     }
 
     /// <summary>
@@ -154,13 +152,7 @@ public static class ImageStitcher
     }
 
     /// <summary>
-    /// Horizontal counterpart of <see cref="FindScrollOffset"/>: returns how many pixels
-    /// the content moved LEFT between <paramref name="previous"/> and <paramref name="current"/>
-    /// (0 = no movement detected). Uses the same longest-distinctive-run selection as the
-    /// vertical matcher (the old scattered-total-matches rule let gridline-periodic content —
-    /// spreadsheets, tables — lock onto a wrong offset). The top and bottom margins of each
-    /// column (same clamp formula as rows, min 50px) are excluded from the hash, where
-    /// horizontal scrollbars live.
+    /// Measures leftward movement with the same consensus test as vertical scrolling.
     /// </summary>
     public static int FindScrollOffsetHorizontal(SD.Bitmap previous, SD.Bitmap current)
         => FindScrollOffsetHorizontal(previous, current, 0, 0);
@@ -174,10 +166,7 @@ public static class ImageStitcher
         if (previous.Width < 2 || previous.Height < 1)
             return 0;
 
-        ulong[] prevHashes = ComputeColumnHashes(previous);
-        ulong[] currHashes = ComputeColumnHashes(current);
-        // Same run-based selection as vertical; columns play the role of rows.
-        return FindScrollOffsetFromHashes(prevHashes, currHashes, leftBand, rightBand);
+        return ScrollConsensus.Measure(previous, current, true, leftBand, rightBand).Offset;
     }
 
     /// <summary>

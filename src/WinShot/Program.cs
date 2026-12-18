@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.CompilerServices;
 using WinShot.Core;
 using WF = System.Windows.Forms;
@@ -11,10 +12,45 @@ internal static class EntryPoint
     private static void Main(string[] args)
     {
         long start = Stopwatch.GetTimestamp();
-        using var mutex = new Mutex(true, "WinShot-SingleInstance", out bool ownsMutex);
+        bool worker = args.FirstOrDefault() == "--worker";
+        string pipe = worker ? CommandServer.WorkerPipeName : CommandServer.PipeName;
+        // Benchmark the normal shell without touching the signed-in user's instance.
+        bool isolated = Environment.GetEnvironmentVariable("WINSHOT_TEST_MODE") == "1" &&
+            Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME") is { Length: > 0 };
+        if (!worker && !PackageIdentity.IsPackaged && Environment.ProcessPath is { } exe)
+        {
+            if (!isolated && args is (["--register-shell"] or ["--install-desktop"]))
+            {
+                ProtocolRegistrar.EnsureRegistered();
+                ProtocolRegistrar.EnsureOpenWithRegistered();
+                if (args[0] == "--install-desktop")
+                {
+                    var settings = new SettingsService();
+                    settings.Load();
+                    StartupRegistration.Reconcile(settings.Current.LaunchAtStartup ||
+                        StartupRegistration.IsEnabled() == true);
+                }
+                return;
+            }
+            string host = StartupRegistration.PreferredExecutable(exe);
+            if (host != exe && LaunchHost(host, args)) return;
+        }
+        if (isolated) pipe = Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME")!;
+        if ((worker || isolated) && Environment.GetEnvironmentVariable("WINSHOT_SETTINGS_PATH") is { Length: > 0 } path)
+        {
+            SettingsService.DirOverride = Path.GetDirectoryName(Path.GetFullPath(path));
+            Log.DirOverride = Path.Combine(SettingsService.Dir, "Logs");
+        }
+        using var mutex = new Mutex(true, worker || isolated ? pipe + ".Instance" : "WinShot-SingleInstance", out bool ownsMutex);
         try
         {
-            Start(args, ownsMutex, start);
+            if ((worker || isolated) && !ownsMutex)
+            {
+                foreach (var command in worker ? CommandServer.WorkerArguments(args) : CommandServer.ParseArguments(args))
+                    CommandServer.TrySendToRunningInstance(command, pipe);
+                return;
+            }
+            Start(args, ownsMutex, start, pipe, worker, isolated);
         }
         finally
         {
@@ -22,7 +58,25 @@ internal static class EntryPoint
         }
     }
 
-    private static void Start(string[] args, bool ownsMutex, long start)
+    // Explorer, URL handlers and old shortcuts all point to WinShot.exe.
+    // Keep the caller's working directory and argument boundaries for relative files.
+    internal static bool LaunchHost(string host, string[] args)
+    {
+        var start = new ProcessStartInfo(host) { UseShellExecute = false };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        try
+        {
+            using var process = Process.Start(start);
+            return process is not null;
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            Log.Error("Native host unavailable, starting managed tray", ex);
+            return false;
+        }
+    }
+
+    private static void Start(string[] args, bool ownsMutex, long start, string pipe, bool worker, bool isolated)
     {
         if (!ownsMutex)
         {
@@ -30,7 +84,7 @@ internal static class EntryPoint
             return;
         }
 
-        Run(start, LoadSettingsAsync());
+        Run(start, LoadSettingsAsync(), pipe, worker, isolated);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -46,14 +100,16 @@ internal static class EntryPoint
 
     // Defer resolving the WinForms shell until settings I/O is in flight.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Run(long start, Task<SettingsService> loading) =>
-        new Program().Run(start, loading, CommandServer.PipeName, Program.RunApplication);
+    private static void Run(long start, Task<SettingsService> loading, string pipe, bool worker, bool isolated) =>
+        new Program { IsWorker = worker, Isolated = isolated }.Run(start, loading, pipe, Program.RunApplication);
 }
 
 // Keep the first JITted method independent of WPF. The shell and the hotkey
 // message window live on the same STA as the eventual Application dispatcher.
 internal sealed class Program
 {
+    internal bool IsWorker { get; init; }
+    internal bool Isolated { get; init; }
     internal SettingsService Settings { get; private set; } = null!;
     internal WF.NotifyIcon Tray { get; private set; } = null!;
     internal HotkeyManager Hotkeys { get; private set; } = null!;
@@ -62,11 +118,7 @@ internal sealed class Program
 
     internal static void Forward(string[] args)
     {
-        if (args.Length == 0)
-        {
-            RunApplication(null);
-            return;
-        }
+        if (args.Length == 0) return;
         if (!ForwardCommands(args, CommandServer.TrySendToRunningInstance))
             Log.Error("WinShot could not open the requested file or deliver the command to the running instance.");
     }
@@ -98,6 +150,14 @@ internal sealed class Program
         WF.Application.ThreadException += (_, args) =>
             Log.Error("Unhandled WinForms UI exception (continuing)", args.Exception);
 
+        if (IsWorker)
+        {
+            Settings = loading.GetAwaiter().GetResult();
+            ReadyMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            runApplication(this);
+            return;
+        }
+
         using var tray = new WF.NotifyIcon { Icon = TrayIconFactory.Create(), Text = "WinShot" };
         Tray = tray;
         tray.DoubleClick += OnDoubleClick;
@@ -108,6 +168,9 @@ internal sealed class Program
         tray.Visible = Settings.Current.ShowTrayIcon;
         FailedHotkeys = hotkeys.RegisterAll(Settings.Current, Dispatch);
         ReadyMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        if (Isolated && Environment.GetEnvironmentVariable("WINSHOT_READY_EVENT") is string name &&
+            EventWaitHandle.TryOpenExisting(name, out var ready))
+            using (ready) ready.Set();
         runApplication(this);
     }
 
@@ -144,8 +207,11 @@ internal sealed class Program
 
     internal void Attach(App app)
     {
-        Tray.DoubleClick -= OnDoubleClick;
-        Tray.MouseUp -= OnMouseUp;
+        if (!IsWorker)
+        {
+            Tray.DoubleClick -= OnDoubleClick;
+            Tray.MouseUp -= OnMouseUp;
+        }
         lock (_pending)
         {
             _app = app;

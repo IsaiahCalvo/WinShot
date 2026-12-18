@@ -44,10 +44,21 @@ public partial class SettingsWindow : Window
         ApplyHighContrastPalette();
         WireInlineHotkeyConflictChecks();
         WireLiveApply();
+        if (!PackageIdentity.IsPackaged && SettingsService.DirOverride is null)
+            Loaded += RefreshStartupState;
         UpdateTitleForSection(SectionList?.SelectedIndex ?? 0);
         // Mica: the cards already supply their own opaque surface colour, so contrast is
         // unchanged and only the gutter between them picks up what is behind the window.
         DarkTitleBar.ApplyMica(this);
+    }
+
+    private async void RefreshStartupState(object sender, RoutedEventArgs e)
+    {
+        bool? previous = StartupCheck.IsChecked;
+        bool? enabled = await Task.Run(StartupRegistration.IsEnabled);
+        if (enabled is null || !IsLoaded || StartupCheck.IsChecked != previous || _startupRegistrationDirty) return;
+        using var scope = SuspendLiveApply();
+        StartupCheck.IsChecked = enabled.Value;
     }
 
     /// <summary>The section panels in tab-bar order; index matches SectionList.SelectedIndex.</summary>

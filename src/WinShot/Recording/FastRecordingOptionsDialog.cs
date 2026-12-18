@@ -30,6 +30,34 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     private const int FieldWidth = 148;
 
     private readonly DarkSegmented _format;
+    private readonly DarkDropDown _aspect;
+    private readonly WF.Label _pixels;
+    private Settings _settings;
+    private SD.Rectangle _bounds;
+
+    internal static IReadOnlyList<RecordingAspectPreset> Presets => RecordingAspectPresets.All;
+
+    internal static RecordingRegionSelection Fit(SD.Rectangle area, SD.Rectangle bounds, RecordingAspectPreset preset)
+    {
+        var rect = preset.Ratio is double ratio
+            ? RecordingAspectPresets.Apply(area, ratio, bounds)
+            : SD.Rectangle.Intersect(area, bounds);
+        return RecordingRegionSelection.FromScreenSelection(rect);
+    }
+
+    internal RecordingRegionSelection Selection => Fit(_bounds, _bounds, Presets[Math.Max(0, _aspect.SelectedIndex)]);
+
+    internal void SetDisplayBounds(SD.Rectangle bounds)
+    {
+        _bounds = bounds;
+        UpdatePixels();
+    }
+
+    private void UpdatePixels()
+    {
+        var rect = Selection.ScreenRect;
+        _pixels.Text = RecordingHudLayout.OutputLabel(rect, _settings, IsGif);
+    }
     private readonly WF.CheckBox _audioCheck;
     private readonly WF.Label _micDeviceLabel;
     private readonly DarkDropDown _micDeviceCombo;
@@ -83,6 +111,8 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
     private FastRecordingOptionsDialog(Settings settings, MonitorPlacement target)
     {
+        _settings = settings;
+        _bounds = WF.Screen.FromRectangle(target.WorkingArea).Bounds;
         _scale = target.Scale;
         AutoScaleMode = WF.AutoScaleMode.None;
         BackColor = Back;
@@ -115,6 +145,12 @@ public sealed class FastRecordingOptionsDialog : WF.Form
             Size = new SD.Size(S(DialogWidth - PadX * 2), S(30)),
         };
 
+        _aspect = Combo();
+        _aspect.Items.AddRange(Presets.Select(p => p.Label));
+        _aspect.SelectedIndex = 0;
+        _pixels = Label("", FieldX, FieldWidth, color: HintText, size: ThemePalette.TextCaptionPt);
+        _aspect.SelectedIndexChanged += (_, _) => UpdatePixels();
+
         // FPS + Quality. The GIF FPS row takes Quality's slot when GIF is selected
         // (Quality is meaningless for GIF here).
         _fpsLabel = Label("Frame rate", PadX, LabelWidth);
@@ -129,7 +165,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
         _gifFpsLabel = Label("GIF frame rate", PadX, LabelWidth);
         _gifFpsCombo = Combo();
-        _gifFpsCombo.Items.AddRange(["20 fps", "15 fps", "12 fps", "8 fps"]);
+        _gifFpsCombo.Items.AddRange(["30 fps", "25 fps", "20 fps", "15 fps", "12 fps", "10 fps", "8 fps", "5 fps"]);
         _gifFpsCombo.SelectedIndex = 2;
 
         _audioCheck = Check("Record microphone", isChecked: false);
@@ -158,11 +194,18 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         _countdownBox = NumberBox("0");
         var countdownHint = Label("0 = off", FieldX + 56, 90, color: HintText, size: ThemePalette.TextCaptionPt);
 
-        var start = ActionButton("Start", Accent);
-        start.Click += (_, _) => Complete(WF.DialogResult.OK);
+        var video = ActionButton("Record video", Accent);
+        var gif = ActionButton("Record GIF", FieldBack);
         var cancel = ActionButton("Cancel", FieldBack);
+        void Record(int format)
+        {
+            _format.SelectedIndex = format;
+            Complete(WF.DialogResult.OK);
+        }
+        video.Click += (_, _) => Record(0);
+        gif.Click += (_, _) => Record(1);
         cancel.Click += (_, _) => Complete(WF.DialogResult.Cancel);
-        AcceptButton = start;
+        AcceptButton = video;
         CancelButton = cancel;
 
         // Rows in visual order. Labels sit 4 design px below their field's top so
@@ -172,7 +215,9 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         bool WebcamOn() => IsMp4 && _webcamCombo.SelectedIndex > 0;
         AddRow(0, 24, null, (title, 0));
         AddRow(14, 30, null, (_format, 0));
-        AddRow(16, 26, Mp4, (_fpsLabel, 4), (_fpsCombo, 0));
+        AddRow(10, 26, null, (Label("Aspect ratio", PadX, LabelWidth), 4), (_aspect, 0));
+        AddRow(2, 20, null, (Label("Output", PadX, LabelWidth, color: HintText, size: ThemePalette.TextCaptionPt), 0), (_pixels, 0));
+        AddRow(8, 26, Mp4, (_fpsLabel, 4), (_fpsCombo, 0));
         AddRow(8, 26, Mp4, (_qualityLabel, 4), (_qualityCombo, 0));
         AddRow(16, 26, () => !IsMp4, (_gifFpsLabel, 4), (_gifFpsCombo, 0));
         AddRow(16, 22, Mp4, (_audioCheck, 0));
@@ -185,11 +230,11 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         AddRow(4, 22, null, (_clickHighlightCheck, 0));
         AddRow(4, 22, null, (_keystrokeCheck, 0));
         AddRow(16, 26, null, (countdownLabel, 4), (_countdownBox, 0), (countdownHint, 5));
-        AddRow(20, 32, null, (cancel, 0), (start, 0));
+        AddRow(14, 32, null, (cancel, 0), (gif, 0), (video, 0));
         // CleanShot renders its shortcuts on the action rows themselves; the dialog is the
         // only place either key is discoverable, so it says both once under the buttons.
         var shortcutHint = Label(
-            "Enter starts  ·  Alt+Enter records a GIF",
+            "Enter: video    Alt+Enter: GIF    Esc: cancel",
             PadX,
             DialogWidth - PadX * 2,
             color: HintText,
@@ -197,13 +242,13 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         shortcutHint.TextAlign = SD.ContentAlignment.MiddleCenter;
         AddRow(6, 18, null, (shortcutHint, 0));
 
-        // Center the action pair on the card.
-        int pairWidth = 88 + 10 + 88;
-        cancel.Left = S((DialogWidth - pairWidth) / 2);
-        start.Left = S((DialogWidth - pairWidth) / 2 + 88 + 10);
+        cancel.SetBounds(S(PadX), 0, S(60), S(32));
+        gif.SetBounds(S(PadX + 64), 0, S(86), S(32));
+        video.SetBounds(S(PadX + 154), 0, S(96), S(32));
+        Reflow();
 
         _audioCheck.CheckedChanged += (_, _) => UpdateMp4DependentState();
-        _format.SelectedIndexChanged += (_, _) => UpdateMp4DependentState();
+        _format.SelectedIndexChanged += (_, _) => { UpdateMp4DependentState(); UpdatePixels(); };
         LoadDevices();
         ApplySettings(settings);
         Location = target.CenterPixels(Size);
@@ -349,6 +394,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     {
         _completion = new TaskCompletionSource<WF.DialogResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
+        Opacity = .97;
         Show();
         Activate();
         Focus();
@@ -422,10 +468,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     /// <summary>Chosen GIF frame rate (fps). Only meaningful when <see cref="IsGif"/>.</summary>
     public int GifFps => _gifFpsCombo.SelectedIndex switch
     {
-        0 => 20,
-        1 => 15,
-        3 => 8,
-        _ => 12,
+        0 => 30, 1 => 25, 2 => 20, 3 => 15, 5 => 10, 6 => 8, 7 => 5, _ => 12,
     };
 
     /// <summary>H.264 quality (0–100) mapped from the High/Medium/Low picker.</summary>
@@ -514,7 +557,10 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
     private void ApplySettings(Settings settings)
     {
+        _settings = settings;
+        _aspect.SelectedIndex = 0;
         _format.SelectedIndex = 0;
+        UpdatePixels();
         _audioCheck.Checked = settings.RecordAudio;
         _systemAudioCheck.Checked = settings.RecordSystemAudio;
         _cursorCheck.Checked = settings.CaptureCursor;
@@ -530,10 +576,8 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         };
         _gifFpsCombo.SelectedIndex = settings.GifFps switch
         {
-            >= 20 => 0,
-            >= 14 => 1,
-            <= 9 => 3,
-            _ => 2,
+            >= 30 => 0, >= 25 => 1, >= 20 => 2, >= 14 => 3,
+            <= 5 => 7, <= 9 => 6, 10 => 5, _ => 4,
         };
         _qualityCombo.SelectedIndex = RecordingOptions.ClampVideoQuality(settings.RecordingVideoQuality) switch
         {

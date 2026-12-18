@@ -21,7 +21,9 @@ public sealed class GifEncoder : IDisposable
     private readonly Stream _out;
     private readonly int _width;
     private readonly int _height;
-    private readonly int _delayCentiseconds;
+    private readonly double _delayCentiseconds;
+    private double _requestedTime;
+    private long _writtenTime;
     private readonly int _paletteColors;
     private bool _finished;
 
@@ -56,7 +58,7 @@ public sealed class GifEncoder : IDisposable
     private int _bitCount;
 
     /// <summary>Takes ownership of <paramref name="output"/> and writes the GIF header immediately.</summary>
-    public GifEncoder(Stream output, int width, int height, int fps, int paletteColors = 256)
+    public GifEncoder(Stream output, int width, int height, int fps, int paletteColors = 256, ushort? repeats = 0)
     {
         if (width < 1 || width > ushort.MaxValue || height < 1 || height > ushort.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(width), $"Invalid GIF dimensions {width}×{height}.");
@@ -65,14 +67,14 @@ public sealed class GifEncoder : IDisposable
         _width = width;
         _height = height;
         _indices = new byte[checked(width * height)];
-        _delayCentiseconds = Math.Max(2, (int)Math.Round(100.0 / Math.Max(1, fps)));
+        _delayCentiseconds = Math.Max(2, 100.0 / Math.Max(1, fps));
         _paletteColors = Math.Clamp(paletteColors, 16, 256);
 
         _quantizer = new OctreeQuantizer(_paletteColors);
-        WriteHeader();
+        WriteHeader(repeats);
     }
 
-    private void WriteHeader()
+    private void WriteHeader(ushort? repeats)
     {
         _out.Write(Encoding.ASCII.GetBytes("GIF89a"));
 
@@ -83,18 +85,22 @@ public sealed class GifEncoder : IDisposable
         _out.WriteByte(0); // background color index
         _out.WriteByte(0); // pixel aspect ratio
 
-        // NETSCAPE2.0 application extension: loop forever.
+        // A missing extension means one play. Zero means forever, positive values
+        // count additional passes after the first.
+        if (repeats is null) return;
         _out.WriteByte(0x21);
         _out.WriteByte(0xFF);
         _out.WriteByte(0x0B);
         _out.Write(Encoding.ASCII.GetBytes("NETSCAPE2.0"));
         _out.WriteByte(0x03);
         _out.WriteByte(0x01);
-        WriteU16(0);       // 0 = infinite loop
+        WriteU16(repeats.Value);
         _out.WriteByte(0); // block terminator
     }
 
-    public void AddFrame(SD.Bitmap frame)
+    public void AddFrame(SD.Bitmap frame) => AddFrame(frame, _delayCentiseconds);
+
+    internal void AddFrame(SD.Bitmap frame, double centiseconds)
     {
         if (_finished) throw new InvalidOperationException("Encoder already finished.");
         if (frame.Width != _width || frame.Height != _height)
@@ -110,7 +116,11 @@ public sealed class GifEncoder : IDisposable
         }
         finally { frame.UnlockBits(data); }
 
-        WriteGraphicControlExtension();
+        // Round the timeline, not each interval. At 30 fps this gives 3,4,3...
+        _requestedTime += Math.Clamp(centiseconds, 2, ushort.MaxValue);
+        long end = (long)Math.Round(_requestedTime, MidpointRounding.AwayFromZero);
+        WriteGraphicControlExtension(checked((int)(end - _writtenTime)));
+        _writtenTime = end;
         WriteImageDescriptorAndPalette();
         WriteLzwImageData(_indices, _width * _height);
     }
@@ -215,13 +225,13 @@ public sealed class GifEncoder : IDisposable
         _out.Dispose();
     }
 
-    private void WriteGraphicControlExtension()
+    private void WriteGraphicControlExtension(int delay)
     {
         _out.WriteByte(0x21);
         _out.WriteByte(0xF9);
         _out.WriteByte(0x04);
         _out.WriteByte(0x04); // disposal method 1 (do not dispose), no transparency
-        WriteU16(_delayCentiseconds);
+        WriteU16(delay);
         _out.WriteByte(0);    // transparent color index (unused)
         _out.WriteByte(0);    // block terminator
     }

@@ -17,11 +17,9 @@ param(
 )
 
 try {
-    # Drop the legacy Run-key entry the old installer created (if present).
-    Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" `
-        -Name $RunValueName -ErrorAction SilentlyContinue
-
     $workingDir = Split-Path -Parent $Exe
+    $native = Join-Path $workingDir 'WinShot.Host.exe'
+    if (Test-Path -LiteralPath $native -PathType Leaf) { $Exe = $native }
     $action    = New-ScheduledTaskAction -Execute $Exe -WorkingDirectory $workingDir
     $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $trigger.Delay = "PT3S"
@@ -29,11 +27,14 @@ try {
         -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
     $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-        -Settings $settings -Principal $principal -Force | Out-Null
+        -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
 
+    Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" `
+        -Name $RunValueName -ErrorAction SilentlyContinue
     Write-Output "Registered logon task '$TaskName' -> $Exe"
 }
 catch {
-    # Never fail the install over autostart; the app still installs and runs.
     Write-Warning "Autostart task registration failed: $($_.Exception.Message)"
+    $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    New-ItemProperty -Path $run -Name $RunValueName -Value ('"{0}"' -f $Exe) -PropertyType String -Force | Out-Null
 }
