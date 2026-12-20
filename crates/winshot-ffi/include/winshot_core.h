@@ -36,6 +36,7 @@ typedef enum winshot_status {
 
 typedef struct winshot_buffer { uint8_t *data; size_t len; } winshot_buffer;
 typedef struct winshot_rect { int32_t x, y, width, height; } winshot_rect;
+typedef struct winshot_rect_f64 { double x, y, width, height; } winshot_rect_f64;
 typedef struct winshot_rgba { uint8_t r, g, b, a; } winshot_rgba;
 typedef struct winshot_bgra {
     const uint8_t *data;
@@ -79,11 +80,15 @@ typedef enum winshot_image_format { WINSHOT_PNG, WINSHOT_LOSSLESS_WEBP } winshot
 typedef enum winshot_scroll_axis { WINSHOT_VERTICAL, WINSHOT_HORIZONTAL } winshot_scroll_axis;
 
 WINSHOT_API uint32_t winshot_core_abi_version(void);
+/* NUL-terminated static string. Do not free. */
+WINSHOT_API const char *winshot_core_abi_version_string(void);
 WINSHOT_API void winshot_buffer_free(winshot_buffer value);
 
 WINSHOT_API int32_t winshot_geometry_intersect(winshot_rect a, winshot_rect b, winshot_rect *out);
 WINSHOT_API int32_t winshot_geometry_recording_aspect(winshot_rect region, winshot_rect bounds,
                                                      uint32_t index, winshot_rect *out);
+/* Center the largest rectangle with the requested ratio inside region. */
+WINSHOT_API int32_t winshot_geometry_crop_aspect(winshot_rect_f64 region, double ratio, winshot_rect_f64 *out);
 /* HEX uses RGB, shorthand RGB, or project ARGB. */
 WINSHOT_API int32_t winshot_color_parse(const uint8_t *text, size_t len, winshot_rgba *out);
 /* Input and output each span four doubles. RGB, S, L, and CMYK are normalized; H is degrees. */
@@ -125,7 +130,7 @@ WINSHOT_API int32_t winshot_pixels_transform_with(winshot_bgra image, winshot_re
 WINSHOT_API int32_t winshot_pixels_seeded_mosaic(winshot_bgra image, winshot_rect area, uint32_t cell,
                                                int32_t seed, uint32_t sampling, winshot_raster *out);
 
-/* BGRA8 data is top-down and straight alpha. Parameter is radius, cell size, or packed BGR (blue in bits 16â€“23). */
+/* BGRA8 data is top-down and straight alpha. Parameter is radius, cell size, or packed BGR (blue in bits 16–23). */
 WINSHOT_API int32_t winshot_pixels_effect(winshot_bgra image, winshot_rect area, uint32_t effect,
                                          uint32_t parameter, int32_t seed, winshot_raster *out);
 WINSHOT_API int32_t winshot_pixels_encode(winshot_bgra image, uint32_t format, winshot_buffer *out);
@@ -149,4 +154,3 @@ WINSHOT_API int32_t winshot_gif_timeline(const uint16_t *delays, size_t len, uin
 #endif
 
 #endif
-

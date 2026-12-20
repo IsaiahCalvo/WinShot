@@ -1,0 +1,150 @@
+import AppKit
+import ScreenCaptureKit
+import WinShotCoreBridge
+
+struct CaptureRegion: Codable, Equatable {
+    let displayID: CGDirectDisplayID
+    var pixels: CGRect
+
+    func sourceRect(imageSize: CGSize, displaySize: CGSize) -> CGRect {
+        CGRect(x: pixels.minX * displaySize.width / imageSize.width,
+               y: pixels.minY * displaySize.height / imageSize.height,
+               width: pixels.width * displaySize.width / imageSize.width,
+               height: pixels.height * displaySize.height / imageSize.height)
+    }
+
+    static func pixels(from rect: CGRect, view: CGSize, image: CGSize) -> CGRect {
+        let scaled = CGRect(x: rect.minX * image.width / view.width, y: rect.minY * image.height / view.height,
+                            width: rect.width * image.width / view.width, height: rect.height * image.height / view.height)
+        return RustCore.intersect(scaled, CGRect(origin: .zero, size: image))
+    }
+}
+
+struct FrozenDisplay {
+    let screen: NSScreen
+    let id: CGDirectDisplayID
+    let image: CGImage
+
+    var size: CGSize { CGSize(width: image.width, height: image.height) }
+}
+
+@MainActor
+enum ScreenCapture {
+    static func shareable() async throws -> SCShareableContent {
+        if !CGPreflightScreenCaptureAccess() {
+            let alert = NSAlert()
+            alert.messageText = "Allow Screen Recording"
+            alert.informativeText = "Enable WinShot X in System Settings → Privacy & Security → Screen & System Audio Recording. Reopen WinShot X if macOS asks."
+            alert.addButton(withTitle: "Request Access")
+            alert.addButton(withTitle: "Open Settings")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: _ = CGRequestScreenCaptureAccess()
+            case .alertSecondButtonReturn:
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+            default: break
+            }
+            guard CGPreflightScreenCaptureAccess() else { throw CancellationError() }
+        }
+        return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
+    static func filter(_ display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+        let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+    }
+
+    @MainActor
+    struct PreparedSnapshot {
+        private let filter: SCContentFilter
+        private let configuration: SCStreamConfiguration
+
+        init(_ filter: SCContentFilter, rect: CGRect? = nil) {
+            self.filter = filter
+            let config = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale)
+            let size = rect?.size ?? filter.contentRect.size
+            config.width = max(1, Int((size.width * scale).rounded()))
+            config.height = max(1, Int((size.height * scale).rounded()))
+            if let rect { config.sourceRect = rect }
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            config.captureResolution = .best
+            configuration = config
+        }
+
+        func image() async throws -> CGImage {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        }
+    }
+
+    static func snapshot(_ filter: SCContentFilter, rect: CGRect? = nil) async throws -> CGImage {
+        try await PreparedSnapshot(filter, rect: rect).image()
+    }
+
+    static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil) async throws -> [FrozenDisplay] {
+        var result: [FrozenDisplay] = []
+        for screen in NSScreen.screens {
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  id == nil || number.uint32Value == id,
+                  let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { continue }
+            let image = try await snapshot(filter(display, content: content))
+            result.append(FrozenDisplay(screen: screen, id: display.displayID, image: image))
+        }
+        guard !result.isEmpty else { throw WinShotError.message("That display is unavailable.") }
+        return result
+    }
+
+    static func composite(_ displays: [FrozenDisplay]) throws -> CGImage {
+        if displays.count == 1 { return displays[0].image }
+        let rect = displays.map { $0.screen.frame }.reduce(CGRect.null) { $0.union($1) }
+        let scale = displays.map { CGFloat($0.image.width) / $0.screen.frame.width }.max() ?? 1
+        guard let context = Images.context(Int(ceil(rect.width * scale)), Int(ceil(rect.height * scale))) else {
+            throw WinShotError.message("The combined desktop is too large.")
+        }
+        for display in displays {
+            let frame = display.screen.frame
+            context.draw(display.image, in: CGRect(x: (frame.minX - rect.minX) * scale,
+                                                   y: (frame.minY - rect.minY) * scale,
+                                                   width: frame.width * scale, height: frame.height * scale))
+        }
+        guard let image = context.makeImage() else { throw WinShotError.message("Could not combine the displays.") }
+        return image
+    }
+
+    static func choose<T>(_ items: [T], label: (T) -> String, title: String) throws -> T {
+        guard !items.isEmpty else { throw WinShotError.message("No items are available.") }
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 330, height: 28))
+        popup.addItems(withTitles: items.enumerated().map { "\($0.offset + 1). \(label($0.element))" })
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.accessoryView = popup
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+        return items[popup.indexOfSelectedItem]
+    }
+
+    static func window(_ content: SCShareableContent, withBackground: Bool) async throws -> CGImage {
+        let all = content.windows.filter {
+            $0.windowLayer == 0 && $0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier &&
+            $0.frame.width > 0 && $0.frame.height > 0
+        }
+        let selected = try choose(all, label: {
+            "\($0.owningApplication?.applicationName ?? "Window") — \($0.title ?? "Untitled")"
+        }, title: "Capture Window")
+        guard withBackground else { return try await snapshot(SCContentFilter(desktopIndependentWindow: selected)) }
+        guard let display = content.displays.max(by: {
+            area($0.frame.intersection(selected.frame)) < area($1.frame.intersection(selected.frame))
+        }) else { throw WinShotError.message("The window’s display is unavailable.") }
+        let rect = selected.frame.insetBy(dx: -24, dy: -24).intersection(display.frame)
+        guard !rect.isEmpty else { throw WinShotError.message("The window is off screen.") }
+        return try await snapshot(filter(display, content: content), rect: rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
+    }
+
+    private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
+}

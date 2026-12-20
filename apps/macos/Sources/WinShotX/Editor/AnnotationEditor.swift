@@ -1,0 +1,462 @@
+import WinShotCoreBridge
+import AppKit
+import UniformTypeIdentifiers
+import WinShotStartup
+
+enum EditorTool: String, CaseIterable {
+    case select = "Select", lasso = "Lasso Select", pan = "Pan", pen = "Pen", highlighter = "Highlighter", eraser = "Eraser"
+    case textSelect = "Text Select", partialEraser = "Partial Eraser", polygon = "Polygon", polyline = "Polyline"
+    case rectangle = "Rectangle", ellipse = "Ellipse", line = "Line", arrow = "Arrow", cloud = "Revision Cloud"
+    case text = "Text", callout = "Callout", step = "Step Counter", spotlight = "Spotlight", magnifier = "Magnifier"
+    case crop = "Crop", redact = "Redact"
+
+    var key: String? {
+        switch self {
+        case .select: return "v"
+        case .lasso: return "⌥v"
+        case .pan: return "m"
+        case .pen: return "p"
+        case .highlighter: return "h"
+        case .eraser: return "e"
+        case .partialEraser: return "E"
+        case .textSelect: return "V"
+        case .polygon: return "g"
+        case .polyline: return "k"
+        case .rectangle: return "r"
+        case .ellipse: return "o"
+        case .line: return "l"
+        case .arrow: return "a"
+        case .text: return "t"
+        case .callout: return "q"
+        case .step: return "c"
+        case .crop: return "C"
+        case .magnifier: return "M"
+        case .redact: return "x"
+        default: return nil
+        }
+    }
+}
+
+@MainActor
+final class AnnotationEditor: NSWindowController, NSMenuDelegate {
+    private let canvas: EditorCanvas
+    private lazy var tool = NSPopUpButton()
+    private var projectURL: URL?
+    private let report: (Error) -> Void
+
+    static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil) -> NSWindow {
+        profile?.mark("window_begin")
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
+        window.minSize = CGSize(width: 680, height: 380)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.center()
+        profile?.mark("window_created")
+        return window
+    }
+
+    init(project: Project, url: URL? = nil, window: NSWindow, profile: EditorProfile? = nil,
+         pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
+        profile?.mark("canvas_begin")
+        canvas = EditorCanvas(project: project)
+        projectURL = url
+        self.report = report
+        super.init(window: window)
+        let root = window.contentView!
+        let inset: CGFloat = 9
+        let rowHeight: CGFloat = 30
+        let spacing: CGFloat = 8
+        let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
+                                                  height: root.bounds.height - 2 * inset - rowHeight - spacing))
+        scroller.autoresizingMask = [.width, .height]
+        scroller.autohidesScrollers = true
+        self.pin = pin
+        root.addSubview(scroller)
+        canvas.refresh()
+        scroller.documentView = canvas
+        window.makeFirstResponder(canvas)
+        canvas.showShortcuts = { [weak self] in self?.shortcuts() }
+        profile?.mark("canvas_ready")
+        canvas.firstDraw = { [weak self, weak root, weak scroller] in
+            profile?.mark("image_drawn")
+            if let profile {
+                DispatchQueue.main.async { profile.mark("display_turn_end") }
+            }
+            // Give AppKit a display turn before adding controls and scrollbars.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(17)) {
+                defer { profile?.finish() }
+                guard let self, let root else { return }
+                profile?.mark("toolbar_begin")
+                let controls = self.makeControls()
+                scroller?.hasHorizontalScroller = true
+                scroller?.hasVerticalScroller = true
+                controls.frame = CGRect(x: inset, y: root.bounds.height - inset - rowHeight,
+                                        width: controls.fittingSize.width, height: rowHeight)
+                controls.autoresizingMask = [.minYMargin, .maxXMargin]
+                root.addSubview(controls)
+                profile?.mark("toolbar_end")
+            }
+        }
+    }
+
+    private func makeControls() -> NSStackView {
+        let controls = NSStackView()
+        controls.spacing = 8
+        tool.addItems(withTitles: EditorTool.allCases.map(\.rawValue))
+        tool.target = self
+        tool.action = #selector(pickTool)
+        tool.selectItem(withTitle: canvas.currentTool.rawValue)
+        canvas.toolChanged = { [weak self] in self?.tool.selectItem(withTitle: $0.rawValue) }
+        controls.addArrangedSubview(tool)
+        let well = NSColorWell()
+        well.color = canvas.color
+        well.target = self
+        well.action = #selector(pickColor(_:))
+        controls.addArrangedSubview(well)
+        for (title, action) in [("Undo", #selector(undo)), ("Redo", #selector(redo)),
+                                ("Add Image", #selector(addImage)), ("Save Project", #selector(saveProject)),
+                                ("Copy", #selector(copyImage))] {
+            controls.addArrangedSubview(NSButton(title: title, target: self, action: action))
+        }
+        let actions = NSPopUpButton(frame: .zero, pullsDown: true)
+        let commands = NSMenu()
+        commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
+        commands.delegate = self
+        actions.menu = commands
+        controls.addArrangedSubview(actions)
+        return controls
+    }
+
+    func menuNeedsUpdate(_ commands: NSMenu) {
+        guard commands.items.count == 1 else { return }
+        for (title, action) in [("Background…", #selector(background)), ("Export Image…", #selector(exportPNG)),
+                                ("Irreversible Sanitized Export…", #selector(exportSanitized)),
+                                ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
+                                ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
+                                ("Crop Aspect…", #selector(cropAspect)), ("Counter Series…", #selector(counterSeries)),
+                                ("Annotation Style…", #selector(annotationStyle)), ("Lock or Unlock", #selector(toggleLock)),
+                                ("Rotate Right", #selector(rotateRight)), ("Flip Horizontally", #selector(flipHorizontal)),
+                                ("Flip Vertically", #selector(flipVertical)), ("Resize…", #selector(resize)),
+                                ("Group", #selector(group)), ("Ungroup", #selector(ungroup)),
+                                ("Bring to Front", #selector(front)), ("Send to Back", #selector(back)),
+                                ("Keyboard Shortcuts…", #selector(shortcuts))] {
+            commands.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+    private var pin: ((CGImage) -> Void)?
+
+    @objc private func shortcuts() {
+        let tools = EditorTool.allCases
+        let choice = NSPopUpButton()
+        choice.addItems(withTitles: tools.map(\.rawValue))
+        let input = NSTextField(string: "")
+        input.placeholderString = "New shortcut for selected tool"
+        let entries = tools.map { "\($0.rawValue)   \(EditorShortcuts.display(canvas.shortcuts.key(for: $0)))" }
+        let half = (entries.count + 1) / 2
+        let left = NSTextField(labelWithString: entries.prefix(half).joined(separator: "\n"))
+        let right = NSTextField(labelWithString: entries.dropFirst(half).joined(separator: "\n"))
+        let table = NSStackView(views: [left, right])
+        table.spacing = 24
+        let controls = NSStackView(views: [choice, input])
+        let info = NSTextField(labelWithString: "⌘/ Shortcuts   ⌘Z Undo   ⇧⌘Z Redo   Space Pan   ⇧S Snap")
+        let stack = NSStackView(views: [table, info, controls])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.frame = CGRect(x: 0, y: 0, width: 460, height: stack.fittingSize.height)
+        let alert = NSAlert()
+        alert.messageText = "Keyboard Shortcuts"
+        alert.informativeText = "Enter a letter or digit. Use uppercase for Shift and prefix with ⌥ for Option. Leave blank to clear."
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Save Shortcut")
+        alert.addButton(withTitle: "Done")
+        alert.addButton(withTitle: "Restore Defaults")
+        do {
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                var shortcuts = canvas.shortcuts
+                try shortcuts.set(input.stringValue, for: tools[choice.indexOfSelectedItem])
+                canvas.shortcuts = shortcuts
+            case .alertThirdButtonReturn:
+                canvas.shortcuts = EditorShortcuts()
+            default: return
+            }
+        } catch { report(error) }
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func pickTool() {
+        canvas.currentTool = EditorTool.allCases[tool.indexOfSelectedItem]
+        window?.makeFirstResponder(canvas)
+    }
+    @objc private func pickColor(_ sender: NSColorWell) { canvas.color = sender.color }
+    @objc private func undo() { canvas.undoChange() }
+    @objc private func redo() { canvas.redoChange() }
+
+    @objc private func addImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            guard let image = Images.decode(try Data(contentsOf: url)) else { throw WinShotError.message("Could not open this image.") }
+            canvas.addImage(image)
+        } catch { report(error) }
+    }
+
+    @objc private func background() {
+        let alert = NSAlert()
+        alert.messageText = "Background"
+        let padding = NSTextField(string: String(canvas.project.backdrop?["padding"] as? Int ?? 48))
+        let start = NSColorWell()
+        start.color = Renderer.color(canvas.project.backdrop?["start"] as? String, fallback: .systemIndigo)
+        let end = NSColorWell()
+        end.color = Renderer.color(canvas.project.backdrop?["end"] as? String, fallback: .systemBlue)
+        let ratio = NSPopUpButton()
+        ratio.addItems(withTitles: ["Fit content"] + AspectPreset.all.map(\.title))
+        let shadow = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
+        shadow.state = canvas.project.backdrop?["shadow"] as? Bool == false ? .off : .on
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Padding (pixels)"), padding, start, end, ratio, shadow])
+        stack.orientation = .vertical
+        stack.frame = CGRect(x: 0, y: 0, width: 220, height: 154)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Remove Background")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            var fields: [String: Any] = ["padding": max(0, min(512, padding.integerValue)),
+                                           "start": Renderer.hex(start.color), "end": Renderer.hex(end.color)]
+            fields["shadow"] = shadow.state == .on
+            if ratio.indexOfSelectedItem > 0 { fields["ratio"] = AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio }
+            canvas.setBackdrop(fields)
+        case .alertSecondButtonReturn: canvas.setBackdrop(nil)
+        default: break
+        }
+    }
+
+    @objc private func saveProject() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "winshot") ?? .data]
+        panel.nameFieldStringValue = projectURL?.lastPathComponent ?? "Capture.winshot"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try canvas.project.write(to: url); projectURL = url; window?.title = url.lastPathComponent }
+        catch { report(error) }
+    }
+
+    @objc private func exportPNG() {
+        let alert = NSAlert()
+        alert.messageText = "Export Flattened Image?"
+        alert.informativeText = "The exported image merges the source and annotations. Save a WinShot project if you need to edit the layers again."
+        alert.addButton(withTitle: "Export")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png, .webP]
+        panel.nameFieldStringValue = "Capture.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let image = try Renderer.flattened(canvas.project)
+            let data = try url.pathExtension.lowercased() == "webp" ? RustCore.encodeWebP(image) : Images.png(image)
+            try data.write(to: url, options: .atomic)
+        }
+        catch { report(error) }
+    }
+
+    @objc private func exportSanitized() {
+        let alert = NSAlert()
+        alert.messageText = "Irreversible Sanitized Export"
+        alert.informativeText = "This PNG replaces all redactions with solid black, including blur and pixelate. It contains only flattened pixels."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Sanitized Capture.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Renderer.sanitizedPNG(canvas.project).write(to: url, options: .atomic) }
+        catch { report(error) }
+    }
+
+    @objc private func exportGIF() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.gif]
+        panel.nameFieldStringValue = "Before and After.gif"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Renderer.beforeAfterGIF(canvas.project).write(to: url, options: .atomic) }
+        catch { report(error) }
+    }
+
+    @objc private func toggleSnap() { canvas.snaps.toggle() }
+    @objc private func toggleRuler() { canvas.showsRulers.toggle() }
+    @objc private func counterSeries() {
+        var series = CounterSeries.existing(in: canvas.project.marks)
+        let active = canvas.counterSeries
+        if !series.contains(where: { $0.id == active.id }) { series.append(active) }
+        let selectedID = canvas.selected.first.flatMap { index in
+            let mark = canvas.project.marks[index]
+            return mark.kind == "step" ? mark.fields["seriesId"] as? String : nil
+        }
+        let seriesPicker = NSPopUpButton()
+        for entry in series {
+            let count = canvas.project.marks.count { CounterSeries.matches($0, id: entry.id) }
+            seriesPicker.addItem(withTitle: "Count \(seriesPicker.numberOfItems + 1) · \(count) pins")
+        }
+        seriesPicker.selectItem(at: series.firstIndex { $0.id == (selectedID ?? active.id) } ?? 0)
+        series.append(CounterSeries())
+        seriesPicker.addItem(withTitle: "New Series")
+        let format = NSPopUpButton()
+        format.addItems(withTitles: CounterFormat.allCases.map(\.rawValue))
+        let start = NSTextField()
+        let options = NSGridView(views: [
+            [NSTextField(labelWithString: "Series"), seriesPicker],
+            [NSTextField(labelWithString: "Format"), format],
+            [NSTextField(labelWithString: "Start at"), start]
+        ])
+        start.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        options.frame.size = options.fittingSize
+        let pickerTarget = CounterSeriesPickerTarget {
+            let value = series[seriesPicker.indexOfSelectedItem]
+            start.integerValue = value.start
+            format.selectItem(withTitle: value.format.rawValue)
+        }
+        seriesPicker.target = pickerTarget
+        seriesPicker.action = #selector(CounterSeriesPickerTarget.update)
+        pickerTarget.update()
+        let alert = NSAlert()
+        alert.messageText = "Counter Series"
+        alert.accessoryView = options
+        alert.addButton(withTitle: "Use Series")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Series")
+        let action = withExtendedLifetime(pickerTarget) { alert.runModal() }
+        var value = series[seriesPicker.indexOfSelectedItem]
+        switch action {
+        case .alertFirstButtonReturn:
+            guard let number = Int(start.stringValue), (1...999_000).contains(number) else {
+                report(WinShotError.message("Enter a start index from 1 to 999,000."))
+                return
+            }
+            value.start = number
+            value.format = CounterFormat.allCases[format.indexOfSelectedItem]
+            canvas.setCounterSeries(value)
+        case .alertThirdButtonReturn:
+            canvas.deleteCounterSeries(value.id)
+        default: break
+        }
+        window?.makeFirstResponder(canvas)
+    }
+    @objc private func toggleLock() { canvas.toggleLock() }
+
+    @objc private func annotationStyle() {
+        let values = canvas.selected.first.map { canvas.project.marks[$0].fields } ?? canvas.styleFields
+        let alert = NSAlert()
+        alert.messageText = "Annotation Style"
+        let thickness = NSTextField(string: String(describing: values["thickness"] ?? 4))
+        let opacity = NSTextField(string: String(Int((values["macOpacity"] as? Double ?? 1) * 100)))
+        let size = NSTextField(string: String(describing: values["fontSize"] ?? 24))
+        let text = NSTextField(string: values["text"] as? String ?? "")
+        let borders = ["solid", "dashed", "dotted", "longDash", "dashDot", "cloud"]
+        let border = NSPopUpButton()
+        border.addItems(withTitles: ["Solid", "Dashed", "Dotted", "Long Dash", "Dash Dot", "Cloud"])
+        border.selectItem(at: borders.firstIndex(of: values["lineStyle"] as? String ?? "") ?? 0)
+        let heads = ["solidTriangle", "vShape", "openTriangle", "openCircle", "horizontalLine", "none"]
+        let head = NSPopUpButton()
+        head.addItems(withTitles: ["Solid Triangle", "Open V", "Open Triangle", "Circle", "Bar", "None"])
+        head.selectItem(at: heads.firstIndex(of: values["head"] as? String ?? "") ?? 0)
+        let fills = ["None", "Quarter", "Solid"]
+        let fill = NSPopUpButton()
+        fill.addItems(withTitles: fills)
+        fill.selectItem(at: fills.firstIndex(of: values["fill"] as? String ?? "") ?? 0)
+        let smooth = NSButton(checkboxWithTitle: "Curve polyline segments", target: nil, action: nil)
+        smooth.state = values["polylineCurved"] as? Bool == true ? .on : .off
+        let stack = NSGridView(views: [
+            [NSTextField(labelWithString: "Stroke width"), thickness],
+            [NSTextField(labelWithString: "Opacity (%)"), opacity],
+            [NSTextField(labelWithString: "Line style"), border],
+            [NSTextField(labelWithString: "Arrowhead"), head],
+            [NSTextField(labelWithString: "Shape fill"), fill],
+            [NSTextField(labelWithString: "Font size"), size],
+            [NSTextField(labelWithString: "Text or caption"), text],
+            [NSView(), smooth]
+        ])
+        stack.frame = CGRect(x: 0, y: 0, width: 340, height: 235)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        canvas.setStyle([
+            "thickness": min(256, max(0.5, thickness.doubleValue)),
+            "macOpacity": min(1, max(0.01, opacity.doubleValue / 100)),
+            "lineStyle": borders[border.indexOfSelectedItem], "head": heads[head.indexOfSelectedItem],
+            "fill": fills[fill.indexOfSelectedItem], "fontSize": min(512, max(4, size.doubleValue)),
+            "polylineCurved": smooth.state == .on
+        ], text: text.stringValue)
+    }
+    @objc private func group() { canvas.groupSelection() }
+    @objc private func ungroup() { canvas.groupSelection(clear: true) }
+    @objc private func front() { canvas.arrangeSelection(front: true) }
+    @objc private func back() { canvas.arrangeSelection(front: false) }
+    @objc private func rotateRight() { transform(.rotation(.pi / 2)) }
+    @objc private func flipHorizontal() { transform(.flip(horizontal: true)) }
+    @objc private func flipVertical() { transform(.flip(horizontal: false)) }
+
+    private func transform(_ edit: CanvasTransform) {
+        do { try canvas.transformSelection(edit) }
+        catch { report(error) }
+    }
+
+    @objc private func resize() {
+        let alert = NSAlert()
+        alert.messageText = "Resize in Pixels"
+        let bounds = canvas.selectionBounds.isNull ? canvas.project.sourceBounds : canvas.selectionBounds
+        let width = NSTextField(string: String(Int(bounds.width.rounded())))
+        width.placeholderString = "Width"
+        let height = NSTextField(string: String(Int(bounds.height.rounded())))
+        height.placeholderString = "Height"
+        let inputs = NSStackView(views: [NSTextField(labelWithString: "Width"), width, NSTextField(labelWithString: "Height"), height])
+        inputs.frame = CGRect(x: 0, y: 0, width: 310, height: 28)
+        alert.accessoryView = inputs
+        alert.addButton(withTitle: "Resize")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        transform(.resize(CGSize(width: width.integerValue, height: height.integerValue)))
+    }
+
+    @objc private func cropAspect() {
+        let alert = NSAlert()
+        alert.messageText = "Crop Aspect"
+        let ratios = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 175, height: 28))
+        ratios.addItems(withTitles: ["Freeform"] + AspectPreset.all.map(\.title))
+        if let ratio = canvas.cropRatio, let index = AspectPreset.all.firstIndex(where: { $0.ratio == ratio }) {
+            ratios.selectItem(at: index + 1)
+        }
+        alert.accessoryView = ratios
+        alert.addButton(withTitle: "Set Aspect")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        canvas.cropRatio = ratios.indexOfSelectedItem == 0 ? nil : AspectPreset.all[ratios.indexOfSelectedItem - 1].ratio
+        canvas.currentTool = .crop
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func copyImage() {
+        do { try Images.copy(Renderer.flattened(canvas.project)) } catch { report(error) }
+    }
+
+    @objc private func pinImage() {
+        do { pin?(try Renderer.flattened(canvas.project)) } catch { report(error) }
+    }
+}
+
+
+@MainActor
+private final class CounterSeriesPickerTarget: NSObject {
+    private let change: () -> Void
+
+    init(change: @escaping () -> Void) { self.change = change }
+
+    @objc func update() { change() }
+}

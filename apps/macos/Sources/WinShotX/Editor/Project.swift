@@ -1,0 +1,214 @@
+import AppKit
+import WinShotCoreBridge
+import WinShotLegacyArchive
+
+struct Mark {
+    var fields: [String: Any]
+
+    var kind: String { fields["type"] as? String ?? "" }
+    var points: [CGPoint] {
+        (fields["points"] as? [[NSNumber]] ?? []).compactMap { pair in
+            let values = pair.map { CGFloat($0.doubleValue) }
+            guard values.count == 2, values.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
+            return CGPoint(x: values[0], y: values[1])
+        }
+    }
+    var rect: CGRect? {
+        guard let raw = fields["rect"] as? [NSNumber] else { return nil }
+        let a = raw.map { CGFloat($0.doubleValue) }
+        guard a.count == 4, a.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
+        return CGRect(x: a[0], y: a[1], width: a[2], height: a[3]).standardized
+    }
+    var dx: CGFloat { number("tx") }
+    var dy: CGFloat { number("ty") }
+    var bounds: CGRect { localBounds.isNull ? .null : localBounds.applying(transform) }
+
+    var localBounds: CGRect {
+        let line = max(0.5, number("thickness", default: 4))
+        let inset = (kind == "rectangle" && fields["lineStyle"] as? String == "cloud" ? 20 : 0) + line / 2 + 1
+        let vertices = points + (controlPoint.map { [$0] } ?? [])
+        let vertexBounds = vertices.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        if let rect {
+            switch kind {
+            case "redact", "image", "spotlight", "text": return rect
+            case "callout": return rect.union(vertexBounds).insetBy(dx: -inset, dy: -inset)
+            default: return rect.insetBy(dx: -inset, dy: -inset)
+            }
+        }
+        guard let first = vertices.first else { return .null }
+        if kind == "text" || kind == "emoji" {
+            let fontSize = max(4, number("fontSize", default: 28))
+            return CGRect(origin: first, size: CGSize(width: max(30, CGFloat(text.count) * fontSize), height: fontSize * 1.4))
+        }
+        if kind == "step" {
+            let size = max(12, min(512, number("macStepSize", default: 34)))
+            let badge = CGRect(origin: first, size: CGSize(width: size, height: size))
+            let pointer = stepPointer(from: CGPoint(x: badge.midX, y: badge.midY), size: size)
+            return badge.union(vertices.count > 1 ? vertexBounds : CGRect(origin: pointer, size: .zero))
+                .insetBy(dx: -line / 2, dy: -line / 2)
+        }
+        let padding = kind == "arrow" || kind == "curvedArrow" ? max(inset, line * 3, 10) : inset
+        return vertexBounds.insetBy(dx: -padding, dy: -padding)
+    }
+    var text: String { fields["text"] as? String ?? "" }
+
+    func number(_ key: String, default fallback: CGFloat = 0) -> CGFloat {
+        guard let value = fields[key] as? NSNumber else { return fallback }
+        let number = CGFloat(value.doubleValue)
+        return number.isFinite && abs(number) < 1_000_000 ? number : fallback
+    }
+
+    mutating func shift(_ x: CGFloat, _ y: CGFloat) {
+        fields["tx"] = dx + x
+        fields["ty"] = dy + y
+    }
+
+    static func point(_ point: CGPoint) -> [CGFloat] { [point.x, point.y] }
+    static func rectangle(_ rect: CGRect) -> [CGFloat] { [rect.minX, rect.minY, rect.width, rect.height] }
+}
+
+struct Project {
+    var source: CGImage
+    var marks: [Mark] = []
+    var images: [Int: CGImage] = [:]
+    var backdrop: [String: Any]?
+    var documentFields: [String: Any] = [:]
+    var sourceBounds: CGRect { CGRect(x: 0, y: 0, width: source.width, height: source.height) }
+
+    private static let badFile = WinShotError.message("The WinShot project is incomplete, invalid or too large.")
+
+    func makeRustProject() throws -> RustProject {
+        let rust = try RustProject(image: source)
+        let indices = images.keys.sorted()
+        let packed = Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($0.element, $0.offset) })
+        for index in indices {
+            if let image = images[index] { _ = try rust.addImage(image) }
+        }
+        var root = documentFields
+        root["version"] = 1
+        root["annotations"] = try marks.enumerated().map { index, mark -> [String: Any] in
+            var fields = mark.fields
+            fields["z"] = index
+            if let id = fields["image"] as? Int {
+                guard let packedIndex = packed[id] else { throw Self.badFile }
+                fields["image"] = packedIndex
+            }
+            return fields
+        }
+        root["macBackdrop"] = backdrop
+        if indices != Array(indices.indices) { root["macImageIndices"] = indices }
+        try rust.setSchema(JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
+        return rust
+    }
+
+    func write(to url: URL) throws {
+        try makeRustProject().save().write(to: url, options: .atomic)
+    }
+
+    static func read(_ url: URL, trace: ((String) -> Void)? = nil) throws -> Project {
+        trace?("zip_begin")
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= 512 << 20 else { throw badFile }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let rust: RustProject
+        do {
+            rust = try RustProject(data: data)
+        } catch let error as RustFailure where error.status == 2 || error.status == 3 {
+            return try readLegacy(url, trace: trace)
+        }
+        trace?("zip_end")
+        guard let source = try rust.image() else { throw badFile }
+        var images: [Int: CGImage] = [:]
+        for index in 0..<1024 {
+            guard let image = try rust.image(at: Int32(index)) else { break }
+            images[index] = image
+        }
+        guard try rust.image(at: 1024) == nil else { throw badFile }
+        trace?("image_end")
+        guard var root = try JSONSerialization.jsonObject(with: rust.schema()) as? [String: Any] else { throw badFile }
+        if let indices = root.removeValue(forKey: "macImageIndices") as? [Int] {
+            guard indices.count == images.count, Set(indices).count == indices.count,
+                  indices.allSatisfy({ (0..<1024).contains($0) }) else { throw badFile }
+            images = Dictionary(uniqueKeysWithValues: images.map { (indices[$0.key], $0.value) })
+            if var marks = root["annotations"] as? [[String: Any]] {
+                for index in marks.indices {
+                    guard let packed = marks[index]["image"] as? Int else { continue }
+                    guard indices.indices.contains(packed) else { throw badFile }
+                    marks[index]["image"] = indices[packed]
+                }
+                root["annotations"] = marks
+            }
+        }
+        return try assemble(source: source, images: images, root: root, trace: trace)
+    }
+
+    private static func readLegacy(_ url: URL, trace: ((String) -> Void)?) throws -> Project {
+        guard let zip = winshot_zip_open(url.path) else { throw badFile }
+        defer { _ = winshot_zip_close(zip) }
+        var names = Set<String>()
+        var sourceData: Data?
+        var json: Data?
+        var imageData: [Int: Data] = [:]
+        var total: Int64 = 0
+        var seen = 0
+        while true {
+            var name: UnsafePointer<CChar>?
+            var size: Int64 = 0
+            let next = winshot_zip_next(zip, &name, &size)
+            if next == 0 { break }
+            seen += 1
+            guard next == 1, seen <= 1024, let name, let key = String(validatingUTF8: name) else { throw badFile }
+            let index = imageIndex(key)
+            guard key == "source.png" || key == "annotations.json" || index != nil else { continue }
+            let limit: Int64 = key == "annotations.json" ? 16 << 20 : 128 << 20
+            guard size > 0, size <= limit, total + size <= 256 << 20, names.insert(key).inserted else { throw badFile }
+            var data = Data(count: Int(size))
+            guard data.withUnsafeMutableBytes({ winshot_zip_read(zip, $0.baseAddress, $0.count) }) == 1 else { throw badFile }
+            total += size
+            if key == "annotations.json" {
+                json = data
+            } else if let index {
+                guard imageData.updateValue(data, forKey: index) == nil else { throw badFile }
+            } else {
+                sourceData = data
+            }
+        }
+        trace?("zip_end")
+        guard let sourceData, let source = Images.decode(sourceData, cacheImmediately: true) else { throw badFile }
+        var decoded: [Int: CGImage] = [:]
+        var pixels = source.width * source.height
+        for (index, data) in imageData {
+            guard let image = Images.decode(data) else { throw badFile }
+            pixels += image.width * image.height
+            guard pixels <= 134_217_728 else { throw badFile }
+            decoded[index] = image
+        }
+        trace?("image_end")
+        guard let json, let root = try JSONSerialization.jsonObject(with: json) as? [String: Any] else { throw badFile }
+        return try assemble(source: source, images: decoded, root: root, trace: trace)
+    }
+
+    private static func assemble(source: CGImage, images: [Int: CGImage], root: [String: Any],
+                                 trace: ((String) -> Void)?) throws -> Project {
+        var root = root
+        guard root["version"] as? Int == 1,
+              let annotations = root.removeValue(forKey: "annotations") as? [[String: Any]] else { throw badFile }
+        let marks = annotations.enumerated().sorted {
+            let a = $0.element["z"] as? Int ?? $0.offset
+            let b = $1.element["z"] as? Int ?? $1.offset
+            return a == b ? $0.offset < $1.offset : a < b
+        }.map { Mark(fields: $0.element) }
+        for mark in marks {
+            if let index = mark.fields["image"] as? Int, images[index] == nil { throw badFile }
+        }
+        trace?("project_end")
+        return Project(source: source, marks: marks, images: images,
+                       backdrop: root.removeValue(forKey: "macBackdrop") as? [String: Any], documentFields: root)
+    }
+
+    private static func imageIndex(_ path: String) -> Int? {
+        guard path.hasPrefix("images/"), path.hasSuffix(".png"),
+              let index = Int(path.dropFirst(7).dropLast(4)), (0..<1024).contains(index) else { return nil }
+        return index
+    }
+}

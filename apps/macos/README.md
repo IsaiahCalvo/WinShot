@@ -1,0 +1,86 @@
+# WinShot X for macOS
+
+WinShot X is a free, MIT-licensed screen capture app by Kal Voe. This build uses
+native macOS frameworks and requires macOS 15 or later. It stores its settings,
+capture history, and recording sources in `~/Library/Application Support/WinShotX`.
+
+## Build and verify
+
+From this directory, run:
+
+```sh
+cargo build --locked --manifest-path ../../Cargo.toml --release -p winshot-ffi
+swift test
+scripts/build-app.sh --run
+```
+
+The signed app is in `dist/WinShot X.app`. The script signs the launcher and bundled libraries ad hoc by default.
+Set `WINSHOT_SIGN_IDENTITY` to use an installed Apple Development identity.
+
+Run the benchmark on the bundled release:
+
+```sh
+scripts/bench-macos.py --output /path/to/results.json
+```
+
+The benchmark starts fresh processes, leaves the system file cache in place, and
+reports the first launch, the median, and the time spent registering shortcuts.
+It samples physical memory using `footprint` and records CPU time and wakeups
+over two 60-second idle windows. The OCR test checks all 12 lines on 20 warm runs.
+The hardware test measures encoder throughput using generated 4K frames with
+60 FPS timestamps. Pass `--editor-fixture` to time the same v1 project across
+builds. The editor probe measures the canvas draw and on-screen window on first
+use, on a second open in the same process, and on a cold Launch Services open.
+The benchmark samples Shottr and CleanShot X during the same idle windows when
+they are already running.
+
+## Capture and edit
+
+Open the menu bar icon or use a default Control+Shift+number shortcut. Region
+capture draws from a frozen display image. Hold Shift when releasing a region to
+adjust it in physical pixels with the arrow keys. Return captures it and Escape
+cancels. In Measure, Return copies the width and height.
+
+Select an arrow to drag its bend handle. Click each point of a polygon or
+polyline, then press Return or double-click to finish. Shift-click to add to the
+selection. Drag right for marks fully inside the marquee or left for any mark
+it crosses. Hold Space to pan. Shift-S toggles edge snapping. Use Text Select
+and Command-C to copy the selected Vision text. Option-V activates Lasso
+Select. Start to the right to enclose marks, or to the left to catch marks
+the loop crosses. Command-/ opens the shortcut list and lets you change
+tool keys. Choose **Counter Series** in the editor's Actions menu to start,
+continue, or delete a series and set its numbering format and first index.
+
+The macOS app accepts the repository's `winshot://` capture commands. For example:
+
+```sh
+open 'winshot://capture-area?then=copy,edit'
+```
+
+Use **Save Project** to keep the source, layers, and annotations editable in a
+v1 `.winshot` file. **Export Image** saves PNG or lossless WebP. It flattens the visible canvas and keeps the
+appearance of editable blur and pixelation. Choose **Irreversible Sanitized
+Export** to replace opaque, blur, and pixelate regions with black and save only
+the flattened PNG with no metadata or editable layers. The **Before/After GIF**
+uses aligned frames and covers marked redactions in both frames.
+
+Recording options are opt-in for audio, camera, and keyboard shortcuts. The
+keyboard overlay shows modified shortcuts while recording. Camera and microphone
+access use their macOS prompts. Screen capture, auto-scroll, and the shortcut
+overlay depend on the relevant Privacy & Security grants. A GIF recording opens
+the GIF editor from the captured video. In the repeat field, zero loops forever
+and a negative value plays once.
+
+The signed release builds and links the shared Rust archive from the repository.
+The feature library checks ABI version 1 when it loads. The Rust core handles
+v1 project I/O, scrolling, color conversion, QR decode, lossless WebP, and GIF
+timing. The editor can also read older v1 files with gaps in embedded image IDs.
+
+## First-build limits
+
+A region is confined to one display. Fullscreen capture combines the displays.
+The window picker uses a list. The editor supports the v1 ZIP and preserves
+unrecognized per-mark fields on save. Some Windows styles and editor commands
+still differ. The video trimmer exports a new MP4. System audio and
+microphone are separate capture tracks. Interrupted recording recovery and
+full Windows settings parity are pending.

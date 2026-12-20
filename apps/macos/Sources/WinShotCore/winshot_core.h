@@ -1,0 +1,1 @@
+../../../../crates/winshot-ffi/include/winshot_core.h

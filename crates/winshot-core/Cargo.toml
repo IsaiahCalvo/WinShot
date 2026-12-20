@@ -23,4 +23,3 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 safe_arch = "1.2"
-

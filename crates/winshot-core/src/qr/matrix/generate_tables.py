@@ -47,4 +47,3 @@ for index in range(126 * 10 * 126 * 10):
     else:
         ranges.append([index, index, value])
 (directory / "gb-ranges.bin").write_bytes(b"".join(pack("<III", *r) for r in ranges))
-

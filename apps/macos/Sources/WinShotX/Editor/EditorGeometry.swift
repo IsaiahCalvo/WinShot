@@ -1,0 +1,245 @@
+import AppKit
+
+extension Mark {
+    var origin: CGPoint { CGPoint(x: dx, y: dy) }
+
+    var transform: CGAffineTransform {
+        let center = localBounds
+        guard !center.isNull else { return .identity }
+        return CGAffineTransform(translationX: center.midX + dx, y: center.midY + dy)
+            .rotated(by: number("angle") * .pi / 180)
+            .scaledBy(x: fields["macFlipX"] as? Bool == true ? -1 : 1,
+                      y: fields["macFlipY"] as? Bool == true ? -1 : 1)
+            .translatedBy(x: -center.midX, y: -center.midY)
+    }
+
+    var bend: CGPoint? {
+        guard kind == "arrow" || kind == "curvedArrow", let a = points.first, let b = points.last else { return nil }
+        return (controlPoint ?? CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)).applying(transform)
+    }
+
+    func stepPointer(from center: CGPoint, size: CGFloat) -> CGPoint {
+        let angle = number("pointerAngle", default: 225) * .pi / 180
+        return CGPoint(x: center.x + size * 0.7 * cos(angle), y: center.y + size * 0.7 * sin(angle))
+    }
+
+    var controlPoint: CGPoint? {
+        if kind == "curvedArrow", points.count >= 3 { return points[1] }
+        if let values = fields["mid"] as? [CGFloat], values.count == 2, values.allSatisfy(\.isFinite) {
+            return CGPoint(x: values[0], y: values[1])
+        }
+        return nil
+    }
+
+    func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
+        let p = point.applying(transform.inverted())
+        guard localBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p) else { return false }
+        if rect != nil || kind == "step" || kind == "text" || kind == "emoji" || kind == "polygon" { return true }
+        var path = points
+        if let control = controlPoint, let a = points.first, let b = points.last {
+            path = (0...20).map { index in
+                let t = CGFloat(index) / 20, u = 1 - t
+                return CGPoint(x: u*u*u*a.x + 3*u*t*control.x + t*t*t*b.x,
+                               y: u*u*u*a.y + 3*u*t*control.y + t*t*t*b.y)
+            }
+        }
+        let radius = tolerance + max(0.5, number("thickness", default: 4)) / 2
+        if path.count == 1 { return hypot(p.x - path[0].x, p.y - path[0].y) <= radius }
+        return zip(path, path.dropFirst()).contains { a, b in
+            let dx = b.x - a.x, dy = b.y - a.y, length = dx*dx + dy*dy
+            let t = length == 0 ? 0 : max(0, min(1, ((p.x - a.x)*dx + (p.y - a.y)*dy) / length))
+            return hypot(a.x + t*dx - p.x, a.y + t*dy - p.y) <= radius
+        }
+    }
+
+    mutating func scale(from anchor: CGPoint, x: CGFloat, y: CGFloat) {
+        let localAnchor = anchor.applying(transform.inverted())
+        func apply(_ p: CGPoint) -> CGPoint {
+            CGPoint(x: localAnchor.x + (p.x - localAnchor.x) * x, y: localAnchor.y + (p.y - localAnchor.y) * y)
+        }
+        let before = transform
+        if let rect { fields["rect"] = Mark.rectangle(EditorGeometry.area(apply(rect.origin), apply(CGPoint(x: rect.maxX, y: rect.maxY)))) }
+        if let mid = controlPoint, kind != "curvedArrow" { fields["mid"] = Mark.point(apply(mid)) }
+        if !points.isEmpty { fields["points"] = points.map { Mark.point(apply($0)) } }
+        if kind == "text" || kind == "callout" || kind == "emoji" {
+            fields["fontSize"] = max(4, min(512, number("fontSize", default: 24) * min(x, y)))
+        }
+        if kind == "step" { fields["macStepSize"] = max(12, min(512, number("macStepSize", default: 34) * min(x, y))) }
+        let old = localAnchor.applying(before), new = localAnchor.applying(transform)
+        shift(old.x - new.x, old.y - new.y)
+    }
+
+    func erasingInk(at point: CGPoint, radius: CGFloat) -> [Mark] {
+        guard kind == "freehand" || kind == "highlighter", bounds.insetBy(dx: -radius, dy: -radius).contains(point) else { return [self] }
+        let center = point.applying(transform.inverted())
+        let reach = radius + number("thickness", default: 4) / 2
+        let original = points
+        guard original.count > 1 else {
+            return original.first.map { hypot($0.x - center.x, $0.y - center.y) < reach } == true ? [] : [self]
+        }
+        var runs: [[CGPoint]] = [[]]
+        var touched = false
+        func append(_ point: CGPoint) {
+            if runs[runs.count - 1].last != point { runs[runs.count - 1].append(point) }
+        }
+        for (a, b) in zip(original, original.dropFirst()) {
+            let dx = b.x - a.x, dy = b.y - a.y, x = a.x - center.x, y = a.y - center.y
+            let length = dx*dx + dy*dy
+            guard length > 0 else { continue }
+            let dot = x*dx + y*dy
+            let discriminant = dot*dot - length * (x*x + y*y - reach*reach)
+            let root = sqrt(max(0, discriminant))
+            let low = max(0, (-dot - root) / length), high = min(1, (-dot + root) / length)
+            guard discriminant > 0, low < high else { append(a); append(b); continue }
+            touched = true
+            if low > 0 {
+                append(a)
+                append(CGPoint(x: a.x + low*dx, y: a.y + low*dy))
+            }
+            if !runs[runs.count - 1].isEmpty { runs.append([]) }
+            if high < 1 {
+                append(CGPoint(x: a.x + high*dx, y: a.y + high*dy))
+                append(b)
+            }
+        }
+        guard touched else { return [self] }
+        return runs.filter { $0.count > 1 }.map { run in
+            var copy = self
+            copy.fields["points"] = run.map(Mark.point)
+            let old = run[0].applying(transform), new = run[0].applying(copy.transform)
+            copy.shift(old.x - new.x, old.y - new.y)
+            return copy
+        }
+    }
+}
+
+enum EditorGeometry {
+    static func area(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+
+    static func snap(_ point: CGPoint, to bounds: [CGRect], tolerance: CGFloat) -> CGPoint {
+        func closest(_ value: CGFloat, to guides: [CGFloat]) -> CGFloat {
+            guard let guide = guides.min(by: { abs($0 - value) < abs($1 - value) }),
+                  abs(guide - value) <= tolerance else { return value }
+            return guide
+        }
+        return CGPoint(x: closest(point.x, to: bounds.flatMap { [$0.minX, $0.midX, $0.maxX] }),
+                       y: closest(point.y, to: bounds.flatMap { [$0.minY, $0.midY, $0.maxY] }))
+    }
+
+    static func stepLabel(_ value: Int, letters: Bool) -> String {
+        guard letters, value > 0 else { return String(value) }
+        var remainder = value
+        var label = ""
+        while remainder > 0 {
+            remainder -= 1
+            label.insert(Character(UnicodeScalar(65 + remainder % 26)!), at: label.startIndex)
+            remainder /= 26
+        }
+        return label
+    }
+}
+
+enum CanvasTransform {
+    case rotation(CGFloat)
+    case flip(horizontal: Bool)
+    case resize(CGSize)
+
+    func affine(in bounds: CGRect, at center: CGPoint) -> CGAffineTransform {
+        let shift = CGAffineTransform(translationX: center.x, y: center.y)
+        let transform: CGAffineTransform
+        switch self {
+        case let .rotation(angle): transform = shift.rotated(by: angle)
+        case let .flip(horizontal): transform = shift.scaledBy(x: horizontal ? -1 : 1, y: horizontal ? 1 : -1)
+        case let .resize(size): transform = shift.scaledBy(x: size.width / bounds.width, y: size.height / bounds.height)
+        }
+        return transform.translatedBy(x: -bounds.midX, y: -bounds.midY)
+    }
+}
+
+extension Mark {
+    mutating func reorient(_ edit: CanvasTransform, transform: CGAffineTransform) {
+        guard !localBounds.isNull else { return }
+        let center = CGPoint(x: localBounds.midX + dx, y: localBounds.midY + dy)
+        let target = center.applying(transform)
+        switch edit {
+        case let .rotation(angle):
+            fields["angle"] = (number("angle") + angle * 180 / .pi).truncatingRemainder(dividingBy: 360)
+        case let .flip(horizontal):
+            let key = horizontal ? "macFlipX" : "macFlipY"
+            fields[key] = !(fields[key] as? Bool ?? false)
+            fields["angle"] = -number("angle")
+        case let .resize(size):
+            scale(from: center, x: size.width, y: size.height)
+        }
+        let adjusted = CGPoint(x: localBounds.midX + dx, y: localBounds.midY + dy)
+        shift(target.x - adjusted.x, target.y - adjusted.y)
+    }
+}
+
+extension Project {
+    mutating func transform(_ edit: CanvasTransform) throws {
+        let original = sourceBounds
+        let raw = original.applying(edit.affine(in: original, at: .zero))
+        let width = raw.width.rounded(), height = raw.height.rounded()
+        guard width > 0, height > 0, width <= 32_768, height <= 32_768,
+              let cg = Images.context(Int(width), Int(height)) else {
+            throw WinShotError.message("The new canvas size is out of range.")
+        }
+        let affine = edit.affine(in: original, at: CGPoint(x: width / 2, y: height / 2))
+        cg.translateBy(x: 0, y: height)
+        cg.scaleBy(x: 1, y: -1)
+        cg.concatenate(affine)
+        cg.translateBy(x: 0, y: original.height)
+        cg.scaleBy(x: 1, y: -1)
+        cg.interpolationQuality = .high
+        cg.draw(source, in: original)
+        guard let image = cg.makeImage() else { throw WinShotError.message("Could not transform the capture.") }
+        source = image
+        let markEdit: CanvasTransform
+        if case .resize = edit { markEdit = .resize(CGSize(width: width / original.width, height: height / original.height)) }
+        else { markEdit = edit }
+        for index in marks.indices { marks[index].reorient(markEdit, transform: affine) }
+    }
+}
+
+extension EditorGeometry {
+    static func lassoPath(_ points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        if points.count >= 2 {
+            path.addLines(between: points)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    static func lassoCrosses(_ points: [CGPoint], zoom: CGFloat) -> Bool {
+        guard let first = points.first,
+              let turn = points.dropFirst().first(where: { abs($0.x - first.x) * zoom >= 5 }) else { return false }
+        return turn.x < first.x
+    }
+
+    static func lassoHits(_ loop: CGPath, _ mark: Mark, crossing: Bool) -> Bool {
+        guard loop.boundingBoxOfPath.intersects(mark.bounds) else { return false }
+        let shape: CGPath
+        if mark.kind == "ellipse", let rect = mark.rect {
+            shape = CGPath(ellipseIn: rect, transform: nil)
+        } else if mark.rect == nil, ["arrow", "curvedArrow", "line", "freehand", "highlighter", "polygon", "polyline"].contains(mark.kind),
+                  let first = mark.points.first, let last = mark.points.last, mark.points.count > 1 {
+            let path = CGMutablePath()
+            if let control = mark.controlPoint {
+                path.move(to: first)
+                path.addCurve(to: last, control1: control, control2: control)
+            } else { path.addLines(between: mark.points) }
+            if mark.kind == "polygon" { path.closeSubpath() }
+            shape = mark.kind == "polygon" ? path : path.copy(strokingWithWidth: max(1, mark.number("thickness", default: 4)),
+                                                                lineCap: .round, lineJoin: .round, miterLimit: 1)
+        } else {
+            shape = CGPath(rect: mark.localBounds, transform: nil)
+        }
+        var transform = mark.transform
+        guard let outline = shape.copy(using: &transform) else { return false }
+        return crossing ? loop.intersects(outline, using: .winding) : outline.subtracting(loop, using: .winding).isEmpty
+    }
+}

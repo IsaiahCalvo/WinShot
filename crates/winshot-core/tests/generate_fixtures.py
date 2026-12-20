@@ -45,4 +45,3 @@ with ZipFile(directory / "v1-project.winshot", "w") as output:
       "futureField": {"retained":true}
     }""", ZIP_DEFLATED)
     output.writestr("images/0.png", png("RGBA", (90, 80, 70, 255)), ZIP_STORED)
-

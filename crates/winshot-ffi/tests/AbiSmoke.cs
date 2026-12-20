@@ -60,4 +60,3 @@ internal static class AbiSmoke
         }
     }
 }
-

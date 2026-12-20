@@ -139,7 +139,10 @@ impl Project {
                 }
             }
         }
-        let count = image_count(&schema)?;
+        let count = image_count(&schema)?.max(archive.image_count());
+        if count > ENTRY_LIMIT - 2 {
+            return Err(Error::Limit);
+        }
         let mut decoded_budget = IMAGE_BUDGET;
         let mut read_image = |name: &str| -> Result<Arc<Image>> {
             let bytes = entry(name, IMAGE_BUDGET)?;

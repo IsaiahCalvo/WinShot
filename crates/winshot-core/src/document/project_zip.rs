@@ -237,6 +237,18 @@ impl<'a> Archive<'a> {
         })
     }
 
+    pub(super) fn image_count(&self) -> usize {
+        self.files
+            .keys()
+            .filter_map(|name| {
+                let index = name.strip_prefix(b"images/")?.strip_suffix(b".png")?;
+                let index = std::str::from_utf8(index).ok()?.parse::<usize>().ok()?;
+                Some(index.saturating_add(1))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     pub(super) fn read(
         &self,
         name: &[u8],

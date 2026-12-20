@@ -1,0 +1,168 @@
+import WinShotCoreBridge
+import AppKit
+import Vision
+
+struct RecognizedLine {
+    let text: String
+    let bounds: CGRect
+    let confidence: Float
+}
+
+struct TextResult {
+    let text: String
+    let codes: [String]
+    let links: [String]
+}
+
+enum TextRecognition {
+    private static let requestLock = NSLock()
+    private static var spareRequest: VNRecognizeTextRequest?
+
+    private static func accurateRequest() -> VNRecognizeTextRequest {
+        requestLock.lock()
+        let spare = spareRequest
+        spareRequest = nil
+        requestLock.unlock()
+        if let spare { return spare }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        return request
+    }
+
+    private static func recognizedLines(_ request: VNRecognizeTextRequest) -> [RecognizedLine] {
+        (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let box = observation.boundingBox
+            return RecognizedLine(text: candidate.string,
+                                  bounds: CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height),
+                                  confidence: candidate.confidence)
+        }
+    }
+
+    static func lines(_ image: CGImage, orientation: CGImagePropertyOrientation = .up) throws -> [RecognizedLine] {
+        let handler = VNImageRequestHandler(cgImage: image, orientation: orientation)
+        func read(_ level: VNRequestTextRecognitionLevel) throws -> [RecognizedLine] {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = level
+            request.usesLanguageCorrection = false
+            try handler.perform([request])
+            return recognizedLines(request)
+        }
+        let fast = try read(.fast)
+        if !fast.isEmpty && fast.allSatisfy({ $0.confidence >= 0.75 }) { return fast }
+        return try read(.accurate)
+    }
+
+    // Find a smaller work area only when a small image has a large, solid margin.
+    private static func textCrop(_ image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height
+        guard width >= 320, height >= 256, width <= 1024, height <= 1024,
+              let context = Images.context(width, height), let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.assumingMemoryBound(to: UInt32.self)
+        let stride = context.bytesPerRow / MemoryLayout<UInt32>.stride
+        let background = pixels[0]
+        var left = width, right = 0, top = height, bottom = 0
+        let padding = 16
+        for y in 0..<height {
+            let row = pixels.advanced(by: y * stride)
+            for x in 0..<width where row[x] != background {
+                left = min(left, x)
+                right = max(right, x + 1)
+                top = min(top, y)
+                bottom = y + 1
+            }
+            // The crop cannot get smaller as we inspect more rows.
+            let paddedWidth = min(width, right + padding) - max(0, left - padding)
+            let paddedHeight = min(height, bottom + padding) - max(0, top - padding)
+            if paddedWidth > 0, paddedHeight > 0, paddedWidth * paddedHeight >= width * height * 3 / 4 { return nil }
+        }
+        guard left < right, top < bottom else { return nil }
+        let content = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        let padded = content.insetBy(dx: -CGFloat(padding), dy: -CGFloat(padding))
+            .intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        return image.cropping(to: padded)
+    }
+
+    private static func reduced(_ image: CGImage) -> CGImage? {
+        guard image.width >= 400, image.height >= 400,
+              let context = Images.context(image.width * 3 / 4, image.height * 3 / 4) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        return context.makeImage()
+    }
+
+    static func read(_ image: CGImage, rotations: Bool = true, joined: Bool = false, detectLinks: Bool = true) throws -> TextResult {
+        let request = accurateRequest()
+        defer {
+            requestLock.lock()
+            spareRequest = request
+            requestLock.unlock()
+        }
+        let qr = VNDetectBarcodesRequest()
+        qr.symbologies = [.qr]
+        let handler = VNImageRequestHandler(cgImage: image)
+        var chosen: [RecognizedLine]
+        if let crop = textCrop(image), let smaller = reduced(crop) {
+            let fast = VNRecognizeTextRequest()
+            fast.recognitionLevel = .fast
+            fast.usesLanguageCorrection = false
+            try handler.perform([fast, qr])
+            try VNImageRequestHandler(cgImage: smaller).perform([request])
+            chosen = recognizedLines(request)
+            // Check the scaled result against the original pixels. Keep the full
+            // accurate pass as a fallback for missing or changed text.
+            if chosen.isEmpty || chosen.map(\.text) != recognizedLines(fast).map(\.text) {
+                try handler.perform([request])
+                chosen = recognizedLines(request)
+            }
+        } else {
+            try handler.perform([request, qr])
+            chosen = recognizedLines(request)
+        }
+        func score(_ lines: [RecognizedLine]) -> Float {
+            lines.reduce(0) { $0 + $1.confidence * Float($1.text.count) }
+        }
+        if rotations && (score(chosen) < 8 || chosen.contains { $0.confidence < 0.65 }) {
+            for orientation in [CGImagePropertyOrientation.right, .down, .left] {
+                let rotated = try lines(image, orientation: orientation)
+                if score(rotated) > score(chosen) { chosen = rotated }
+            }
+        }
+        let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
+        var codes = (qr.results ?? []).compactMap(\.payloadStringValue)
+        if let decoded = try? RustCore.decodeQR(image), !codes.contains(decoded) {
+            codes.insert(decoded, at: 0)
+        }
+        let pattern = #"(?i)\b(?:https?://|www\.)[^\s<>()]+"#
+        let detector = detectLinks ? try NSRegularExpression(pattern: pattern) : nil
+        let links: [String] = detector?.matches(in: string, range: NSRange(string.startIndex..., in: string)).compactMap {
+            guard let range = Range($0.range, in: string) else { return nil }
+            let value = String(string[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,!;:"))
+            return value.lowercased().hasPrefix("www.") ? "https://" + value : value
+        } ?? []
+        return TextResult(text: string, codes: codes, links: links)
+    }
+
+    static let benchmarkLines = [
+        "WinShot X offline text", "Export the finished capture", "The quick brown fox", "Jumps over the lazy dog",
+        "Check the project settings", "Copy the selected area", "Move the arrow handle", "Capture a window",
+        "Save a local image", "Pick a background color", "Draw a new rectangle", "Make the canvas larger"
+    ]
+
+    static func fixture(lines: [String] = ["WinShot X offline text"]) -> CGImage {
+        let single = lines.count == 1
+        let context = Images.context(single ? 1024 : 760, single ? 256 : 32 + lines.count * 47)!
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        for (index, text) in lines.enumerated() {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                .font: NSFont.systemFont(ofSize: single ? 76 : 34, weight: .medium), .foregroundColor: NSColor.black
+            ]))
+            context.textPosition = CGPoint(x: 32, y: single ? 100 : context.height - 51 - index * 47)
+            CTLineDraw(line, context)
+        }
+        return context.makeImage()!
+    }
+}

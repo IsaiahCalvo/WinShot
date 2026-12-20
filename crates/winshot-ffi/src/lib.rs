@@ -4,7 +4,7 @@
 mod native;
 pub use native::*;
 
-use std::{ptr, slice};
+use std::{ffi::c_char, ptr, slice};
 use winshot_core::{
     Error, Result,
     color::{self, Rgba},
@@ -130,6 +130,59 @@ unsafe fn handle_mut<'a, T>(value: *mut T) -> Result<&'a mut T> {
 #[unsafe(no_mangle)]
 pub extern "C" fn winshot_core_abi_version() -> u32 {
     1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn winshot_core_abi_version_string() -> *const c_char {
+    c"1".as_ptr()
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RectF64 {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_geometry_crop_aspect(
+    region: RectF64,
+    ratio: f64,
+    out: *mut RectF64,
+) -> i32 {
+    status(|| {
+        let out = destination(out)?;
+        let RectF64 {
+            x,
+            y,
+            width,
+            height,
+        } = region;
+        if ![x, y, width, height, ratio].into_iter().all(f64::is_finite)
+            || width <= 0.0
+            || height <= 0.0
+            || ratio <= 0.0
+        {
+            return Err(Error::InvalidInput);
+        }
+        let w = width.min(height * ratio);
+        let h = height.min(width / ratio);
+        let result = RectF64 {
+            x: x + (width - w) / 2.0,
+            y: y + (height - h) / 2.0,
+            width: w,
+            height: h,
+        };
+        if !result.x.is_finite() || !result.y.is_finite() || w <= 0.0 || h <= 0.0 {
+            return Err(Error::InvalidInput);
+        }
+        unsafe {
+            write(out, result);
+        }
+        Ok(())
+    })
 }
 
 #[unsafe(no_mangle)]

@@ -30,4 +30,3 @@ emoji, callouts, and visual effects that require a shell renderer. The shared
 renderer returns `WINSHOT_UNSUPPORTED` if it cannot flatten an annotation. It
 does not produce a partially flattened export. The editable v1 archive retains
 unknown JSON fields, including those held by the desktop editor.
-

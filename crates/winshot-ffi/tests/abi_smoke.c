@@ -35,4 +35,3 @@ int main(void) {
     winshot_buffer_free(decoded.buffer);
     return resized ? 0 : 8;
 }
-

@@ -310,3 +310,31 @@ fn ffi_resize_and_mosaic_sampling_are_explicit() {
         winshot_buffer_free(output.buffer);
     }
 }
+
+#[test]
+fn abi_string_and_fractional_centered_crop() {
+    let version = unsafe { std::ffi::CStr::from_ptr(winshot_core_abi_version_string()) };
+    assert_eq!(
+        version.to_str().unwrap(),
+        winshot_core_abi_version().to_string()
+    );
+    let region = RectF64 {
+        x: -12.5,
+        y: 24.0,
+        width: 100.0,
+        height: 50.0,
+    };
+    let mut result = region;
+    unsafe {
+        assert_eq!(
+            winshot_geometry_crop_aspect(region, f64::NAN, &mut result),
+            1
+        );
+        assert_eq!(result.width, 100.0);
+        assert_eq!(winshot_geometry_crop_aspect(region, 1.25, &mut result), 0);
+    }
+    assert_eq!(
+        (result.x, result.y, result.width, result.height),
+        (6.25, 24.0, 62.5, 50.0)
+    );
+}
