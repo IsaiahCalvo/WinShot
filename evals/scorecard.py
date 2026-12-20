@@ -56,6 +56,11 @@ def read(path):
         raise ValueError(f"{path}: {error}") from error
 
 
+def evidence_path(path):
+    """Use portable paths for evidence inside the checkout."""
+    return path.relative_to(REPO).as_posix() if path.is_relative_to(REPO) else path.as_posix()
+
+
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
@@ -170,7 +175,7 @@ def archived_packages(path):
             raise ValueError(f"{key}: missing archive version")
         reports[product] = {"platform":"windows","version":package["release"],"metrics":{
             "size":{"unit":"bytes","statistic":"total","profile":"windows-x64-expanded-portable",
-                    "value":size,"valid":True,"evidence":str(path)}}}
+                    "value":size,"valid":True,"evidence":evidence_path(path)}}}
     return reports
 
 
@@ -453,7 +458,7 @@ def discover_inputs(args, features, *, include_candidates=True):
             baseline = live_baselines.get(key, {})
             if report["version"] == baseline.get("version") and report["environment"] == baseline.get("environment"):
                 report["observations"] = {**baseline["observations"], **report["observations"]}
-            live_baselines[key] = {**report, "sources": [path.as_posix()]}
+            live_baselines[key] = {**report, "sources": [evidence_path(path)]}
         peers[key] = live_baselines.get(key)
 
     results = {key: None for key in EXECUTORS}
@@ -494,7 +499,7 @@ def windows_native_candidate(raw, path):
          "windows-native-hidden-tray-cpu-10s", "idle/cpu_percent_of_one_core"),
     ):
         observations[name] = {"value": value, "unit": unit, "statistic": statistic, "profile": profile,
-                              "direction": "lower", "valid": True, "evidence": f"{path.as_posix()}#/{field}"}
+                              "direction": "lower", "valid": True, "evidence": f"{evidence_path(path)}#/{field}"}
     return {
         "schema_version": 1, "platform": "windows", "version": version, "environment": environment,
         "observations": observations,
@@ -544,7 +549,7 @@ def discover_candidates(result_paths, features):
         for row in candidate_documents(path):
             platform = row["platform"]
             report = validate_report(row, path, platform, "platform", features)
-            report["sources"] = [path.as_posix()]
+            report["sources"] = [evidence_path(path)]
             track = report.get("comparison_track", platform)
             if "comparison_track" in report and (
                 not nonempty(track) or track in EXECUTORS or report.get("features") or report.get("metrics")
@@ -557,12 +562,12 @@ def discover_candidates(result_paths, features):
         if key not in results:
             results[key] = get_report(path, required, key, "platform", features)
             if results[key] is not None:
-                results[key]["sources"] = [path.as_posix()]
+                results[key]["sources"] = [evidence_path(path)]
         if results[key] is None and key in benchmark_defaults:
             raw_path, raw = benchmark_defaults[key]
             normalized = windows_native_candidate(raw, raw_path)
             results[key] = validate_report(normalized, raw_path, key, "platform", features)
-            results[key]["sources"] = [raw_path.as_posix()]
+            results[key]["sources"] = [evidence_path(raw_path)]
 
     return results
 
@@ -574,7 +579,7 @@ def scorecard_data(contract, inputs, previous, require_10x):
         released = archive["release"]
         score["released_windows_size"] = {
             peer: {**compare("size", released, row, [], True), "release": released["version"],
-                   "reference_release": row["version"], "evidence": str(archive_path)}
+                   "reference_release": row["version"], "evidence": evidence_path(archive_path)}
             for peer, row in archive.items() if peer in PEERS
         }
     elif "winshot-x" in baselines:

@@ -46,12 +46,22 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
-The native Windows and macOS builds and shared Rust core are in development. The repository's benchmark guide records results for Windows Snipping Tool, ShareX, `winshotx.com`, Apple Screenshot, CleanShot X and Shottr, along with what each test measures. You can find the guide at `docs/benchmarks.md` and the saved scorecard at `evals/SCORECARD.md`.
+### Hill-Climb Round 3 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Native Windows Wave 4 standalone | 65.9 ms median to hotkeys and command pipe. The synthetic 4K60 H.264/AAC test reached 82.3 fps including MP4 finalization. |
+| Native Windows Wave 4 with Rust | 21/21 headless checks, 88.0 ms median to hotkeys and command pipe, and 53.6 fps in the same encoder workload. |
+| Rust-linked macOS on Apple M3 | 1.47 MiB signed app bundle as reported, with an 11.28 MiB settled physical memory footprint and a 7.02 ms warm editor draw. |
+| Shared Rust core on the Dell XPS | 7.97 ms in-place 4K blur and 2.23 ms in-place 4K mosaic. |
+| Shared Rust core on Apple M4 | 0.246 ms QR decode, 0.715 ms 4K mosaic and 0.773 ms 4K WebP encode. |
+
+The development figures come from prototype runs. The Store listing describes the installed v1.6.2 release. You can find the complete results and test methods in the benchmark guide. [Benchmark guide](benchmarks.md)
 
 ## Mac direct download and Homebrew README blurb
 
 ```text
-WinShot X for macOS is in development. The Apple Silicon prototype has an editable screenshot project format, and the project is testing local capture, text recognition and recording. On the Mac mini M4, the lab recorded a 9.99 ms median for a fresh 1080p capture. Apple Screenshot's 155.63 ms median includes saving a PNG, so the two timers cover different work. The repository's benchmark guide also records the CleanShot X and Shottr baselines.
+WinShot X for macOS is in development. The Rust-linked Apple Silicon prototype measured 1.47 MiB as a signed app bundle in the M3 handoff. The developer build supports editable screenshot projects, local capture, text recognition and recording. On the Mac mini M4, the lab recorded a 9.99 ms median for a fresh 1080p capture. Apple Screenshot's 155.63 ms median includes saving a PNG, so the two timers cover different work. The repository's benchmark guide also records the CleanShot X and Shottr baselines.
 
 Direct download and Homebrew install instructions will follow when a Mac release is available.
 ```

@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "platform": "rust",
+  "comparison_track": "rust-m4",
+  "version": "WinShot X shared Rust core on Apple M4",
+  "environment": "Apple M4 | arm64 macOS | OS build unspecified",
+  "limitations": [
+    "The handoff supplies summary results without raw samples or a source revision.",
+    "These timings stand on their own. The Dell XPS results use a separately recorded workload and aggregation."
+  ],
+  "observations": {
+    "qr_decode": {
+      "value": 0.246,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "qr-decode",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "seeded_mosaic_4k": {
+      "value": 0.715,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "4k-mosaic",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "scroll_stitch": {
+      "value": 0.762,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "scroll-stitch",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "webp_4k": {
+      "value": 0.773,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "4k-webp",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "project_1080p_save": {
+      "value": 1.754,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "1080p-project-save",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "project_save_reload": {
+      "value": 5.654,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "project-save-and-reload",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "blur_4k": {
+      "value": 11.787,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "4k-blur",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "arm64_dylib_size": {
+      "value": 621,
+      "unit": "KiB",
+      "statistic": "reported",
+      "profile": "arm64-dynamic-library-size",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "shared_fixtures_passed": {
+      "value": 86,
+      "unit": "cases",
+      "statistic": "count",
+      "profile": "shared-rust-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    },
+    "shared_fixtures_total": {
+      "value": 86,
+      "unit": "cases",
+      "statistic": "count",
+      "profile": "shared-rust-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff"
+    }
+  }
+}

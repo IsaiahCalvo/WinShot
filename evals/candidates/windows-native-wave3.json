@@ -327,5 +327,6 @@
       "valid": true,
       "evidence": "apps/windows-native/out/wave3-rust.json#/self_test_total"
     }
-  }
+  },
+  "historical": true
 }

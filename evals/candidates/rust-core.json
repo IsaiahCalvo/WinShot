@@ -180,13 +180,13 @@
       "evidence": "evals/candidates/rust-core.json#/conformance/required"
     },
     "rust_release_tests_passed": {
-      "value": 41,
+      "value": 49,
       "unit": "tests",
       "statistic": "count",
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/rust-core.json#/conformance/release_test_functions_passed"
+      "evidence": "cargo test --workspace --release --locked on merge d644f314, including the macOS crop ABI test"
     },
     "rust_check_warnings": {
       "value": 0,
@@ -195,7 +195,7 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "lower",
       "valid": true,
-      "evidence": "evals/candidates/rust-core.json#/conformance/warnings"
+      "evidence": "cargo test --workspace --release --locked on merge d644f314, including the macOS crop ABI test"
     },
     "blur_4k": {
       "value": 16.239,
@@ -371,6 +371,16 @@
         "release_test_targets_cargo_check": "passed",
         "native_execution": "unverified"
       }
+    },
+    "merged_windows_verification": {
+      "commit": "d644f314fa359e73773b6614888055c0eff7b079",
+      "command": "cargo test --workspace --release --locked",
+      "fixtures_passed": 86,
+      "fixtures_total": 86,
+      "test_functions_passed": 49,
+      "ffi_test_functions_passed": 11,
+      "failures": 0,
+      "warnings": 0
     }
   },
   "benchmarks": {
@@ -1165,7 +1175,7 @@
   },
   "fullGoalComplete": false,
   "remaining_native_parity": [
-    "Native ARM64 macOS execution of the shared fixtures and ABI tests is unverified. Cargo checked ARM64 macOS release test targets.",
+    "Native macOS fixture runs are reported in macos-rust-linked.json and m4-rust-core.json. This Windows report covers its own build and ARM64 macOS compile check.",
     "The exact high-quality filter options require Windows GDI+. The portable interpolation mode is available cross-platform.",
     "Cloud geometry matches at five decimal places on the sampled C# command lists. Flatten tests check selected pixels with the Rust rasterizer. Exact WPF antialiasing equivalence is unverified."
   ],

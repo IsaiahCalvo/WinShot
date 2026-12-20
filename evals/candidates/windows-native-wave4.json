@@ -1,0 +1,574 @@
+{
+  "schema_version": 1,
+  "platform": "windows",
+  "version": "WinShot X Native Windows Wave 4",
+  "environment": "Dell XPS 14 DA14260 | hidden native tray | see per-build OS and GPU",
+  "builds": {
+    "standalone": {
+      "source": "apps/windows-native/native-baseline-v4.json",
+      "timestamp_utc": "2026-12-20T03:32:31.6466291Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "out/MT-Size/WinShotX.Native.exe",
+        "bytes": 448000,
+        "kib": 437.5,
+        "mib": 0.427246
+      },
+      "self_test_passed": 20,
+      "self_test_total": 20
+    },
+    "rust-linked": {
+      "timestamp_utc": "2026-12-20T03:51:51.3309423Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "out/MT-Size-Rust/WinShotX.Native.exe",
+        "bytes": 1033728,
+        "kib": 1009.5,
+        "mib": 0.98584,
+        "sha256": "8883d938c0eb24078fcd6b378b9c8321229531d663cb4a937faee50f32e5eba3"
+      },
+      "startup": {
+        "method": "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+        "ready": {
+          "count": 20,
+          "min_ms": 91.3132,
+          "median_ms": 115.0978,
+          "p95_ms": 138.7449,
+          "max_ms": 145.1026
+        },
+        "samples_ms": [
+          145.1026,
+          122.7911,
+          115.9647,
+          96.2064,
+          107.1166,
+          99.6166,
+          99.4448,
+          91.3132,
+          98.9011,
+          112.2962,
+          109.7431,
+          116.4749,
+          116.549,
+          114.231,
+          116.8401,
+          107.4712,
+          128.7822,
+          126.6938,
+          134.3703,
+          138.7449
+        ],
+        "inputs_method": "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 69.0738,
+          "median_ms": 87.9764,
+          "p95_ms": 104.3662,
+          "max_ms": 113.6028
+        },
+        "inputs_samples_ms": [
+          99.2795,
+          94.3122,
+          87.4205,
+          73.6076,
+          81.1883,
+          77.6561,
+          78.2006,
+          69.0738,
+          76.1096,
+          86.518,
+          82.5735,
+          88.9533,
+          89.106,
+          88.5323,
+          91.2183,
+          86.3728,
+          101.4621,
+          96.954,
+          104.3662,
+          113.6028
+        ],
+        "hotkey_conflict_retries": 0
+      },
+      "idle": {
+        "method": "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+        "private_bytes": 6656000,
+        "private_mib": 6.3477,
+        "working_set_bytes": 20066304,
+        "working_set_mib": 19.1367,
+        "trimmed_private_bytes": 6656000,
+        "trimmed_working_set_bytes": 0,
+        "trimmed_private_mib": 6.3477,
+        "trimmed_working_set_mib": 0,
+        "loaded_modules": [
+          "ADVAPI32.dll",
+          "bcryptprimitives.dll",
+          "combase.dll",
+          "FLTLIB.DLL",
+          "GDI32.dll",
+          "gdi32full.dll",
+          "gdiplus.dll",
+          "IMM32.DLL",
+          "InProcessClient64.dll",
+          "kern3l32.dll",
+          "KERNEL32.DLL",
+          "KERNELBASE.dll",
+          "MSCTF.dll",
+          "msvcp_win.dll",
+          "msvcrt.dll",
+          "ntd1l.dll",
+          "ntdll.dll",
+          "RPCRT4.dll",
+          "sechost.dll",
+          "shcore.dll",
+          "shell32.dll",
+          "shlwapi.dll",
+          "ucrtbase.dll",
+          "USER32.dll",
+          "uxtheme.dll",
+          "VERSION.dll",
+          "win32u.dll",
+          "windows.storage.dll",
+          "WinShotX.Native.exe"
+        ],
+        "cpu_sample_ms": 3006.222,
+        "cpu_time_ms": 0,
+        "cpu_percent_of_one_core": 0
+      },
+      "dxgi": {
+        "method": "Real desktop acquisition plus GPU copy submission on a warm device. Separate series for re-created duplication, continuous duplication, and warm nonblocking snapshot reuse.",
+        "first_frame_after_reopening_duplication": {
+          "count": 20,
+          "min_ms": 0.8855,
+          "median_ms": 5.3058,
+          "p95_ms": 13.5691,
+          "max_ms": 16.5649
+        },
+        "reopen_duplication": {
+          "count": 20,
+          "min_ms": 0.7547,
+          "median_ms": 0.9493,
+          "p95_ms": 1.2767,
+          "max_ms": 1.4728
+        },
+        "continuous_fresh_capture": {
+          "count": 4,
+          "min_ms": 0.8351,
+          "median_ms": 9.3259,
+          "p95_ms": 44.0502,
+          "max_ms": 44.0502
+        },
+        "warm_snapshot_poll": {
+          "count": 20,
+          "min_ms": 0.0779,
+          "median_ms": 0.1397,
+          "p95_ms": 1.2892,
+          "max_ms": 8.6812
+        },
+        "crop_readback": {
+          "count": 20,
+          "min_ms": 0.8277,
+          "median_ms": 0.8778,
+          "p95_ms": 3.3545,
+          "max_ms": 13.3133
+        },
+        "hidden_dcomp_commit": {
+          "count": 20,
+          "min_ms": 0.2972,
+          "median_ms": 0.6216,
+          "p95_ms": 2.8347,
+          "max_ms": 8.8849
+        },
+        "warm_snapshot_plus_hidden_commit": {
+          "count": 20,
+          "min_ms": 0.4406,
+          "median_ms": 0.7817,
+          "p95_ms": 9.9522,
+          "max_ms": 10.1741
+        },
+        "visible_overlay_measured": false
+      },
+      "named_pipe_protocol_forwarded": true,
+      "self_test_exit_code": 0,
+      "self_test_passed": 21,
+      "self_test_total": 21,
+      "self_test": {
+        "rust_core_abi": 1,
+        "checks": {
+          "hardware_d3d11": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "negative_origin_crop_hex_and_png": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "synthetic_gpu_portrait_rotation": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "dxgi_20_frames_with_reopen": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "dcomp_hidden_commit": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "d2d_fixture_and_opaque_pixel": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "ocr_horizontal_and_rotated_fixture": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "mf_hardware_h264_aac_4k60": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "native_four_format_color_picker": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "flattened_redaction_pixels_and_png_chunks": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "wgc_monitor_gpu_frame": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "recording_13_aspects_and_freeform": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "d2d_paths_counters_erasers_undo_redo": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "d2d_image_layer_spotlight_background_crop": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "d2d_magnifier_does_not_duplicate_redacted_pixels": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "wic_image_import_round_trip": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "local_edit_and_history_url_routes": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "local_history_order_deduplication_and_limit": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "gif_ping_pong_loop_cumulative_delay_and_decode": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "video_preview_trim_resolution_fps_and_audio": {
+            "ok": true,
+            "hresult": "0x00000000"
+          },
+          "rust_scroll_document_webp_gif_bridge": {
+            "ok": true,
+            "hresult": "0x00000000"
+          }
+        },
+        "d2d_render_and_pixel_fence_mean_ms": 2.3329,
+        "mf_encode": {
+          "frames": 120,
+          "width": 3840,
+          "height": 2160,
+          "target_fps": 60,
+          "fps_including_finalize": 53.601,
+          "process_cpu_percent_of_one_core": 20.938,
+          "hardware_verified": true,
+          "gpu_fixture_wall_ms": 365.874,
+          "gpu_fixture_process_cpu_ms": 15.625,
+          "video_submit_wall_ms": 2089.131,
+          "audio_submit_wall_ms": 1.048,
+          "finalize_wall_ms": 148.583,
+          "fps_excluding_finalize": 57.411,
+          "sample_allocate_wall_ms": 1782.426,
+          "gpu_conversion_submit_wall_ms": 128.28,
+          "video_writer_wall_ms": 176.544
+        }
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "source_commit": "d644f314fa359e73773b6614888055c0eff7b079",
+      "rust_static_library": {
+        "bytes": 4709086,
+        "sha256": "2c31f2e122c9190701866cc030b3e44ef224121886d66a72100822f13ee6162d"
+      }
+    }
+  },
+  "limitations": [
+    "The standalone figures come from the checked-in Wave 4 run. The Rust-linked figures come from a fresh build of merge d644f314.",
+    "Hotkey and command-pipe readiness precedes the hidden tray icon signal. Visible capture response is outside these timers.",
+    "4K throughput covers a generated H.264/AAC workload with 60 FPS timestamps and includes MP4 finalization. It excludes live webcam and screen capture.",
+    "Idle samples use private memory and working set as separate counters after a ten-second settle."
+  ],
+  "observations": {
+    "executable_size": {
+      "value": 448000,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-wave4-standalone-x64-logical-executable-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/build/bytes"
+    },
+    "ready": {
+      "value": 86.3189,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave4-standalone-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/startup/ready/median_ms"
+    },
+    "ready_p95": {
+      "value": 94.4118,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave4-standalone-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/startup/ready/p95_ms"
+    },
+    "inputs_ready": {
+      "value": 65.8995,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave4-standalone-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/startup/inputs_ready/median_ms"
+    },
+    "inputs_ready_p95": {
+      "value": 74.7876,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave4-standalone-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/startup/inputs_ready/p95_ms"
+    },
+    "idle_private": {
+      "value": 6606848,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave4-standalone-hidden-tray-private-bytes-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/idle/private_bytes"
+    },
+    "idle_working_set": {
+      "value": 18776064,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave4-standalone-hidden-tray-working-set-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/idle/working_set_bytes"
+    },
+    "native_idle_cpu": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave4-standalone-hidden-tray-idle-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps": {
+      "value": 82.309,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "windows-wave4-standalone-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/self_test/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu": {
+      "value": 16.076,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave4-standalone-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/self_test/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "self_test_passed": {
+      "value": 20,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave4-standalone-headless-self-test",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/self_test_passed"
+    },
+    "self_test_total": {
+      "value": 20,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave4-standalone-headless-self-test",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v4.json#/self_test_total"
+    },
+    "executable_size_rust_linked": {
+      "value": 1033728,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-wave4-rust-linked-x64-logical-executable-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/build/bytes"
+    },
+    "ready_rust_linked": {
+      "value": 115.0978,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave4-rust-linked-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/startup/ready/median_ms"
+    },
+    "ready_p95_rust_linked": {
+      "value": 138.7449,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave4-rust-linked-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/startup/ready/p95_ms"
+    },
+    "inputs_ready_rust_linked": {
+      "value": 87.9764,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave4-rust-linked-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/startup/inputs_ready/median_ms"
+    },
+    "inputs_ready_p95_rust_linked": {
+      "value": 104.3662,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave4-rust-linked-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/startup/inputs_ready/p95_ms"
+    },
+    "idle_private_rust_linked": {
+      "value": 6656000,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave4-rust-linked-hidden-tray-private-bytes-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/idle/private_bytes"
+    },
+    "idle_working_set_rust_linked": {
+      "value": 20066304,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave4-rust-linked-hidden-tray-working-set-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/idle/working_set_bytes"
+    },
+    "native_idle_cpu_rust_linked": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave4-rust-linked-hidden-tray-idle-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_rust_linked": {
+      "value": 53.601,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "windows-wave4-rust-linked-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/self_test/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_rust_linked": {
+      "value": 20.938,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave4-rust-linked-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/self_test/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "self_test_passed_rust_linked": {
+      "value": 21,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave4-rust-linked-headless-self-test",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/self_test_passed"
+    },
+    "self_test_total_rust_linked": {
+      "value": 21,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave4-rust-linked-headless-self-test",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/self_test_total"
+    }
+  }
+}

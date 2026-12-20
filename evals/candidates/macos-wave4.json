@@ -153,5 +153,6 @@
       "valid": true,
       "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
     }
-  }
+  },
+  "historical": true
 }

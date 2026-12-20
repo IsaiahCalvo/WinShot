@@ -144,7 +144,10 @@ class HillClimb(unittest.TestCase):
 
     def test_round_two_keeps_app_and_kernel_evidence_separate(self):
         with patch.object(scorecard, "CANDIDATE_PATHS", ()):
-            inputs = self.inputs()
+            inputs = self.inputs(
+                "--result", f"macos={scorecard.CANDIDATE_DIR / 'macos-wave4.json'}",
+                "--result", f"windows={scorecard.CANDIDATE_DIR / 'windows-native-wave3.json'}",
+            )
         score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, True)
         observations = score["candidate_observations"]
         self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "42")
@@ -168,6 +171,22 @@ class HillClimb(unittest.TestCase):
         self.assertNotIn("reference_exact", shottr)
         self.assertIn("Six-competitor comparison", scorecard.markdown(score))
 
+    def test_round_three_discovers_current_candidates_and_keeps_m4_tracks_separate(self):
+        inputs = self.inputs()
+        score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, False)
+        observations = score["candidate_observations"]
+        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "50")
+        self.assertEqual(observations["macos"]["shared_fixtures_passed"]["value_exact"], "86")
+        self.assertNotIn("fresh_full_1080p_median", observations["macos"])
+        self.assertEqual(observations["windows"]["self_test_passed_rust_linked"]["value_exact"], "21")
+        startup = observations["windows"]["inputs_ready"]
+        self.assertEqual(Fraction(startup["value_exact"]), Fraction("65.8995"))
+        self.assertEqual(observations["rust"]["rust_release_tests_passed"]["value_exact"], "49")
+        self.assertEqual(observations["rust-m4"]["shared_fixtures_passed"]["value_exact"], "86")
+        self.assertEqual(score["candidate_sources"]["rust-m4"], ["evals/candidates/m4-rust-core.json"])
+        self.assertIn("fresh_full_1080p_median", observations["macos-m4-kernels"])
+        self.assertEqual(score["decision"], "blocked")
+
     def write_native_benchmark(self):
         native = self.directory / "native-baseline.json"
         native.write_text(json.dumps({
@@ -189,7 +208,7 @@ class HillClimb(unittest.TestCase):
         ):
             results, _, _, _, _ = self.inputs()
         report = results["windows"]
-        self.assertEqual(report["sources"], [native.as_posix()])
+        self.assertEqual(report["sources"], [native.relative_to(scorecard.REPO).as_posix()])
         self.assertEqual(report["observations"]["executable_size"]["value_exact"], "375808")
         self.assertEqual(Fraction(report["observations"]["ready_p95"]["value_exact"]), Fraction("117.5984"))
         self.assertNotIn("features", report)
@@ -204,7 +223,7 @@ class HillClimb(unittest.TestCase):
         ):
             results, _, _, _, _ = self.inputs()
         self.assertEqual(results["windows"]["version"], "fixture")
-        self.assertEqual(results["windows"]["sources"], [self.candidate.as_posix()])
+        self.assertEqual(results["windows"]["sources"], [self.candidate.relative_to(scorecard.REPO).as_posix()])
 
     def test_bad_schema_candidate_still_raises(self):
         native = self.write_native_benchmark()

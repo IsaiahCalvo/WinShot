@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "version": "WinShot X macOS Rust-linked (6d9531f)",
+  "environment": "MacBook Pro | Apple M3 | OS build unspecified",
+  "commit": "6d9531f9385411e822dcbddb31824209115820c8",
+  "limitations": [
+    "The handoff supplies summary results. The bundle-size counting method is unspecified.",
+    "The encoder measures generated frames with 60 FPS timestamps. Live screen capture is outside this test.",
+    "The handoff predates the unified branch merge."
+  ],
+  "observations": {
+    "signed_bundle_size": {
+      "value": 1.474,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "signed-rust-linked-app-bundle-size-basis-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "idle_footprint": {
+      "value": 11.28,
+      "unit": "MiB",
+      "statistic": "sample",
+      "profile": "physical-footprint-after-second-60s-idle-window",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "idle_footprint_first_60s": {
+      "value": 13.99,
+      "unit": "MiB",
+      "statistic": "max",
+      "profile": "physical-footprint-at-first-idle-window-endpoints",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "idle_cpu": {
+      "value": 0.00012,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "first-60s-idle-one-logical-core",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "idle_cpu_second_60s": {
+      "value": 0.0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "second-60s-idle-one-logical-core",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "warm_editor_draw": {
+      "value": 7.02,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "warm-editor-app-receipt-to-canvas-draw",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "ocr_12_line_latency": {
+      "value": 43.94,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "warm-offline-ocr-12-lines-20-runs",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "h264_4k_encode_cpu": {
+      "value": 1.09,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "generated-4k-h264-hardware-encoder-process-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "h264_4k_encode_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "generated-4k-h264-hardware-encoder-240-frames",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "h264_frames": {
+      "value": 240,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "generated-4k-h264-hardware-encoder",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "xctests_passed": {
+      "value": 50,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-swift-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "xctests_total": {
+      "value": 50,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-swift-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "shared_fixtures_passed": {
+      "value": 86,
+      "unit": "cases",
+      "statistic": "count",
+      "profile": "shared-rust-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    },
+    "shared_fixtures_total": {
+      "value": 86,
+      "unit": "cases",
+      "statistic": "count",
+      "profile": "shared-rust-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8"
+    }
+  }
+}
