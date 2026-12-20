@@ -171,7 +171,7 @@ class HillClimb(unittest.TestCase):
         self.assertNotIn("reference_exact", shottr)
         self.assertIn("Six-competitor comparison", scorecard.markdown(score))
 
-    def test_round_three_discovers_current_candidates_and_keeps_m4_tracks_separate(self):
+    def test_discovers_current_candidates_and_keeps_benchmark_tracks_separate(self):
         inputs = self.inputs()
         score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, False)
         observations = score["candidate_observations"]
@@ -181,7 +181,14 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(observations["windows"]["self_test_passed_rust_linked"]["value_exact"], "21")
         startup = observations["windows"]["inputs_ready"]
         self.assertEqual(Fraction(startup["value_exact"]), Fraction("65.8995"))
-        self.assertEqual(observations["rust"]["rust_release_tests_passed"]["value_exact"], "49")
+        self.assertEqual(observations["rust"]["rust_release_tests_passed"]["value_exact"], "59")
+        self.assertEqual(observations["macos-rc5"]["xctests_passed"]["value_exact"], "80")
+        self.assertEqual(observations["windows-native-v7"]["self_test_passed_rust_linked"]["value_exact"], "33")
+        native = observations["windows-native-v7"]
+        self.assertLess(Fraction(native["entry_to_inputs_ready"]["value_exact"]),
+                        Fraction(native["launch_to_inputs_ready"]["value_exact"]))
+        desktop = observations["windows-desktop-v1.7.0"]
+        self.assertEqual(desktop["windows_release_tests_passed"]["value_exact"], "4029")
         self.assertEqual(observations["rust-m4"]["shared_fixtures_passed"]["value_exact"], "86")
         self.assertEqual(score["candidate_sources"]["rust-m4"], ["evals/candidates/m4-rust-core.json"])
         self.assertIn("fresh_full_1080p_median", observations["macos-m4-kernels"])

@@ -39,20 +39,30 @@ enum EditorTool: String, CaseIterable {
 
 @MainActor
 final class AnnotationEditor: NSWindowController, NSMenuDelegate {
-    private static let toolbarHeight: CGFloat = 82
+    private static let toolbarHeight: CGFloat = 44
+    private static let footerHeight: CGFloat = 42
+    private static let railWidth: CGFloat = 48
     private var hasToolbar = false
     private let canvas: EditorCanvas
-    private lazy var tool = NSPopUpButton()
+    private lazy var groupStrip = NSStackView()
+    private var toolButtons: [EditorTool: ChromeButton] = [:]
+    private var groupButtons: [ChromeButton] = []
+    private var openGroup: Int?
     private lazy var properties = NSStackView()
+    private var composer: NSPopover?
+    private weak var composerAnchor: NSView?
     private var projectURL: URL?
     private let report: (Error) -> Void
 
     static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil) -> NSWindow {
         profile?.mark("window_begin")
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1080, height: 680),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
-        window.minSize = CGSize(width: 680, height: 380)
+        window.contentMinSize = CGSize(width: 980, height: 520)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = ShippedChrome.canvas
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.center()
@@ -68,12 +78,14 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         self.report = report
         super.init(window: window)
         let root = window.contentView!
-        let inset: CGFloat = 10
-        let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
-                                                  height: root.bounds.height - inset - Self.toolbarHeight))
+        let scroller = NSScrollView(frame: CGRect(x: 0, y: Self.footerHeight,
+                                                  width: root.bounds.width - Self.railWidth,
+                                                  height: root.bounds.height - Self.footerHeight - Self.toolbarHeight - 40))
         scroller.autoresizingMask = [.width, .height]
         scroller.contentView = CenteredEditorClip(frame: scroller.bounds)
-        scroller.drawsBackground = false
+        scroller.backgroundColor = ShippedChrome.canvas
+        scroller.drawsBackground = true
+        scroller.contentView.backgroundColor = ShippedChrome.canvas
         scroller.scrollerStyle = .overlay
         scroller.hasHorizontalScroller = true
         scroller.hasVerticalScroller = true
@@ -103,68 +115,246 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     func installToolbar() {
         guard !hasToolbar, let root = window?.contentView else { return }
         hasToolbar = true
-        let controls = makeControls()
-        let height = Self.toolbarHeight
-        let bar = NSVisualEffectView(frame: CGRect(x: 0, y: root.bounds.height - height,
-                                                  width: root.bounds.width, height: height))
-        bar.material = .titlebar
-        bar.blendingMode = .withinWindow
-        bar.autoresizingMask = [.minYMargin, .width]
-        let line = NSBox(frame: CGRect(x: 0, y: 0, width: bar.bounds.width, height: 1))
-        line.boxType = .separator
-        line.autoresizingMask = [.width]
-        controls.frame = CGRect(x: 14, y: 44, width: controls.fittingSize.width, height: 30)
-        properties.frame = CGRect(x: 14, y: 7, width: bar.bounds.width - 28, height: 30)
-        properties.autoresizingMask = [.width]
-        bar.addSubview(line)
-        bar.addSubview(controls)
-        bar.addSubview(properties)
-        root.addSubview(bar)
+        func place(_ views: [NSView], in parent: NSView, x: CGFloat, y: CGFloat,
+                   spacing: CGFloat = 3, mask: NSView.AutoresizingMask = []) -> NSStackView {
+            let stack = NSStackView(views: views)
+            stack.spacing = spacing
+            stack.frame = CGRect(origin: CGPoint(x: x, y: y), size: stack.fittingSize)
+            stack.autoresizingMask = mask
+            parent.addSubview(stack)
+            return stack
+        }
+        func glyph(_ title: String, _ icon: String, height: CGFloat = 28,
+                   _ run: @escaping () -> Void) -> ChromeButton {
+            ChromeButton(title, glyph: icon, width: 28, height: height, glyphOnly: true, run: run)
+        }
+        func divider() -> NSView {
+            let rule = ShippedChrome.surface(ShippedChrome.line)
+            rule.widthAnchor.constraint(equalToConstant: 1).isActive = true
+            rule.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            return rule
+        }
+
+        let top = ShippedChrome.surface(ShippedChrome.chrome)
+        top.frame = CGRect(x: 0, y: root.bounds.height - Self.toolbarHeight,
+                           width: root.bounds.width, height: Self.toolbarHeight)
+        top.autoresizingMask = [.width, .minYMargin]
+        root.addSubview(top)
+        let topLine = ShippedChrome.surface(ShippedChrome.line)
+        topLine.frame = CGRect(x: 0, y: 0, width: top.bounds.width, height: 1)
+        topLine.autoresizingMask = .width
+        top.addSubview(topLine)
+
+        let crop = glyph("Crop and resize", "Crop") { [weak self] in self?.chooseTool(.crop) }
+        toolButtons[.crop] = crop
+        _ = place([glyph("Undo", "Undo") { [weak self] in self?.undo() },
+                   glyph("Redo", "Redo") { [weak self] in self?.redo() }, divider(), crop,
+                   glyph("Rotate clockwise", "Rotate") { [weak self] in self?.rotateRight() }],
+                  in: top, x: 12, y: 8)
+
+        let groups = [("Draw", "DrawGroup"), ("Shapes", "Shapes"), ("Text", "TextGroup"),
+                      ("Counter and effects", "Effects"), ("Image tools", "Photo")]
+        groupButtons = groups.enumerated().map { index, entry in
+            glyph(entry.0, entry.1) { [weak self] in
+                guard let self else { return }
+                openGroup = openGroup == index ? nil : index
+                updateTools()
+            }
+        }
+        let pan = glyph("Pan", "Pan") { [weak self] in self?.chooseTool(.pan) }
+        let select = glyph("Select", "Cursor") { [weak self] in self?.chooseTool(.select) }
+        let redact = glyph("Redact", "Pixelate") { [weak self] in self?.chooseTool(.redact) }
+        let textSelect = glyph("Text select", "TextSelect") { [weak self] in self?.chooseTool(.textSelect) }
+        toolButtons[.pan] = pan
+        toolButtons[.select] = select
+        toolButtons[.redact] = redact
+        toolButtons[.textSelect] = textSelect
+        composerAnchor = groupButtons[4]
+        let center = place([pan, select, divider(), groupButtons[0], groupButtons[1], redact, groupButtons[2],
+                            groupButtons[4], textSelect, groupButtons[3]], in: top, x: 0, y: 8,
+                           spacing: 5, mask: [.minXMargin, .maxXMargin])
+        center.frame.origin.x = (top.bounds.width - center.frame.width) / 2
+        groupStrip.spacing = 3
+        groupStrip.frame.origin = CGPoint(x: center.frame.maxX + 10, y: 8)
+        groupStrip.autoresizingMask = [.minXMargin, .maxXMargin]
+        top.addSubview(groupStrip)
+
+        let commands = NSMenu()
+        commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
+        menuNeedsUpdate(commands)
+        commands.removeItem(at: 0)
+        canvas.menu = commands
+        canvas.saveProject = { [weak self] in self?.saveProject() }
+        canvas.saveImage = { [weak self] in self?.exportPNG() }
+        canvas.copyImage = { [weak self] in self?.copyImage() }
+
+        properties.frame = CGRect(x: 14, y: top.frame.minY - 34, width: 700, height: 32)
+        properties.autoresizingMask = .minYMargin
+        root.addSubview(properties)
+
+        let footer = ShippedChrome.surface(ShippedChrome.chrome)
+        footer.frame = CGRect(x: 0, y: 0, width: root.bounds.width - Self.railWidth, height: Self.footerHeight)
+        footer.autoresizingMask = .width
+        root.addSubview(footer)
+        let footerLine = ShippedChrome.surface(ShippedChrome.line)
+        footerLine.frame = CGRect(x: 0, y: footer.bounds.maxY - 1, width: footer.bounds.width, height: 1)
+        footerLine.autoresizingMask = .width
+        footer.addSubview(footerLine)
+        let done = ChromeButton("Done", width: 72, height: 30) { [weak self] in
+            guard let self else { return }
+            do { try Images.copy(Renderer.flattened(canvas.project)); close() } catch { report(error) }
+        }
+        done.makePrimary()
+        done.radius = 6
+        done.font = ShippedChrome.font(13, weight: .semibold)
+        _ = place([glyph("Save as", "Download") { [weak self] in self?.exportPNG() }, done],
+                  in: footer, x: 12, y: 6, spacing: 6)
+        let drag = EditorDragButton(image: { [weak self] in
+            guard let self else { return nil }
+            do { return try Renderer.flattened(canvas.project) } catch { report(error); return nil }
+        })
+        let dragBar = place([drag], in: footer, x: 0, y: 8, mask: [.minXMargin, .maxXMargin])
+        dragBar.frame.origin.x = (footer.bounds.width - dragBar.frame.width) / 2
+        let right = place([
+            glyph("Pin to screen", "Pin") { [weak self] in self?.pinImage() },
+            glyph("Copy", "Copy") { [weak self] in self?.copyImage() },
+            glyph("Fit and center", "FitScreen") { [weak self] in self?.canvas.fitZoom() }
+        ], in: footer, x: 0, y: 8, mask: .minXMargin)
+        right.frame.origin.x = footer.bounds.width - right.frame.width - 12
+
+        let rail = ShippedChrome.surface(ShippedChrome.chrome)
+        rail.frame = CGRect(x: root.bounds.maxX - Self.railWidth, y: 0, width: Self.railWidth,
+                            height: root.bounds.height - Self.toolbarHeight)
+        rail.autoresizingMask = [.minXMargin, .height]
+        root.addSubview(rail)
+        let railLine = ShippedChrome.surface(ShippedChrome.line)
+        railLine.frame = CGRect(x: 0, y: 0, width: 1, height: rail.bounds.height)
+        railLine.autoresizingMask = .height
+        rail.addSubview(railLine)
+        let zoom = NSTextField(string: "100%")
+        zoom.font = ShippedChrome.font(11)
+        zoom.alignment = .center
+        zoom.textColor = ShippedChrome.ink
+        zoom.isBordered = false
+        zoom.drawsBackground = false
+        zoom.setAccessibilityLabel("Zoom percentage")
+        zoom.target = self
+        zoom.action = #selector(changeZoom(_:))
+        zoom.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        canvas.zoomChanged = { [weak zoom] in zoom?.stringValue = "\(Int(($0 * 100).rounded()))%" }
+        let snap = glyph("Snapping", canvas.snaps ? "Snapping" : "SnappingOff") { [weak self] in self?.toggleSnap() }
+        canvas.snappingChanged = { [weak snap] in snap?.glyph = $0 ? "Snapping" : "SnappingOff" }
+        let fit = glyph("Fit options", "FitPage") { [weak self, weak rail] in
+            guard let self, let rail else { return }
+            let menu = NSMenu()
+            for (index, title) in ["Fit page", "Fit width", "Fit height"].enumerated() {
+                menu.addItem(PropertyMenuItem(title: title) { [weak self] in self?.canvas.fitZoom(axis: index) })
+            }
+            menu.popUp(positioning: nil, at: CGPoint(x: -112, y: 55), in: rail)
+        }
+        let railRule = ShippedChrome.surface(ShippedChrome.line)
+        railRule.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        railRule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let railButtons = NSStackView(views: [
+            glyph("Zoom in", "Plus") { [weak self] in self?.canvas.changeZoom(by: 1.15) }, zoom,
+            glyph("Zoom out", "Minus") { [weak self] in self?.canvas.changeZoom(by: 1 / 1.15) }, railRule, fit, snap
+        ])
+        railButtons.orientation = .vertical
+        railButtons.alignment = .centerX
+        railButtons.spacing = 4
+        railButtons.frame = CGRect(origin: CGPoint(x: 2, y: 8), size: railButtons.fittingSize)
+        rail.addSubview(railButtons)
+
+        canvas.toolChanged = { [weak self] tool in
+            guard let self else { return }
+            openGroup = toolGroup(for: tool)
+            updateTools()
+            refreshProperties()
+        }
+        canvas.selectionChanged = { [weak self] in self?.refreshProperties() }
+        openGroup = toolGroup(for: canvas.currentTool)
+        updateTools()
         refreshProperties()
     }
 
-    private func makeControls() -> NSStackView {
-        let controls = NSStackView()
-        controls.spacing = 8
-        tool.addItems(withTitles: EditorTool.allCases.map(\.rawValue))
-        tool.target = self
-        tool.action = #selector(pickTool)
-        tool.selectItem(withTitle: canvas.currentTool.rawValue)
-        canvas.toolChanged = { [weak self] tool in
-            self?.tool.selectItem(withTitle: tool.rawValue)
-            self?.refreshProperties()
+    private let groupedTools: [[(EditorTool, String)]] = [
+        [(.pen, "Pen"), (.highlighter, "Highlighter"), (.eraser, "Eraser")],
+        [(.rectangle, "Rect"), (.ellipse, "Ellipse"), (.polygon, "Polygon"), (.cloud, "ShapeCloud"),
+         (.polyline, "Polyline"), (.line, "Line"), (.arrow, "Arrow"), (.step, "Counter")],
+        [(.text, "TextBox"), (.callout, "Callout")],
+        [(.step, "Counter"), (.redact, "Pixelate"), (.spotlight, "Spotlight"), (.magnifier, "Magnifier")],
+        [],
+        [(.select, "SelectBox"), (.lasso, "Lasso"), (.textSelect, "TextSelect")]
+    ]
+
+    private func toolGroup(for tool: EditorTool) -> Int? {
+        groupedTools.firstIndex { $0.contains { $0.0 == tool } }
+    }
+
+    private func chooseTool(_ tool: EditorTool) {
+        if tool == canvas.currentTool, tool == .select {
+            openGroup = openGroup == 5 ? nil : 5
+            updateTools()
+        } else {
+            canvas.currentTool = tool
         }
-        canvas.selectionChanged = { [weak self] in self?.refreshProperties() }
-        controls.addArrangedSubview(tool)
-        let well = NSColorWell(style: .minimal)
-        well.color = canvas.color
-        well.target = self
-        well.action = #selector(pickColor(_:))
-        controls.addArrangedSubview(well)
-        for (title, symbol, action) in [("Undo", "arrow.uturn.backward", #selector(undo)),
-                                        ("Redo", "arrow.uturn.forward", #selector(redo)),
-                                        ("Add Image", "photo.badge.plus", #selector(addImage)),
-                                        ("Save Project", "square.and.arrow.down", #selector(saveProject)),
-                                        ("Copy", "document.on.document", #selector(copyImage))] {
-            let button = NSButton(title: title, target: self, action: action)
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            button.imagePosition = title == "Undo" || title == "Redo" ? .imageOnly : .imageLeading
-            button.setAccessibilityLabel(title)
-            button.toolTip = title
-            controls.addArrangedSubview(button)
+        window?.makeFirstResponder(canvas)
+    }
+
+    private func updateTools() {
+        for (tool, button) in toolButtons { button.selected = tool == canvas.currentTool }
+        for (index, button) in groupButtons.enumerated() { button.selected = openGroup == index }
+        for view in groupStrip.arrangedSubviews {
+            groupStrip.removeArrangedSubview(view)
+            view.removeFromSuperview()
         }
-        let actions = NSPopUpButton(frame: .zero, pullsDown: true)
-        let commands = NSMenu()
-        commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
-        commands.delegate = self
-        actions.menu = commands
-        controls.addArrangedSubview(actions)
-        return controls
+        guard let index = openGroup else { return }
+        if index == 4 {
+            for (title, icon, action) in [
+                ("Add image", "AddImage", #selector(addImage)), ("Add capture", "AddCapture", #selector(addClipboardImage)),
+                ("Add background", "Background", #selector(background)),
+                ("Extract text", "ExtractText", #selector(selectText)),
+                ("Export before/after GIF", "Gif", #selector(exportGIF))
+            ] {
+                groupStrip.addArrangedSubview(ChromeButton(title, glyph: icon, width: 28, height: 28, glyphOnly: true) { [weak self] in
+                    _ = self?.perform(action)
+                })
+            }
+        } else {
+            for (tool, icon) in groupedTools[index] {
+                let button = ChromeButton(tool.rawValue, glyph: icon, width: 28, height: 28, glyphOnly: true) { [weak self] in
+                    guard let self else { return }
+                    canvas.currentTool = tool
+                    window?.makeFirstResponder(canvas)
+                }
+                button.selected = canvas.currentTool == tool
+                groupStrip.addArrangedSubview(button)
+            }
+        }
+        groupStrip.setFrameSize(groupStrip.fittingSize)
+    }
+
+    @objc private func changeZoom(_ sender: NSTextField) {
+        let input = sender.stringValue.trimmingCharacters(in: CharacterSet(charactersIn: "% "))
+        if let value = Double(input), value.isFinite { canvas.setZoomPercent(value) }
+        sender.stringValue = "\(Int((canvas.zoomScale * 100).rounded()))%"
+        window?.makeFirstResponder(canvas)
+    }
+
+    @objc private func selectText() { chooseTool(.textSelect) }
+
+    @objc private func addClipboardImage() {
+        guard let data = NSPasteboard.general.data(forType: .png) ?? NSPasteboard.general.data(forType: .tiff),
+              let image = Images.decode(data) else {
+            addImage()
+            return
+        }
+        canvas.addImage(image)
     }
 
     func menuNeedsUpdate(_ commands: NSMenu) {
         guard commands.items.count == 1 else { return }
-        for (title, action) in [("Background…", #selector(background)), ("Export Image…", #selector(exportPNG)),
+        for (title, action) in [("Save project…", #selector(saveProject)), ("Background…", #selector(background)), ("Export Image…", #selector(exportPNG)),
                                 ("Irreversible Sanitized Export…", #selector(exportSanitized)),
                                 ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
                                 ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
@@ -221,12 +411,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window?.makeFirstResponder(canvas)
     }
 
-    @objc private func pickTool() {
-        canvas.currentTool = EditorTool.allCases[tool.indexOfSelectedItem]
-        window?.makeFirstResponder(canvas)
-    }
-    @objc private func pickColor(_ sender: NSColorWell) { applyColor(sender.color) }
-
     private func applyColor(_ color: NSColor) {
         canvas.color = color
         if !canvas.selected.isEmpty { canvas.setStyle(["color": Renderer.hex(color)]) }
@@ -265,14 +449,28 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 self?.refreshProperties()
             }
         }
-        if ["select", "lasso select", "pan", "text select", "crop", "eraser", "partial eraser"].contains(kind), mark == nil { return }
-        if kind == "redact" {
-            options("Redaction", key: "style", choices: [("Black Out", "BlackOut"), ("Blur", "BlurSmooth"), ("Mosaic", "Pixelate")])
-            numbers("Strength", key: "strength", default: 50, values: [10, 25, 50, 75, 100], suffix: "%")
+        properties.isHidden = ["select", "lasso select", "pan", "text select", "eraser", "partial eraser"].contains(kind) && mark == nil
+        guard !properties.isHidden else { return }
+        if kind == "crop" {
+            properties.addArrangedSubview(ActionButton("Aspect ratio…") { [weak self] in self?.cropAspect() })
+            properties.addArrangedSubview(ActionButton("Resize…") { [weak self] in self?.resize() })
             return
         }
-        for (name, color) in [("Red", NSColor.systemRed), ("Orange", .systemOrange), ("Green", .systemGreen),
-                              ("Blue", .systemBlue), ("White", .white), ("Black", .black)] {
+        if kind == "redact" {
+            options("Redaction", key: "style", choices: [("Black Out", "BlackOut"), ("Blur", "BlurSmooth"), ("Mosaic", "Pixelate")])
+            let style = (fields["style"] as? String ?? "BlackOut").lowercased()
+            if style.contains("blur") || style.contains("pixel") {
+                let strength = min(100, max(1, (fields["strength"] as? NSNumber)?.intValue ?? 50))
+                let blur = style.contains("blur")
+                numbers(blur ? "Blur radius" : "Pixel size", key: "macRedactionRadius",
+                        default: blur ? max(3, strength / 3) : max(4, strength / 2), values: [4, 8, 12, 16, 25, 32, 48, 64], suffix: " px")
+            }
+            return
+        }
+        for (name, hex) in [("Red", "#FF453A"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"),
+                            ("Green", "#34C759"), ("Blue", "#0A84FF"), ("Purple", "#AF52DE"),
+                            ("Black", "#000000"), ("White", "#FFFFFF")] {
+            let color = Renderer.color(hex)
             let button = ActionButton("") { [weak self] in self?.applyColor(color) }
             button.image = NSImage(size: CGSize(width: 13, height: 13), flipped: false) { rect in
                 color.setFill()
@@ -298,10 +496,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.refreshProperties()
         }
         if ["arrow", "curvedArrow"].contains(kind) {
+            options("Line style", key: "lineStyle", choices: [("Solid", "solid"), ("Dash", "dashed"), ("Dot", "dotted"),
+                                                                ("Long dash", "longDash"), ("Dash-dot", "dashDot")])
             options("Arrowhead", key: "head", choices: [("Solid Triangle", "solidTriangle"), ("Open V", "vShape"),
                     ("Open Triangle", "openTriangle"), ("Circle", "openCircle"), ("Bar", "horizontalLine"), ("None", "none")])
         }
-        if kind == "step" || kind == "step counter" {
+        if ["step", "step counter", "counter"].contains(kind) {
+            properties.addArrangedSubview(ChromeButton("Series…", width: 72) { [weak self] in self?.counterSeries() })
             menu("Counter", items: CounterFormat.allCases.map { ($0.rawValue, $0) },
                  select: { ($0 as? CounterFormat) == self.canvas.counterSeries.format }) { [weak self] value in
                 if let format = value as? CounterFormat { self?.canvas.setCounterFormat(format) }
@@ -321,39 +522,18 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         } catch { report(error) }
     }
 
-    @objc private func background() {
-        let alert = NSAlert()
-        alert.messageText = "Background"
-        let padding = NSTextField(string: String(canvas.project.backdrop?["padding"] as? Int ?? 48))
-        let start = NSColorWell()
-        start.color = Renderer.color(canvas.project.backdrop?["start"] as? String, fallback: .systemIndigo)
-        let end = NSColorWell()
-        end.color = Renderer.color(canvas.project.backdrop?["end"] as? String, fallback: .systemBlue)
-        let corner = NSTextField(string: String(canvas.project.backdrop?["radius"] as? Int ?? 14))
-        let ratio = NSPopUpButton()
-        ratio.addItems(withTitles: ["Fit content"] + AspectPreset.all.map(\.title))
-        if let current = canvas.project.backdrop?["ratio"] as? Double,
-           let index = AspectPreset.all.firstIndex(where: { $0.ratio == current }) { ratio.selectItem(at: index + 1) }
-        let shadow = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
-        shadow.state = canvas.project.backdrop?["shadow"] as? Bool == false ? .off : .on
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Padding (pixels)"), padding, NSTextField(labelWithString: "Corner radius (pixels)"), corner, start, end, ratio, shadow])
-        stack.orientation = .vertical
-        stack.frame = CGRect(x: 0, y: 0, width: 220, height: 208)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Apply")
-        alert.addButton(withTitle: "Remove Background")
-        alert.addButton(withTitle: "Cancel")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            var fields: [String: Any] = ["padding": max(0, min(512, padding.integerValue)),
-                                           "start": Renderer.hex(start.color), "end": Renderer.hex(end.color)]
-            fields["shadow"] = shadow.state == .on
-            fields["radius"] = max(0, min(512, corner.integerValue))
-            if ratio.indexOfSelectedItem > 0 { fields["ratio"] = AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio }
-            canvas.setBackdrop(fields)
-        case .alertSecondButtonReturn: canvas.setBackdrop(nil)
-        default: break
-        }
+    @objc func background() {
+        installToolbar()
+        guard let anchor = composerAnchor else { return }
+        if let composer, composer.isShown { composer.performClose(nil); return }
+        let popover = NSPopover()
+        popover.behavior = .semitransient
+        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.contentViewController = BackgroundComposer(project: canvas.project, apply: { [weak self] fields in
+            self?.canvas.setBackdrop(fields)
+        }, close: { [weak popover] in popover?.performClose(nil) })
+        composer = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     @objc private func saveProject() {
@@ -366,12 +546,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     @objc private func exportPNG() {
-        let alert = NSAlert()
-        alert.messageText = "Export Flattened Image?"
-        alert.informativeText = "The exported image merges the source and annotations. Save a WinShot project if you need to edit the layers again."
-        alert.addButton(withTitle: "Export")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Capture.png"
@@ -597,7 +771,7 @@ private final class CounterSeriesPickerTarget: NSObject {
 }
 
 
-private final class PropertyMenuItem: NSMenuItem {
+final class PropertyMenuItem: NSMenuItem {
     private let run: () -> Void
 
     init(title: String, run: @escaping () -> Void) {
@@ -608,4 +782,49 @@ private final class PropertyMenuItem: NSMenuItem {
 
     required init(coder: NSCoder) { fatalError("Property menu items are created in code.") }
     @objc private func choose() { run() }
+}
+
+private final class EditorDragButton: ChromeButton, NSDraggingSource, NSFilePromiseProviderDelegate {
+    private let render: () -> CGImage?
+
+    init(image: @escaping () -> CGImage?) {
+        render = image
+        super.init("Drag & Drop", glyph: "Grip", width: 116, height: 30, run: {})
+        edge = .clear
+        toolTip = "Drag this image into another app"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        let origin = event.locationInWindow
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            guard next.type == .leftMouseDragged else { return }
+            let p = next.locationInWindow
+            guard hypot(p.x - origin.x, p.y - origin.y) >= 4 else { continue }
+            guard let image = render() else { return }
+            let promise = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
+            promise.userInfo = PromiseImage(image)
+            let item = NSDraggingItem(pasteboardWriter: promise)
+            item.setDraggingFrame(bounds, contents: Images.appKit(image))
+            beginDraggingSession(with: [item], event: next, source: self)
+            return
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        "WinShot Capture.png"
+    }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                                        completionHandler: @escaping (Error?) -> Void) {
+        do {
+            guard let payload = provider.userInfo as? PromiseImage else { throw WinShotError.message("The capture is unavailable.") }
+            try Images.png(payload.image).write(to: url, options: .atomic)
+            completionHandler(nil)
+        } catch { completionHandler(error) }
+    }
 }

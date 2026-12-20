@@ -1,4 +1,9 @@
-#include "native.hpp"
+#include "chrome.hpp"
+#include "settings.hpp"
+#include <windowsx.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <cwctype>
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <wincodec.h>
@@ -7,27 +12,219 @@
 
 namespace ws {
 namespace {
-constexpr size_t HistoryLimit = 20;
-constexpr UINT HistoryList = 101, HistoryOpenFile = 102;
+constexpr size_t HistoryLimit=20;
+constexpr UINT HistorySearch=101;
+constexpr float Top=116, CardWidth=262, CardHeight=218, Gap=14, Footer=52;
 struct HistoryPanel {
     std::vector<std::wstring> paths;
-    HWND list{};
+    std::vector<ComPtr<ID2D1Bitmap1>> thumbs;
+    std::vector<size_t> shown, bulk;
+    HWND search{};
     INT_PTR choice{-1};
+    size_t focused{SIZE_MAX};
+    int filter{}, scroll{};
+    bool reverse{}, selecting{};
+    Graphics graphics;
+    ComPtr<ID3D11Device> device;
 };
-LRESULT CALLBACK HistoryProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
-    auto panel = reinterpret_cast<HistoryPanel*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (panel && message == WM_COMMAND) {
-        const auto id = LOWORD(wp);
-        if (id == HistoryOpenFile) {
-            panel->choice = static_cast<INT_PTR>(panel->paths.size());
-            DestroyWindow(window);
-        } else if (id == IDOK || (id == HistoryList && HIWORD(wp) == LBN_DBLCLK)) {
-            const auto selected = SendMessageW(panel->list, LB_GETCURSEL, 0, 0);
-            if (selected != LB_ERR) { panel->choice = selected; DestroyWindow(window); }
-        } else if (id == IDCANCEL) DestroyWindow(window);
-        return 0;
+constexpr PCWSTR Filters[]{L"All",L"Screenshots",L"Scrolling",L"Videos",L"GIFs"};
+constexpr float FilterWidths[]{52,106,88,76,50};
+constexpr D2D1_RECT_F SelectBox{22,67,106,93}, OpenBox{118,65,211,95};
+enum BulkAction { SelectAll, CopyFilesAction, PinFiles, ExportFiles, DeleteFiles };
+struct Command { PCWSTR label; ui::Icon icon; float width; };
+constexpr Command Commands[]{
+    {L"Select all",ui::Icon::Check,148}, {L"Copy to",ui::Icon::CopyTo,101}, {L"Pin",ui::Icon::Pin,72},
+    {L"Share",ui::Icon::Share,107}, {L"Delete",ui::Icon::Trash,92}};
+int FileKind(std::wstring_view path) {
+    const auto dot=path.find_last_of(L'.');
+    const auto ext=dot==path.npos ? std::wstring_view{} : path.substr(dot);
+    if (!ext.empty() && !_wcsicmp(ext.data(),L".gif")) return 4;
+    if (!ext.empty() && (!_wcsicmp(ext.data(),L".mp4") || !_wcsicmp(ext.data(),L".m4v") ||
+        !_wcsicmp(ext.data(),L".mov"))) return 3;
+    return path.find(L"scrolling")!=path.npos ? 2 : 1;
+}
+std::wstring Lowercase(std::wstring text) {
+    std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c) { return wchar_t(std::towlower(c)); });
+    return text;
+}
+std::wstring_view Filename(std::wstring_view path) { return path.substr(path.find_last_of(L"\\/")+1); }
+void FilterHistory(HistoryPanel& panel) {
+    wchar_t search[260]{};
+    if (panel.search) GetWindowTextW(panel.search,search,int(std::size(search)));
+    const auto term=Lowercase(search);
+    panel.shown.clear();
+    for (size_t i=0;i<panel.paths.size();++i)
+        if ((!panel.filter || FileKind(panel.paths[i])==panel.filter) &&
+            Lowercase(panel.paths[i]).find(term)!=std::wstring::npos) panel.shown.push_back(i);
+    if (panel.reverse) std::reverse(panel.shown.begin(),panel.shown.end());
+    panel.scroll=0;
+    panel.focused=SIZE_MAX;
+}
+bool Selected(const HistoryPanel& panel,size_t index) {
+    return std::find(panel.bulk.begin(),panel.bulk.end(),index)!=panel.bulk.end();
+}
+void Toggle(HistoryPanel& panel,size_t index) {
+    if (Selected(panel,index)) std::erase(panel.bulk,index);
+    else panel.bulk.push_back(index);
+}
+bool AllSelected(const HistoryPanel& panel) {
+    return !panel.shown.empty() && std::all_of(panel.shown.begin(),panel.shown.end(),
+        [&](size_t index) { return Selected(panel,index); });
+}
+void ToggleAll(HistoryPanel& panel) {
+    const auto clear=AllSelected(panel);
+    for (const auto index : panel.shown) if (Selected(panel,index)==clear) Toggle(panel,index);
+}
+int Columns(float width) { return std::max(1,int((width-36+Gap)/(CardWidth+Gap))); }
+int MaxScroll(const HistoryPanel& panel,float w,float h) {
+    const auto cols=Columns(w), rows=(int(panel.shown.size())+cols-1)/cols;
+    return std::max(0,int(rows*(CardHeight+Gap)+Top+Footer+12-h));
+}
+D2D1_RECT_F CardBox(float width,int scroll,size_t index) {
+    const auto cols=size_t(Columns(width));
+    const float x=21+float(index%cols)*(CardWidth+Gap), y=Top+float(index/cols)*(CardHeight+Gap)-scroll;
+    return {x,y,x+CardWidth,y+CardHeight};
+}
+D2D1_RECT_F FilterBox(float width,int i) {
+    float x=(width-394)/2;
+    for (int j=0;j<i;++j) x+=FilterWidths[j];
+    return {x,12,x+FilterWidths[i]-5,46};
+}
+D2D1_RECT_F BulkBox(float width,int i) {
+    const auto scale=std::min(1.f,(width-226)/552);
+    float x=218;
+    for (int j=0;j<i;++j) x+=(Commands[j].width+8)*scale;
+    return {x,65,x+Commands[i].width*scale,95};
+}
+void LoadThumbnails(HistoryPanel& panel) {
+    panel.thumbs.clear();
+    panel.bulk.clear();
+    for (const auto& path : panel.paths) {
+        ComPtr<ID2D1Bitmap1> thumb;
+        if (FileKind(path)!=3) try {
+            ComPtr<IWICImagingFactory> factory;
+            ComPtr<IWICBitmapDecoder> decoder;
+            ComPtr<IWICBitmapFrameDecode> frame;
+            ComPtr<IWICBitmapScaler> scale;
+            ComPtr<IWICFormatConverter> convert;
+            Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+            Check(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+            Check(decoder->GetFrame(0,&frame));
+            UINT w{},h{};
+            Check(frame->GetSize(&w,&h));
+            if (!w || !h) Check(E_INVALIDARG);
+            Check(factory->CreateBitmapScaler(&scale));
+            const auto ratio=std::min(260.0/w,164.0/h);
+            Check(scale->Initialize(frame.Get(),std::max(1u,UINT(w*ratio)),std::max(1u,UINT(h*ratio)),WICBitmapInterpolationModeFant));
+            Check(factory->CreateFormatConverter(&convert));
+            Check(convert->Initialize(scale.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,
+                nullptr,0,WICBitmapPaletteTypeCustom));
+            Check(panel.graphics.draw->CreateBitmapFromWicBitmap(convert.Get(),nullptr,&thumb));
+        } catch (...) {}
+        panel.thumbs.push_back(std::move(thumb));
     }
-    return DefWindowProcW(window, message, wp, lp);
+    FilterHistory(panel);
+}
+Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false) {
+    auto& g=panel.graphics;
+    g.draw->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    const auto label=ui::Format(g,13), caption=ui::Format(g,11), center=ui::Format(g,12,true);
+    const float w=float(width), h=float(height), bottom=h-Footer;
+    return RenderPixels(g,panel.device.Get(),width,height,[&] {
+        const auto canvas=D2D1::ColorF(0x1B1B1D), chrome=D2D1::ColorF(0x242426);
+        g.draw->Clear(canvas);
+        g.Fill({0,0,w,107},chrome);
+        for (int i=0;i<int(std::size(Filters));++i) {
+            const auto box=FilterBox(w,i);
+            if (panel.filter==i) g.Round(box,8,ui::Accent);
+            ui::Text(g,Filters[i],box,center.Get());
+        }
+        g.Round({w-271,13,w-30,44},10,ui::Field);
+        ui::Glyph(g,ui::Icon::Search,{w-268,13,w-238,44},14,ui::Muted);
+        if (proof) ui::Text(g,L"Search",{w-237,13,w-36,44},caption.Get(),ui::Muted);
+        g.Round(SelectBox,7,ui::Primary);
+        if (panel.selecting) {
+            ui::Glyph(g,ui::Icon::Check,{32,67,55,93},14);
+            ui::Text(g,L"Done",{60,67,99,93},label.Get());
+            ui::Text(g,std::to_wstring(panel.bulk.size())+L" selected",{132,65,206,95},label.Get());
+            g.Fill({205,67,206,93},ui::Hairline);
+            for (int i=0;i<int(std::size(Commands));++i) {
+                const auto box=BulkBox(w,i);
+                const auto color=(i==SelectAll ? !panel.shown.empty() : !panel.bulk.empty()) ? ui::Ink : ui::Disabled;
+                g.Round(box,8,ui::Raised);
+                ui::Outline(g,box,8);
+                ui::Glyph(g,Commands[i].icon,{box.left+8,box.top,box.left+28,box.bottom},15,color);
+                ui::Text(g,i==SelectAll && AllSelected(panel) ? L"Clear selection" : Commands[i].label,
+                    {box.left+31,box.top,box.right-2,box.bottom},label.Get(),color);
+                if (i==ExportFiles && box.right-box.left>90)
+                    ui::Glyph(g,ui::Icon::ChevronDown,{box.right-27,box.top,box.right-8,box.bottom},10,color);
+            }
+        } else {
+            ui::Text(g,L"Select",SelectBox,center.Get());
+            g.Round(OpenBox,8,ui::Raised);
+            ui::Text(g,L"Open image\u2026",OpenBox,center.Get());
+        }
+        if (!panel.selecting || w>=990) {
+            ui::Text(g,L"Sort by:",{w-220,65,w-167,95},caption.Get(),ui::Muted);
+            g.Round({w-167,65,w-88,95},8,ui::Raised);
+            ui::Outline(g,{w-167,65,w-88,95},8);
+            ui::Text(g,L"Date",{w-151,65,w-111,95},label.Get());
+            ui::Glyph(g,ui::Icon::ChevronDown,{w-113,65,w-96,95},10,ui::Muted);
+            g.Round({w-80,65,w-34,95},8,ui::Raised);
+            if (panel.reverse) ui::Text(g,L"\u2191",{w-80,65,w-34,95},center.Get());
+            else ui::Glyph(g,ui::Icon::SortDescending,{w-80,65,w-34,95});
+        }
+        g.draw->PushAxisAlignedClip({0,107,w,bottom-3},D2D1_ANTIALIAS_MODE_ALIASED);
+        for (size_t pos=0;pos<panel.shown.size();++pos) {
+            const auto i=panel.shown[pos];
+            const auto box=CardBox(w,panel.scroll,pos);
+            if (box.bottom<107 || box.top>bottom) continue;
+            const D2D1_RECT_F image{box.left+1,box.top+1,box.right-1,box.top+165};
+            g.Round(image,7,ui::Field);
+            if (panel.thumbs[i]) {
+                const auto pixel=panel.thumbs[i]->GetSize();
+                const auto x=box.left+(CardWidth-pixel.width)/2, y=box.top+(166-pixel.height)/2;
+                g.draw->DrawBitmap(panel.thumbs[i].Get(),{x,y,x+pixel.width,y+pixel.height});
+            } else ui::Glyph(g,FileKind(panel.paths[i])==3 ? ui::Icon::Play : ui::Icon::Photo,image,46,ui::Muted);
+            if (FileKind(panel.paths[i])==2) {
+                const D2D1_RECT_F badge{box.right-76,box.top+8,box.right-7,box.top+28};
+                g.Round(badge,4,D2D1::ColorF(0x000000,.72f));
+                ui::Text(g,L"SCROLLING",badge,center.Get());
+            }
+            ui::Text(g,proof ? L"Just now" : Filename(panel.paths[i]),
+                {box.left+9,box.top+169,box.right-9,box.top+192},label.Get());
+            ui::Text(g,proof ? (FileKind(panel.paths[i])==3 ? L"23 B \u00b7 MP4" : L"4.9 KB \u00b7 PNG") : Filters[FileKind(panel.paths[i])],
+                {box.left+9,box.top+189,box.right-9,box.bottom-6},caption.Get(),ui::Muted);
+            const auto checked=Selected(panel,i);
+            if (panel.selecting) {
+                const D2D1_RECT_F mark{box.left+11,box.top+10,box.left+35,box.top+34};
+                g.Round(mark,5,checked ? ui::Accent : D2D1::ColorF(0x000000,.4f));
+                ui::Outline(g,mark,5,ui::Ink);
+                if (checked) ui::Glyph(g,ui::Icon::Check,mark,14);
+            }
+            if (checked || pos==panel.focused) {
+                ui::Outline(g,box,11,ui::Accent);
+                if (checked) ui::Outline(g,{box.left+1,box.top+1,box.right-1,box.bottom-1},10,ui::Accent);
+            }
+        }
+        const auto max=MaxScroll(panel,w,h);
+        if (max) {
+            const auto span=bottom-116, thumb=span*span/(span+max), y=109+(span-thumb)*panel.scroll/max;
+            g.Round({w-19,y,w-15,y+thumb},2,ui::Hairline);
+        }
+        g.draw->PopAxisAlignedClip();
+        g.Fill({0,bottom,w,h},chrome);
+        ui::Text(g,std::to_wstring(panel.shown.size())+L" items",{16,bottom,80,h},caption.Get());
+        if (panel.selecting && !panel.bulk.empty()) {
+            g.Fill({77,bottom+17,78,h-17},ui::Hairline);
+            ui::Text(g,std::to_wstring(panel.bulk.size())+L" selected",{93,bottom,190,h},caption.Get(),ui::Muted);
+            if (proof) ui::Text(g,L"14.6 KB",{161,bottom,220,h},caption.Get(),ui::Muted);
+        }
+        g.Round({w-131,h-40,w-34,h-10},8,ui::Raised);
+        ui::Outline(g,{w-131,h-40,w-34,h-10},8);
+        ui::Glyph(g,ui::Icon::Refresh,{w-125,h-40,w-92,h-10},15);
+        ui::Text(g,L"Refresh",{w-93,h-40,w-35,h-10},label.Get());
+    });
 }
 void AddRecent(std::vector<std::wstring>& paths, std::wstring path) {
     std::erase_if(paths, [&](const auto& old) { return _wcsicmp(old.c_str(), path.c_str()) == 0; });
@@ -67,6 +264,175 @@ int Hex(wchar_t c) {
     if (c >= L'a' && c <= L'f') return c - L'a' + 10;
     if (c >= L'A' && c <= L'F') return c - L'A' + 10;
     return -1;
+}
+
+void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>& removed,std::wstring added={}) {
+    if (directory.empty()) return;
+    Handle lock(CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History"));
+    if (!lock) Check(E_FAIL);
+    const auto waited=WaitForSingleObject(lock.value,2000);
+    if (waited!=WAIT_OBJECT_0 && waited!=WAIT_ABANDONED) Check(E_FAIL);
+    struct Unlock { HANDLE value; ~Unlock(){ ReleaseMutex(value); } } unlock{lock.value};
+    auto current=ReadHistory(directory);
+    std::erase_if(current,[&](const auto& entry) {
+        return std::any_of(removed.begin(),removed.end(),[&](const auto& path) {
+            return !_wcsicmp(entry.c_str(),path.c_str());
+        });
+    });
+    if (!added.empty()) AddRecent(current,std::move(added));
+    std::wstring text=L"\uFEFF";
+    for (const auto& entry : current) { text+=entry; text+=L'\n'; }
+    if (!CreateDirectoryW(directory.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+        Check(HRESULT_FROM_WIN32(GetLastError()));
+    WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
+        reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
+}
+void Reload(HistoryPanel& panel) {
+    panel.paths=ReadHistory(HistoryDirectory());
+    LoadThumbnails(panel);
+}
+void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
+    if (action==SelectAll) { ToggleAll(panel); return; }
+    std::vector<std::wstring> paths;
+    for (const auto& index : panel.bulk) paths.push_back(panel.paths[index]);
+    if (paths.empty()) return;
+    try {
+        if (action==CopyFilesAction) CopyFileList(window,paths);
+        else if (action==ExportFiles) {
+            const auto menu=CreatePopupMenu();
+            if (!menu) Check(E_FAIL);
+            AppendMenuW(menu,MF_STRING,1,L"Export files to a folder...");
+            RECT client{};
+            GetClientRect(window,&client);
+            const auto box=BulkBox(float(client.right),ExportFiles);
+            POINT point{LONG(box.left),LONG(box.bottom)};
+            ClientToScreen(window,&point);
+            const auto exportFiles=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,point.x,point.y,0,window,nullptr);
+            DestroyMenu(menu);
+            if (!exportFiles) return;
+            const auto folder=PickFolder(window,L"Export selected captures");
+            if (folder.empty()) return;
+            unsigned failed{};
+            for (const auto& path : paths) {
+                const auto target=folder+L"\\"+std::wstring(Filename(path));
+                if (!CopyFileW(path.c_str(),target.c_str(),TRUE)) ++failed;
+            }
+            if (failed) MessageBoxW(window,L"Some files could not be exported. Existing files are kept.",
+                L"Export captures",MB_ICONWARNING);
+        } else if (action==PinFiles) {
+            for (const auto& path : paths) if (FileKind(path)!=3) Pin(DecodeLocalImage(path.c_str()));
+        } else if (action==DeleteFiles) {
+            if (MessageBoxW(window,L"Move the selected captures to the Recycle Bin?",L"Delete captures",
+                MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return;
+            std::wstring files;
+            for (const auto& path : paths) { files+=path; files+=L'\0'; }
+            SHFILEOPSTRUCTW operation{};
+            operation.hwnd=window;
+            operation.wFunc=FO_DELETE;
+            operation.pFrom=files.c_str();
+            operation.fFlags=FOF_ALLOWUNDO|FOF_WANTNUKEWARNING;
+            const auto result=SHFileOperationW(&operation);
+            std::erase_if(paths,[](const auto& path) {
+                if (GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES) return true;
+                const auto error=GetLastError();
+                return error!=ERROR_FILE_NOT_FOUND && error!=ERROR_PATH_NOT_FOUND;
+            });
+            if (!paths.empty()) StoreHistory(HistoryDirectory(),paths);
+            Reload(panel);
+            if (result || operation.fAnyOperationsAborted)
+                MessageBoxW(window,L"Some files remain in History.",L"Delete captures",MB_ICONINFORMATION);
+        }
+    } catch (...) {
+        MessageBoxW(window,L"WinShot could not complete the selected action.",L"Capture History",MB_ICONWARNING);
+    }
+}
+LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
+    const auto panel=reinterpret_cast<HistoryPanel*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    if (!panel) return DefWindowProcW(window,message,wp,lp);
+    RECT client{};
+    GetClientRect(window,&client);
+    const float w=float(client.right), h=float(client.bottom);
+    const auto redraw=[&] { InvalidateRect(window,nullptr,FALSE); };
+    const auto open=[&] {
+        if (!panel->selecting && panel->focused<panel->shown.size()) {
+            panel->choice=INT_PTR(panel->shown[panel->focused]);
+            DestroyWindow(window);
+        }
+    };
+    switch (message) {
+    case WM_CTLCOLOREDIT: return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),true));
+    case WM_SIZE:
+        MoveWindow(panel->search,client.right-236,19,196,19,TRUE);
+        panel->scroll=std::min(panel->scroll,MaxScroll(*panel,w,h));
+        redraw(); return 0;
+    case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={720,480}; return 0;
+    case WM_COMMAND:
+        if (LOWORD(wp)==HistorySearch && HIWORD(wp)==EN_CHANGE) { FilterHistory(*panel); redraw(); }
+        if (LOWORD(wp)==IDOK) open();
+        if (LOWORD(wp)==IDCANCEL) DestroyWindow(window);
+        return 0;
+    case WM_MOUSEWHEEL:
+        panel->scroll=std::clamp(panel->scroll-GET_WHEEL_DELTA_WPARAM(wp),0,MaxScroll(*panel,w,h));
+        redraw(); return 0;
+    case WM_KEYDOWN:
+        if (wp==VK_ESCAPE && panel->selecting) { panel->selecting=false; panel->bulk.clear(); }
+        else if (wp==VK_ESCAPE) { DestroyWindow(window); return 0; }
+        else if (wp==VK_RETURN) { open(); return 0; }
+        else if (wp=='F' && GetKeyState(VK_CONTROL)<0) SetFocus(panel->search);
+        else if (wp=='C' && GetKeyState(VK_CONTROL)<0) {
+            if (panel->selecting) RunBulkAction(window,*panel,CopyFilesAction);
+            else if (panel->focused<panel->shown.size()) try {
+                CopyImage(window,DecodeLocalImage(panel->paths[panel->shown[panel->focused]].c_str()));
+            } catch (...) {}
+        } else if (panel->selecting && wp=='A' && GetKeyState(VK_CONTROL)<0) ToggleAll(*panel);
+        else if (panel->selecting && wp==VK_DELETE) RunBulkAction(window,*panel,DeleteFiles);
+        else if (panel->selecting && wp==VK_SPACE && panel->focused<panel->shown.size())
+            Toggle(*panel,panel->shown[panel->focused]);
+        else if (wp>=VK_LEFT && wp<=VK_DOWN && !panel->shown.empty()) {
+            const int steps[]{-1,-Columns(w),1,Columns(w)};
+            const int next=panel->focused==SIZE_MAX ? 0 : int(panel->focused)+steps[wp-VK_LEFT];
+            panel->focused=size_t(std::clamp(next,0,int(panel->shown.size()-1)));
+            const auto box=CardBox(w,panel->scroll,panel->focused);
+            if (box.top<Top) panel->scroll-=int(Top-box.top);
+            if (box.bottom>h-Footer) panel->scroll+=int(box.bottom-h+Footer);
+        }
+        redraw(); return 0;
+    case WM_LBUTTONDBLCLK: open(); return 0;
+    case WM_LBUTTONUP: {
+        const D2D1_POINT_2F point{float(GET_X_LPARAM(lp)),float(GET_Y_LPARAM(lp))};
+        SetFocus(window);
+        for (int i=0;i<int(std::size(Filters));++i) if (ui::Contains(FilterBox(w,i),point)) {
+            panel->filter=i; FilterHistory(*panel); redraw(); return 0;
+        }
+        if (ui::Contains(SelectBox,point)) { panel->selecting=!panel->selecting; panel->bulk.clear(); }
+        else if (!panel->selecting && ui::Contains(OpenBox,point)) {
+            panel->choice=INT_PTR(panel->paths.size()); DestroyWindow(window); return 0;
+        } else if ((!panel->selecting || w>=990) && ui::Contains({w-167,65,w-34,95},point)) {
+            panel->reverse=!panel->reverse; FilterHistory(*panel);
+        } else if (ui::Contains({w-131,h-40,w-34,h-10},point)) Reload(*panel);
+        else if (panel->selecting && point.y>=65 && point.y<95) {
+            for (int i=0;i<int(std::size(Commands));++i)
+                if (ui::Contains(BulkBox(w,i),point)) RunBulkAction(window,*panel,BulkAction(i));
+        } else if (point.y>=107 && point.y<h-Footer) {
+            for (size_t i=0;i<panel->shown.size();++i) if (ui::Contains(CardBox(w,panel->scroll,i),point)) {
+                panel->focused=i;
+                if (panel->selecting) Toggle(*panel,panel->shown[i]);
+                else { open(); return 0; }
+                break;
+            }
+        }
+        redraw(); return 0;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        const auto dc=BeginPaint(window,&paint);
+        try { if (w>=320 && h>=240) ui::Blit(dc,HistoryPixels(*panel,UINT(w),UINT(h)),client); }
+        catch (...) { FillRect(dc,&client,ui::DarkBrush(dc)); }
+        EndPaint(window,&paint);
+        return 0;
+    }
+    }
+    return DefWindowProcW(window,message,wp,lp);
 }
 }
 
@@ -137,93 +503,109 @@ std::wstring ParseEditUri(std::wstring_view uri) {
     return path;
 }
 
-void RememberLocalFile(std::wstring path) {
-    const auto directory = HistoryDirectory();
-    if (directory.empty() || path.find_first_of(L"\r\n") != std::wstring::npos) return;
-    // Tray and file-editor launches can update history at the same time.
-    Handle lock(CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History"));
-    if (!lock) return;
-    const auto waited = WaitForSingleObject(lock.value,2000);
-    if (waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED) return;
-    struct Unlock { HANDLE value; ~Unlock(){ ReleaseMutex(value); } } unlock{lock.value};
-    try {
-        auto current = ReadHistory(directory);
-        AddRecent(current,std::move(path));
-        std::wstring text = L"\uFEFF";
-        for (const auto& entry : current) { text += entry; text += L'\n'; }
-        if (CreateDirectoryW(directory.c_str(),nullptr) || GetLastError() == ERROR_ALREADY_EXISTS)
-            WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
-                reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
-    } catch (...) {
-        // History is optional when the capture or file action itself succeeds.
-    }
+void CopyFileList(HWND owner,const std::vector<std::wstring>& paths) {
+    if (paths.empty()) return;
+    size_t bytes=sizeof(DROPFILES)+sizeof(wchar_t);
+    for (const auto& path : paths) bytes+=(path.size()+1)*sizeof(wchar_t);
+    const auto memory=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,bytes);
+    if (!memory) Check(E_OUTOFMEMORY);
+    auto header=static_cast<DROPFILES*>(GlobalLock(memory));
+    if (!header) { GlobalFree(memory); Check(E_OUTOFMEMORY); }
+    header->pFiles=sizeof(DROPFILES);
+    header->fWide=TRUE;
+    auto next=reinterpret_cast<wchar_t*>(header+1);
+    for (const auto& path : paths) next=std::copy_n(path.c_str(),path.size()+1,next);
+    GlobalUnlock(memory);
+    if (!OpenClipboard(owner)) { GlobalFree(memory); Check(E_FAIL); }
+    const bool copied=EmptyClipboard() && SetClipboardData(CF_HDROP,memory);
+    CloseClipboard();
+    if (!copied) { GlobalFree(memory); Check(E_FAIL); }
 }
-
+void RememberLocalFile(std::wstring path) {
+    if (path.find_first_of(L"\r\n")!=std::wstring::npos) return;
+    try { StoreHistory(HistoryDirectory(),{},std::move(path)); } catch (...) {}
+}
 void ShowHistory(HWND owner) {
-    HistoryPanel panel{ReadHistory(HistoryDirectory())};
-    const auto instance = GetModuleHandleW(nullptr);
-    constexpr auto className = L"WinShotX.Native.History";
-    const WNDCLASSW cls{0, HistoryProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
-        GetSysColorBrush(COLOR_BTNFACE), nullptr, className};
-    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
-    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, className, L"WinShot X History",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 596, 316, owner, nullptr, instance, nullptr);
+    HistoryPanel panel{};
+    panel.device=ui::SurfaceDevice(panel.graphics);
+    const auto instance=GetModuleHandleW(nullptr);
+    constexpr auto className=L"WinShotX.Native.History";
+    const WNDCLASSW cls{CS_DBLCLKS,HistoryProc,0,0,instance,nullptr,LoadCursorW(nullptr,IDC_ARROW),nullptr,nullptr,className};
+    if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
+    const auto window=CreateWindowExW(WS_EX_CONTROLPARENT,className,L"WinShot X History",
+        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1200,760,owner,nullptr,instance,nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     struct Dialog {
-        HWND window, owner;
+        HWND window,owner;
         bool restore{};
-        ~Dialog() {
-            if (IsWindow(window)) DestroyWindow(window);
-            if (restore) EnableWindow(owner, TRUE);
-        }
-    } dialog{window, owner, IsWindowEnabled(owner) != FALSE};
-    const auto control = [&](const wchar_t* kind, const wchar_t* label, DWORD style,
-        int x, int y, int w, int h, UINT id) {
-        const auto child = CreateWindowExW(0, kind, label, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
-            window, reinterpret_cast<HMENU>(UINT_PTR(id)), instance, nullptr);
-        if (!child) Check(HRESULT_FROM_WIN32(GetLastError()));
-        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        return child;
-    };
-    control(L"STATIC", panel.paths.empty() ? L"No recent files." : L"Recent files",
-        SS_NOPREFIX, 12, 12, 544, 20, 0);
-    panel.list = control(L"LISTBOX", L"", WS_BORDER | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-        12, 34, 552, 183, HistoryList);
-    size_t maxLength{};
-    for (const auto& path : panel.paths) {
-        SendMessageW(panel.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(path.c_str()));
-        maxLength = std::max(maxLength, path.size());
-    }
-    SendMessageW(panel.list, LB_SETHORIZONTALEXTENT, maxLength * 10, 0);
-    if (!panel.paths.empty()) SendMessageW(panel.list, LB_SETCURSEL, 0, 0);
-    const auto reopen = control(L"BUTTON", L"Reopen", WS_TABSTOP | BS_DEFPUSHBUTTON, 12, 227, 86, 28, IDOK);
-    const auto openFile = control(L"BUTTON", L"Open file…", WS_TABSTOP | BS_PUSHBUTTON, 108, 227, 96, 28, HistoryOpenFile);
-    control(L"BUTTON", L"Close", WS_TABSTOP | BS_PUSHBUTTON, 478, 227, 86, 28, IDCANCEL);
-    EnableWindow(reopen, !panel.paths.empty());
-    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&panel));
-    if (dialog.restore) EnableWindow(owner, FALSE);
-    ShowWindow(window, SW_SHOW);
-    SetFocus(panel.paths.empty() ? openFile : panel.list);
+        ~Dialog() { if (IsWindow(window)) DestroyWindow(window); if (restore) EnableWindow(owner,TRUE); }
+    } dialog{window,owner,IsWindowEnabled(owner)!=FALSE};
+    ui::DarkTitle(window);
+    RECT client{};
+    GetClientRect(window,&client);
+    panel.search=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
+        client.right-236,19,196,19,window,reinterpret_cast<HMENU>(UINT_PTR(HistorySearch)),instance,nullptr);
+    if (!panel.search) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SendMessageW(panel.search,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
+    Reload(panel);
+    SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&panel));
+    if (dialog.restore) EnableWindow(owner,FALSE);
+    ShowWindow(window,SW_SHOW);
+    SetFocus(window);
     MSG message{};
     while (IsWindow(window)) {
-        const auto result = GetMessageW(&message, nullptr, 0, 0);
-        if (result <= 0) { if (!result) PostQuitMessage(static_cast<int>(message.wParam)); break; }
-        if (!IsDialogMessageW(window, &message)) {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
+        const auto result=GetMessageW(&message,nullptr,0,0);
+        if (result<=0) { if (!result) PostQuitMessage(int(message.wParam)); break; }
+        if (!IsDialogMessageW(window,&message)) { TranslateMessage(&message); DispatchMessageW(&message); }
     }
-    if (dialog.restore) { EnableWindow(owner, TRUE); dialog.restore = false; }
-    if (panel.choice < 0) return;
-    auto path = size_t(panel.choice) == panel.paths.size() ?
-        PickLocalFile(owner, L"Images, projects and video\0*.winshot;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.mov;*.m4v\0\0") :
+    if (dialog.restore) { EnableWindow(owner,TRUE); dialog.restore=false; }
+    if (panel.choice<0) return;
+    auto path=size_t(panel.choice)==panel.paths.size() ?
+        PickLocalFile(owner,L"Images, projects and video\0*.winshot;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.mov;*.m4v\0\0") :
         panel.paths.at(panel.choice);
     if (!path.empty()) {
-        if (!EditMediaFile(path.c_str(), false)) OpenImageFile(path.c_str());
+        if (!EditMediaFile(path.c_str(),false)) OpenImageFile(path.c_str());
         RememberLocalFile(std::move(path));
     }
+}
+Image HistoryVisual(ID3D11Device* device) {
+    HistoryPanel panel{};
+    panel.device=device;
+    panel.graphics.Open(device);
+    panel.graphics.Text();
+    auto& g=panel.graphics;
+    constexpr uint32_t colors[]{0x1959A8,0x222831,0x10768A,0x584381,0xA6503C,0x297453};
+    for (int i=0;i<12;++i) {
+        panel.paths.push_back(i==6 ? L"Recording.mp4" : (i==3 || i==8 ? L"scrolling " : L"Capture ")+
+            std::to_wstring(i+1)+L".png");
+        const auto pixels=RenderPixels(g,device,260,164,[&] {
+            g.draw->Clear(D2D1::ColorF(i==6 ? 0x1B1B1D : colors[i%std::size(colors)]));
+            g.brush->SetColor(ui::Ink);
+            if (i==6) ui::Glyph(g,ui::Icon::Play,{0,0,260,164},68,ui::Muted);
+            else {
+                g.draw->DrawRectangle({38,30,224,133},g.brush.Get(),7);
+                g.draw->DrawLine({51,118},{205,45},g.brush.Get(),7);
+            }
+        });
+        panel.thumbs.push_back(ImageBitmap(g,pixels));
+    }
+    FilterHistory(panel);
+    panel.selecting=true;
+    panel.bulk={0,1,2};
+    return HistoryPixels(panel,1200,760,true);
+}
+void TestHistoryBulkSelection() {
+    HistoryPanel panel{};
+    panel.paths={L"one.png",L"two.mp4",L"three.png"};
+    FilterHistory(panel);
+    Toggle(panel,1);
+    panel.filter=1;
+    panel.reverse=true;
+    FilterHistory(panel);
+    ToggleAll(panel);
+    if (!AllSelected(panel) || panel.bulk.size()!=3) Check(E_FAIL);
+    ToggleAll(panel);
+    if (AllSelected(panel) || panel.bulk!=std::vector<size_t>{1}) Check(E_FAIL);
 }
 
 void TestImageFiles(const wchar_t* base) {

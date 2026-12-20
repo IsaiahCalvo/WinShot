@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "platform": "windows",
+  "comparison_track": "windows-desktop-v1.7.0",
+  "version": "WinShot X Windows desktop v1.7.0",
+  "environment": "Windows x64 | local package verification | isolated hidden desktop",
+  "limitations": [
+    "The readiness and memory results use binaries extracted from the exact candidate MSIX.",
+    "The MSIX is the local unsigned Store upload package. Store certification and installed Explorer activation are outside the run."
+  ],
+  "observations": {
+    "zip_size": {
+      "value": 67515609,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-v1.7.0-portable-x64-zip-download",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, portable ZIP)"
+    },
+    "expanded_size": {
+      "value": 158889823,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-v1.7.0-portable-x64-expanded-zip",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, portable ZIP)"
+    },
+    "msix_size": {
+      "value": 66409234,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-v1.7.0-msix-x64-download",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, MSIX)"
+    },
+    "expanded_msix_size": {
+      "value": 154697827,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-v1.7.0-expanded-msix-x64",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, MSIX)"
+    },
+    "native_tray_ready": {
+      "value": 152.21,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-v1.7.0-msix-native-host-ready-five-starts",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, msix-footprint.log)"
+    },
+    "native_tray_idle_private": {
+      "value": 6037504,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-v1.7.0-msix-native-host-private-bytes-after-6s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, msix-footprint.log)"
+    },
+    "windows_release_tests_passed": {
+      "value": 4029,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "windows-v1.7.0-desktop-release-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, windows-final.trx)"
+    },
+    "windows_release_tests_skipped": {
+      "value": 2,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "windows-v1.7.0-desktop-release-suite",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, windows-final.trx)"
+    },
+    "windows_release_tests_failed": {
+      "value": 0,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "windows-v1.7.0-desktop-release-suite",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (v1.7.0 local verification, windows-final.trx)"
+    }
+  }
+}

@@ -10,15 +10,28 @@ final class SettingsWindow: NSWindowController {
     private let status = NSTextField(wrappingLabelWithString: "")
     private let tabs = NSTabView(frame: .zero)
     private var monitor: Any?
+    private var navigation: [ChromeButton] = []
+    private var commitFields: [String: () -> Void] = [:]
 
     init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
         value = settings
         self.update = update
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 580, height: 430),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 660, height: 720),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
+        configure(window, settings: settings, conflicts: conflicts)
+        window.center()
+    }
+
+    private func configure(_ window: NSWindow, settings: Settings, conflicts: [Command]) {
+        window.contentView = nil
+        for item in tabs.tabViewItems { tabs.removeTabViewItem(item) }
+        commitFields.removeAll()
         window.title = "WinShot X — Settings"
         window.isReleasedWhenClosed = false
+        window.backgroundColor = ShippedChrome.canvas
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: .darkAqua)
         tabs.tabViewType = .noTabsNoBorder
         func tab(_ name: String) -> NSStackView {
             let item = NSTabViewItem(identifier: name)
@@ -28,7 +41,7 @@ final class SettingsWindow: NSWindowController {
             contents.alignment = .leading
             contents.spacing = 10
             contents.edgeInsets = NSEdgeInsets(top: 17, left: 22, bottom: 17, right: 22)
-            item.view = contents
+            item.view = SettingsPage(contents)
             tabs.addTabViewItem(item)
             return contents
         }
@@ -38,38 +51,148 @@ final class SettingsWindow: NSWindowController {
             label.font = .systemFont(ofSize: 13, weight: .semibold)
             return label
         }
+        func card(_ title: String, in page: NSStackView) -> NSStackView {
+            let view = NSStackView(views: [heading(title)])
+            view.orientation = .vertical
+            view.alignment = .leading
+            view.spacing = 6
+            view.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+            view.wantsLayer = true
+            view.layer?.backgroundColor = ShippedChrome.chrome.cgColor
+            view.layer?.borderColor = ShippedChrome.line.cgColor
+            view.layer?.borderWidth = 1
+            view.layer?.cornerRadius = 14
+            page.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -44).isActive = true
+            return view
+        }
         let stack = tab("General")
+        let shortcuts = card("Global shortcuts", in: tab("Shortcuts"))
+        let quickPage = card("Quick Access", in: tab("Quick Access"))
+        let recording = card("Recording", in: tab("Recording"))
+        let files = card("Screenshot files", in: tab("Screenshots"))
+        let annotate = card("Keyboard shortcuts", in: tab("Annotate"))
+        let access = card("Permissions", in: tab("Advanced"))
+        let about = card("WinShot X", in: tab("About"))
+        let behavior = card("App behavior", in: stack)
         let service = SMAppService.mainApp
-        let login = ToggleButton("Launch at login", isOn: service.status == .enabled || service.status == .requiresApproval) { enabled in
+        let login = ToggleButton("Start WinShot at login", isOn: service.status == .enabled || service.status == .requiresApproval) { enabled in
             do {
                 if enabled { try service.register() }
                 else { try service.unregister() }
                 if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             } catch { NSApp.presentError(error) }
         }
-        stack.addArrangedSubview(login)
-        stack.setCustomSpacing(16, after: login)
-        stack.addArrangedSubview(heading("After a screenshot"))
-        let actions = NSStackView()
-        for action in AfterCapture.allCases {
-            let title = action == .thumbnail ? "Show Quick Access" : action.rawValue.capitalized
-            let button = ToggleButton(title, isOn: settings.after.contains(action)) { [weak self] enabled in
-                guard let self else { return }
-                if enabled { self.value.after.insert(action) }
-                else { self.value.after.remove(action) }
-                self.apply()
+        func toggle(_ title: String, _ key: WritableKeyPath<Settings, Bool?>, fallback: Bool = false) -> ToggleButton {
+            ToggleButton(title, isOn: settings[keyPath: key] ?? fallback) { [weak self] enabled in
+                self?.value[keyPath: key] = enabled
+                self?.apply()
             }
-            actions.addArrangedSubview(button)
         }
-        stack.addArrangedSubview(actions)
-        stack.setCustomSpacing(16, after: actions)
-        stack.addArrangedSubview(heading("History and Quick Access"))
-        stack.addArrangedSubview(ToggleButton("Keep local history", isOn: settings.keepHistory) { [weak self] in
-            self?.value.keepHistory = $0
+        func rule(in card: NSStackView) {
+            let line = ShippedChrome.surface(ShippedChrome.line)
+            card.addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -28).isActive = true
+            line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        }
+        let sounds = toggle("Play a capture sound", \.playSounds)
+        for control in [login, toggle("Check for updates on startup", \.checkForUpdates), sounds] {
+            behavior.addArrangedSubview(control)
+            control.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -28).isActive = true
+            rule(in: behavior)
+        }
+        let shutter = NSPopUpButton()
+        for sound in ShutterSound.allCases {
+            shutter.menu?.addItem(PropertyMenuItem(title: sound.rawValue) { [weak self, weak sounds] in
+                self?.value.shutterSound = sound
+                if sounds?.state == .on { sound.play() }
+                self?.apply()
+            })
+        }
+        shutter.selectItem(withTitle: (settings.shutterSound ?? .default).rawValue)
+        shutter.setAccessibilityLabel("Shutter sound")
+        behavior.addArrangedSubview(NSStackView(views: [ShippedChrome.label("Shutter sound", size: 12), shutter]))
+        rule(in: behavior)
+        let menuBar = toggle("Show the menu bar icon", \.showMenuBar, fallback: true)
+        behavior.addArrangedSubview(menuBar)
+        menuBar.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -28).isActive = true
+        behavior.addArrangedSubview(ShippedChrome.label("When hidden, shortcuts still work. Open winshot://settings to return here.",
+                                                       size: 11, color: ShippedChrome.muted))
+        rule(in: behavior)
+        let folder = NSTextField(string: settings.saveFolder.path)
+        folder.setAccessibilityLabel("Export location")
+        folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        commitFields["General"] = { [weak self, weak folder] in
+            guard let path = folder?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return }
+            let expanded = (path as NSString).expandingTildeInPath
+            if expanded.hasPrefix("/") { self?.value.saveFolder = URL(fileURLWithPath: expanded, isDirectory: true) }
+        }
+        let browse = ChromeButton("Browse…", width: 84) { [weak self, weak folder] in
+            let picker = NSOpenPanel()
+            picker.canChooseFiles = false
+            picker.canChooseDirectories = true
+            picker.canCreateDirectories = true
+            picker.directoryURL = self?.value.saveFolder
+            guard picker.runModal() == .OK, let url = picker.url else { return }
+            self?.value.saveFolder = url
+            folder?.stringValue = url.path
             self?.apply()
-        })
+        }
+        browse.face = ShippedChrome.raised
+        let export = NSStackView(views: [ShippedChrome.label("Export location", size: 12), folder, browse])
+        export.spacing = 10
+        behavior.addArrangedSubview(export)
+        export.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -28).isActive = true
+        rule(in: behavior)
+        let hideIcons = toggle("Hide desktop icons while capturing", \.hideDesktopIcons)
+        behavior.addArrangedSubview(hideIcons)
+        hideIcons.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -28).isActive = true
+
+        let after = card("After capture", in: stack)
+        after.addArrangedSubview(ShippedChrome.label("Choose any combination of actions for each capture type.", size: 11,
+                                                     color: ShippedChrome.muted))
+        func matrixRow(_ label: String, _ screenshot: NSView, _ recording: NSView) {
+            let rowLabel = ShippedChrome.label(label, size: 12)
+            let row = NSView()
+            let children = [rowLabel, screenshot, recording]
+            for view in children {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(view)
+                view.centerYAnchor.constraint(equalTo: row.centerYAnchor).isActive = true
+            }
+            after.addArrangedSubview(row)
+            NSLayoutConstraint.activate([
+                row.widthAnchor.constraint(equalTo: after.widthAnchor, constant: -28),
+                row.heightAnchor.constraint(equalToConstant: 23),
+                rowLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+                screenshot.centerXAnchor.constraint(equalTo: row.trailingAnchor, constant: -156),
+                recording.centerXAnchor.constraint(equalTo: row.trailingAnchor, constant: -52)
+            ])
+        }
+        matrixRow("Action", ShippedChrome.label("Screenshot", size: 12), ShippedChrome.label("Recording", size: 12))
+        func actionToggle(_ action: AfterCapture?, _ title: String, forRecording: Bool) -> NSView {
+            guard let action else { return ShippedChrome.label("—", size: 12, color: ShippedChrome.muted) }
+            let enabled = forRecording ? (settings.recordingAfter ?? Settings.defaultRecordingActions) : settings.after
+            let button = ToggleButton("", isOn: enabled.contains(action)) { [weak self] on in
+                guard let self else { return }
+                var actions = forRecording ? (value.recordingAfter ?? Settings.defaultRecordingActions) : value.after
+                if on { actions.insert(action) } else { actions.remove(action) }
+                if forRecording { value.recordingAfter = actions } else { value.after = actions }
+                apply()
+            }
+            button.setAccessibilityLabel("\(forRecording ? "Recording" : "Screenshot"): \(title)")
+            return button
+        }
+        let actions: [(String, AfterCapture?, AfterCapture?)] = [
+            ("Show the Quick Access card", .thumbnail, .thumbnail), ("Copy file to clipboard", .copy, .copy),
+            ("Save to export location", .save, nil), ("Open the annotation editor", .edit, nil),
+            ("Pin to the screen", .pin, nil), ("Open the recording editor", nil, .edit)
+        ]
+        for (title, screenshot, recording) in actions {
+            matrixRow(title, actionToggle(screenshot, title, forRecording: false), actionToggle(recording, title, forRecording: true))
+        }
         let quick = settings.quickAccess ?? .standard
-        stack.addArrangedSubview(ToggleButton("Show Quick Access on the left", isOn: quick.onLeft) { [weak self] enabled in
+        quickPage.addArrangedSubview(ToggleButton("Show Quick Access on the left", isOn: quick.onLeft) { [weak self] enabled in
             guard let self else { return }
             var options = self.value.quickAccess ?? .standard
             options.onLeft = enabled
@@ -79,37 +202,29 @@ final class SettingsWindow: NSWindowController {
         let timeout = NSTextField(string: String(quick.timeout))
         timeout.widthAnchor.constraint(equalToConstant: 52).isActive = true
         timeout.setAccessibilityLabel("Quick Access timeout in seconds")
-        stack.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Dismiss after"), timeout,
-            NSTextField(labelWithString: "seconds"),
-            ActionButton("Apply") { [weak self, weak timeout] in
-                guard let self, let timeout else { return }
-                var options = self.value.quickAccess ?? .standard
-                options.timeout = min(300, max(0, timeout.integerValue))
-                timeout.integerValue = options.timeout
-                self.value.quickAccess = options
-                self.apply()
-            }]))
-        let timeoutHelp = NSTextField(labelWithString: "Set to 0 to keep Quick Access open.")
-        timeoutHelp.textColor = .secondaryLabelColor
-        timeoutHelp.font = .systemFont(ofSize: 11)
-        stack.addArrangedSubview(timeoutHelp)
+        let width = NSTextField(string: String(quick.sizePercent ?? 50))
+        width.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        width.setAccessibilityLabel("Card size percentage")
+        quickPage.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Card size"), width,
+                                                        NSTextField(labelWithString: "%")]))
+        quickPage.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Dismiss after"), timeout,
+                                                        NSTextField(labelWithString: "seconds")]))
+        commitFields["Quick Access"] = { [weak self, weak timeout, weak width] in
+            guard let self, let timeout, let width else { return }
+            var options = self.value.quickAccess ?? .standard
+            options.timeout = min(300, max(0, timeout.integerValue))
+            options.sizePercent = min(100, max(0, width.integerValue))
+            self.value.quickAccess = options
+        }
+        let timeoutHelp = ShippedChrome.label("Set to 0 to keep Quick Access open.", size: 11, color: ShippedChrome.muted)
+        quickPage.addArrangedSubview(timeoutHelp)
 
-        let files = tab("Files")
-        let folder = NSTextField(labelWithString: settings.saveFolder.path)
-        folder.lineBreakMode = .byTruncatingMiddle
-        files.addArrangedSubview(NSStackView(views: [
-            ActionButton("Save Folder…") { [weak self, weak folder] in
-                let picker = NSOpenPanel()
-                picker.canChooseFiles = false
-                picker.canChooseDirectories = true
-                guard picker.runModal() == .OK, let url = picker.url else { return }
-                self?.value.saveFolder = url
-                folder?.stringValue = url.path
-                self?.apply()
-            }, folder
-        ]))
         let timer = NSTextField(string: String(settings.timer))
         timer.widthAnchor.constraint(equalToConstant: 45).isActive = true
+        files.addArrangedSubview(ToggleButton("Keep local history", isOn: settings.keepHistory) { [weak self] in
+            self?.value.keepHistory = $0
+            self?.apply()
+        })
         let historyLimit = NSTextField(string: String(settings.historyLimit))
         historyLimit.widthAnchor.constraint(equalToConstant: 55).isActive = true
         files.addArrangedSubview(NSStackView(views: [
@@ -134,25 +249,58 @@ final class SettingsWindow: NSWindowController {
                 preview?.stringValue = Self.preview(self.value)
                 self.apply()
             }]))
+        commitFields["Screenshots"] = { [weak self, weak timer, weak historyLimit, weak template] in
+            guard let self, let timer, let historyLimit, let template else { return }
+            value.timer = min(60, max(1, timer.integerValue))
+            value.historyLimit = min(10_000, max(1, historyLimit.integerValue))
+            value.filenameTemplate = template.stringValue
+        }
         files.addArrangedSubview(preview)
         files.addArrangedSubview(NSTextField(labelWithString: "Use {date} and {id} in file names."))
 
-        let recording = tab("Recording")
         let initial = settings.recording ?? .standard
         let toggles: [(String, WritableKeyPath<RecordingOptions, Bool>)] = [
             ("System audio", \.systemAudio), ("Microphone", \.microphone), ("Camera", \.camera),
             ("Show cursor", \.cursor), ("Show clicks", \.clicks), ("Show shortcuts", \.shortcutOverlay)
         ]
+        let recGeneral = NSStackView()
+        let recVideo = NSStackView()
+        let recGIF = NSStackView()
+        let recPages = [recGeneral, recVideo, recGIF]
+        for page in recPages {
+            page.orientation = .vertical
+            page.alignment = .leading
+            page.spacing = 10
+        }
+        let recNav = NSStackView()
+        for (index, title) in ["General", "Video", "GIF"].enumerated() {
+            let button = ChromeButton(title, width: 78) { [weak recGeneral, weak recVideo, weak recGIF, weak recNav] in
+                for (pageIndex, page) in [recGeneral, recVideo, recGIF].enumerated() { page?.isHidden = pageIndex != index }
+                for (buttonIndex, view) in (recNav?.arrangedSubviews ?? []).enumerated() {
+                    (view as? ChromeButton)?.selected = buttonIndex == index
+                }
+            }
+            button.selected = index == 0
+            recNav.addArrangedSubview(button)
+        }
+        recording.addArrangedSubview(recNav)
+        recPages.forEach(recording.addArrangedSubview)
+        recVideo.isHidden = true
+        recGIF.isHidden = true
+        recGeneral.addArrangedSubview(heading("Recording behavior"))
         for (title, key) in toggles {
-            recording.addArrangedSubview(ToggleButton(title, isOn: initial[keyPath: key]) { [weak self] enabled in
+            recGeneral.addArrangedSubview(ToggleButton(title, isOn: initial[keyPath: key]) { [weak self] enabled in
                 self?.changeRecording { $0[keyPath: key] = enabled }
             })
         }
-        recording.addArrangedSubview(ToggleButton("60 frames per second", isOn: initial.fps == 60) { [weak self] enabled in
+        recVideo.addArrangedSubview(ToggleButton("60 frames per second", isOn: initial.fps == 60) { [weak self] enabled in
             self?.changeRecording { $0.fps = enabled ? 60 : 30 }
         })
 
-        let access = tab("Permissions")
+        recGIF.addArrangedSubview(ShippedChrome.label("Recordings export to GIF at up to 30 FPS."))
+        annotate.addArrangedSubview(ActionButton("Restore annotation shortcuts") { UserDefaults.standard.removeObject(forKey: "editorToolShortcuts") })
+        about.addArrangedSubview(ShippedChrome.label(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+
         for kind in CapturePermissions.Kind.allCases {
             let row = NSStackView(views: [NSTextField(labelWithString: kind.title),
                 ActionButton("Open System Settings") { kind.openSettings() }])
@@ -162,8 +310,6 @@ final class SettingsWindow: NSWindowController {
             access.addArrangedSubview(explanation)
         }
 
-        let shortcuts = tab("Shortcuts")
-        shortcuts.addArrangedSubview(NSTextField(labelWithString: "Global shortcuts"))
         let entries = NSStackView()
         entries.orientation = .vertical
         entries.alignment = .leading
@@ -173,7 +319,7 @@ final class SettingsWindow: NSWindowController {
         }
         for (command, label) in rows {
             let name = NSTextField(labelWithString: command.rawValue.replacingOccurrences(of: "-", with: " ").capitalized)
-            name.widthAnchor.constraint(equalToConstant: 160).isActive = true
+            name.widthAnchor.constraint(equalToConstant: 220).isActive = true
             let row = NSStackView(views: [
                 name, label, ActionButton("Change") { [weak self, weak label] in
                     guard let self, let label else { return }
@@ -187,13 +333,7 @@ final class SettingsWindow: NSWindowController {
             label.widthAnchor.constraint(equalToConstant: 92).isActive = true
             entries.addArrangedSubview(row)
         }
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.documentView = entries
-        entries.setFrameSize(entries.fittingSize)
-        shortcuts.addArrangedSubview(scroll)
-        scroll.widthAnchor.constraint(equalTo: shortcuts.widthAnchor, constant: -44).isActive = true
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
+        shortcuts.addArrangedSubview(entries)
         shortcuts.addArrangedSubview(ActionButton("Reset Shortcuts") { [weak self] in
             guard let self else { return }
             self.value.shortcuts = Shortcut.defaults
@@ -204,39 +344,134 @@ final class SettingsWindow: NSWindowController {
         status.widthAnchor.constraint(lessThanOrEqualTo: shortcuts.widthAnchor, constant: -44).isActive = true
         showConflicts(conflicts)
         let root = NSView(frame: window.contentView?.bounds ?? .zero)
-        let navigation = NSSegmentedControl(labels: tabs.tabViewItems.map(\.label), trackingMode: .selectOne,
-                                           target: self, action: #selector(changeTab(_:)))
-        navigation.selectedSegment = 0
-        navigation.segmentStyle = .rounded
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        navigation.translatesAutoresizingMaskIntoConstraints = false
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(navigation)
-        root.addSubview(tabs)
-        root.addSubview(separator)
+        let images = ["Gear", "Keyboard", "TaskView", "Video", "Camera", "Pen", "Sliders", "Info"]
+        let widths: [CGFloat] = [66, 72, 92, 78, 91, 74, 76, 58]
+        navigation = tabs.tabViewItems.enumerated().map { index, item in
+            let chip = ChromeButton(item.label, glyph: images[index], width: widths[index], height: 38) { [weak self] in
+                self?.changeTab(index)
+            }
+            chip.iconAbove = true
+            chip.glyphSize = 14
+            chip.font = ShippedChrome.font(11)
+            chip.selectedEdge = .clear
+            return chip
+        }
+        navigation.first?.selected = true
+        let bar = NSStackView(views: navigation)
+        bar.spacing = 0
+        let separator = ShippedChrome.surface(ShippedChrome.line)
+        let bottomRule = ShippedChrome.surface(ShippedChrome.line)
+        let restore = ChromeButton("Restore defaults", width: 120) { [weak self] in self?.restoreDefaults() }
+        let close = ChromeButton("Close", width: 70) { [weak self] in self?.close() }
+        close.keyEquivalent = "\u{1b}"
+        restore.face = ShippedChrome.raised
+        close.face = ShippedChrome.raised
+        let done = ChromeButton("Done", width: 70) { [weak self] in
+            guard let self else { return }
+            commitFields[tabs.selectedTabViewItem?.label ?? ""]?()
+            apply()
+            closeWindow()
+        }
+        done.makePrimary()
+        done.keyEquivalent = "\r"
+        let footer = NSStackView(views: [restore, NSView(), close, done])
+        footer.distribution = .fill
+        footer.spacing = 8
+        for view in [bar, separator, tabs, bottomRule, footer] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            navigation.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            navigation.topAnchor.constraint(equalTo: root.topAnchor, constant: 15),
-            separator.topAnchor.constraint(equalTo: navigation.bottomAnchor, constant: 13),
+            bar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            bar.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
+            separator.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8),
+            separator.heightAnchor.constraint(equalToConstant: 1),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             tabs.topAnchor.constraint(equalTo: separator.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabs.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            tabs.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            tabs.bottomAnchor.constraint(equalTo: bottomRule.topAnchor),
+            bottomRule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomRule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomRule.heightAnchor.constraint(equalToConstant: 1),
+            bottomRule.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8)
         ])
-        window.minSize = CGSize(width: 570, height: 440)
+        window.contentMinSize = CGSize(width: 620, height: 560)
         window.contentView = windowMaterial(content: root)
-        window.center()
     }
 
     required init?(coder: NSCoder) { nil }
-    @objc private func changeTab(_ sender: NSSegmentedControl) {
-        guard tabs.tabViewItems.indices.contains(sender.selectedSegment) else { return }
-        tabs.selectTabViewItem(at: sender.selectedSegment)
+
+    private func closeWindow() { close() }
+
+    var selectedPage: String? { tabs.selectedTabViewItem?.label }
+    var pageCount: Int { tabs.numberOfTabViewItems }
+
+    func changeTab(_ index: Int) {
+        if tabs.selectedTabViewItem !== tabs.tabViewItem(at: index), let commit = commitFields[selectedPage ?? ""] {
+            commit()
+            apply()
+        }
+        tabs.selectTabViewItem(at: index)
+        for (offset, button) in navigation.enumerated() { button.selected = offset == index }
     }
+
+    private func restoreDefaults() {
+        guard let window, let page = selectedPage, let item = tabs.selectedTabViewItem else { return }
+        let index = tabs.indexOfTabViewItem(item)
+        let alert = NSAlert()
+        alert.messageText = "Restore defaults"
+        guard page != "About", page != "Advanced" else {
+            alert.informativeText = "The \(page) tab has no settings to restore."
+            alert.beginSheetModal(for: window)
+            return
+        }
+        alert.informativeText = "Reset every setting on the \(page) tab to its default?"
+        alert.addButton(withTitle: "Restore")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.resetTab(at: index) }
+        }
+    }
+
+    private func resetTab(at index: Int) {
+        let baseline = Settings()
+        switch tabs.selectedTabViewItem?.label {
+        case "General":
+            value.after = baseline.after
+            value.recordingAfter = nil
+            value.checkForUpdates = nil
+            value.playSounds = nil
+            value.shutterSound = nil
+            value.showMenuBar = nil
+            value.hideDesktopIcons = nil
+            let login = SMAppService.mainApp
+            if login.status == .enabled || login.status == .requiresApproval {
+                do { try login.unregister() } catch { NSApp.presentError(error) }
+            }
+            value.saveFolder = baseline.saveFolder
+        case "Shortcuts": value.shortcuts = baseline.shortcuts
+        case "Quick Access": value.quickAccess = nil
+        case "Recording": value.recording = nil
+        case "Screenshots":
+            value.keepHistory = baseline.keepHistory
+            value.timer = baseline.timer
+            value.historyLimit = baseline.historyLimit
+            value.filenameTemplate = baseline.filenameTemplate
+        case "Annotate": UserDefaults.standard.removeObject(forKey: "editorToolShortcuts")
+        default: return
+        }
+        guard let window else { return }
+        let conflicts = update?(value) ?? []
+        configure(window, settings: value, conflicts: conflicts)
+        tabs.selectTabViewItem(at: index)
+        for (offset, button) in navigation.enumerated() { button.selected = offset == index }
+    }
+
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     private static func preview(_ value: Settings) -> String {
@@ -305,19 +540,66 @@ final class SettingsWindow: NSWindowController {
     }
 }
 
-private final class ToggleButton: NSButton {
+private final class ToggleButton: ChromeButton {
     private let changed: (Bool) -> Void
 
     init(_ title: String, isOn: Bool, changed: @escaping (Bool) -> Void) {
         self.changed = changed
-        super.init(frame: .zero)
-        self.title = title
-        setButtonType(.switch)
+        let font = ShippedChrome.font(12)
+        let width = title.isEmpty ? 36 : ceil((title as NSString).size(withAttributes: [.font: font]).width) + 58
+        super.init(title, width: width, height: 23, run: {})
+        self.font = font
+        textLeft = true
+        hoverFace = .clear
+        pressFace = .clear
+        setButtonType(.pushOnPushOff)
         state = isOn ? .on : .off
         target = self
-        action = #selector(press)
+        action = #selector(changeToggle)
     }
 
     required init?(coder: NSCoder) { nil }
-    @objc private func press() { changed(state == .on) }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let track = CGRect(x: bounds.maxX - 36, y: bounds.midY - 10, width: 36, height: 20)
+        let enabled = state == .on
+        (enabled ? ShippedChrome.accent : ShippedChrome.field).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 10, yRadius: 10).fill()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: CGRect(x: enabled ? track.maxX - 18 : track.minX + 2, y: track.minY + 2,
+                                   width: 16, height: 16)).fill()
+    }
+
+    @objc private func changeToggle() { needsDisplay = true; changed(state == .on) }
+}
+
+private final class SettingsPage: NSScrollView {
+    private final class TopDown: NSView { override var isFlipped: Bool { true } }
+    private let stack: NSStackView
+
+    init(_ stack: NSStackView) {
+        self.stack = stack
+        super.init(frame: .zero)
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        let document = TopDown()
+        document.addSubview(stack)
+        documentView = document
+    }
+
+    required init?(coder: NSCoder) { nil }
+    override func layout() {
+        super.layout()
+        let width = contentView.bounds.width
+        guard width > 0 else { return }
+        var frame = stack.frame
+        frame.size.width = width
+        if stack.frame != frame { stack.frame = frame }
+        let height = stack.fittingSize.height
+        let documentFrame = CGRect(x: 0, y: 0, width: width, height: max(height, contentView.bounds.height))
+        if documentView?.frame != documentFrame { documentView?.frame = documentFrame }
+        frame.size.height = height
+        if stack.frame != frame { stack.frame = frame }
+    }
 }

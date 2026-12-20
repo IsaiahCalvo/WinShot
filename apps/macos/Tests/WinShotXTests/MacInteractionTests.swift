@@ -66,14 +66,19 @@ final class MacInteractionTests: XCTestCase {
                    edit: { actions.append("Edit") }, pin: { actions.append("Pin") }, text: { actions.append("OCR") })
         let root = try XCTUnwrap(panel.panel?.contentView)
         let buttons = descendants(root, NSButton.self)
-        for title in ["Copy", "Save", "Edit", "Pin", "OCR"] {
+        for title in ["Copy", "Save", "Edit", "Pin"] {
             try XCTUnwrap(buttons.first { $0.title == title }).performClick(nil)
         }
+        let menu = try XCTUnwrap(root.menu)
+        let extract = try XCTUnwrap(menu.item(withTitle: "Extract text"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(extract.action), to: extract.target, from: extract))
         XCTAssertEqual(actions, ["Copy", "Save", "Edit", "Pin", "OCR"])
+        try XCTUnwrap(buttons.first { $0.title == "Close" }).performClick(nil)
+        XCTAssertNil(panel.panel)
     }
 
     @MainActor
-    func testHistorySearchAndDoubleClickOpenTheSelectedFile() throws {
+    func testHistorySearchAndEnterOpenTheSelectedFile() throws {
         _ = NSApplication.shared
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -84,13 +89,17 @@ final class MacInteractionTests: XCTestCase {
         let history = HistoryWindow(store: store) { opened = $0 }
         let root = try XCTUnwrap(history.window?.contentView)
         let search = try XCTUnwrap(descendants(root, NSSearchField.self).first)
-        let table = try XCTUnwrap(descendants(root, NSTableView.self).first)
-        XCTAssertEqual(table.numberOfRows, 2)
+        let grid = try XCTUnwrap(descendants(root, HistoryGrid.self).first)
+        XCTAssertEqual(history.collectionView(grid, numberOfItemsInSection: 0), 2)
         search.stringValue = "PNG"
         history.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
-        XCTAssertEqual(table.numberOfRows, 1)
-        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(table.doubleAction), to: table.target, from: table))
+        XCTAssertEqual(history.collectionView(grid, numberOfItemsInSection: 0), 1)
+        grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)]
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                  timestamp: 0, windowNumber: 0, context: nil,
+                                                  characters: "\r", charactersIgnoringModifiers: "\r",
+                                                  isARepeat: false, keyCode: 36))
+        grid.keyDown(with: enter)
         XCTAssertEqual(opened?.pathExtension, "png")
     }
 

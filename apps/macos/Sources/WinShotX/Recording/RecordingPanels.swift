@@ -1,0 +1,210 @@
+import AppKit
+
+final class RecordingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    static func floating(size: CGSize, canActivate: Bool) -> RecordingPanel {
+        let mask: NSWindow.StyleMask = canActivate ? .borderless : [.borderless, .nonactivatingPanel]
+        let panel = RecordingPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: mask,
+                                   backing: .buffered, defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        return panel
+    }
+
+    static func controlBar(timer: NSTextField, pause: @escaping () -> Void, restart: @escaping () -> Void,
+                           stop: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
+        let size = CGSize(width: 238, height: 40)
+        let panel = floating(size: size, canActivate: false)
+        panel.title = "Recording"
+        panel.isMovableByWindowBackground = true
+        let root = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96), radius: 20,
+                                         border: ShippedChrome.line)
+        root.frame = CGRect(origin: .zero, size: size)
+        panel.contentView = root
+        timer.frame = CGRect(x: 9, y: 10, width: 68, height: 20)
+        timer.font = NSFont(name: "Consolas", size: 14) ?? .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        timer.textColor = ShippedChrome.ink
+        timer.alignment = .center
+        timer.setAccessibilityLabel("Elapsed time")
+        root.addSubview(timer)
+        var paused = false
+        let toggler = ChromeButton("Pause or resume", width: 38, height: 32, glyphOnly: true) { [weak timer] in
+            paused.toggle()
+            timer?.textColor = paused ? ShippedChrome.color(0xFFFF9F0A) : ShippedChrome.ink
+            pause()
+        }
+        toggler.fallbackSymbol = "pause.fill"
+        toggler.onFallbackSymbol = "play.fill"
+        toggler.onFace = ShippedChrome.line
+        toggler.setButtonType(.pushOnPushOff)
+        toggler.frame.origin = CGPoint(x: 77, y: 4)
+        root.addSubview(toggler)
+        let controls: [(String, String?, () -> Void)] = [
+            ("Restart", "Refresh", restart), ("Stop", nil, stop), ("Discard", "Trash", discard)
+        ]
+        for (index, control) in controls.enumerated() {
+            let button = ChromeButton(control.0, glyph: control.1, width: 38, height: 32, glyphOnly: true, run: control.2)
+            if index == 1 {
+                button.fallbackSymbol = "stop.fill"
+                button.ink = ShippedChrome.color(0xFFFF6B60)
+                button.keyEquivalent = "\u{1b}"
+                button.keyEquivalentModifierMask = []
+            } else if index == 2 {
+                button.keyEquivalent = "\u{1b}"
+                button.keyEquivalentModifierMask = .shift
+            }
+            button.frame.origin = CGPoint(x: 115 + CGFloat(index) * 38, y: 4)
+            root.addSubview(button)
+        }
+        return panel
+    }
+}
+
+@MainActor
+final class RecordingChoice {
+    private static let ratios: [(String, Double?)] = [
+        ("Freeform", nil), ("1:1", 1), ("5:4", 1.25), ("4:3", 4.0 / 3), ("7:5", 1.4),
+        ("3:2", 1.5), ("16:10", 1.6), ("16:9", 16.0 / 9), ("1.85:1", 1.85), ("2.35:1", 2.35),
+        ("4:5", 0.8), ("3:4", 0.75), ("2:3", 2.0 / 3), ("9:16", 9.0 / 16)
+    ]
+
+    let panel: RecordingPanel
+    private var options: RecordingOptions
+    private let pixelSize: CGSize
+    private let dimensions = ShippedChrome.label("", size: 15, weight: .semibold)
+    private var result: (RecordingOptions, Bool)?
+
+    init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool) {
+        options = defaults
+        pixelSize = pixels
+        let size = CGSize(width: 476, height: 185)
+        panel = RecordingPanel.floating(size: size, canActivate: true)
+        panel.title = "Recording"
+        let root = NSView(frame: CGRect(origin: .zero, size: size))
+        panel.contentView = root
+
+        let bar = ShippedChrome.surface(ShippedChrome.canvas, radius: 14)
+        bar.frame = CGRect(x: 0, y: 129, width: 476, height: 56)
+        root.addSubview(bar)
+        dimensions.frame = CGRect(x: 8, y: 17, width: 128, height: 22)
+        dimensions.alignment = .center
+        bar.addSubview(dimensions)
+        updateDimensions()
+        let rule = ShippedChrome.surface(ShippedChrome.line)
+        rule.frame = CGRect(x: 135, y: 14, width: 1, height: 28)
+        bar.addSubview(rule)
+
+        let aspect = NSPopUpButton(frame: CGRect(x: 142, y: 14, width: 82, height: 28))
+        aspect.isBordered = false
+        aspect.font = ShippedChrome.font(12)
+        let menu = NSMenu()
+        for (title, ratio) in Self.ratios {
+            menu.addItem(PropertyMenuItem(title: title) { [weak self] in
+                self?.options.ratio = ratio
+                self?.updateDimensions()
+            })
+        }
+        aspect.menu = menu
+        if let index = Self.ratios.firstIndex(where: { $0.1 == options.ratio }) { aspect.selectItem(at: index) }
+        aspect.setAccessibilityLabel("Aspect ratio")
+        bar.addSubview(aspect)
+        let toggles: [(String, String?, String?, WritableKeyPath<RecordingOptions, Bool>)] = [
+            ("Microphone", nil, "mic", \.microphone), ("System audio", nil, "speaker.wave.2", \.systemAudio),
+            ("Webcam", "Video", nil, \.camera), ("Highlight clicks", nil, "cursorarrow.click", \.clicks),
+            ("Show keystrokes", "Keyboard", nil, \.shortcutOverlay)
+        ]
+        for (index, toggle) in toggles.enumerated() {
+            let button = ChromeButton(toggle.0, glyph: toggle.1, width: 40, height: 36, glyphOnly: true) { [weak self] in
+                self?.options[keyPath: toggle.3].toggle()
+            }
+            button.fallbackSymbol = toggle.2
+            button.glyphSize = 18
+            button.frame.origin = CGPoint(x: 232 + CGFloat(index) * 48, y: 10)
+            button.setButtonType(.pushOnPushOff)
+            button.state = options[keyPath: toggle.3] ? .on : .off
+            button.onFace = ShippedChrome.primary
+            bar.addSubview(button)
+            if index > 0 {
+                let line = ShippedChrome.surface(ShippedChrome.line)
+                line.frame = CGRect(x: 228 + CGFloat(index) * 48, y: 10, width: 1, height: 36)
+                bar.addSubview(line)
+            }
+        }
+
+        let actions = ShippedChrome.surface(ShippedChrome.canvas, radius: 14)
+        actions.frame = CGRect(x: 0, y: 35, width: 476, height: 84)
+        root.addSubview(actions)
+        let gif = ChromeButton("Record GIF", width: 460, height: 30) { [weak self] in self?.finish(gif: true) }
+        gif.face = ShippedChrome.field
+        gif.textLeft = true
+        gif.trailingHint = "⌥↵"
+        gif.font = ShippedChrome.font(12)
+        gif.frame.origin = CGPoint(x: 8, y: 42)
+        gif.keyEquivalent = "\r"
+        gif.keyEquivalentModifierMask = .option
+        actions.addSubview(gif)
+        let video = ChromeButton("Record video", width: 460, height: 30) { [weak self] in self?.finish(gif: false) }
+        video.textLeft = true
+        video.trailingHint = "↵"
+        video.font = ShippedChrome.font(12)
+        video.frame.origin = CGPoint(x: 8, y: 8)
+        video.face = ShippedChrome.accent
+        video.radius = 8
+        video.keyEquivalent = "\r"
+        video.keyEquivalentModifierMask = []
+        actions.addSubview(video)
+        let cancel = ChromeButton("Esc to cancel", width: 104, height: 24) { NSApp.stopModal(withCode: .cancel) }
+        cancel.face = ShippedChrome.chrome
+        cancel.edge = .clear
+        cancel.radius = 12
+        cancel.font = ShippedChrome.font(11)
+        cancel.frame.origin = CGPoint(x: 186, y: 0)
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.keyEquivalentModifierMask = []
+        root.addSubview(cancel)
+        panel.initialFirstResponder = preferGIF ? gif : video
+    }
+
+    private func updateDimensions() {
+        let rect = AspectPreset.crop(CGRect(origin: .zero, size: pixelSize), ratio: options.ratio)
+        dimensions.stringValue = "\(max(2, Int(rect.width) / 2 * 2)) × \(max(2, Int(rect.height) / 2 * 2)) px"
+    }
+
+    private func finish(gif: Bool) {
+        var chosen = options
+        if gif {
+            chosen.fps = min(chosen.fps, 30)
+            chosen.microphone = false
+            chosen.systemAudio = false
+            chosen.camera = false
+            chosen.shortcutOverlay = false
+        }
+        result = (chosen, gif)
+        NSApp.stopModal(withCode: .OK)
+    }
+
+    func run(near region: CGRect?) throws -> (RecordingOptions, Bool) {
+        if let region, let screen = NSScreen.screens.first(where: { $0.frame.intersects(region) }) {
+            let work = screen.visibleFrame
+            let size = panel.frame.size
+            let below = region.minY - size.height - 12
+            let above = region.maxY + 12
+            let y = below >= work.minY ? below : above + size.height <= work.maxY ? above : region.minY + 12
+            panel.setFrameOrigin(CGPoint(x: max(work.minX, min(work.maxX - size.width, region.midX - size.width / 2)),
+                                          y: max(work.minY, min(work.maxY - size.height, y))))
+        } else {
+            panel.center()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        defer { panel.close() }
+        guard NSApp.runModal(for: panel) == .OK, let result else { throw CancellationError() }
+        return result
+    }
+}

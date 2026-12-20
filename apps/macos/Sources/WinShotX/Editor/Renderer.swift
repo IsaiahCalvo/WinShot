@@ -98,11 +98,16 @@ enum Renderer {
         let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
         if let backdrop = project.backdrop {
             let rect = canvasBounds(project)
-            NSGradient(starting: color(backdrop["start"] as? String, fallback: .systemIndigo),
-                       ending: color(backdrop["end"] as? String, fallback: .systemBlue))?.draw(in: rect, angle: -30)
+            let stops = backdrop["stops"] as? [String]
+            let colors = stops?.map { color($0) } ?? [color(backdrop["start"] as? String, fallback: .systemIndigo),
+                                                     color(backdrop["end"] as? String, fallback: .systemBlue)]
+            if colors.count >= 2 { NSGradient(colors: colors)?.draw(in: rect, angle: -30) }
             if backdrop["shadow"] as? Bool == true {
                 cg.saveGState()
-                cg.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: NSColor.black.withAlphaComponent(0.6).cgColor)
+                let softness = min(64, max(0, backdrop["shadowBlur"] as? Double ?? 24))
+                let opacity = min(1, max(0, backdrop["shadowOpacity"] as? Double ?? 0.6))
+                cg.setShadow(offset: CGSize(width: 0, height: 8), blur: softness,
+                             color: NSColor.black.withAlphaComponent(opacity).cgColor)
                 NSColor.black.setFill()
                 sourceShape.fill()
                 cg.restoreGState()
@@ -186,7 +191,8 @@ enum Renderer {
                 guard !pixels.isEmpty else { return }
                 let location = pixels.offsetBy(dx: -mark.dx, dy: -mark.dy)
                 if let effect = redaction(project.source, rect: pixels, style: mark.fields["style"] as? String,
-                                          strength: mark.number("strength", default: 50)) {
+                                          strength: mark.number("strength", default: 50),
+                                          radius: mark.number("macRedactionRadius")) {
                     drawImage(effect, in: location)
                 } else {
                     NSColor.black.setFill()
@@ -380,7 +386,7 @@ enum Renderer {
         path.close()
     }
 
-    private static func redaction(_ source: CGImage, rect: CGRect, style: String?, strength: CGFloat) -> CGImage? {
+    private static func redaction(_ source: CGImage, rect: CGRect, style: String?, strength: CGFloat, radius: CGFloat) -> CGImage? {
         let style = style?.lowercased() ?? ""
         guard let crop = source.cropping(to: rect) else { return nil }
         let area = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
@@ -391,10 +397,10 @@ enum Renderer {
                 return try RustCore.effect(mosaic, area: area, .blur(radius: UInt32(max(3, level / 4))))
             }
             if style.contains("blur") {
-                return try RustCore.effect(crop, area: area, .blur(radius: UInt32(max(3, level / 3))))
+                return try RustCore.effect(crop, area: area, .blur(radius: UInt32(radius >= 1 && radius <= 64 ? radius : max(3, level / 3))))
             }
             if style.contains("pixel") {
-                return try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(max(4, level / 2)), seed: 0))
+                return try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(radius >= 1 && radius <= 64 ? radius : max(4, level / 2)), seed: 0))
             }
             return try RustCore.effect(crop, area: area, .blackout)
         } catch {

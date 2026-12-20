@@ -25,7 +25,10 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         setCounterSeries(series)
     }
 
-    var snaps = false
+    var snaps = false { didSet { snappingChanged?(snaps) } }
+    var snappingChanged: ((Bool) -> Void)?
+    var zoomChanged: ((CGFloat) -> Void)?
+    var zoomScale: CGFloat { zoom }
     var cropRatio: Double?
     private var activeSeries = CounterSeries()
     var counterSeries: CounterSeries {
@@ -58,6 +61,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         set { UserDefaults.standard.set(newValue.overrides, forKey: "editorToolShortcuts") }
     }
     var showShortcuts: (() -> Void)?
+    var saveProject: (() -> Void)?
+    var saveImage: (() -> Void)?
+    var copyImage: (() -> Void)?
     private var selectsMarks: Bool { currentTool == .select || currentTool == .lasso }
     var firstDraw: (() -> Void)?
     var selectionChanged: (() -> Void)?
@@ -101,7 +107,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: CGRect) {
-        NSColor.windowBackgroundColor.setFill()
+        ShippedChrome.canvas.setFill()
         dirtyRect.fill()
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
@@ -701,11 +707,34 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     func undoChange() { changes.undo() }
     func redoChange() { changes.redo() }
 
+    private var viewportCenter: CGPoint {
+        let viewport = enclosingScrollView?.contentView.bounds ?? bounds
+        return CGPoint(x: viewport.midX, y: viewport.midY)
+    }
+
+    func changeZoom(by factor: CGFloat) { setZoom(zoom * factor, at: viewportCenter) }
+    func setZoomPercent(_ percent: Double) { setZoom(percent / 100, at: viewportCenter) }
+
+    func fitZoom(axis: Int = 0) {
+        let viewport = enclosingScrollView?.contentView.bounds ?? bounds
+        let fit = Renderer.canvasBounds(project)
+        let width = max(1, viewport.width - 12) / fit.width
+        let height = max(1, viewport.height - 12) / fit.height
+        setZoom(axis == 1 ? width : axis == 2 ? height : min(width, height), at: viewportCenter)
+        if let scroller = enclosingScrollView {
+            let clip = scroller.contentView
+            clip.scroll(to: CGPoint(x: (fit.midX - visibleBounds.minX) * zoom - viewport.width / 2,
+                                    y: (fit.midY - visibleBounds.minY) * zoom - viewport.height / 2))
+            scroller.reflectScrolledClipView(clip)
+        }
+    }
+
     private func setZoom(_ newZoom: CGFloat, at local: CGPoint) {
         let point = CGPoint(x: local.x / zoom + visibleBounds.minX, y: local.y / zoom + visibleBounds.minY)
         let clip = enclosingScrollView?.contentView
         let offset = CGPoint(x: local.x - (clip?.bounds.minX ?? 0), y: local.y - (clip?.bounds.minY ?? 0))
         zoom = min(8, max(0.05, newZoom))
+        zoomChanged?(zoom)
         refresh()
         clip?.scroll(to: CGPoint(x: (point.x - visibleBounds.minX) * zoom - offset.x,
                                 y: (point.y - visibleBounds.minY) * zoom - offset.y))
@@ -737,19 +766,14 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             case "z": event.modifierFlags.contains(.shift) ? redoChange() : undoChange()
             case "y": redoChange()
             case "0": setZoom(1, at: center)
-            case "1", "2", "3":
-                let fit = Renderer.canvasBounds(project)
-                let width = viewport.width / fit.width, height = viewport.height / fit.height
-                setZoom(key == "2" ? width : key == "3" ? height : min(width, height), at: center)
-                if let clip = enclosingScrollView?.contentView {
-                    clip.scroll(to: CGPoint(x: (fit.midX - visibleBounds.minX) * zoom - viewport.width / 2,
-                                            y: (fit.midY - visibleBounds.minY) * zoom - viewport.height / 2))
-                }
+            case "1", "2", "3": fitZoom(axis: (Int(key) ?? 1) - 1)
             case "+", "=": setZoom(zoom * 1.25, at: center)
             case "-": setZoom(zoom / 1.25, at: center)
             case "c" where currentTool == .textSelect && !pickedText.isEmpty:
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(pickedText.map { textLines[$0].text }.joined(separator: "\n"), forType: .string)
+            case "c": copyImage?()
+            case "s": event.modifierFlags.contains(.shift) ? saveImage?() : saveProject?()
             case "g": groupSelection(clear: event.modifierFlags.contains(.shift))
             case "d" where !selected.isEmpty:
                 register(project)

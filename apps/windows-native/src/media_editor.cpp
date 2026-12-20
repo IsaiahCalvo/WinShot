@@ -1,18 +1,25 @@
 #include "media_files.hpp"
+#include "chrome.hpp"
+#include <windowsx.h>
 #include <commdlg.h>
 #include <algorithm>
 #include <climits>
 #include <cwchar>
+#include <cmath>
 
 namespace ws {
 namespace {
-enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput };
+enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput, PlayId, CancelId };
 constexpr auto MediaClass = L"WinShotX.Native.MediaEditor";
 struct MediaWindow {
     std::wstring path;
     std::unique_ptr<GifFile> gif;
     VideoInfo video;
-    HWND window{}, slider{}, status{};
+    HWND window{}, status{};
+    struct ControlSlot { HWND child; int x, y, width, height; bool trailing; };
+    std::vector<ControlSlot> controls;
+    bool playing{};
+    int trimDrag{};
     Image preview;
     int cursor{}, first{}, last{}, max{};
     LONGLONG Time(int position) const {
@@ -40,23 +47,55 @@ HWND Control(HWND owner, const wchar_t* kind, const wchar_t* text, DWORD style,
     return child;
 }
 
-void Paint(MediaWindow& editor, HDC dc) {
-    RECT client{};
-    GetClientRect(editor.window, &client);
-    RECT area{12, 112, client.right - 12, client.bottom - 12};
-    if (Width(area) <= 0 || Height(area) <= 0) return;
-    FillRect(dc, &area, GetSysColorBrush(COLOR_3DSHADOW));
-    const auto& image = editor.preview;
-    if (!image.width || !image.height) return;
-    const auto scale = std::min(double(Width(area)) / image.width, double(Height(area)) / image.height);
-    const auto w = int(scale * image.width), h = int(scale * image.height);
-    BITMAPINFO info{};
-    info.bmiHeader = {sizeof(BITMAPINFOHEADER), LONG(image.width), -LONG(image.height), 1, 32, BI_RGB};
-    SetStretchBltMode(dc, HALFTONE);
-    StretchDIBits(dc, area.left + (Width(area) - w) / 2, area.top + (Height(area) - h) / 2,
-        w, h, 0, 0, image.width, image.height, image.pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+RECT Timeline(const RECT& client) { return {16,client.bottom-157,client.right-16,client.bottom-101}; }
+int PositionX(RECT bar,int value,int limit) {
+    return bar.left+8+int(double(Width(bar)-16)*value/std::max(1,limit));
 }
-
+int PositionAt(RECT bar,int x,int limit) {
+    return int(double(std::clamp(x-int(bar.left)-8,0,Width(bar)-16))*limit/std::max(1,Width(bar)-16));
+}
+void Paint(MediaWindow& editor,HDC dc) {
+    RECT client{};
+    GetClientRect(editor.window,&client);
+    FillRect(dc,&client,ui::DarkBrush(dc));
+    const auto bar=Timeline(client);
+    RECT area{0,0,client.right,bar.top-38};
+    if (Height(area)<=0) return;
+    const auto stage=CreateSolidBrush(RGB(23,23,23));
+    FillRect(dc,&area,stage);
+    DeleteObject(stage);
+    const auto& image=editor.preview;
+    if (image.width && image.height) {
+        const auto scale=std::min(double(Width(area))/image.width,double(Height(area))/image.height);
+        const auto w=int(scale*image.width), h=int(scale*image.height);
+        const auto x=(Width(area)-w)/2, y=(Height(area)-h)/2;
+        SetStretchBltMode(dc,HALFTONE);
+        ui::Blit(dc,image,{x,y,x+w,y+h});
+    }
+    const auto range=CreateSolidBrush(RGB(42,42,42));
+    const auto blue=CreateSolidBrush(RGB(10,132,255));
+    FillRect(dc,&bar,range);
+    const int left=PositionX(bar,editor.first,editor.max), right=PositionX(bar,editor.last,editor.max);
+    const int cursor=PositionX(bar,editor.cursor,editor.max);
+    if (image.width && image.height) {
+        for (int x=bar.left+8; x+72<bar.right; x+=74)
+            ui::Blit(dc,image,{x,bar.top+3,x+72,bar.bottom-3});
+    }
+    const auto shade=CreateSolidBrush(RGB(34,34,34));
+    for (const RECT box : {RECT{bar.left,bar.top,left,bar.bottom},RECT{right,bar.top,bar.right,bar.bottom}})
+        FillRect(dc,&box,shade);
+    for (const RECT box : {RECT{left-3,bar.top,left+3,bar.bottom},RECT{right-3,bar.top,right+3,bar.bottom},
+        RECT{cursor-1,bar.top+3,cursor+1,bar.bottom-3}}) FillRect(dc,&box,blue);
+    DeleteObject(shade); DeleteObject(blue); DeleteObject(range);
+}
+void Layout(MediaWindow& editor) {
+    RECT client{};
+    GetClientRect(editor.window,&client);
+    for (const auto& slot : editor.controls) {
+        const auto x=slot.trailing ? client.right-slot.x : slot.x;
+        MoveWindow(slot.child,x,client.bottom-slot.y,slot.width,slot.height,TRUE);
+    }
+}
 void Export(MediaWindow& editor) {
     const auto window = editor.window;
     BOOL valid{};
@@ -109,43 +148,90 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         switch (message) {
         case WM_COMMAND:
             switch (LOWORD(wp)) {
-            case Start: editor->first = editor->cursor; editor->last = std::max(editor->first, editor->last); editor->Read(); break;
-            case End: editor->last = editor->cursor; editor->first = std::min(editor->first, editor->last); editor->Read(); break;
+            case Start: editor->first=editor->cursor; editor->last=std::max(editor->first,editor->last); editor->Read(); break;
+            case End: editor->last=editor->cursor; editor->first=std::min(editor->first,editor->last); editor->Read(); break;
             case Save: Export(*editor); break;
-            case FramePng: SaveFlatImage(window, editor->preview); break;
+            case FramePng: SaveFlatImage(window,editor->preview); break;
+            case CancelId: DestroyWindow(window); break;
+            case PlayId: {
+                editor->playing=!editor->playing;
+                SetWindowTextW(GetDlgItem(window,PlayId),editor->playing ? L"Pause" : L"Play");
+                if (editor->playing) SetTimer(window,1,editor->gif ? 83 : 100,nullptr);
+                else KillTimer(window,1);
+                break;
+            }
             }
             return 0;
-        case WM_HSCROLL:
-            if (reinterpret_cast<HWND>(lp) == editor->slider) {
-                auto position = editor->cursor;
-                const auto increment = editor->gif ? 1 : std::max(1, int(1000.0 * editor->video.denominator / editor->video.fps));
-                switch (LOWORD(wp)) {
-                case SB_LINELEFT: position -= increment; break;
-                case SB_LINERIGHT: position += increment; break;
-                case SB_PAGELEFT: position -= std::max(1, editor->max / 10); break;
-                case SB_PAGERIGHT: position += std::max(1, editor->max / 10); break;
-                case SB_LEFT: position = 0; break;
-                case SB_RIGHT: position = editor->max; break;
-                case SB_THUMBTRACK:
-                    // Preview on release so decoding doesn't block the scrollbar drag.
-                    return 0;
-                case SB_THUMBPOSITION: {
-                    SCROLLINFO info{sizeof(info), SIF_TRACKPOS};
-                    GetScrollInfo(editor->slider, SB_CTL, &info);
-                    position = info.nTrackPos;
-                    break;
-                }
-                }
-                position = std::clamp(position, 0, editor->max);
-                SetScrollPos(editor->slider, SB_CTL, position, TRUE);
-                if (editor->cursor != position) { editor->cursor = position; editor->Read(); }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+            return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),message==WM_CTLCOLOREDIT));
+        case WM_DRAWITEM: {
+            const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+            ui::DarkButton(item,item.CtlID==Save);
+            return TRUE;
+        }
+        case WM_TIMER:
+            if (wp==1) {
+                if (editor->cursor>=editor->last) editor->cursor=editor->first;
+                else editor->cursor=std::min(editor->last,editor->cursor+(editor->gif ? 1 : 100));
+                editor->Read();
             }
             return 0;
-        case WM_SIZE:
-            MoveWindow(editor->slider, 12, 78, std::max(1, int(LOWORD(lp)) - 24), 18, TRUE);
+        case WM_KEYDOWN: {
+            const auto ctrl=GetKeyState(VK_CONTROL)<0, shift=GetKeyState(VK_SHIFT)<0;
+            const auto step=(editor->gif ? 1 : std::max(1,int(1000.0*editor->video.denominator/editor->video.fps)))*
+                (shift ? 10 : 1);
+            UINT action{};
+            switch (wp) {
+            case VK_SPACE: action=PlayId; break;
+            case VK_ESCAPE: action=CancelId; break;
+            case 'I': action=Start; break;
+            case 'O': action=End; break;
+            case 'S': if (ctrl && editor->gif) action=Save; break;
+            case 'E': if (ctrl && !editor->gif) action=shift ? FramePng : Save; break;
+            case VK_LEFT: editor->cursor=std::max(0,editor->cursor-step); editor->Read(); return 0;
+            case VK_RIGHT: editor->cursor=std::min(editor->max,editor->cursor+step); editor->Read(); return 0;
+            case VK_HOME: editor->cursor=0; editor->Read(); return 0;
+            case VK_END: editor->cursor=editor->max; editor->Read(); return 0;
+            }
+            if (action) SendMessageW(window,WM_COMMAND,action,0);
             return 0;
+        }
+        case WM_LBUTTONDOWN: {
+            RECT client{}; GetClientRect(window,&client);
+            const auto bar=Timeline(client);
+            const POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            if (!PtInRect(&bar,p)) break;
+            SetFocus(window);
+            editor->trimDrag=3;
+            if (abs(p.x-PositionX(bar,editor->first,editor->max))<=8) editor->trimDrag=1;
+            else if (abs(p.x-PositionX(bar,editor->last,editor->max))<=8) editor->trimDrag=2;
+            SetCapture(window);
+            if (editor->trimDrag==3) {
+                editor->cursor=PositionAt(bar,p.x,editor->max);
+                editor->Read();
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONUP:
+            if (editor->trimDrag) {
+                RECT client{}; GetClientRect(window,&client);
+                const int value=PositionAt(Timeline(client),GET_X_LPARAM(lp),editor->max);
+                if (editor->trimDrag==1) editor->first=std::min(value,editor->last);
+                else if (editor->trimDrag==2) editor->last=std::max(value,editor->first);
+                else editor->cursor=value;
+                if (message==WM_LBUTTONUP) {
+                    editor->cursor=std::clamp(editor->cursor,editor->first,editor->last);
+                    editor->trimDrag=0; ReleaseCapture(); editor->Read();
+                } else InvalidateRect(window,nullptr,FALSE);
+            }
+            return 0;
+        case WM_CAPTURECHANGED: editor->trimDrag=0; return 0;
+        case WM_SIZE: Layout(*editor); InvalidateRect(window,nullptr,FALSE); return 0;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {650, 370};
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {620, 480};
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
@@ -167,39 +253,38 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 }
 
 void AddControls(MediaWindow& editor) {
-    const auto window = editor.window;
-    const auto button = [&](const wchar_t* label, int x, int w, UINT id) {
-        Control(window, L"BUTTON", label, WS_TABSTOP | BS_PUSHBUTTON, x, 10, w, 25, id);
+    const auto child=[&](PCWSTR kind,PCWSTR text,DWORD style,int x,int fromBottom,int w,int h,UINT id=0,bool right=false) {
+        const auto control=Control(editor.window,kind,text,style,x,0,w,h,id);
+        editor.controls.push_back({control,x,fromBottom,w,h,right});
+        return control;
     };
-    const auto number = [&](const wchar_t* label, int x, int labelWidth, UINT value, UINT id) {
-        Control(window, L"STATIC", label, 0, x, 45, labelWidth, 20);
-        Control(window, L"EDIT", std::to_wstring(value).c_str(), WS_TABSTOP | WS_BORDER | ES_NUMBER,
-            x + labelWidth, 41, 50, 24, id);
+    const auto button=[&](PCWSTR label,int x,int fromBottom,int w,UINT id,bool right=false) {
+        child(L"BUTTON",label,WS_TABSTOP|BS_OWNERDRAW,x,fromBottom,w,26,id,right);
     };
-    button(L"Set start", 12, 86, Start);
-    button(L"Set end", 106, 86, End);
-    button(L"Export frame PNG…", 200, 141, FramePng);
-    button(editor.gif ? L"Save GIF…" : L"Save MP4…", 350, 105, Save);
+    const auto number=[&](PCWSTR label,int x,int labelWidth,UINT value,UINT id) {
+        child(L"STATIC",label,0,x,77,labelWidth,22);
+        child(L"EDIT",std::to_wstring(value).c_str(),WS_TABSTOP|ES_NUMBER,x+labelWidth,80,49,24,id);
+    };
+    button(L"Play",16,190,62,PlayId);
+    if (!editor.gif) button(L"Save frame",86,190,92,FramePng);
+    button(L"Set in",editor.gif ? 86 : 186,190,58,Start);
+    button(L"Set out",editor.gif ? 152 : 252,190,64,End);
+    button(editor.gif ? L"Save GIF" : L"Trim & convert",128,41,112,Save,true);
+    button(L"Cancel",202,41,66,CancelId,true);
     if (editor.gif) {
-        number(L"FPS", 12, 34, 12, FpsInput);
-        number(L"Plays (0 = forever)", 120, 115, 0, LoopsInput);
-        Control(window, L"BUTTON", L"Ping-pong", WS_TABSTOP | BS_AUTOCHECKBOX, 320, 40, 105, 25, PingPong);
+        number(L"FPS",16,34,12,FpsInput);
+        number(L"Plays (0 = forever)",119,112,0,LoopsInput);
+        child(L"BUTTON",L"Ping-pong",WS_TABSTOP|BS_AUTOCHECKBOX,318,80,106,26,PingPong);
     } else {
-        number(L"Width", 12, 40, std::min(editor.video.width, 3840u) & ~1u, WidthInput);
-        number(L"Height", 120, 44, std::min(editor.video.height, 2160u) & ~1u, HeightInput);
-        number(L"FPS", 235, 34, std::clamp(UINT(double(editor.video.fps) / editor.video.denominator + 0.5), 1u, 60u), FpsInput);
-        const auto audio = Control(window, L"BUTTON", L"Keep audio", WS_TABSTOP | BS_AUTOCHECKBOX,
-            344, 40, 106, 25, Audio);
-        CheckDlgButton(window, Audio, editor.video.audio ? BST_CHECKED : BST_UNCHECKED);
-        EnableWindow(audio, editor.video.audio);
+        number(L"Width",16,40,std::min(editor.video.width,3840u)&~1u,WidthInput);
+        number(L"Height",119,44,std::min(editor.video.height,2160u)&~1u,HeightInput);
+        number(L"FPS",235,34,std::clamp(UINT(double(editor.video.fps)/editor.video.denominator+.5),1u,60u),FpsInput);
+        const auto audio=child(L"BUTTON",L"Keep audio",WS_TABSTOP|BS_AUTOCHECKBOX,344,80,106,26,Audio);
+        CheckDlgButton(editor.window,Audio,editor.video.audio ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(audio,editor.video.audio);
     }
-    editor.status = Control(window, L"STATIC", L"", SS_NOPREFIX, 12, 96, 620, 17);
-    RECT area{};
-    GetClientRect(window, &area);
-    editor.slider = Control(window, L"SCROLLBAR", L"", WS_TABSTOP | SBS_HORZ,
-        12, 74, Width(area) - 24, 18);
-    SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_POS, 0, editor.max, 0, 0, 0};
-    SetScrollInfo(editor.slider, SB_CTL, &info, TRUE);
+    editor.status=child(L"STATIC",L"",SS_NOPREFIX,16,35,402,25);
+    Layout(editor);
 }
 }
 
@@ -221,12 +306,13 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
     editor->last = editor->max;
     const auto instance = GetModuleHandleW(nullptr);
     const WNDCLASSW cls{0, MediaProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
-        GetSysColorBrush(COLOR_BTNFACE), nullptr, MediaClass};
+        nullptr, nullptr, MediaClass};
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
     const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, MediaClass, gif ? L"WinShot X GIF Editor" : L"WinShot X Video Trimmer",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 615, nullptr, nullptr, instance, nullptr);
+        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, gif ? 700 : 760, gif ? 560 : 600, nullptr, nullptr, instance, nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
     editor->window = window;
+    ui::DarkTitle(window);
     try { AddControls(*editor); editor->Read(); }
     catch (...) { DestroyWindow(window); throw; }
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(editor.release()));

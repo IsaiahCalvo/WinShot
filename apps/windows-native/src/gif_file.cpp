@@ -155,6 +155,11 @@ GifFile::GifFile(const wchar_t* path) : state(std::make_shared<State>()) {
 }
 UINT GifFile::Count() const { return static_cast<UINT>(state->images.size()); }
 Image GifFile::Frame(UINT index) const { return state->images.at(index); }
+void SaveGifFrames(const wchar_t* path, UINT count, UINT fps, const std::function<const Image&(UINT)>& frame) {
+    if (!count) Check(E_INVALIDARG);
+    const auto bytes=EncodeGif(Timeline(0,count-1,fps,false),0,frame);
+    WriteLocalFile(path,bytes.data(),bytes.size());
+}
 void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats) const {
     if (last >= Count()) Check(E_INVALIDARG);
     const auto bytes = EncodeGif(Timeline(first, last, fps, pingPong), repeats,

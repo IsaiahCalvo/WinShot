@@ -9,7 +9,13 @@ import AppKit
 
 @MainActor
 public final class StartupContext {
-    private struct Preferences: Decodable { let shortcuts: [Command: Shortcut] }
+    private struct Preferences: Decodable {
+        let shortcuts: [Command: Shortcut]
+        let showMenuBar: Bool?
+        let checkForUpdates: Bool?
+    }
+    public private(set) var checkForUpdates = false
+    public var setMenuBarVisible: ((Bool) -> Void)?
     public nonisolated static var settingsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("WinShotX", isDirectory: true)
@@ -28,6 +34,8 @@ public final class StartupContext {
         guard enabled else { return }
         let url = Self.settingsDirectory.appendingPathComponent("settings.json")
         let preferences = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
+        if let visible = preferences?.showMenuBar { setMenuBarVisible?(visible) }
+        checkForUpdates = preferences?.checkForUpdates ?? false
         hotkeys = Hotkeys(dispatch: action)
         _ = install(preferences?.shortcuts ?? Shortcut.defaults)
     }

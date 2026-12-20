@@ -5,9 +5,9 @@ daily-driver: everything local, no cloud.
 
 ## Download
 
-[![Download WinShot X from the Microsoft Store](https://img.shields.io/badge/Download_WinShot_X-Microsoft_Store-0067B8?style=for-the-badge&logo=windows)](https://apps.microsoft.com/detail/9PK17F2DXD2F)
+[![Download WinShot X from the Microsoft Store](https://img.shields.io/badge/Download_WinShot_X-Microsoft_Store-0067B8?style=for-the-badge&logo=windows)](https://apps.microsoft.com/detail/9PK17F2DXD2F?hl=en-us&gl=US)
 
-Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK17F2DXD2F) for automatic updates and **Edit with WinShot** directly in the Windows 11 right-click menu. The Store signs and installs the app, so you skip the unsigned installer's SmartScreen warning.
+Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK17F2DXD2F?hl=en-us&gl=US) for automatic updates and **Edit with WinShot** directly in the Windows 11 right-click menu. The Store signs and installs the app, so you skip the unsigned installer's SmartScreen warning.
 
 ### Unsigned GitHub releases and source
 
@@ -15,7 +15,16 @@ Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK1
 
 ## Why WinShot X (Verified Benchmarks)
 
-WinShot X is free and MIT-licensed. The released Windows v1.6.2 portable build used **5.72 MiB of private memory** at idle on the test Dell. The native Windows and macOS builds with a shared Rust core are in development.
+WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's native tray uses **5.76 MiB of private memory** at idle in local package tests. The Rust-linked Native Windows v7 and macOS RC5 builds use a shared Rust core.
+
+| Current build | Measured result |
+| --- | --- |
+| Windows desktop v1.7.0 | 64.39 MiB portable ZIP and 63.33 MiB MSIX. The native tray is ready in a median of 152.21 ms. The desktop suite passes 4,029 tests with 2 skipped. |
+| Native Windows v7, Rust-linked | 1.319 MiB EXE and 6.31 MiB of private idle memory. Entry to hotkeys takes 6.79 ms. Process launch to hotkeys and command pipe takes 172.42 ms. Both are medians. All 33 headless checks pass. |
+| macOS RC5 | 2.043 MiB signed app, 0.997 MiB DMG, 11.563 MiB idle memory, 0.000065% peak idle CPU and 8.16 ms warm editor draw. The RC5 handoff reports 80 Swift tests, 57 Rust tests and 86 shared fixtures passing. |
+| Shared Rust core, Round 4 | The merged Windows checkout passes 59 Rust tests and all 86 shared fixtures with zero compiler warnings. |
+
+### Earlier peer benchmarks
 
 | Compared with | WinShot X | What we measured |
 | --- | --- | --- |
@@ -25,12 +34,6 @@ WinShot X is free and MIT-licensed. The released Windows v1.6.2 portable build u
 | CleanShot X 5.0.4 | 1.47 MiB reported for the signed Rust-linked Mac build | CleanShot X measured 73.76 MiB of allocated bundle space. The WinShot run leaves the size-counting method unspecified. |
 | Shottr 1.10.0 | 9.99 ms in the M4 capture lab | WinShot prototype full-display capture. The saved Shottr baseline has no matching capture time. |
 | Apple Screenshot | 9.99 vs 155.63 ms | 1080p on a Mac mini M4. The WinShot prototype timed capture. Apple’s command also wrote a PNG file. |
-
-| Development build | Measured result |
-| --- | --- |
-| Native Windows Wave 4 | The standalone build reached hotkeys and command pipe in 65.9 ms and encoded synthetic 4K60 at 82.3 fps. The rebuilt Rust-linked variant passed 21/21 headless checks. |
-| Shared Rust core, Dell XPS | 7.97 ms in-place 4K blur and 2.23 ms in-place 4K mosaic. |
-| Shared Rust core, Apple M4 | 0.246 ms QR decode, 0.715 ms 4K mosaic and 0.773 ms 4K WebP encode. |
 
 [Benchmarks, test methods and reproduction commands](docs/benchmarks.md) · [Saved results and release qualification status](evals/SCORECARD.md)
 

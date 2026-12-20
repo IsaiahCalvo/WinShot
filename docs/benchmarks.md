@@ -1,8 +1,21 @@
 # WinShot X benchmarks
 
-The released Windows v1.6.2 portable build used 5.72 MiB of private memory at idle and expanded to 151.77 MiB. ShareX expanded to 516.67 MiB in the same package test. The `winshotx.com` ZIP expanded to 7.63 MiB.
+## Current builds
 
-Native Windows, native macOS and the shared Rust core are in active development. The [scorecard](../evals/SCORECARD.md) records development results and currently shows release qualification as blocked. The tables below identify which measurements you can compare directly and which test different work.
+The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
+
+| Build | Package size | Idle memory | Timing | Tests |
+| --- | --- | --- | --- | --- |
+| Windows desktop v1.7.0 | 64.388 MiB portable ZIP, 151.529 MiB expanded. 63.333 MiB MSIX, 147.531 MiB expanded. | 5.758 MiB private memory, native tray | 152.21 ms median launch to native tray readiness | 4,029 passed, 0 failed, 2 skipped. All 8 MSIX handoff checks passed. |
+| Native Windows v7, Rust-linked | 1.319 MiB x64 EXE | 6.3125 MiB private memory after 10 s | 6.79 ms median from app entry to hotkeys, 6.96 ms to hotkeys and command pipe. From process launch, hotkeys and pipe take 172.42 ms median and 397.96 ms p95. | 33/33 headless checks |
+| macOS RC5 | 2.043 MiB signed app, 0.997 MiB DMG | 11.563 MiB | 0.000065% peak idle CPU, 8.16 ms warm editor draw | 80/80 Swift tests, 57/57 Rust tests and 86/86 shared fixtures |
+| Shared Rust core, Round 4 | | | | 59/59 Rust tests and 86/86 shared fixtures on the merged Windows checkout, zero compiler warnings |
+
+- **Windows desktop v1.7.0.** The local package verification measured five starts using the executables extracted from the candidate MSIX on an isolated hidden desktop. It also measured the managed tray directly at 537.19 ms median readiness and 95.035 MiB private memory. The two skipped tests require a live Windows input desktop. Store certification and installed Explorer activation remain pending. [Package results](../evals/candidates/windows-desktop-v1.7.0.json)
+- **Native Windows v7.** The Dell XPS hidden-tray run samples 20 launches. The 65 ms median launch-to-input target remains unmet. The run times hotkey registration and pipe readiness. Visible capture feedback needs its own measurement. [Candidate results](../evals/candidates/windows-native-v7.json) · [Raw baseline](../apps/windows-native/native-baseline-v7.json)
+- **macOS RC5.** The RC5 benchmark and test handoff supplies the reported values for commit `d12507ff`. It leaves the test hardware, OS build, bundle-size measurement method and CPU sampling window unspecified. [Candidate results](../evals/candidates/macos-rc5.json)
+
+The tables that follow retain earlier peer measurements with their original test methods.
 
 ## Windows
 
@@ -79,9 +92,9 @@ Round 3 ran on the Dell XPS with Rust 1.98.1 and the Windows x64 MSVC target. It
 | 1080p project save | 1.970 ms | 1.754 ms |
 | Project save and reload | 14.664 ms, 1080p | 5.654 ms |
 
-The Dell in-place measurements start after the input copy. The merged Windows workspace passes 49 Rust tests with zero compiler warnings, including the incoming macOS crop ABI test. The original Round 3 Dell run passed 48. The Apple M4 and Dell timings come from their respective reports and do not establish a head-to-head speed ratio.
+The archived Dell Round 3 in-place measurements start after the input copy. The Round 4 candidate records its own timings, including 13.072 ms in-place 4K blur, 2.997 ms in-place 4K mosaic and 2.731 ms scroll stitching on the Dell. The Apple M4 and Dell timings use separate test runs.
 
-[Dell Rust core results](../evals/candidates/rust-core.json) · [Apple M4 Rust core results](../evals/candidates/m4-rust-core.json) · [Shared fixture and scorecard guide](../evals/README.md)
+[Dell Round 4 Rust core results](../evals/candidates/rust-core.json) · [Apple M4 Rust core results](../evals/candidates/m4-rust-core.json) · [Shared fixture and scorecard guide](../evals/README.md)
 
 ## Feature comparison
 

@@ -159,6 +159,40 @@ Image VideoFrame(const wchar_t* path, LONGLONG time) {
     return frame;
 }
 
+void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT frameCount,UINT fps) {
+    Reader reader(source);
+    reader.EnableVideo();
+    const double scale=std::min({1.0,960.0/reader.info.width,540.0/reader.info.height});
+    Image frame{std::max(1u,UINT(reader.info.width*scale)),std::max(1u,UINT(reader.info.height*scale)),{}};
+    frame.pixels.resize(size_t(frame.width)*frame.height*4);
+    LONGLONG timestamp=-1;
+    bool eof=false, decoded=false;
+    SaveGifFrames(destination,frameCount,fps,[&](UINT index) -> const Image& {
+        const auto at=LONGLONG(index)*MediaSecond/fps;
+        while (!eof && (!decoded || timestamp<at)) {
+            DWORD flags{};
+            ComPtr<IMFSample> sample;
+            Check(reader.source->ReadSample(reader.video,0,nullptr,&flags,&timestamp,&sample));
+            if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
+            eof=(flags&MF_SOURCE_READERF_ENDOFSTREAM)!=0;
+            if (!sample || (decoded && timestamp<at)) continue;
+            reader.ReadPixels(sample.Get(),[&](const BYTE* raw,LONG pitch) {
+                for (UINT y=0; y<frame.height; ++y) {
+                    const auto src=raw+ptrdiff_t(y*reader.info.height/frame.height)*pitch;
+                    auto out=frame.pixels.data()+size_t(y)*frame.width*4;
+                    for (UINT x=0; x<frame.width; ++x) {
+                        std::memcpy(out+size_t(x)*4,src+size_t(x*reader.info.width/frame.width)*4,3);
+                        out[size_t(x)*4+3]=255;
+                    }
+                }
+            });
+            decoded=true;
+        }
+        if (!decoded) Check(E_FAIL);
+        return frame;
+    });
+}
+
 void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, LONGLONG last,
     UINT w, UINT h, UINT fps, bool keepAudio) {
     Reader reader(path);

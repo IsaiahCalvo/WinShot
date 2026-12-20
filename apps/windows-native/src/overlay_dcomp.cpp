@@ -1,4 +1,4 @@
-#include "graphics.hpp"
+#include "chrome.hpp"
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -30,7 +30,7 @@ RECT PixelRect(POINT a, POINT b) {
     return {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x) + 1, std::max(a.y, b.y) + 1};
 }
 bool HasArea(RECT rect) { return Width(rect) > 0 && Height(rect) > 0; }
-const D2D1::ColorF Panel(0x121923), Accent(0x6CE8DC), Border(0xF5FAFF);
+const auto Panel=ui::Canvas, Accent=ui::Accent, Border=ui::Ink;
 constexpr const wchar_t* Labels[]{L"Copy", L"Edit", L"Save", L"Pin", L"OCR", L"Scroll", L"Record"};
 constexpr Action Actions[]{Action::Copy, Action::Edit, Action::Save, Action::Pin, Action::Ocr,
     Action::Scroll, Action::Record};
@@ -45,7 +45,7 @@ std::array<std::pair<POINT, int>, 8> Handles(RECT r) {
 }
 int DragTarget(RECT r, POINT point) {
     for (const auto& [p, edge] : Handles(r))
-        if (abs(p.x - point.x) <= 6 && abs(p.y - point.y) <= 6) return edge;
+        if (abs(p.x - point.x) <= 9 && abs(p.y - point.y) <= 9) return edge;
     return PtInRect(&r, point) ? Inside : 0;
 }
 RECT DragRect(RECT r, RECT bounds, POINT delta, int edge) {
@@ -78,7 +78,7 @@ struct Selector {
     POINT point{}, start{};
     POINT samplePoint{LONG_MIN, LONG_MIN};
     RECT selected{}, bounds{}, original{}, bar{};
-    bool dragging{}, done{}, placed{}, crosshair{};
+    bool dragging{}, done{}, placed{}, crosshair{}, showLoupe{}, altHeld{};
     int dragEdge{}, pressed{-1};
     Desktop* desktop{};
     std::array<std::wstring, 4> color;
@@ -102,7 +102,7 @@ struct Selector {
         g.draw->Clear(D2D1::ColorF(0, 0, 0, 1));
         const auto full = D2D1::RectF(0, 0, w, h);
         g.draw->DrawBitmap(pane.frozen.Get(), full, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-        const D2D1::ColorF shade(0.025f, 0.04f, 0.06f, 0.55f);
+        const D2D1::ColorF shade(0,0,0,mode==Action::Color ? 0.0f : 115.f/255);
         RECT cut{};
         if (IntersectRect(&cut, &selected, &pane.bounds)) {
             const auto rect = D2D1::RectF(float(cut.left - pane.bounds.left), float(cut.top - pane.bounds.top),
@@ -111,7 +111,7 @@ struct Selector {
             g.Fill(D2D1::RectF(0, rect.bottom, w, h), shade);
             g.Fill(D2D1::RectF(0, rect.top, rect.left, rect.bottom), shade);
             g.Fill(D2D1::RectF(rect.right, rect.top, w, rect.bottom), shade);
-            g.brush->SetColor(placed ? Border : Accent);
+            g.brush->SetColor(Accent);
             g.draw->DrawRectangle(D2D1::RectF(float(selected.left - pane.bounds.left) + 0.5f,
                 float(selected.top - pane.bounds.top) + 0.5f, float(selected.right - pane.bounds.left) - 0.5f,
                 float(selected.bottom - pane.bounds.top) - 0.5f), g.brush.Get());
@@ -121,31 +121,38 @@ struct Selector {
         if (placed && mode != Action::Color) {
             for (const auto& [p, edge] : Handles(selected)) {
                 const float hx = float(p.x - pane.bounds.left), hy = float(p.y - pane.bounds.top);
-                g.Round({hx-5, hy-5, hx+5, hy+5}, 2, Panel);
-                g.Round({hx-3, hy-3, hx+3, hy+3}, 1, Accent);
+                g.Round({hx-5,hy-5,hx+5,hy+5},5,Accent);
+                g.Round({hx-4,hy-4,hx+4,hy+4},4,Border);
             }
         }
         if (crosshair) {
-            g.brush->SetColor(D2D1::ColorF(1, 1, 1, 0.8f));
-            g.draw->DrawLine({x + 0.5f, 0}, {x + 0.5f, h}, g.brush.Get());
-            g.draw->DrawLine({0, y + 0.5f}, {w, y + 0.5f}, g.brush.Get());
+            const auto rails=[&](D2D1_COLOR_F color,float thickness) {
+                g.brush->SetColor(color);
+                if (x>=5) g.draw->DrawLine({0,y+.5f},{x-5,y+.5f},g.brush.Get(),thickness);
+                if (x+5<w) g.draw->DrawLine({x+5,y+.5f},{w,y+.5f},g.brush.Get(),thickness);
+                if (y>=5) g.draw->DrawLine({x+.5f,0},{x+.5f,y-5},g.brush.Get(),thickness);
+                if (y+5<h) g.draw->DrawLine({x+.5f,y+5},{x+.5f,h},g.brush.Get(),thickness);
+            };
+            rails(D2D1::ColorF(0,.75f),3);
+            rails(D2D1::ColorF(0xFFFFFF,.8f),1);
         }
-        if (PtInRect(&pane.bounds, point) && (!placed || dragging) && w >= 360 && h >= 150) {
-            const float left = x + 356 < w ? x + 18 : std::max(6.0f, x - 350);
-            const float top = std::clamp(y + 115 < h ? y + 18 : y - 116, 10.0f, h - 108);
-            const float sx = std::clamp(x - 8, 0.0f, w - 16);
-            const float sy = std::clamp(y - 8, 0.0f, h - 16);
-            const auto loupe = D2D1::RectF(left + 8, top + 8, left + 88, top + 88);
-            g.Round({left, top, left + 334, top + 96}, 9, Panel);
-            const auto source = D2D1::RectF(sx, sy, sx + 16, sy + 16);
-            g.draw->DrawBitmap(pane.frozen.Get(), loupe, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
-            g.brush->SetColor(Accent);
-            const float markerX = loupe.left + (x - sx) * 5, markerY = loupe.top + (y - sy) * 5;
-            g.draw->DrawRectangle({markerX, markerY, markerX + 5, markerY + 5}, g.brush.Get());
-            for (size_t i = 0; i < color.size(); ++i) {
-                const float row = top + 6 + 21 * float(i);
-                g.Label(color[i], {left+99, row, left+330, row+20});
+        if ((crosshair || showLoupe) && PtInRect(&pane.bounds,point) && w>=156 && h>=220) {
+            const float left=std::clamp(x+144<w ? x+24 : x-144,6.0f,w-126);
+            const float top=std::clamp(y+230<h ? y+52 : y-178,6.0f,h-153);
+            const float sx=std::clamp(x-7,0.0f,w-15), sy=std::clamp(y-7,0.0f,h-15);
+            const D2D1_RECT_F loupe{left,top,left+120,top+120}, source{sx,sy,sx+15,sy+15};
+            g.Round({left-2,top-2,left+122,top+148},9,Panel);
+            g.draw->DrawBitmap(pane.frozen.Get(),loupe,1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,&source);
+            g.brush->SetColor(D2D1::ColorF(0,.25f));
+            for (int i=1;i<15;++i) {
+                const float step=8*float(i);
+                g.draw->DrawLine({left+step,top},{left+step,top+120},g.brush.Get());
+                g.draw->DrawLine({left,top+step},{left+120,top+step},g.brush.Get());
             }
+            const float mx=left+(x-sx)*8, my=top+(y-sy)*8;
+            ui::Outline(g,{mx,my,mx+8,my+8},0,Accent);
+            ui::Outline(g,loupe,8,Border);
+            g.Label(color[0],{left+10,top+120,left+117,top+146});
         }
         if (PtInRect(&pane.bounds, point) && h > 50) {
             const auto label = D2D1::RectF(12, 12, std::min(w - 12, 490.0f), 44);
@@ -159,12 +166,12 @@ struct Selector {
         RECT visibleBar{};
         if (IntersectRect(&visibleBar, &bar, &pane.bounds)) {
             const float bx = float(bar.left - pane.bounds.left), by = float(bar.top - pane.bounds.top);
-            g.Round({bx, by, bx + ToolbarWidth, by + 36}, 8, Panel);
+            g.Round({bx, by, bx + ToolbarWidth, by + 36}, 9, Panel);
             const int hovered = ToolbarHit(bar, point);
             for (int i = 0; i < int(std::size(Actions)); ++i) {
                 const float x0 = bx + i * ButtonWidth;
                 const D2D1_RECT_F r{x0+4, by+4, x0+ButtonWidth-4, by+32};
-                if (hovered == i) g.Round(r, 5, D2D1::ColorF(0x2C5561));
+                g.Round(r,6,hovered == i ? ui::Accent : ui::Field);
                 g.Label(Labels[i], {r.left+8, r.top, r.right+3, r.bottom});
             }
         }
@@ -281,6 +288,17 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             else state->Move(position);
             return 0;
         }
+        case WM_SYSKEYDOWN:
+            if (wp==VK_MENU && !state->altHeld) {
+                state->altHeld=true;
+                state->showLoupe=!state->showLoupe;
+                state->Move(state->point);
+                return 0;
+            }
+            break;
+        case WM_SYSKEYUP:
+            if (wp==VK_MENU) { state->altHeld=false; return 0; }
+            break;
         case WM_KEYDOWN: state->Key(wp); return 0;
         case WM_KEYUP:
             if (wp == VK_CONTROL) { state->crosshair = false; state->Move(state->point); }

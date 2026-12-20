@@ -1,6 +1,7 @@
 #include "native.hpp"
 #include "rust_core.hpp"
-#include "graphics.hpp"
+#include "chrome.hpp"
+#include "media_files.hpp"
 #include "recorder_camera.hpp"
 #include "settings.hpp"
 #include <d3d11_4.h>
@@ -446,52 +447,104 @@ RECT Fit(RECT area, RECT bounds, unsigned ratio) {
     return area;
 }
 
-constexpr int HudWidth = 380, HudHeight = 210;
+constexpr int HudWidth=456, HudHeight=177, LiveWidth=238, LiveHeight=40;
+constexpr RECT GifRow{8,76,448,106}, VideoRow{8,110,448,140}, AspectRow{116,0,208,56};
 constexpr PCWSTR HudOptions[]{L"Microphone",L"System audio",L"Webcam",L"Mouse clicks",L"Shortcut keys"};
 struct Hud {
     HWND window{};
-    unsigned ratio{};
+    unsigned ratio{}, seconds{};
+    RECT area{}, desktop{};
+    int focus=-1;
+    bool gif{}, discard{};
     std::array<bool, std::size(HudOptions)> options{};
     bool begin{}, paused{}, closed{}, recording{}, restart{};
     ComPtr<ID3D11Device> device;
     Image surface;
+    Graphics graphics;
     ~Hud() { if (window) DestroyWindow(window); }
 };
 RECT HudOption(size_t i) {
-    const LONG x = 12 + LONG(i%3)*119, y = 78 + LONG(i/3)*33;
-    return {x,y,x+112,y+28};
+    const LONG x=209+LONG(i)*48;
+    return {x+4,8,x+44,48};
 }
-Image HudPixels(ID3D11Device* device, const Hud& hud) {
-    Graphics g;
-    g.Open(device);
-    g.Text();
-    return RenderPixels(g, device, HudWidth, HudHeight, [&] {
-        g.draw->Clear(D2D1::ColorF(0x121923));
-        const bool live = hud.recording && !hud.paused;
-        g.brush->SetColor(D2D1::ColorF(live ? 0xFB626C : 0x6CE8DC));
-        g.draw->FillEllipse({{20,24},5,5}, g.brush.Get());
-        g.Label(live ? L"Recording" : hud.paused ? L"Paused" : L"Recording setup", {34,8,245,40});
-        g.Round({12,42,369,70}, 5, D2D1::ColorF(0x27384C));
-        const auto aspect = std::wstring(L"Aspect ratio   ") + AspectNames[hud.ratio] + (hud.recording ? L"" : L"   ▾");
-        g.Label(aspect, {23,42,365,70});
-        for (size_t i = 0; i < hud.options.size(); ++i) {
-            const auto r = HudOption(i);
-            g.Round({float(r.left),float(r.top),float(r.right),float(r.bottom)}, 5,
-                D2D1::ColorF(hud.options[i] ? 0x396671 : 0x26364A));
-            g.Label(HudOptions[i], {float(r.left+8),float(r.top),float(r.right),float(r.bottom)});
+D2D1_RECT_F HudBox(RECT r) { return {float(r.left),float(r.top),float(r.right),float(r.bottom)}; }
+Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud,bool proof=false) {
+    const auto label=ui::Format(g,13), centered=ui::Format(g,13,true), bold=ui::Format(g,16,true,true);
+    const auto end=ui::Format(g,13);
+    Check(end->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING));
+    const int width=hud.recording ? LiveWidth : HudWidth, height=hud.recording ? LiveHeight : HudHeight;
+    return RenderPixels(g,device,proof ? 600 : width,proof ? 294 : height,[&] {
+        g.draw->Clear(proof ? D2D1::ColorF(0x8C8C8C) : ui::Canvas);
+        if (proof) g.draw->SetTransform(D2D1::Matrix3x2F::Translation(72,73));
+        if (hud.recording) {
+            g.Round({0,0,LiveWidth,LiveHeight},20,ui::Canvas);
+            const auto dot=D2D1::ColorF(hud.paused ? 0xFF9F0A : 0xFF453A);
+            g.Round({11,16,19,24},4,dot);
+            wchar_t timer[16]{};
+            swprintf_s(timer,L"%02u:%02u",hud.seconds/60,hud.seconds%60);
+            const auto time=ui::Format(g,14,true,false,L"Consolas");
+            ui::Text(g,timer,{25,0,81,40},time.Get());
+            const ui::Icon icons[]{hud.paused?ui::Icon::Play:ui::Icon::Pause,ui::Icon::Refresh,ui::Icon::Stop,ui::Icon::Trash};
+            for (int i=0; i<4; ++i) {
+                const float x=81+38*float(i);
+                const D2D1_RECT_F box{x+2,4,x+36,36};
+                if (hud.focus==i) g.Round(box,8,ui::Field);
+                ui::Glyph(g,icons[i],box,17,i>=2?dot:ui::Ink);
+            }
+        } else {
+            g.Round({0,0,HudWidth,56},12,ui::Canvas);
+            const auto selected=hud.ratio ? Fit(hud.area,hud.desktop,hud.ratio) : hud.area;
+            const auto dims=std::to_wstring(Width(selected))+L" \u00d7 "+std::to_wstring(Height(selected));
+            ui::Text(g,dims,{0,0,116,56},bold.Get());
+            g.Fill({116,9,117,47},ui::Hairline);
+            ui::Text(g,AspectNames[hud.ratio],HudBox(AspectRow),centered.Get());
+            const ui::Icon icons[]{ui::Icon::Mic,ui::Icon::Speaker,ui::Icon::Video,ui::Icon::Cursor,ui::Icon::Keyboard};
+            for (size_t i=0; i<hud.options.size(); ++i) {
+                const auto cell=HudOption(i);
+                g.Fill({float(cell.left-4),9,float(cell.left-3),47},ui::Hairline);
+                if (hud.options[i]) g.Round(HudBox(cell),7,ui::Accent);
+                ui::Glyph(g,icons[i],HudBox(cell),21);
+            }
+            g.Round({0,66,HudWidth,150},12,ui::Canvas);
+            g.Round(HudBox(GifRow),6,ui::Field);
+            g.Round(HudBox(VideoRow),6,ui::Accent);
+            ui::Text(g,L"Record GIF",{19,76,330,106},label.Get());
+            ui::Text(g,L"Alt+\u21b5",{360,76,436,106},end.Get(),ui::Muted);
+            ui::Text(g,L"Record video",{19,110,330,140},label.Get());
+            ui::Text(g,L"\u21b5",{360,110,436,140},end.Get());
+            g.Round({182,156,274,177},11,ui::Chrome);
+            ui::Text(g,L"Esc to cancel",{182,156,274,177},centered.Get(),ui::Muted);
         }
-        const PCWSTR commands[]{hud.recording ? (hud.paused ? L"Resume" : L"Pause") : L"Start recording",
-            L"Restart", L"Stop"};
-        const auto count = hud.recording ? 3u : 1u;
-        for (unsigned i = 0; i < count; ++i) {
-            const float x = 12 + 119 * float(i);
-            g.Round({x,160,hud.recording ? x+112 : 369,196}, 6, D2D1::ColorF(i == 2 ? 0x934653 : 0x386570));
-            g.Label(commands[i], {x+10,160,x+112+140*(count==1),196});
-        }
+        g.draw->SetTransform(D2D1::Matrix3x2F::Identity());
     });
 }
+void PositionHud(Hud& hud) {
+    MONITORINFO info{sizeof(info)};
+    GetMonitorInfoW(MonitorFromRect(&hud.area,MONITOR_DEFAULTTONEAREST),&info);
+    const LONG w=hud.recording ? LiveWidth : HudWidth, h=hud.recording ? LiveHeight : HudHeight;
+    const auto x=std::clamp((hud.area.left+hud.area.right-w)/2,info.rcWork.left,
+        std::max(info.rcWork.left,info.rcWork.right-w));
+    const auto preferred=hud.area.bottom+12+h<=info.rcWork.bottom ? hud.area.bottom+12 : hud.area.top-h-12;
+    const auto y=std::clamp(preferred,info.rcWork.top,std::max(info.rcWork.top,info.rcWork.bottom-h));
+    SetWindowPos(hud.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE);
+    const auto mask=CreateRoundRectRgn(0,0,w+1,hud.recording ? h+1 : 57,hud.recording ? 40 : 24,hud.recording ? 40 : 24);
+    if (!hud.recording) {
+        const auto rows=CreateRoundRectRgn(0,66,w+1,151,24,24);
+        const auto foot=CreateRoundRectRgn(182,156,275,178,21,21);
+        CombineRgn(mask,mask,rows,RGN_OR); CombineRgn(mask,mask,foot,RGN_OR);
+        DeleteObject(rows); DeleteObject(foot);
+    }
+    if (!SetWindowRgn(hud.window,mask,FALSE)) DeleteObject(mask);
+}
+void ActivateHud(Hud& hud,int action) {
+    if (action==0) hud.paused=!hud.paused;
+    else if (action==1) hud.restart=true;
+    else if (action==2) hud.closed=true;
+    else if (action==3 && MessageBoxW(hud.window,L"Discard this recording?",L"WinShot X",
+        MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES) hud.discard=hud.closed=true;
+}
 void RefreshHud(Hud& hud) {
-    hud.surface = HudPixels(hud.device.Get(), hud);
+    hud.surface = HudPixels(hud.graphics,hud.device.Get(),hud);
     InvalidateRect(hud.window, nullptr, FALSE);
 }
 LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
@@ -516,18 +569,16 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         }
         case WM_LBUTTONUP: {
             POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-            if (p.x >= 12 && p.x < 369 && p.y >= 160 && p.y < 196) {
-                const auto action = hud->recording ? (p.x-12)/119 : 0;
-                if (action == 0) {
-                    if (hud->recording) hud->paused = !hud->paused;
-                    else hud->begin = true;
-                } else if (action == 1) hud->restart = true;
-                else hud->closed = true;
-            } else if (!hud->recording && p.y >= 42 && p.y < 70) {
+            if (hud->recording) {
+                if (p.x>=81 && p.x<233 && p.y>=0 && p.y<40) ActivateHud(*hud,(p.x-81)/38);
+            } else if (PtInRect(&GifRow,p) || PtInRect(&VideoRow,p)) {
+                hud->gif=PtInRect(&GifRow,p)!=FALSE;
+                hud->begin=true;
+            } else if (PtInRect(&AspectRow,p)) {
                 auto menu = CreatePopupMenu();
                 for (UINT i = 0; i < std::size(AspectNames); ++i)
                     AppendMenuW(menu, MF_STRING | (i == hud->ratio ? MF_CHECKED : 0), i+1, AspectNames[i]);
-                p = {12,70};
+                p = {AspectRow.left,AspectRow.bottom};
                 ClientToScreen(window,&p);
                 const auto choice = TrackPopupMenu(menu,TPM_RETURNCMD,p.x,p.y,0,window,nullptr);
                 DestroyMenu(menu);
@@ -541,10 +592,27 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             RefreshHud(*hud);
             return 0;
         }
+        case WM_LBUTTONDOWN:
+            if (hud->recording && GET_X_LPARAM(lp)<81) {
+                ReleaseCapture();
+                SendMessageW(window,WM_NCLBUTTONDOWN,HTCAPTION,0);
+            }
+            return 0;
+        case WM_SYSKEYDOWN:
+            if (wp==VK_RETURN && !hud->recording) { hud->gif=true; hud->begin=true; return 0; }
+            break;
         case WM_KEYDOWN:
-            if (wp == VK_ESCAPE) hud->closed = true;
-            if (wp == VK_RETURN && !hud->recording) hud->begin = true;
-            if (wp == VK_SPACE && hud->recording) { hud->paused = !hud->paused; RefreshHud(*hud); }
+            if (wp==VK_ESCAPE) {
+                if (hud->recording && GetKeyState(VK_SHIFT)<0) ActivateHud(*hud,3);
+                else hud->closed=true;
+            } else if (wp==VK_RETURN && !hud->recording) hud->begin=true;
+            else if (hud->recording) {
+                if (wp==VK_TAB || wp==VK_LEFT || wp==VK_RIGHT) {
+                    const bool reverse=wp==VK_LEFT || (wp==VK_TAB && GetKeyState(VK_SHIFT)<0);
+                    hud->focus=hud->focus<0 ? (reverse ? 3 : 0) : (hud->focus+(reverse?3:1))%4;
+                } else if (wp==VK_SPACE || wp==VK_RETURN) ActivateHud(*hud,std::max(0,hud->focus));
+                RefreshHud(*hud);
+            }
             return 0;
         case WM_CLOSE: hud->closed = true; return 0;
         }
@@ -559,15 +627,13 @@ void OpenHud(Hud& hud, HWND owner) {
         Check(HRESULT_FROM_WIN32(GetLastError()));
     Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         nullptr, 0, D3D11_SDK_VERSION, &hud.device, nullptr, nullptr));
-    RECT size{0,0,HudWidth,HudHeight};
-    constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-    AdjustWindowRectExForDpi(&size,style,FALSE,ex,GetDpiForSystem());
-    hud.window = CreateWindowExW(ex, HudClass, L"WinShot X Recorder", style, CW_USEDEFAULT, CW_USEDEFAULT,
-        Width(size), Height(size), owner, nullptr, instance, &hud);
+    hud.graphics.Open(hud.device.Get());
+    hud.graphics.Text();
+    hud.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,HudClass,L"WinShot X Recorder",WS_POPUP,
+        0,0,HudWidth,HudHeight,owner,nullptr,instance,&hud);
     if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(hud.window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    SetWindowDisplayAffinity(hud.window, WDA_EXCLUDEFROMCAPTURE);
+    SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
+    PositionHud(hud);
     RefreshHud(hud);
     ShowWindow(hud.window, SW_SHOW);
     SetForegroundWindow(hud.window);
@@ -754,6 +820,7 @@ void TestRecordingAspects() {
 
 void Record(Desktop& desktop, HWND owner, RECT area) {
     Hud hud;
+    hud.area=area; hud.desktop=desktop.bounds;
     OpenHud(hud, owner);
     while (!hud.begin && !hud.closed) Pump(hud, true);
     if (hud.closed) return;
@@ -775,21 +842,21 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    const auto name = CaptureFilename(Settings().name,L"recording",L".mp4",time);
+    const auto name = CaptureFilename(Settings().name,L"recording",hud.gif ? L".gif" : L".mp4",time);
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = hud.window;
-    dialog.lpstrFilter = L"MP4 video\0*.mp4\0\0";
+    dialog.lpstrFilter = hud.gif ? L"GIF image\0*.gif\0\0" : L"MP4 video\0*.mp4\0\0";
     dialog.lpstrFile = path;
     dialog.lpstrInitialDir = Settings().folder.empty() ? nullptr : Settings().folder.c_str();
     dialog.nMaxFile = static_cast<DWORD>(std::size(path));
-    dialog.lpstrDefExt = L"mp4";
+    dialog.lpstrDefExt = hud.gif ? L"gif" : L"mp4";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
     do {
     hud.restart = hud.paused = false;
     std::unique_ptr<Loopback> audio;
-    if (hud.options[0] || hud.options[1]) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
+    if (!hud.gif && (hud.options[0] || hud.options[1])) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
     RecordingFile output(path);
     Encoder encoder(base->device.Get(), output.temporary.c_str(), Width(area), Height(area), bool(audio));
     auto frame = Texture(base->device.Get(), Width(area), Height(area), DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -824,6 +891,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     Handle timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
     if (!timer) Check(HRESULT_FROM_WIN32(GetLastError()));
     hud.recording = true;
+    hud.area=area; hud.seconds=0;
+    PositionHud(hud);
     RefreshHud(hud);
     if (audio) audio->Start();
     bool paused{};
@@ -897,6 +966,9 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         const auto dueIndex = static_cast<UINT64>(Milliseconds(epoch) * Rate / 1000);
         if (dueIndex > index + 2) index = dueIndex;
         encoder.Frame(frameInput.Get(), index++);
+        const auto seconds=unsigned(index/Rate);
+        if (seconds!=hud.seconds) { hud.seconds=seconds; RefreshHud(hud); }
+        if (hud.gif && index>=833ULL*Rate) hud.closed=true;
         if (audio) audio->Drain(encoder, index * AudioRate / Rate);
     }
     if (audio && !paused) {
@@ -904,21 +976,44 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         audio->Stop();
     }
     encoder.Finish();
-    if (index && !hud.restart) { output.Commit(path); RememberLocalFile(path); }
+    if (index && !hud.restart && !hud.discard) {
+        ShowWindow(hud.window,SW_HIDE);
+        if (hud.gif) ConvertVideoToGif(output.temporary.c_str(),path,UINT((index+4)/5),12);
+        else output.Commit(path);
+        RememberLocalFile(path);
+        const auto& actions=Settings().recording;
+        if (actions[1]) CopyFileList(owner,{path});
+        if (actions[0]) {
+            auto preview=hud.gif ? GifFile(path).Frame(0) : VideoFrame(path,0);
+            RecordingCard(std::move(preview),path);
+        }
+        if (actions[3]) EditMediaFile(path,false);
+    }
     } while (hud.restart && !hud.closed);
 }
 
 void TestRecordingAudioMix() {
     if (MixSample(30000,10000) != SHRT_MAX || MixSample(-30000,-10000) != SHRT_MIN ||
         MixSample(3000,-1000) != 2000) Check(E_FAIL);
-    const auto a = HudOption(0), b = HudOption(4);
-    if (a.left >= a.right || a.bottom >= b.top || b.right > HudWidth) Check(E_FAIL);
+    LONG lastRight=AspectRow.right;
+    for (size_t i=0; i<std::size(HudOptions); ++i) {
+        const auto button=HudOption(i);
+        if (button.left<lastRight || Width(button)!=40 || Height(button)!=40 ||
+            button.top!=8 || button.right>HudWidth || button.bottom>GifRow.top) Check(E_FAIL);
+        lastRight=button.right;
+    }
+    const POINT gif{12,90}, video{12,126};
+    if (!PtInRect(&GifRow,gif) || PtInRect(&VideoRow,gif) ||
+        !PtInRect(&VideoRow,video) || PtInRect(&GifRow,video) || VideoRow.bottom>=HudHeight) Check(E_FAIL);
 }
 Image RecorderVisual(ID3D11Device* device) {
+    Graphics g;
+    g.Open(device);
+    g.Text();
     Hud hud;
-    hud.recording = true;
-    hud.ratio = 7;
-    hud.options = {true,true,false,true,false};
-    return HudPixels(device,hud);
+    hud.area={132,20,468,175};
+    hud.desktop={0,0,600,294};
+    hud.options={true,false,false,false,false};
+    return HudPixels(g,device,hud,true);
 }
 }

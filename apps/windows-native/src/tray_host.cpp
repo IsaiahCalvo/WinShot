@@ -1,4 +1,4 @@
-#include "native.hpp"
+#include "chrome.hpp"
 #include "settings.hpp"
 #include <shellapi.h>
 #include <sddl.h>
@@ -48,12 +48,14 @@ struct StartupTrace {
 };
 struct Command { Action action; const wchar_t* label; UINT key; };
 constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
-    {Action::Fullscreen,L"Copy full desktop", '2'}, {Action::Record,L"Record region", '3'},
-    {Action::Ocr,L"Copy text", '4'}, {Action::Color,L"Pick color", '5'},
+    {Action::Fullscreen,L"Capture fullscreen", '2'}, {Action::Record,L"Record screen", '3'},
+    {Action::Ocr,L"Capture text (OCR)", '4'}, {Action::Color,L"Pick screen color", '5'},
     {Action::Scroll,L"Scrolling capture", '6'},
-    {Action::All,L"All-in-one", '7'}, {Action::Window,L"Capture window", '8'},
-    {Action::History,L"History", 0}, {Action::Settings,L"Settings", 0}, {Action::Exit,L"Exit", 0}};
+    {Action::All,L"All-in-one\u2026", '7'}, {Action::Window,L"Capture window", '8'},
+    {Action::History,L"History\u2026", 0}, {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0}};
 
+constexpr UINT MenuTitle=40;
+constexpr UINT MenuOrder[]{1,8,2,7,5,0,3,4,6,0,9,10,0,11};
 struct UserAcl {
     std::wstring sid;
     SECURITY_ATTRIBUTES attributes{sizeof(attributes)};
@@ -76,6 +78,44 @@ struct UserAcl {
             &attributes.lpSecurityDescriptor, nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
     }
     ~UserAcl() { LocalFree(attributes.lpSecurityDescriptor); }
+};
+
+void SetStartAtLogin(bool enabled) {
+    constexpr PCWSTR key=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    constexpr PCWSTR name=L"WinShotX.Native";
+    if (!enabled) {
+        const auto result=RegDeleteKeyValueW(HKEY_CURRENT_USER,key,name);
+        if (result!=ERROR_SUCCESS && result!=ERROR_FILE_NOT_FOUND) Check(HRESULT_FROM_WIN32(result));
+        return;
+    }
+    wchar_t path[32768]{};
+    const auto size=GetModuleFileNameW(nullptr,path,DWORD(std::size(path)));
+    if (!size || size>=std::size(path)) Check(E_FAIL);
+    const auto command=L"\""+std::wstring(path,size)+L"\"";
+    Check(HRESULT_FROM_WIN32(RegSetKeyValueW(HKEY_CURRENT_USER,key,name,REG_SZ,
+        command.c_str(),DWORD((command.size()+1)*sizeof(wchar_t)))));
+}
+struct DesktopIcons {
+    HWND view{};
+    explicit DesktopIcons(bool hide) {
+        if (!hide) return;
+        EnumWindows([](HWND window,LPARAM data)->BOOL {
+            auto view=FindWindowExW(window,nullptr,L"SHELLDLL_DefView",nullptr);
+            if (view) {
+                wchar_t type[16]{};
+                GetClassNameW(window,type,int(std::size(type)));
+                if (wcscmp(type,L"Progman") && wcscmp(type,L"WorkerW")) return TRUE;
+                auto icons=FindWindowExW(view,nullptr,L"SysListView32",nullptr);
+                if (icons && IsWindowVisible(icons)) {
+                    *reinterpret_cast<HWND*>(data)=icons;
+                    return FALSE;
+                }
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&view));
+        if (view) { ShowWindow(view,SW_HIDE); GdiFlush(); }
+    }
+    ~DesktopIcons() { if (view) ShowWindow(view,SW_SHOWNA); }
 };
 
 struct Tray {
@@ -103,7 +143,7 @@ struct Tray {
         icon.hWnd = window;
         icon.uID = TrayId;
         icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-        if (probe) {
+        if (probe || !options.showIcon) {
             icon.uFlags |= NIF_STATE;
             icon.dwState = icon.dwStateMask = NIS_HIDDEN;
         }
@@ -112,19 +152,27 @@ struct Tray {
         wcscpy_s(icon.szTip, L"WinShot X");
     }
     void RestoreIcon() {
-        if (iconAdded) Shell_NotifyIconW(NIM_ADD, &icon);
+        if (iconAdded) {
+            if (!Shell_NotifyIconW(NIM_MODIFY,&icon)) Shell_NotifyIconW(NIM_ADD,&icon);
+        }
         else restartPending = true;
+    }
+    void SetIconVisibility(bool visible) {
+        icon.uFlags|=NIF_STATE;
+        icon.dwStateMask=NIS_HIDDEN;
+        icon.dwState=visible ? 0 : NIS_HIDDEN;
+        if (iconAdded) Shell_NotifyIconW(NIM_MODIFY,&icon);
+        else restartPending=true;
     }
     HMENU Menu() {
         if (menu) return menu;
         menu = CreatePopupMenu();
         if (!menu) return nullptr;
-        for (UINT i = 0; i < std::size(Commands); ++i) {
-            const auto& command = Commands[i];
-            wchar_t text[80]{};
-            if (hotkeys[i]) swprintf_s(text, L"%s\t%s", command.label, ShortcutText(options.shortcuts[i]).c_str());
-            else wcscpy_s(text, command.label);
-            AppendMenuW(menu, MF_STRING, i + 1, text);
+        AppendMenuW(menu,MF_OWNERDRAW|MF_DISABLED,MenuTitle, nullptr);
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        for (const auto id : MenuOrder) {
+            if (!id) AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+            else AppendMenuW(menu,MF_OWNERDRAW,id,nullptr);
         }
         return menu;
     }
@@ -165,15 +213,27 @@ struct Tray {
                 return;
             }
             if (action == Action::Settings) {
-                auto next = options;
+                const auto& current=Settings();
+                auto next=current;
                 if (EditSettings(window,next)) {
                     if (RegisterShortcuts(next)) {
                         RegisterShortcuts(options);
                         MessageBoxW(window,L"One or more shortcuts are already in use. Choose a different shortcut.",
                             L"WinShot X Settings",MB_ICONWARNING);
                     } else {
-                        try { StoreSettings(next); }
-                        catch (...) { RegisterShortcuts(options); throw; }
+                        bool loginChanged{};
+                        try {
+                            if (next.startAtLogin!=current.startAtLogin) {
+                                SetStartAtLogin(next.startAtLogin);
+                                loginChanged=true;
+                            }
+                            StoreSettings(next);
+                        } catch (...) {
+                            if (loginChanged) try { SetStartAtLogin(current.startAtLogin); } catch (...) {}
+                            RegisterShortcuts(options);
+                            throw;
+                        }
+                        if (next.showIcon!=options.showIcon) SetIconVisibility(next.showIcon);
                         options = next;
                         Settings() = std::move(next);
                         if (menu) { DestroyMenu(menu); menu = nullptr; }
@@ -182,6 +242,7 @@ struct Tray {
                 busy = false;
                 return;
             }
+            const DesktopIcons icons(Settings().hideDesktopIcons);
             UINT wait{};
             if (!desktop) {
                 auto next = std::make_unique<Desktop>();
@@ -199,17 +260,9 @@ struct Tray {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
             case Action::Color: {
-                const auto x = selection.area.left, y = selection.area.top;
-                auto sample = desktop->Crop(selection.area);
-                Image loupe{16, 16, std::vector<BYTE>(16*16*4, 255)};
-                RECT tile{x-8,y-8,x+8,y+8}, visible{};
-                if (IntersectRect(&visible, &tile, &desktop->bounds)) {
-                    const auto pixels = desktop->Crop(visible);
-                    for (UINT row = 0; row < pixels.height; ++row)
-                        memcpy(loupe.pixels.data() + (size_t(visible.top-tile.top+row)*16 + visible.left-tile.left)*4,
-                            pixels.pixels.data() + size_t(row)*pixels.width*4, pixels.width*4);
-                }
-                PresentColor(std::move(sample), std::move(loupe));
+                auto sample=desktop->Crop(selection.area);
+                CopyText(window,ColorRows(sample)[0]);
+                PresentColor(std::move(sample),window);
                 break;
             }
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
@@ -224,7 +277,7 @@ struct Tray {
             case Action::Edit: Edit(desktop->Crop(selection.area)); break;
             case Action::Save: SaveFlatImage(window, desktop->Crop(selection.area)); break;
             case Action::Pin: Pin(desktop->Crop(selection.area)); break;
-            default: QuickAccess(desktop->Crop(selection.area)); break;
+            default: FinishScreenshot(window,desktop->Crop(selection.area)); break;
             }
         } catch (...) {
             desktop.reset();
@@ -272,9 +325,42 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     if (!tray) return DefWindowProcW(hwnd, message, wp, lp);
+    if (message == TrayActionMessage) { tray->Dispatch(static_cast<Action>(wp)); return 0; }
     if (message == WM_HOTKEY && wp > 0 && wp <= std::size(Commands)) {
         tray->Dispatch(Commands[wp - 1].action);
         return 0;
+    }
+    if (message==WM_MEASUREITEM) {
+        auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+        if (item->CtlType==ODT_MENU) { item->itemWidth=295; item->itemHeight=29; return TRUE; }
+    }
+    if (message==WM_DRAWITEM) {
+        const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+        if (item.CtlType==ODT_MENU) {
+            const auto dc=item.hDC;
+            auto box=item.rcItem;
+            FillRect(dc,&box,ui::DarkBrush(dc));
+            if (item.itemState&ODS_SELECTED) {
+                const auto highlight=CreateSolidBrush(RGB(10,115,224));
+                FillRect(dc,&box,highlight);
+                DeleteObject(highlight);
+            }
+            SetBkMode(dc,TRANSPARENT);
+            box.left+=13; box.right-=12;
+            if (item.itemID==MenuTitle) {
+                SetTextColor(dc,RGB(190,190,191));
+                DrawTextW(dc,L"WinShot X",-1,&box,DT_VCENTER|DT_SINGLELINE);
+            } else if (item.itemID>0 && item.itemID<=std::size(Commands)) {
+                const auto index=item.itemID-1;
+                DrawTextW(dc,Commands[index].label,-1,&box,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+                if (tray->hotkeys[index]) {
+                    const auto hotkey=ShortcutText(tray->options.shortcuts[index]);
+                    SetTextColor(dc,RGB(200,200,202));
+                    DrawTextW(dc,hotkey.c_str(),-1,&box,DT_VCENTER|DT_SINGLELINE|DT_RIGHT|DT_NOPREFIX);
+                }
+            }
+            return TRUE;
+        }
     }
     if (message == TrayEvent) {
         if (lp == WM_RBUTTONUP) {
@@ -362,7 +448,8 @@ struct PipeServer {
         } else {
             DWORD read{};
             const bool received = GetOverlappedResult(pipe.value, &operation, &read, FALSE) &&
-                read == sizeof(command) && command <= static_cast<DWORD>(Action::History);
+                read == sizeof(command) && (command <= static_cast<DWORD>(Action::History) ||
+                command == static_cast<DWORD>(Action::Settings));
             DisconnectNamedPipe(pipe.value);
             BeginConnect();
             return received ? static_cast<Action>(command) : Action::None;
@@ -382,7 +469,7 @@ Action ParseAction(std::wstring command) {
         {L"region",Action::Region},{L"window",Action::Window},{L"fullscreen",Action::Fullscreen},
         {L"all",Action::All},{L"all-in-one",Action::All},{L"ocr",Action::Ocr},
         {L"record",Action::Record},{L"color",Action::Color},{L"scroll",Action::Scroll},
-        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History}};
+        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"settings",Action::Settings}};
     for (const auto& [name, action] : actions) if (_wcsicmp(command.c_str(), name.data()) == 0) return action;
     if (!command.empty()) Check(E_INVALIDARG);
     return Action::None;
@@ -405,7 +492,7 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
     tray.probe = probe;
     MSG initializeQueue{};
     PeekMessageW(&initializeQueue,nullptr,0,0,PM_NOREMOVE);
-    tray.options = probe ? DefaultSettings() : Settings();
+    tray.options = probe ? DefaultSettings() : TraySettings();
     const auto registrationFailures = tray.RegisterShortcuts(tray.options);
     trace.Mark(StartupTrace::Hotkeys);
     if (registrationFailures) {
@@ -422,6 +509,7 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
     }
     trace.Mark(StartupTrace::InputsReady);
     if (inputsReady && !SetEvent(inputsReady.value)) return 7;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     tray.restartMessage = RegisterWindowMessageW(L"TaskbarCreated");
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto className = L"WinShotX.Native.Host";

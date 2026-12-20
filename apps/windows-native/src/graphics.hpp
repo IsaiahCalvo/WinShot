@@ -3,6 +3,7 @@
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <cstring>
+#include <map>
 
 namespace ws {
 struct Graphics {
@@ -10,10 +11,15 @@ struct Graphics {
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<IDWriteFactory> text;
     ComPtr<IDWriteTextFormat> label;
+    ComPtr<ID2D1StrokeStyle> iconStroke;
+    using IconGeometry=std::map<size_t,std::vector<ComPtr<ID2D1PathGeometry>>>;
+    std::unique_ptr<IconGeometry> iconGeometry;
     void Open(ID3D11Device* gpu) {
         ComPtr<IDXGIDevice> dxgi;
         ComPtr<ID2D1Factory1> factory;
         ComPtr<ID2D1Device> device;
+        iconGeometry.reset();
+        iconStroke.Reset();
         Check(gpu->QueryInterface(IID_PPV_ARGS(&dxgi)));
         Check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&factory)));
         Check(factory->CreateDevice(dxgi.Get(), &device));
@@ -88,4 +94,6 @@ Image VisualFixture(ID3D11Device* device);
 Image EditorVisual(ID3D11Device* device);
 Image CardVisual(ID3D11Device* device, bool color);
 Image RecorderVisual(ID3D11Device* device);
+Image SettingsVisual(ID3D11Device* device);
+Image HistoryVisual(ID3D11Device* device);
 }

@@ -14,7 +14,6 @@ void Check(HRESULT hr) { if (FAILED(hr)) throw hr; }
 }
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const auto entry = ws::Now();
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     const int argc = __argc;
     const auto argv = __wargv;
@@ -26,6 +25,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool visual = argc == 3 && wcscmp(argv[1], L"--visual-proof") == 0;
         const auto editUri = argc == 2 ? ws::ParseEditUri(argv[1]) : std::wstring{};
         if (test || webcam || visual || edit || !editUri.empty()) {
+            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             if (SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {
                 struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
                 if (test) code = ws::SelfTest(argv[2], argv[3]);

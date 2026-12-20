@@ -37,5 +37,7 @@ void RenderVisualProof(const wchar_t* directory) {
     save(L"quick-access.png", CardVisual(gpu.Get(), false));
     save(L"color-picker.png", CardVisual(gpu.Get(), true));
     save(L"recording-hud.png", RecorderVisual(gpu.Get()));
+    save(L"settings.png", SettingsVisual(gpu.Get()));
+    save(L"history.png", HistoryVisual(gpu.Get()));
 }
 }

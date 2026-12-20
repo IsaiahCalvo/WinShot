@@ -100,7 +100,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     ComPtr<ID3D11DeviceContext> context;
     Result nativeDevice, duplication, overlay, crop, rotation, editor, ocr, recording, color, redactions, wgc, aspects;
     Result editorTools, composition, magnifierPrivacy, imageFiles, uri, history, gif, videoEdit;
-    Result selectorGeometry, selectorActions, cardLayout, editorHandles, audioMix, cardVisual, editorVisual, hudVisual, settings;
+    Result selectorGeometry, selectorActions, cardLayout, editorHandles, audioMix, cardVisual, editorVisual, hudVisual, settings, settingsVisual, historyVisual;
     std::vector<double> captureSamples, reconnectSamples, uncachedAcquireSamples, cropSamples, overlaySamples, warmFreezeSamples;
     double coldOverlayMs{};
     unsigned warmFreshCount{};
@@ -197,10 +197,52 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
             if (memcmp(first,image.pixels.data()+i,3)) ++differences;
         if (differences < size_t(w)*h/10) Check(E_FAIL);
     };
-    cardVisual.Run([&] { requireDevice(); proof(CardVisual(gpu.Get(),false),374,246);
-        proof(CardVisual(gpu.Get(),true),374,300); });
-    editorVisual.Run([&] { requireDevice(); proof(EditorVisual(gpu.Get()),884,570); });
-    hudVisual.Run([&] { requireDevice(); proof(RecorderVisual(gpu.Get()),380,210); });
+    const auto expectPixel = [](const Image& image,UINT x,UINT y,uint32_t rgb) {
+        const auto offset=(size_t(y)*image.width+x)*4;
+        if (image.pixels[offset]!=BYTE(rgb) || image.pixels[offset+1]!=BYTE(rgb>>8) ||
+            image.pixels[offset+2]!=BYTE(rgb>>16)) Check(E_FAIL);
+    };
+    cardVisual.Run([&] {
+        requireDevice();
+        const auto card=CardVisual(gpu.Get(),false);
+        proof(card,192,120);
+        const auto picker=CardVisual(gpu.Get(),true);
+        proof(picker,440,259);
+        expectPixel(picker,27,130,0xFFA020);
+        expectPixel(picker,380,196,0x38383B);
+    });
+    editorVisual.Run([&] {
+        requireDevice();
+        const auto editor=EditorVisual(gpu.Get());
+        proof(editor,1288,783);
+        expectPixel(editor,4,20,0x262628);
+        expectPixel(editor,10,400,0x1C1C1E);
+        expectPixel(editor,53,761,0x0A73E0);
+    });
+    hudVisual.Run([&] {
+        requireDevice();
+        const auto hud=RecorderVisual(gpu.Get());
+        proof(hud,600,294);
+        expectPixel(hud,79,96,0x1C1C1E);
+        expectPixel(hud,371,157,0x38383B);
+        expectPixel(hud,371,189,0x0A84FF);
+    });
+    settingsVisual.Run([&] {
+        requireDevice();
+        const auto image=SettingsVisual(gpu.Get());
+        proof(image,660,720);
+        expectPixel(image,200,166,0x0A84FF);
+        expectPixel(image,176,533,0x0A84FF);
+        expectPixel(image,589,647,0x0A73E0);
+    });
+    historyVisual.Run([&] {
+        requireDevice();
+        TestHistoryBulkSelection();
+        const auto image=HistoryVisual(gpu.Get());
+        proof(image,1200,760);
+        expectPixel(image,30,80,0x0A73E0);
+        expectPixel(image,43,245,0x1959A8);
+    });
 #ifdef WINSHOT_USE_RUST_CORE
     Result core, editableProject;
     core.Run(TestCoreBridge);
@@ -236,6 +278,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     fprintf(out, ",\n    "); editorVisual.Print(out, "offscreen_editor_toolbar_and_document");
     fprintf(out, ",\n    "); hudVisual.Print(out, "offscreen_recording_hud");
     fprintf(out, ",\n    "); settings.Print(out, "settings_hotkey_and_filename_template");
+    fprintf(out, ",\n    "); settingsVisual.Print(out, "offscreen_general_settings_and_capture_matrix");
+    fprintf(out, ",\n    "); historyVisual.Print(out, "history_bulk_selection_and_render");
 #ifdef WINSHOT_USE_RUST_CORE
     fprintf(out, ",\n    "); core.Print(out, "rust_scroll_document_webp_gif_bridge");
     fprintf(out, ",\n    "); editableProject.Print(out, "rust_v1_project_editable_round_trip");
@@ -271,6 +315,6 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         FAILED(imageFiles.error) || FAILED(uri.error) || FAILED(history.error) || FAILED(gif.error) ||
         FAILED(videoEdit.error) || FAILED(selectorGeometry.error) || FAILED(selectorActions.error) ||
         FAILED(cardLayout.error) || FAILED(editorHandles.error) || FAILED(audioMix.error) ||
-        FAILED(cardVisual.error) || FAILED(editorVisual.error) || FAILED(hudVisual.error) || FAILED(settings.error) ? 11 : 0;
+        FAILED(cardVisual.error) || FAILED(editorVisual.error) || FAILED(hudVisual.error) || FAILED(settings.error) || FAILED(settingsVisual.error) || FAILED(historyVisual.error) ? 11 : 0;
 }
 }

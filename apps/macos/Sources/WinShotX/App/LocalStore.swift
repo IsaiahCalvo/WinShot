@@ -15,6 +15,14 @@ struct Settings: Codable {
     var quickAccess: QuickAccessPreferences?
     var filenameTemplate: String?
     var recording: RecordingOptions?
+    var recordingAfter: Set<AfterCapture>?
+    var checkForUpdates: Bool?
+    var playSounds: Bool?
+    var shutterSound: ShutterSound?
+    var showMenuBar: Bool?
+    var hideDesktopIcons: Bool?
+
+    static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
     func captureFilename(date: Date = .now, id: UUID = UUID()) -> String {
         let stamp = date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
@@ -30,9 +38,23 @@ struct Settings: Codable {
     }
 }
 
+enum ShutterSound: String, Codable, CaseIterable {
+    case `default` = "Default", classic = "Classic", subtle = "Subtle", silent = "Silent"
+
+    func play() {
+        switch self {
+        case .default: NSSound(named: "Tink")?.play()
+        case .classic: NSSound(named: "Pop")?.play()
+        case .subtle: NSSound(named: "Morse")?.play()
+        case .silent: break
+        }
+    }
+}
+
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
     var timeout = 15
+    var sizePercent: Int?
 
     static let standard = Self()
 }
@@ -41,6 +63,7 @@ struct HistoryItem: Codable, Identifiable {
     let id: UUID
     let date: Date
     let ext: String
+    var kind: String?
 }
 
 struct LocalStore {
@@ -67,22 +90,52 @@ struct LocalStore {
         historyFolder.appendingPathComponent(record.id.uuidString).appendingPathExtension(record.ext)
     }
 
-    func delete(_ record: HistoryItem) throws {
+    func delete(_ record: HistoryItem) throws { try delete([record]) }
+
+    func delete(_ records: [HistoryItem]) throws {
         let history = load("history.json", fallback: [HistoryItem]())
-        let file = url(for: record)
-        let removed = historyFolder.appendingPathComponent(".removed-\(UUID().uuidString)")
-        let exists = FileManager.default.fileExists(atPath: file.path)
-        if exists { try FileManager.default.moveItem(at: file, to: removed) }
-        do { try write(history.filter { $0.id != record.id }, as: "history.json") }
-        catch {
-            if exists { try? FileManager.default.moveItem(at: removed, to: file) }
+        let ids = Set(records.map(\.id))
+        let manager = FileManager.default
+        var moved: [(file: URL, temporary: URL)] = []
+        do {
+            for record in history where ids.contains(record.id) {
+                let file = url(for: record)
+                guard manager.fileExists(atPath: file.path) else { continue }
+                let temporary = historyFolder.appendingPathComponent(".removed-\(UUID().uuidString)")
+                try manager.moveItem(at: file, to: temporary)
+                moved.append((file, temporary))
+            }
+            try write(history.filter { !ids.contains($0.id) }, as: "history.json")
+        } catch {
+            for (file, temporary) in moved.reversed() { try? manager.moveItem(at: temporary, to: file) }
             throw error
         }
-        if exists { try FileManager.default.removeItem(at: removed) }
+        for entry in moved { try? manager.removeItem(at: entry.temporary) }
     }
 
-    func addToHistory(_ ext: String, limit: Int, save: (URL) throws -> Void) throws {
-        let record = HistoryItem(id: UUID(), date: Date(), ext: ext)
+    func export(_ records: [HistoryItem], to folder: URL) throws {
+        var copied: [URL] = []
+        do {
+            for record in records {
+                let source = url(for: record)
+                let stem = "WinShot \(record.id.uuidString)"
+                var output = folder.appendingPathComponent(stem).appendingPathExtension(record.ext)
+                var index = 2
+                while FileManager.default.fileExists(atPath: output.path) {
+                    output = folder.appendingPathComponent("\(stem) \(index)").appendingPathExtension(record.ext)
+                    index += 1
+                }
+                try FileManager.default.copyItem(at: source, to: output)
+                copied.append(output)
+            }
+        } catch {
+            for url in copied { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    func addToHistory(_ ext: String, limit: Int, kind: String? = nil, save: (URL) throws -> Void) throws {
+        let record = HistoryItem(id: UUID(), date: Date(), ext: ext, kind: kind)
         try FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
         let destination = url(for: record)
         try save(destination)

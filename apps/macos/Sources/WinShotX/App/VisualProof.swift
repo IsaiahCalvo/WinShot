@@ -1,4 +1,5 @@
 import AppKit
+import WinShotStartup
 
 @MainActor
 enum VisualProof {
@@ -6,7 +7,13 @@ enum VisualProof {
         let previous = NSApp.appearance
         defer { NSApp.appearance = previous }
         try write(to: folder, appearance: .darkAqua)
-        try write(to: folder.appendingPathComponent("Light", isDirectory: true), appearance: .aqua)
+        let light = folder.appendingPathComponent("Light", isDirectory: true)
+        try FileManager.default.createDirectory(at: light, withIntermediateDirectories: true)
+        let card = QuickAccess()
+        card.show(try fixture(), present: false, light: true, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        if let view = card.panel?.contentView {
+            try bitmap(view).write(to: light.appendingPathComponent("QuickAccess.png"), options: .atomic)
+        }
     }
 
     private static func write(to folder: URL, appearance: NSAppearance.Name) throws {
@@ -23,42 +30,46 @@ enum VisualProof {
                           "text": "Review this card", "fontSize": 17, "color": "#2262EC",
                           "fillColor": "#D9E7FF", "fontColor": "#182C59"]),
             Mark(fields: ["type": "redact", "rect": [50, 173, 160, 19], "style": "BlackOut"])
-        ], backdrop: ["start": "#152D73", "end": "#508EEE", "radius": 15, "padding": 28, "shadow": true])
+        ])
 
         let editorWindow = AnnotationEditor.makeWindow()
         let editor = AnnotationEditor(project: project, window: editorWindow, pin: { _ in }, report: { _ in })
         (editorWindow.firstResponder as? EditorCanvas)?.currentTool = .arrow
         let quick = QuickAccess()
-        quick.show(source, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        quick.show(source, present: false, light: appearance == .aqua, copy: {}, save: {}, edit: {}, pin: {}, text: {})
         let colors = [
             ScreenColor(red: 34, green: 98, blue: 236), ScreenColor(red: 227, green: 75, blue: 98),
             ScreenColor(red: 19, green: 167, blue: 125), ScreenColor(red: 110, green: 70, blue: 194),
             ScreenColor(red: 255, green: 171, blue: 66), ScreenColor(red: 25, green: 45, blue: 90),
             ScreenColor(red: 239, green: 243, blue: 251), ScreenColor(red: 26, green: 27, blue: 32)
         ]
-        let color = ColorPickerPanel(color: colors[0], loupe: source.cropping(to: CGRect(x: 20, y: 65, width: 16, height: 16)),
-                                     recent: colors, copy: { _ in }, pick: {})
+        let color = ColorPickerPanel(color: colors[0], recent: colors, copy: { _ in }, pick: {})
         var fixtureSettings = Settings()
         fixtureSettings.saveFolder = URL(fileURLWithPath: "/Pictures/Screenshots")
         let settings = SettingsWindow(settings: fixtureSettings, conflicts: [], update: { _ in [] })
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let historyStore = LocalStore(directory: scratch)
-        for _ in 0..<3 {
-            try historyStore.addToHistory("png", limit: 10) { try Images.png(source).write(to: $0) }
+        for index in 0..<8 {
+            try historyStore.addToHistory("png", limit: 10, kind: index % 4 == 0 ? "scrolling" : nil) {
+                try Images.png(source).write(to: $0)
+            }
         }
         let samples = historyStore.load("history.json", fallback: [HistoryItem]()).enumerated().map { offset, item in
-            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext)
+            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext, kind: item.kind)
         }
         try historyStore.write(samples, as: "history.json")
         let history = HistoryWindow(store: historyStore, open: { _ in })
+        var recording = RecordingOptions.standard
+        recording.microphone = true
+        let choice = RecordingChoice(pixels: CGSize(width: 1280, height: 720), defaults: recording, preferGIF: false)
         let hud = WinShotApp.makeRecordingHUD(timer: NSTextField(labelWithString: "00:24"), togglePause: {},
                                               stop: {}, restart: {}, discard: {})
         let demo = scratch.appendingPathComponent("Preview.mp4")
         let gif = MediaEditor(url: demo, gif: true, proofImage: source, report: { _ in })
         let video = MediaEditor(url: demo, gif: false, proofImage: source, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
-                       ("Settings", settings.window), ("RecordingHUD", hud), ("History", history.window),
+                       ("Settings", settings.window), ("RecordingHUD", choice.panel), ("RecordingActive", hud), ("History", history.window),
                        ("GifEditor", gif.window), ("VideoTrimmer", video.window)]
         for (name, candidate) in windows {
             guard let window = candidate, let content = window.contentView else {
@@ -74,13 +85,46 @@ enum VisualProof {
             }
             try bitmap(view).write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
         }
-        withExtendedLifetime([editor, quick, color, settings, history, gif, video] as [AnyObject]) {}
+        let settingsFolder = folder.appendingPathComponent("Settings", isDirectory: true)
+        try FileManager.default.createDirectory(at: settingsFolder, withIntermediateDirectories: true)
+        if let view = settings.window?.contentView?.superview {
+            for index in 0..<settings.pageCount {
+                settings.changeTab(index)
+                view.layoutSubtreeIfNeeded()
+                let name = settings.selectedPage ?? String(index)
+                try bitmap(view).write(to: settingsFolder.appendingPathComponent("\(name).png"), options: .atomic)
+            }
+        }
+        history.toggleSelectMode()
+        history.selectAllCaptures()
+        if let view = history.window?.contentView?.superview {
+            view.layoutSubtreeIfNeeded()
+            try bitmap(view).write(to: folder.appendingPathComponent("HistorySelection.png"), options: .atomic)
+        }
+        let composer = BackgroundComposer(project: project, apply: { _ in }, close: {})
+        let composerView = composer.view
+        composerView.setFrameSize(composer.preferredContentSize)
+        composerView.layoutSubtreeIfNeeded()
+        try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)
+        if let screen = NSScreen.main {
+            let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
+            let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 840, height: 530), display: display,
+                                       color: false, measure: false, windows: [], windowOnly: false, allInOne: true) { _ in }
+            overlay.showProofSelection()
+            try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
+        }
+        withExtendedLifetime([editor, quick, color, settings, history, gif, video, choice] as [AnyObject]) {}
     }
 
     private static func bitmap(_ view: NSView) throws -> Data {
-        guard !view.bounds.isEmpty, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * 2).rounded()),
+                                         pixelsHigh: Int((size.height * 2).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
             throw WinShotError.message("Could not allocate the proof image.")
         }
+        rep.size = size
         view.cacheDisplay(in: view.bounds, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else {
             throw WinShotError.message("Could not encode the proof image.")

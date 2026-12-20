@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "comparison_track": "macos-rc5",
+  "version": "WinShot X macOS RC5",
+  "environment": "macOS | RC5 handoff",
+  "commit": "d12507ff8d04d9de33e4cc719915b6b61b60ea18",
+  "limitations": [
+    "The RC5 handoff supplies rounded results and omits the hardware, OS build, bundle size method and CPU sampling window.",
+    "The Swift, Rust and fixture counts are the macOS handoff results. The unified Windows checkout has its own Rust test run."
+  ],
+  "observations": {
+    "signed_bundle_size": {
+      "value": 2.043,
+      "unit": "MiB",
+      "statistic": "total",
+      "profile": "macos-rc5-signed-app-bundle",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "dmg_size": {
+      "value": 0.997,
+      "unit": "MiB",
+      "statistic": "total",
+      "profile": "macos-rc5-disk-image-download",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "idle_ram": {
+      "value": 11.563,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "macos-rc5-idle-memory",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "peak_idle_cpu": {
+      "value": 6.5e-05,
+      "unit": "percent",
+      "statistic": "peak",
+      "profile": "macos-rc5-idle-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "warm_editor_draw": {
+      "value": 8.16,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-rc5-warm-editor-draw",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "xctests_passed": {
+      "value": 80,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-rc5-swift-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "xctests_total": {
+      "value": 80,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-rc5-swift-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "rust_release_tests_passed": {
+      "value": 57,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-rc5-rust-release-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "rust_release_tests_total": {
+      "value": 57,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-rc5-rust-release-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "shared_fixtures_passed": {
+      "value": 86,
+      "unit": "fixtures",
+      "statistic": "count",
+      "profile": "macos-rc5-shared-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    },
+    "shared_fixtures_total": {
+      "value": 86,
+      "unit": "fixtures",
+      "statistic": "count",
+      "profile": "macos-rc5-shared-fixtures",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "docs/benchmarks.md#current-builds (macOS RC5 benchmark and test handoff for d12507ff)"
+    }
+  }
+}
