@@ -1,116 +1,118 @@
 {
   "schema_version": 1,
   "platform": "macos",
-  "version": "WinShot X macOS Round 6 on Apple M3",
+  "version": "WinShot X macOS Round 7 on Apple M3",
   "environment": "MacBook Pro | Apple M3 | 16 GiB | macOS 27.2.1",
   "os_build": "26B131",
-  "commit": "74003c4d4599d95a315add8f7ee725bf3c65e6f2",
+  "commit": "eca9b2c664facf1d5e3559a440ac384bf22319dc",
   "limitations": [
-    "The commit field is the checkout base. Measurements include the uncommitted macOS changes and the companion fast PNG encoder present at build time.",
-    "A local signed bundle used the existing Launch Services probe. Global hotkeys were disabled and the benchmark settings path was isolated. Both idle intervals were 60 seconds.",
-    "VideoToolbox used 240 generated input frames at a nominal 60 fps. Timings include submission and drain.",
-    "The feature list includes only rows supported by the cited passing tests. Controls without verified behavior are unscored."
+    "The commit field identifies the measured source commit. The evidence commit follows it.",
+    "The signed bundle used Launch Services with global hotkeys disabled. Both idle intervals were 60 seconds.",
+    "The 240-frame VideoToolbox benchmark used generated 4K source frames at a nominal 60 fps.",
+    "The untouched 7e9965de branch measured 2,170,003 logical and 2,179,072 allocated bytes under the same build script.",
+    "Logical and allocated bundle size, request-to-visible warm editor time, and warm OCR median and p95 exceeded the recorded Round 6 values.",
+    "The feature map preserves Round 6 evidence and includes only new rows backed by the cited passing XCTest."
   ],
   "metrics": {
     "size": {
-      "value": 2039469,
+      "value": 2221267,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-logical",
       "valid": true,
-      "evidence": "Apple M3 Round 6 combined release; strict codesign verification and bench-macos.py bundle_size"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     }
   },
   "observations": {
     "expanded_size": {
-      "value": 2039469,
+      "value": 2221267,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-logical",
       "direction": "lower",
       "valid": true,
-      "evidence": "Apple M3 Round 6 combined release; strict codesign verification and bench-macos.py bundle_size"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "allocated_size": {
-      "value": 2052096,
+      "value": 2232320,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-allocated",
       "direction": "lower",
       "valid": true,
-      "evidence": "Apple M3 Round 6 combined release; strict codesign verification and bench-macos.py bundle_size"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "idle_footprint": {
-      "value": 11797272,
+      "value": 11584280,
       "unit": "bytes",
       "statistic": "sample",
       "profile": "macos-physical-footprint-idle-60s",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "idle_cpu": {
-      "value": 0.0035229100926430367,
+      "value": 0.0,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "macos-cleanshot-idle-cpu",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "idle_cpu_first_60s": {
-      "value": 0.008743653735850948,
+      "value": 7.711785203112487e-05,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "first-60s-idle-one-logical-core",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "warm_editor_draw": {
-      "value": 4.252792,
+      "value": 2.411041,
       "unit": "ms",
       "statistic": "reported",
       "profile": "warm-editor-app-receipt-to-canvas-draw",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "winshot_editor_warm_visible": {
-      "value": 93.429292,
+      "value": 103.340208,
       "unit": "ms",
       "statistic": "reported",
       "profile": "warm-editor-request-to-visible",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "ocr_12_line_latency": {
-      "value": 33.7685415,
+      "value": 35.6618335,
       "unit": "ms",
       "statistic": "median",
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "ocr_12_line_latency_p95": {
-      "value": 36.484333,
+      "value": 40.6245,
       "unit": "ms",
       "statistic": "p95",
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py, 20 warm Vision trials, nearest-rank p95"
     },
     "h264_4k_encode_cpu": {
-      "value": 1.5228550738037407,
+      "value": 1.4935674763186344,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "generated-4k-h264-hardware-encoder-process-cpu",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "h264_4k_encode_drops": {
       "value": 0,
@@ -119,7 +121,7 @@
       "profile": "generated-4k-h264-hardware-encoder-240-frames",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "compiler_warnings": {
       "value": 0,
@@ -128,16 +130,16 @@
       "profile": "macos-rc5-build-and-tests",
       "direction": "lower",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-swift-final-all.log and winshot-mbp-build-final-all.log, compiler diagnostics before Build complete"
+      "evidence": "Round 7 Apple M3. Compiler output for release build, Swift tests and locked Rust release tests"
     },
     "h264_4k_encode_fps": {
-      "value": 56.66349633538978,
+      "value": 56.92039608042434,
       "unit": "fps",
       "statistic": "throughput",
       "profile": "generated-4k-h264-hardware-encoder-including-drain",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "h264_frames": {
       "value": 240,
@@ -146,7 +148,7 @@
       "profile": "generated-4k-h264-hardware-encoder",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "ocr_12_line_exact_runs": {
       "value": 20,
@@ -155,43 +157,43 @@
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-final-benchmark.json"
+      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
     },
     "xctests_passed": {
-      "value": 149,
+      "value": 178,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Apple M3 Round 6 combined release sources; WINSHOT_TEST_LIVE_SCROLL=1 swift test; winshot-mbp-r6-combined-swift-test.log"
+      "evidence": "Round 7 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test; swift-verified.log"
     },
     "xctests_total": {
-      "value": 149,
+      "value": 178,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Apple M3 Round 6 combined release sources; WINSHOT_TEST_LIVE_SCROLL=1 swift test; winshot-mbp-r6-combined-swift-test.log"
+      "evidence": "Round 7 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test; swift-verified.log"
     },
     "rust_release_tests_passed": {
-      "value": 79,
+      "value": 117,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-rc5-rust-release-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-cargo.log, cargo test --workspace --release"
+      "evidence": "Round 7 Apple M3. cargo test --workspace --release --locked; rust.log"
     },
     "rust_release_tests_total": {
-      "value": 79,
+      "value": 117,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-rc5-rust-release-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-cargo.log, cargo test --workspace --release"
+      "evidence": "Round 7 Apple M3. cargo test --workspace --release --locked; rust.log"
     },
     "shared_fixtures_passed": {
       "value": 86,
@@ -200,7 +202,7 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-fixtures.log, python3 evals/fixture_vectors.py --check"
+      "evidence": "Round 7 Apple M3. python3 evals/fixture_vectors.py --check; fixtures.log"
     },
     "shared_fixtures_total": {
       "value": 86,
@@ -209,7 +211,7 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "M3 Round 6 worktree at 74003c4d; winshot-mbp-fixtures.log, python3 evals/fixture_vectors.py --check"
+      "evidence": "Round 7 Apple M3. python3 evals/fixture_vectors.py --check; fixtures.log"
     }
   },
   "features": {
@@ -233,6 +235,81 @@
       "eval_type": "live-os-harness",
       "evidence": "Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testScreenshotFormatPersistsAndSavesNativeAlphaInBothFormats. Selected PNG and WebP in Settings, reopened the panel and checked signatures, alpha and pixels through real screenshot delivery."
     },
+    "CFG-003": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-004": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-005": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-006": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-007": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-008": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-009": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-010": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-011": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-012": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-013": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-014": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-015": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-017": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingFPSSettingsChangeActualCaptureCadence. Reopened the native 30 and 60 FPS settings and measured distinct cadence in two changing ScreenCaptureKit window recordings.",
+      "status": "pass"
+    },
+    "CFG-018": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFSettingFeedsEditorExportWithDistinctEncodedFrameDelays. Reopened the 10 and 20 FPS settings, verified the actual GIF editor used the choice, then decoded frame counts and GIF frame delays.",
+      "status": "pass"
+    },
     "CFG-021": {
       "eval_type": "live-os-harness",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload. Changed the filename in Settings, reopened it from disk, saved a ScreenCaptureKit fixture capture and verified the actual filename contained the date and ID with separators replaced.",
@@ -248,6 +325,11 @@
       "eval_type": "live-os-harness",
       "evidence": "Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedEditorSettingsSetWindowLevelAndReverseDrawnArrow. Reopened settings and editors in both states and verified the native floating and normal window levels."
     },
+    "CFG-042": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSmoothPencilSettingChangesStrokePixelsAndSurvivesProjectReload. Drew the same points with both reopened preferences, reopened the saved project, and compared centerline, corner and endpoint pixels.",
+      "status": "pass"
+    },
     "CFG-043": {
       "status": "pass",
       "eval_type": "live-os-harness",
@@ -262,6 +344,31 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedHistoryAgeLimitKeepsBoundaryAndUnrelatedFiles. Set seven days in Settings, reopened the panel, advanced the review date and checked expired, cutoff and newer files."
+    },
+    "CFG-059": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSelectorCrosshairModesAndMagnifierRenderAfterSettingsReload. Changed and reopened the settings, drove Control and Option transitions in an AppKit selector, and measured crosshair and loupe pixels.",
+      "status": "pass"
+    },
+    "CFG-060": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSelectorCrosshairModesAndMagnifierRenderAfterSettingsReload. Changed and reopened the settings, drove Control and Option transitions in an AppKit selector, and measured crosshair and loupe pixels.",
+      "status": "pass"
+    },
+    "CFG-061": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSelectorCrosshairModesAndMagnifierRenderAfterSettingsReload. Changed and reopened the settings, drove Control and Option transitions in an AppKit selector, and measured crosshair and loupe pixels.",
+      "status": "pass"
+    },
+    "CFG-062": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSelectorStagesRegionAndRestoresAllInOneAccordingToReopenedSettings. Compared direct and staged capture against known pixels, resized and moved the staged selection, and checked whether reopening All-in-One restored the earlier rectangle.",
+      "status": "pass"
+    },
+    "CFG-065": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSelectorStagesRegionAndRestoresAllInOneAccordingToReopenedSettings. Compared direct and staged capture against known pixels, resized and moved the staged selection, and checked whether reopening All-in-One restored the earlier rectangle.",
+      "status": "pass"
     },
     "CFG-066": {
       "eval_type": "live-os-harness",
@@ -323,6 +430,21 @@
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSavedQuickAccessSizeAndSideChangeNativeCardGeometry (Round 6, Apple M3)",
       "status": "pass"
     },
+    "CFG-079": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessTimeoutSavesCopiesOrClosesAndWaitsWhileHovered. Reopened each timeout action, verified the native panel stayed open on hover, and checked exact saved and clipboard pixels and the absence of other actions.",
+      "status": "pass"
+    },
+    "CFG-082": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD. Reopened HUD and timer settings, verified shown and hidden states and active-time pause behavior, and stopped real recording from the menu with the HUD hidden.",
+      "status": "pass"
+    },
+    "CFG-083": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD. Reopened HUD and timer settings, verified shown and hidden states and active-time pause behavior, and stopped real recording from the menu with the HUD hidden.",
+      "status": "pass"
+    },
     "CFG-093": {
       "status": "pass",
       "eval_type": "live-os-harness",
@@ -337,6 +459,21 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedPinSettingsChangeOnlyTheChosenWindowDecoration. Reopened both Settings values and measured the actual pin window border width."
+    },
+    "CFG-098": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload. Bound through Settings, checked duplicate feedback, rebuilt Carbon registrations from disk, verified the assigned chord dispatched to its command and the cleared chord stopped dispatching, and reopened Settings to check the cleared rows.",
+      "status": "pass"
+    },
+    "CFG-099": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedOCRSettingsChangeRecognizedLinesAndDetectedLinks. Reopened both link settings, recognized the same URL with Vision and verified the native text view exposed a link only when enabled.",
+      "status": "pass"
+    },
+    "CFG-100": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testOCRLanguageSupportsExplicitAutoAndRecoverableUnsupportedSelection. Reopened French and Auto settings and recognized a French image with Vision. An unsupported stored language reported how to recover.",
+      "status": "pass"
     },
     "CLR-003": {
       "eval_type": "deterministic-fixture",
@@ -361,6 +498,11 @@
     "CLR-007": {
       "eval_type": "deterministic-fixture",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testWideGamutPNGPreservesTaggedComponentsBeforeClippedSRGBSampling. Used the four shared Display-P3 reference vectors, matched encoded profile and tagged channel bytes after PNG decode, then compared macOS sRGB samples with clipped reference channels within one 8-bit level.",
+      "status": "pass"
+    },
+    "EDT-003": {
+      "eval_type": "visual-golden",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSmoothPencilSettingChangesStrokePixelsAndSurvivesProjectReload. Drew the same points with both reopened preferences, reopened the saved project, and compared centerline, corner and endpoint pixels.",
       "status": "pass"
     },
     "EDT-005": {
@@ -480,7 +622,7 @@
     },
     "EDT-051": {
       "eval_type": "visual-golden",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15° snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15\u00b0 snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
       "status": "pass"
     },
     "EDT-052": {
@@ -528,9 +670,14 @@
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testBlackoutAndSpotlightMatchGoldenPixelRegions (Round 6, Apple M3)",
       "status": "pass"
     },
+    "EDT-069": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testChangingEditorLevelInSettingsKeepsTheOpenEditorAndItsFocus. Changed Settings while the editor was already open and checked its native window level in both directions, focus and on-disk values.",
+      "status": "pass"
+    },
     "GIF-003": {
       "eval_type": "deterministic-fixture",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 × 101 center-crop vector and its scaled 50 × 50 dimensions using the GIF encoder’s frame path. Checked both sides of the new frame to exclude cropped border colors.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 \u00d7 101 center-crop vector and its scaled 50 \u00d7 50 dimensions using the GIF encoder\u2019s frame path. Checked both sides of the new frame to exclude cropped border colors.",
       "status": "pass"
     },
     "GIF-004": {
@@ -576,6 +723,21 @@
     "HIS-006": {
       "eval_type": "live-os-harness",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testHistoryPreviewTracksNativeSelectionAndShowsSelectedPixels. Opened native still-image preview and changed History selection. The single visible AppKit preview switched to the exact next capture pixels.",
+      "status": "pass"
+    },
+    "MSR-001": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMeasurementFormatsKnownHorizontalVerticalAndDiagonalPixelLengths. Matched both axes and diagonal with integral and fractional reference lengths in pixels.",
+      "status": "pass"
+    },
+    "MSR-005": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape. Selected a region on the live OS overlay and verified the clipboard output in physical pixels, cancellation preserving the clipboard and all overlays closing.",
+      "status": "pass"
+    },
+    "OCR-002": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testOCRLanguageSupportsExplicitAutoAndRecoverableUnsupportedSelection. Reopened French and Auto settings and recognized a French image with Vision. An unsupported stored language reported how to recover.",
       "status": "pass"
     },
     "OCR-003": {
@@ -625,17 +787,22 @@
     },
     "QAC-003": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files’ original pixels.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files\u2019 original pixels.",
       "status": "pass"
     },
     "QAC-005": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin’s pixels with that screenshot.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin\u2019s pixels with that screenshot.",
+      "status": "pass"
+    },
+    "QAC-018": {
+      "eval_type": "live-os-harness",
+      "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessTimeoutSavesCopiesOrClosesAndWaitsWhileHovered. Reopened each timeout action, verified the native panel stayed open on hover, and checked exact saved and clipboard pixels and the absence of other actions.",
       "status": "pass"
     },
     "QAC-021": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 × 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 \u00d7 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
       "status": "pass"
     },
     "REC-001": {
@@ -744,30 +911,31 @@
     "logical_bytes": 76937596,
     "allocated_bytes": 77340672,
     "footprint_start": {
-      "phys_footprint": 276661832,
-      "phys_footprint_peak": 1094814096
+      "phys_footprint": 82904192,
+      "phys_footprint_peak": 247416032
     },
     "footprint_end": {
-      "phys_footprint": 276661832,
-      "phys_footprint_peak": 1094814096
+      "phys_footprint": 82904192,
+      "phys_footprint_peak": 247416032
     },
-    "idle_footprint_bytes": 276661832,
-    "idle_cpu_percent": 0.006187742477533225,
+    "idle_footprint_bytes": 82904192,
+    "idle_cpu_percent": 0.000372977095829929,
     "settled_idle": {
-      "window_seconds": 60.000764834,
-      "cpu_ns": 1708187,
+      "window_seconds": 60.00530375,
+      "cpu_ns": 179221,
       "package_idle_wakeups": 4,
-      "interrupt_wakeups": 44,
+      "interrupt_wakeups": 24,
       "pageins": 0,
-      "cpu_percent_one_core": 0.0028469420426988287
+      "cpu_percent_one_core": 0.0002986752650177194
     },
     "source": "Passive observation of the running process during the same intervals"
   },
   "verification": {
     "live_scroll_env": "WINSHOT_TEST_LIVE_SCROLL=1",
-    "settled_idle_cpu_ns": 2113773,
+    "live_own_window_env": "WINSHOT_TEST_OWN_WINDOW=1",
+    "settled_idle_cpu_ns": 0,
     "hotkeys_disabled_during_benchmark": true,
-    "benchmark_measured_utc": "2026-12-20T16:21:23.362601+00:00",
-    "working_tree_base": "74003c4d4599d95a315add8f7ee725bf3c65e6f2"
+    "benchmark_measured_utc": "2026-12-20T22:46:15.730611+00:00",
+    "working_tree_base": "7e9965de2a3bc6f9e4c12db289b05bb79e161f65"
   }
 }

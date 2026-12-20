@@ -5,6 +5,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     private(set) var project: Project
     private let changes = UndoManager()
     private let inverseArrow: Bool
+    private let smoothPencil: Bool
     private(set) var selected = IndexSet()
     private var marquee = false
     private var resizeSelection = false
@@ -86,9 +87,10 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override var undoManager: UndoManager? { changes }
 
-    init(project: Project, inverseArrow: Bool = false) {
+    init(project: Project, inverseArrow: Bool = false, smoothPencil: Bool = true) {
         self.project = project
         self.inverseArrow = inverseArrow
+        self.smoothPencil = smoothPencil
         super.init(frame: .zero)
         changes.groupsByEvent = false
     }
@@ -530,6 +532,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         case .pen, .highlighter:
             fields["type"] = currentTool == .pen ? "freehand" : "highlighter"
             fields["points"] = (paths + [b]).map(Mark.point)
+            if currentTool == .pen && !smoothPencil { fields["smooth"] = false }
             if currentTool == .highlighter {
                 fields["color"] = Renderer.hex(color.withAlphaComponent(0.38))
                 fields["thickness"] = styleFields["thickness"] ?? 20

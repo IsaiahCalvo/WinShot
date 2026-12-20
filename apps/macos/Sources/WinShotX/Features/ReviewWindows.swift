@@ -44,6 +44,8 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         let panel: NSPanel
         let screen: NSRect
         let corner: ScreenCorner
+        let duration: Int
+        let onTimeout: () -> Void
         var timeout: Task<Void, Never>?
     }
 
@@ -114,12 +116,29 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         card.menu = menu
         imageView.menu = menu
         card.setHovered(!present)
-        card.onHover = { [weak imageView] in imageView?.setFrosted($0) }
+        card.onHover = { [weak self, weak panel, weak imageView] hovered in
+            imageView?.setFrosted(hovered)
+            if present, let panel { self?.scheduleTimeout(panel, hovering: hovered) }
+        }
+        if preferences.closeAfterDrag == true {
+            imageView.onSuccessfulDrag = { [weak self, weak panel] in
+                if let panel { self?.dismiss(panel) }
+            }
+        }
         imageView.setFrosted(!present)
         panel.contentView = card
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        let screens = NSScreen.screens
+        let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+        let screen = (preferences.followPointerDisplay == false ? screens.first : active) ?? NSScreen.main
         let frame = screen?.visibleFrame ?? .zero
-        cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement), at: 0)
+        let onTimeout: () -> Void
+        switch preferences.timeoutAction ?? .close {
+        case .close: onTimeout = {}
+        case .save: onTimeout = save
+        case .copy: onTimeout = copy
+        }
+        cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement, duration: preferences.timeout,
+                          onTimeout: onTimeout), at: 0)
         if cards.count > 5 {
             let old = cards.removeLast()
             old.timeout?.cancel()
@@ -128,12 +147,22 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         positionCards()
         if present {
             panel.orderFrontRegardless()
-            if preferences.timeout > 0 {
-                cards[0].timeout = Task { [weak self, weak panel] in
-                    try? await Task.sleep(for: .seconds(preferences.timeout))
-                    if !Task.isCancelled, let panel { self?.dismiss(panel) }
-                }
-            }
+            scheduleTimeout(panel, hovering: false)
+        }
+    }
+
+    private func scheduleTimeout(_ panel: NSPanel, hovering: Bool) {
+        guard let index = cards.firstIndex(where: { $0.panel === panel }), cards[index].duration > 0 else { return }
+        cards[index].timeout?.cancel()
+        cards[index].timeout = nil
+        guard !hovering else { return }
+        let duration = cards[index].duration
+        cards[index].timeout = Task { [weak self, weak panel] in
+            do { try await Task.sleep(for: .seconds(duration)) }
+            catch { return }
+            guard let self, let panel, let card = cards.first(where: { $0.panel === panel }) else { return }
+            dismiss(panel)
+            card.onTimeout()
         }
     }
 
@@ -225,6 +254,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     private let mediaURL: URL?
     private var original: NSImage?
     private var frosted: NSImage?
+    var onSuccessfulDrag: (() -> Void)?
 
     init(image: CGImage, displaySize: CGSize, mediaURL: URL?, delegate: NSFilePromiseProviderDelegate) {
         payload = PromiseImage(image)
@@ -271,6 +301,10 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
         beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if !operation.isEmpty { onSuccessfulDrag?() }
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }

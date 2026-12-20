@@ -12,11 +12,39 @@ struct TextResult {
     let text: String
     let codes: [String]
     let links: [String]
+    let linksEnabled: Bool
+
+    @MainActor func copyView() -> NSTextView {
+        let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 220))
+        view.string = ([text].filter { !$0.isEmpty } + codes).joined(separator: "\n")
+        view.isEditable = false
+        view.isSelectable = true
+        view.isAutomaticLinkDetectionEnabled = false
+        view.isVerticallyResizable = true
+        if linksEnabled {
+            for match in TextRecognition.linkSpans(in: view.string) {
+                if let url = URL(string: match.url) { view.textStorage?.addAttribute(.link, value: url, range: match.range) }
+            }
+        }
+        return view
+    }
 }
 
 enum TextRecognition {
     private static let requestLock = NSLock()
     private static var spareRequest: VNRecognizeTextRequest?
+
+    static let availableLanguages = (try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? []
+
+    static func configureLanguage(_ language: String, on request: VNRecognizeTextRequest) throws {
+        if language == "auto" {
+            request.automaticallyDetectsLanguage = true
+        } else if try request.supportedRecognitionLanguages().contains(language) {
+            request.recognitionLanguages = [language]
+        } else {
+            throw WinShotError.message("OCR language \(language) is unavailable. Choose Auto or an available language in Settings.")
+        }
+    }
 
     private static func accurateRequest() -> VNRecognizeTextRequest {
         requestLock.lock()
@@ -40,15 +68,18 @@ enum TextRecognition {
         }
     }
 
-    static func lines(_ image: CGImage, orientation: CGImagePropertyOrientation = .up) throws -> [RecognizedLine] {
+    static func lines(_ image: CGImage, orientation: CGImagePropertyOrientation = .up,
+                      language: String? = nil) throws -> [RecognizedLine] {
         let handler = VNImageRequestHandler(cgImage: image, orientation: orientation)
         func read(_ level: VNRequestTextRecognitionLevel) throws -> [RecognizedLine] {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = level
             request.usesLanguageCorrection = false
+            if let language { try configureLanguage(language, on: request) }
             try handler.perform([request])
             return recognizedLines(request)
         }
+        if language != nil { return try read(.accurate) }
         let fast = try read(.fast)
         if !fast.isEmpty && fast.allSatisfy({ $0.confidence >= 0.75 }) { return fast }
         return try read(.accurate)
@@ -93,18 +124,29 @@ enum TextRecognition {
         return context.makeImage()
     }
 
-    static func read(_ image: CGImage, rotations: Bool = true, joined: Bool = false, detectLinks: Bool = true) throws -> TextResult {
-        let request = accurateRequest()
+    static func read(_ image: CGImage, rotations: Bool = true, joined: Bool = false, detectLinks: Bool = true,
+                     language: String? = nil) throws -> TextResult {
+        let request: VNRecognizeTextRequest
+        if let language {
+            request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try configureLanguage(language, on: request)
+        } else {
+            request = accurateRequest()
+        }
         defer {
-            requestLock.lock()
-            spareRequest = request
-            requestLock.unlock()
+            if language == nil {
+                requestLock.lock()
+                spareRequest = request
+                requestLock.unlock()
+            }
         }
         let qr = VNDetectBarcodesRequest()
         qr.symbologies = [.qr]
         let handler = VNImageRequestHandler(cgImage: image)
         var chosen: [RecognizedLine]
-        if let crop = textCrop(image), let smaller = reduced(crop) {
+        if language == nil, let crop = textCrop(image), let smaller = reduced(crop) {
             let fast = VNRecognizeTextRequest()
             fast.recognitionLevel = .fast
             fast.usesLanguageCorrection = false
@@ -126,7 +168,7 @@ enum TextRecognition {
         }
         if rotations && (score(chosen) < 8 || chosen.contains { $0.confidence < 0.65 }) {
             for orientation in [CGImagePropertyOrientation.right, .down, .left] {
-                let rotated = try lines(image, orientation: orientation)
+                let rotated = try lines(image, orientation: orientation, language: language)
                 if score(rotated) > score(chosen) { chosen = rotated }
             }
         }
@@ -135,14 +177,19 @@ enum TextRecognition {
         if let decoded = try? RustCore.decodeQR(image), !codes.contains(decoded) {
             codes.insert(decoded, at: 0)
         }
-        let pattern = #"(?i)\b(?:https?://|www\.)[^\s<>()]+"#
-        let detector = detectLinks ? try NSRegularExpression(pattern: pattern) : nil
-        let links: [String] = detector?.matches(in: string, range: NSRange(string.startIndex..., in: string)).compactMap {
-            guard let range = Range($0.range, in: string) else { return nil }
-            let value = String(string[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,!;:"))
-            return value.lowercased().hasPrefix("www.") ? "https://" + value : value
-        } ?? []
-        return TextResult(text: string, codes: codes, links: links)
+        return TextResult(text: string, codes: codes, links: detectLinks ? linkSpans(in: string).map(\.url) : [],
+                          linksEnabled: detectLinks)
+    }
+
+    private static let linkPattern = try! NSRegularExpression(pattern: #"(?i)\b(?:https?://|www\.)[^\s<>()]+"#)
+
+    static func linkSpans(in text: String) -> [(url: String, range: NSRange)] {
+        linkPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+            guard let range = Range($0.range, in: text) else { return nil }
+            let value = String(text[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,!;:"))
+            let url = value.lowercased().hasPrefix("www.") ? "https://" + value : value
+            return (url, NSRange(location: $0.range.location, length: value.utf16.count))
+        }
     }
 
     static let benchmarkLines = [

@@ -97,10 +97,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     init(project: Project, url: URL? = nil, window: EditorWindow, profile: EditorProfile? = nil,
-         inverseArrow: Bool = false, saveFolder: URL? = nil,
+         inverseArrow: Bool = false, smoothPencil: Bool = true, saveFolder: URL? = nil,
          pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
-        canvas = EditorCanvas(project: project, inverseArrow: inverseArrow)
+        canvas = EditorCanvas(project: project, inverseArrow: inverseArrow, smoothPencil: smoothPencil)
         projectURL = url
         self.saveFolder = saveFolder
         self.report = report

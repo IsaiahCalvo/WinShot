@@ -78,11 +78,13 @@ final class RecordingChoice {
     let panel: RecordingPanel
     private var options: RecordingOptions
     private let pixelSize: CGSize
+    private let gifFPS: Int32?
     private let dimensions = ShippedChrome.label("", size: 15, weight: .semibold)
     private var result: (RecordingOptions, Bool)?
 
-    init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool) {
+    init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool, gifFPS: Int32? = nil) {
         options = defaults
+        self.gifFPS = gifFPS
         pixelSize = pixels
         let size = CGSize(width: 476, height: 185)
         panel = RecordingPanel.floating(size: size, canActivate: true)
@@ -181,7 +183,7 @@ final class RecordingChoice {
     private func finish(gif: Bool) {
         var chosen = options
         if gif {
-            chosen.fps = min(chosen.fps, 30)
+            chosen.fps = min(30, max(1, gifFPS ?? chosen.fps))
             chosen.microphone = false
             chosen.systemAudio = false
             chosen.camera = false
