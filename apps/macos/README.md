@@ -23,13 +23,15 @@ scripts/bench-macos.py --output /path/to/results.json
 ```
 
 The benchmark starts fresh processes, leaves the system file cache in place, and
-reports the first launch and the median separately. It samples physical memory
-using `footprint` and measures CPU time over a 60-second idle window. The OCR and
-4K60 tests use generated images and frames. Pass `--editor-fixture` to time the
-same v1 project across builds. The benchmark records when the editor draws
-the image and when the window appears on screen. Menu readiness includes
-global shortcut registration. The benchmark samples Shottr and CleanShot X
-during the same idle interval when they are already running.
+reports the first launch, the median, and the time spent registering shortcuts.
+It samples physical memory using `footprint` and records CPU time and wakeups
+over two 60-second idle windows. The OCR test checks all 12 lines on 20 warm runs.
+The hardware test measures encoder throughput using generated 4K frames with
+60 FPS timestamps. Pass `--editor-fixture` to time the same v1 project across
+builds. The editor probe measures the canvas draw and on-screen window on first
+use, on a second open in the same process, and on a cold Launch Services open.
+The benchmark samples Shottr and CleanShot X during the same idle windows when
+they are already running.
 
 ## Capture and edit
 

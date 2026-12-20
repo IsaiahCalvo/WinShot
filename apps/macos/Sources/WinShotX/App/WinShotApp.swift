@@ -517,6 +517,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         show(editor)
         profile?.mark("window_ordered")
+        editor.window?.displayIfNeeded()
     }
 
     private func show(_ controller: NSWindowController) {

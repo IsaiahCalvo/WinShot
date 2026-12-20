@@ -126,6 +126,17 @@ final class WinShotTests: XCTestCase {
         XCTAssertTrue(result.text.contains("offline text"), result.text)
     }
 
+    func testOCRReadsOffsetTextAfterReusingRequest() throws {
+        let context = try XCTUnwrap(Images.context(1024, 600))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1024, height: 600))
+        context.draw(TextRecognition.fixture(), in: CGRect(x: 150, y: 40, width: 680, height: 170))
+        let offset = try XCTUnwrap(context.makeImage())
+        XCTAssertEqual(try TextRecognition.read(offset).text, "WinShot X offline text")
+        let next = TextRecognition.fixture(lines: ["Save the finished capture"])
+        XCTAssertEqual(try TextRecognition.read(next).text, "Save the finished capture")
+    }
+
     func testVideoToolboxHardware4K60() throws {
         let result = try MediaBenchmark.hardware(frames: 60)
         XCTAssertEqual(result["hardware"] as? Bool, true)

@@ -80,7 +80,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         let height = max(2, Int(crop.height * scale * shrink) / 2 * 2)
         interval = CMTime(value: 1, timescale: options.fps)
         renderBounds = CGRect(x: 0, y: 0, width: width, height: height)
-        let pixelFormat = options.camera || options.shortcutOverlay ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -94,7 +94,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         ])
         adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
-            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
         ])
         super.init()
         video.expectsMediaDataInRealTime = true
@@ -106,7 +107,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.height = height
         config.minimumFrameInterval = interval
         config.queueDepth = 4
-        config.pixelFormat = pixelFormat
+        // ScreenCaptureKit draws click rings only into BGRA capture buffers.
+        config.pixelFormat = options.clicks ? kCVPixelFormatType_32BGRA : pixelFormat
         config.showsCursor = options.cursor
         config.showMouseClicks = options.clicks
         config.capturesAudio = options.systemAudio
@@ -225,9 +227,14 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             guard video.isReadyForMoreMediaData, lastVideo.map({ time > $0 }) ?? true else { return }
             let appended: Bool
             let shortcut = pts <= shortcutUntil ? shortcutImage : nil
-            if cameraImage != nil || shortcut != nil, let pool = adapter.pixelBufferPool {
+            let needsRender = cameraImage != nil || shortcut != nil
+                || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            if needsRender {
+                guard let pool = adapter.pixelBufferPool else { return }
                 var target: CVPixelBuffer?
                 guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &target) == kCVReturnSuccess, let target else { return }
+                // Core Image converts the composite directly into the writer's NV12 surface.
+                CVBufferSetAttachment(target, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
                 var frame = CIImage(cvPixelBuffer: buffer)
                 if let camera = cameraImage {
                     let width = renderBounds.width / 5

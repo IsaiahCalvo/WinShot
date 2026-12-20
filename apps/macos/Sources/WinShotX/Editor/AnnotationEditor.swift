@@ -48,43 +48,43 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         self.projectURL = url
         self.report = report
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
-                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: true)
         profile?.mark("window_created")
         super.init(window: window)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
         window.minSize = CGSize(width: 680, height: 380)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
-        let scroller = NSScrollView()
+        let root = window.contentView!
+        let inset: CGFloat = 9
+        let rowHeight: CGFloat = 30
+        let spacing: CGFloat = 8
+        let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
+                                                  height: root.bounds.height - 2 * inset - rowHeight - spacing))
+        scroller.autoresizingMask = [.width, .height]
         scroller.hasHorizontalScroller = true
         scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
         scroller.documentView = canvas
         self.pin = pin
-        let toolRow = NSView()
-        toolRow.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        let root = NSStackView(views: [toolRow, scroller])
-        root.orientation = .vertical
-        root.spacing = 8
-        root.alignment = .leading
-        root.edgeInsets = NSEdgeInsets(top: 9, left: 9, bottom: 9, right: 9)
-        window.contentView = root
-        scroller.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -18).isActive = true
+        root.addSubview(scroller)
         window.center()
         canvas.refresh()
         window.makeFirstResponder(canvas)
         canvas.showShortcuts = { [weak self] in self?.shortcuts() }
         profile?.mark("canvas_ready")
-        canvas.firstDraw = { [weak self, weak root, weak toolRow] in
+        canvas.firstDraw = { [weak self, weak root] in
             profile?.mark("image_drawn")
             DispatchQueue.main.async {
                 profile?.mark("display_turn_end")
                 defer { profile?.finish() }
-                guard let self, let root, let toolRow else { return }
-                root.removeArrangedSubview(toolRow)
-                toolRow.removeFromSuperview()
+                guard let self, let root else { return }
                 profile?.mark("toolbar_begin")
-                root.insertArrangedSubview(self.makeControls(), at: 0)
+                let controls = self.makeControls()
+                controls.frame = CGRect(x: inset, y: root.bounds.height - inset - rowHeight,
+                                        width: controls.fittingSize.width, height: rowHeight)
+                controls.autoresizingMask = [.minYMargin, .maxXMargin]
+                root.addSubview(controls)
                 profile?.mark("toolbar_end")
             }
         }

@@ -20,16 +20,24 @@ LIBPROC.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
 LIBPROC.proc_pid_rusage.restype = ctypes.c_int
 
 
-def command(*args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT, timeout=45).strip()
+def command(*args, timeout=45):
+    run = subprocess.run(args, text=True, capture_output=True, timeout=timeout)
+    if run.returncode:
+        raise RuntimeError(f"{Path(args[0]).name} exited {run.returncode}: {run.stderr.strip() or run.stdout.strip()}")
+    return run.stdout.strip()
 
 
-def cpu_ns(pid):
-    # RUSAGE_INFO_V0 begins with UUID bytes, user nanoseconds and system nanoseconds.
+def resources(pid):
+    # These fields follow the UUID in macOS RUSAGE_INFO_V0.
     data = (ctypes.c_uint64 * 64)()
     if LIBPROC.proc_pid_rusage(pid, 0, data):
         raise OSError(ctypes.get_errno(), "proc_pid_rusage")
-    return data[2] + data[3]
+    return {
+        "cpu_ns": data[2] + data[3],
+        "package_idle_wakeups": data[4],
+        "interrupt_wakeups": data[5],
+        "pageins": data[6],
+    }
 
 
 def footprint(pid):
@@ -53,8 +61,16 @@ def launch(app, ready, profile, no_hotkeys):
     command(*arguments)
     while time.monotonic_ns() - started < 10_000_000_000:
         if ready.exists():
-            pid, timestamp, registered, conflicts = map(int, ready.read_text().split())
-            return pid, (timestamp - started) / 1e6, registered, conflicts
+            pid, timestamp, registered, conflicts, *phases = map(int, ready.read_text().split())
+            trial = {"elapsed_ms": (timestamp - started) / 1e6, "registered_hotkeys": registered,
+                     "hotkey_conflicts": conflicts}
+            if phases:
+                process_start, will_finish, menu_ready = phases
+                trial.update({"request_to_swift_entry_ms": (process_start - started) / 1e6,
+                              "swift_entry_to_appkit_delegate_ms": (will_finish - process_start) / 1e6,
+                              "status_item_menu_and_services_ms": (menu_ready - will_finish) / 1e6,
+                              "hotkey_registration_ms": (timestamp - menu_ready) / 1e6})
+            return pid, trial
         time.sleep(0.01)
     raise RuntimeError("App did not report menu-bar readiness within 10 seconds.")
 
@@ -121,6 +137,21 @@ def editor_metrics(timings):
     }
 
 
+def idle_window(pid, samples, duration):
+    processes = {"winshot": pid, **{name: sample[1] for name, sample in samples.items()}}
+    start = time.monotonic_ns()
+    before = {name: resources(process) for name, process in processes.items()}
+    time.sleep(duration)
+    after = {name: resources(process) for name, process in processes.items()}
+    elapsed = time.monotonic_ns() - start
+    result = {}
+    for name in processes:
+        delta = {key: after[name][key] - value for key, value in before[name].items()}
+        result[name] = {"window_seconds": elapsed / 1e9, **delta,
+                        "cpu_percent_one_core": 100 * delta["cpu_ns"] / elapsed}
+    return result
+
+
 def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleanshot_app):
     command("/usr/bin/codesign", "--verify", "--strict", str(app))
     size, allocated = bundle_size(app)
@@ -141,8 +172,8 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
             command(str(binary), "--benchmark-project", str(fixture))
         fixture_bytes = fixture.stat().st_size
         for trial in range(trials):
-            pid, elapsed, registered, conflicts = launch(app, ready, profile, no_hotkeys)
-            launches.append({"elapsed_ms": elapsed, "registered_hotkeys": registered, "hotkey_conflicts": conflicts})
+            pid, timing = launch(app, ready, profile, no_hotkeys)
+            launches.append(timing)
             try:
                 if trial == trials - 1:
                     time.sleep(2)
@@ -152,33 +183,41 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
                         for name, snapshot in competitors.items() if snapshot
                         for entry, competitor_pid in [snapshot] if competitor_pid
                     }
-                    competitor_start = {name: cpu_ns(sample[1]) for name, sample in samples.items()}
-                    start = time.monotonic_ns()
-                    cpu_before = cpu_ns(pid)
-                    time.sleep(idle_seconds)
-                    cpu_after = cpu_ns(pid)
-                    elapsed_ns = time.monotonic_ns() - start
-                    competitor_end = {name: cpu_ns(sample[1]) for name, sample in samples.items()}
+                    first_idle = idle_window(pid, samples, idle_seconds)
+                    end = footprint(pid)
+                    settled_idle = idle_window(pid, samples, idle_seconds)
+                    settled_memory = footprint(pid)
                     for name, (entry, competitor_pid, first) in samples.items():
                         last = footprint(competitor_pid)
                         entry.update({
                             "footprint_start": first, "footprint_end": last,
                             "idle_footprint_bytes": max(first["phys_footprint"], last["phys_footprint"]),
-                            "idle_cpu_percent": 100 * (competitor_end[name] - competitor_start[name]) / elapsed_ns,
-                            "source": "Passive observation of the already running process during the same interval",
+                            "idle_cpu_percent": first_idle[name]["cpu_percent_one_core"],
+                            "settled_idle": settled_idle[name],
+                            "source": "Passive observation of the running process during the same intervals",
                         })
-                    end = footprint(pid)
                     editor = editor_metrics(json.loads(command(str(probe), str(pid), str(app), str(fixture), str(profile))))
+                    profile.unlink(missing_ok=True)
+                    reopened_editor = editor_metrics(json.loads(command(str(probe), str(pid), str(app), str(fixture), str(profile))))
             finally:
                 quit_benchmark(pid)
 
-    media = json.loads(command(str(binary), "--benchmark-media"))
+        ready.unlink(missing_ok=True)
+        profile.unlink(missing_ok=True)
+        try:
+            args = ["--benchmark-no-hotkeys"] if no_hotkeys else []
+            cold_editor = editor_metrics(json.loads(command(str(probe), "0", str(app), str(fixture), str(profile), str(ready), *args)))
+        finally:
+            if ready.exists():
+                quit_benchmark(int(ready.read_text().split()[0]))
+
+    media = json.loads(command(str(binary), "--benchmark-media", timeout=90))
     memory = max(initial["phys_footprint"], end["phys_footprint"])
-    cpu_percent = 100 * (cpu_after - cpu_before) / elapsed_ns
+    cpu_percent = first_idle["winshot"]["cpu_percent_one_core"]
     video = media["videotoolbox_4k60"]
     launch_times = [trial["elapsed_ms"] for trial in launches]
     result = {
-        "schema_version": 2,
+        "schema_version": 3,
         "measured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "chip": command("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"),
         "macos": command("/usr/bin/sw_vers", "-productVersion"),
@@ -189,9 +228,9 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
             "allocated_bytes": allocated, "allocated_mib": allocated / MIB,
         },
         "idle": {
-            "window_seconds": elapsed_ns / 1e9, "physical_footprint_bytes": memory,
+            **first_idle["winshot"], "physical_footprint_bytes": memory,
             "physical_footprint_mib": memory / MIB, "footprint_start": initial, "footprint_end": end,
-            "cpu_ns": cpu_after - cpu_before, "cpu_percent_one_core": cpu_percent,
+            "settled": {**settled_idle["winshot"], "footprint_end": settled_memory},
         },
         "launch": {
             "method": "Fresh processes via Launch Services, with the OS file cache left in place",
@@ -202,19 +241,22 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
         "editor_open": {
             "method": "Open a project via Launch Services in a running app; measure canvas draw and observe on-screen window.",
             "fixture_bytes": fixture_bytes, **editor,
+            "second_open_in_running_app": reopened_editor,
+            "cold_launch_services": cold_editor,
         },
         "media": media,
         "targets_passed": {
-            "allocated_bundle_under_1_2_mib": allocated < 1.2 * MIB,
+            "allocated_bundle_under_1_mib": allocated < MIB,
             "menu_ready_under_100_ms": statistics.median(launch_times) < 100 and not no_hotkeys
                                        and all(t["registered_hotkeys"] and not t["hotkey_conflicts"] for t in launches),
-            "idle_footprint_at_most_11_5_mib": memory <= 11.5 * MIB,
-            "idle_footprint_under_9_mib": memory < 9 * MIB,
-            "idle_cpu_at_most_0_00015_percent": cpu_percent <= 0.00015,
-            "editor_drawn_and_onscreen_under_65_ms": editor["request_to_drawn_and_onscreen_ms"] < 65,
-            "hardware_h264_at_least_62_fps": (video["hardware"] and video["throughput_fps"] >= 62
-                                              and video["process_cpu_percent"] < 1.3 and video["dropped_frames"] == 0),
-            "vision_12_lines_under_80_ms": media["vision_12_lines"]["warm_median_ms"] < 80,
+            "idle_footprint_at_most_11_mib": memory <= 11 * MIB,
+            "idle_cpu_at_most_0_0002_percent": cpu_percent <= 0.0002,
+            "editor_receipt_to_image_drawn_under_40_ms": editor["app_receipt_to_image_drawn_ms"] < 40,
+            "editor_request_to_drawn_and_onscreen_under_40_ms": editor["request_to_drawn_and_onscreen_ms"] < 40,
+            "hardware_h264_at_least_60_5_fps": (video["hardware"] and video["throughput_fps"] >= 60.5
+                                               and video["process_cpu_percent"] < 1.1 and video["dropped_frames"] == 0),
+            "vision_12_lines_under_45_ms": (media["vision_12_lines"]["warm_median_ms"] < 45
+                                            and media["vision_12_lines"]["character_accuracy"] == 1),
         },
     }
     for name, snapshot in competitors.items():
@@ -227,6 +269,8 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
             ratios["idle_physical_footprint"] = baseline["idle_footprint_bytes"] / memory
         if "idle_cpu_percent" in baseline:
             ratios["idle_cpu"] = baseline["idle_cpu_percent"] / cpu_percent if cpu_percent else None
+            settled_cpu = settled_idle["winshot"]["cpu_percent_one_core"]
+            ratios["settled_idle_cpu"] = settled_idle[name]["cpu_percent_one_core"] / settled_cpu if settled_cpu else None
         result[f"{name}_baseline"] = baseline
         result[f"{name}_to_winshot_ratio"] = ratios
     return result

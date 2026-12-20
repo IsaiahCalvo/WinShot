@@ -12,7 +12,7 @@ enum MediaBenchmark {
         var lastOutput: UInt64?
     }
 
-    static func hardware(frames: Int = 180) throws -> [String: Any] {
+    static func hardware(frames: Int = 240) throws -> [String: Any] {
         let count = Counter()
         let width = 3840, height = 2160
         var session: VTCompressionSession?
@@ -42,8 +42,8 @@ enum MediaBenchmark {
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse))
+        let frameDelayStatus = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 1 as CFNumber)
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
-        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaximizePowerEfficiency, value: kCFBooleanFalse)
         try check(VTCompressionSessionPrepareToEncodeFrames(session))
         guard let pool = VTCompressionSessionGetPixelBufferPool(session) else { throw WinShotError.message("No encoder buffer pool.") }
         let buffers = try (0..<8).map { index -> CVPixelBuffer in
@@ -89,6 +89,7 @@ enum MediaBenchmark {
         var metrics: [String: Any] = ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false, "width": width, "height": height, "source_fps": 60,
                 "submitted_frames": frames, "encoded_frames": output, "dropped_frames": frames - output, "wall_ms": elapsed * 1000,
                 "throughput_fps": Double(output) / elapsed, "encoder_reported_drops": drops,
+                "max_frame_delay_1_status": frameDelayStatus, "preallocated_nv12_buffers": buffers.count,
                 "output_bytes": bytes,
                 "submit_ms": Double(submitted - start) / 1e6, "drain_ms": Double(finished - submitted) / 1e6, "process_cpu_seconds": cpuElapsed,
                 "process_cpu_percent": 100 * cpuElapsed / elapsed]
@@ -100,10 +101,10 @@ enum MediaBenchmark {
     }
 
     static func measure() throws -> [String: Any] {
-        func ocr(_ fixture: [String]) throws -> [Double] {
+        func ocr(_ fixture: [String], runs: Int) throws -> [Double] {
             let image = TextRecognition.fixture(lines: fixture)
             let expected = fixture.joined(separator: "\n")
-            return try (0..<5).map { _ in
+            return try (0..<runs).map { _ in
                 let start = DispatchTime.now().uptimeNanoseconds
                 let result = try TextRecognition.read(image)
                 let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
@@ -113,15 +114,18 @@ enum MediaBenchmark {
                 return elapsed
             }
         }
-        func warmMedian(_ times: [Double]) -> Double {
-            let ordered = times.dropFirst().sorted()
-            return (ordered[1] + ordered[2]) / 2
+        func median(_ times: ArraySlice<Double>) -> Double {
+            let ordered = times.sorted()
+            return (ordered[(ordered.count - 1) / 2] + ordered[ordered.count / 2]) / 2
         }
-        let original = try ocr([TextRecognition.benchmarkLines[0]])
-        let full = try ocr(TextRecognition.benchmarkLines)
+        let original = try ocr([TextRecognition.benchmarkLines[0]], runs: 5)
+        let full = try ocr(TextRecognition.benchmarkLines, runs: 21)
+        let warm = full.dropFirst()
         return ["vision_ocr_ms": original, "vision_cold_ms": original[0],
-                "vision_warm_median_ms": warmMedian(original),
-                "vision_12_lines": ["times_ms": full, "warm_median_ms": warmMedian(full), "character_accuracy": 1],
+                "vision_warm_median_ms": median(original.dropFirst()),
+                "vision_12_lines": ["times_ms": full, "warm_median_ms": median(warm), "character_accuracy": 1,
+                                    "warm_exact_runs": warm.count, "first_half_median_ms": median(warm.prefix(10)),
+                                    "last_half_median_ms": median(warm.suffix(10)), "warm_max_ms": warm.max()!],
                 "videotoolbox_4k60": try hardware()]
     }
 

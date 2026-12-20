@@ -22,32 +22,38 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let startup: StartupContext
     private let readyPath: String?
     private let editorTrace: String?
+    private let processStart: UInt64
     private var status: NSStatusItem?
     private var features: FeatureDelegate?
 
-    init(benchmark: Bool, readyPath: String?, editorTrace: String?) {
+    init(benchmark: Bool, readyPath: String?, editorTrace: String?, processStart: UInt64) {
         startup = StartupContext(enabled: !benchmark)
         self.readyPath = readyPath
         self.editorTrace = editorTrace
+        self.processStart = processStart
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Self.statusIcon()
-        item.button?.toolTip = "WinShot X"
-        let menu = NSMenu(title: "WinShot X")
-        let capture = menu.addItem(withTitle: "Capture Region", action: #selector(captureRegion), keyEquivalent: "")
-        capture.target = self
-        menu.delegate = self
-        item.menu = menu
-        status = item
-        NSApp.servicesProvider = self
+        let launchStart = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+        autoreleasepool {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            item.button?.image = Self.statusIcon()
+            item.button?.toolTip = "WinShot X"
+            let menu = NSMenu(title: "WinShot X")
+            let capture = menu.addItem(withTitle: "Capture Region", action: #selector(captureRegion), keyEquivalent: "")
+            capture.target = self
+            menu.delegate = self
+            item.menu = menu
+            status = item
+            NSApp.servicesProvider = self
+        }
+        let menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
         autoreleasepool {
             startup.startHotkeys { [weak self] in self?.loadFeatures()?.runCommand($0.rawValue) }
         }
         if let readyPath {
             let stamp = DispatchTime.now().uptimeNanoseconds
-            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count)"
+            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp)"
                 .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
     }
@@ -123,6 +129,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+let processStart = DispatchTime.now().uptimeNanoseconds
 let arguments = CommandLine.arguments
 let projectProbe = arguments.count == 3 && arguments[1] == "--benchmark-project"
 if projectProbe || arguments.contains("--benchmark-media") {
@@ -138,7 +145,7 @@ if projectProbe || arguments.contains("--benchmark-media") {
         let app = NSApplication.shared
         if Bundle.main.bundleIdentifier != "com.kalvoe.winshotx" { app.setActivationPolicy(.accessory) }
         let delegate = WinShotShell(benchmark: arguments.contains("--benchmark-no-hotkeys"), readyPath: argument(after: "--ready-file"),
-                                     editorTrace: argument(after: "--editor-profile"))
+                                     editorTrace: argument(after: "--editor-profile"), processStart: processStart)
         app.delegate = delegate
         app.run()
         withExtendedLifetime(delegate) {}
