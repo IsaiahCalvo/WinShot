@@ -126,6 +126,16 @@ final class EditorWaveThreeTests: XCTestCase {
         XCTAssertEqual(marks.map { Int($0.number("number")) }, [25, 60])
     }
 
+    func testCounterSeriesOrdersWaveTwoMicrosecondsBeforeNewMilliseconds() {
+        let series = CounterSeries(id: "mac-letters", start: 5, format: .uppercase)
+        var marks = [
+            Mark(fields: ["type": "step", "seriesId": series.id, "createdAt": 1_800_000_000_001 as Int64]),
+            Mark(fields: ["type": "step", "seriesId": series.id, "createdAt": 1_800_000_000_000_100 as Int64])
+        ]
+        series.renumber(&marks)
+        XCTAssertEqual(marks.map { Int($0.number("number")) }, [6, 5])
+    }
+
     func testCounterSeriesRoundTripsAndRetainsLegacyUppercase() throws {
         let series = CounterSeries(id: "one", start: 42, format: .lowercase)
         var marks = [

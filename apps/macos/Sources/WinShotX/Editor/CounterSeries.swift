@@ -38,10 +38,16 @@ struct CounterSeries {
 
     static func ordered(_ marks: [Mark]) -> [Int] {
         marks.indices.filter { marks[$0].kind == "step" }.sorted {
-            let left = (marks[$0].fields["createdAt"] as? NSNumber)?.int64Value ?? 0
-            let right = (marks[$1].fields["createdAt"] as? NSNumber)?.int64Value ?? 0
+            let left = timestamp(marks[$0])
+            let right = timestamp(marks[$1])
             return left == right ? $0 < $1 : left < right
         }
+    }
+
+    private static func timestamp(_ mark: Mark) -> Int64 {
+        let stamp = (mark.fields["createdAt"] as? NSNumber)?.int64Value ?? 0
+        // Wave 2 used microseconds. Windows and current macOS files use milliseconds.
+        return stamp >= 100_000_000_000_000 ? stamp / 1_000 : stamp
     }
 
     func apply(to fields: inout [String: Any], index: Int) {
