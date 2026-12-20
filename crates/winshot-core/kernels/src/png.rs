@@ -235,16 +235,18 @@ pub fn write_png<'a>(
         if source.len() != width * 4 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // Up encodes repeated rows as zero runs. Sub does the same within
-        // a row, without a separate pass to select a filter.
+        // fdeflate codes zero runs and small signed residuals compactly.
         if source == previous {
-            if row[0] != 2 {
-                row[0] = 2;
-                row[1..].fill(0);
-            }
+            row[0] = 2;
+            row[1..].fill(0);
+        } else if !previous.is_empty() && prefer_up(source, previous) {
+            row[0] = 2;
+            delta_rgba(source, previous, &mut row[1..]);
         } else {
             row[0] = 1;
-            sub_rgba(source, &mut row[1..]);
+            let (first, rest) = row[1..].split_at_mut(4);
+            swap_red_blue(&source[..4], first);
+            delta_rgba(&source[4..], &source[..source.len() - 4], rest);
         }
         compressor.write_data(&row)?;
         previous = source;
@@ -253,31 +255,64 @@ pub fn write_png<'a>(
     chunk(output, b"IEND", &[])
 }
 
-fn sub_rgba(source: &[u8], dest: &mut [u8]) {
-    #[cfg(not(target_arch = "x86_64"))]
-    let mut previous = [0; 4];
-    #[cfg(target_arch = "x86_64")]
-    let (source, dest, mut previous) = {
-        use safe_arch::{byte_shl_imm_u128_m128i, m128i, sub_i8_m128i};
-        let (source, tail_in) = source.as_chunks::<16>();
-        let (dest, tail_out) = dest.as_chunks_mut::<16>();
-        let mut last = 0;
-        for (&src, out) in source.iter().zip(dest) {
-            let rgba = swap_four_pixels(src);
-            let vector = m128i::from(rgba.map(|value| value as i8));
-            let left = byte_shl_imm_u128_m128i::<4>(vector) | m128i::from([last, 0]);
-            let filtered: [i8; 16] = sub_i8_m128i(vector, left).into();
-            *out = filtered.map(|value| value as u8);
-            last = u64::from(u32::from_le_bytes(rgba[12..].try_into().unwrap()));
-        }
-        (tail_in, tail_out, (last as u32).to_le_bytes())
-    };
-    for (src, dst) in source.chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
-        let current = [src[2], src[1], src[0], src[3]];
+fn prefer_up(source: &[u8], above: &[u8]) -> bool {
+    let cost = |current: &[u8; 4], base: &[u8; 4]| {
+        let mut bits = 0;
         for c in 0..4 {
-            dst[c] = current[c].wrapping_sub(previous[c]);
+            let delta = current[c].wrapping_sub(base[c]) as i8;
+            bits += (8 - delta.unsigned_abs().leading_zeros()) as i32;
         }
-        previous = current;
+        bits
+    };
+    let pixels = source.as_chunks::<4>().0;
+    let above = above.as_chunks::<4>().0;
+    let mut score = 0;
+    // Sample whole pixels across the row to estimate the code lengths.
+    for x in (1..pixels.len()).step_by(8) {
+        score += cost(&pixels[x], &pixels[x - 1]) - cost(&pixels[x], &above[x]);
+    }
+    score > 0
+}
+
+fn delta_rgba(source: &[u8], base: &[u8], dest: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    let (source, base, dest) = {
+        use safe_arch::{m128i, sub_i8_m128i};
+        let (source, tail_in) = source.as_chunks::<16>();
+        let (base, tail_base) = base.as_chunks::<16>();
+        let (dest, tail_out) = dest.as_chunks_mut::<16>();
+        for ((&src, &base), out) in source.iter().zip(base).zip(dest) {
+            let delta = sub_i8_m128i(m128i::from(src), m128i::from(base));
+            *out = swap_four_pixels(delta.into());
+        }
+        (tail_in, tail_base, tail_out)
+    };
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    let (source, base, dest) = {
+        use std::arch::aarch64::*;
+        let (source, tail_in) = source.as_chunks::<16>();
+        let (base, tail_base) = base.as_chunks::<16>();
+        let (dest, tail_out) = dest.as_chunks_mut::<16>();
+        let order = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
+        // Each vector load and store fits a complete 16-byte chunk.
+        unsafe {
+            let order = vld1q_u8(order.as_ptr());
+            for ((src, base), out) in source.iter().zip(base).zip(dest) {
+                let delta = vsubq_u8(vld1q_u8(src.as_ptr()), vld1q_u8(base.as_ptr()));
+                vst1q_u8(out.as_mut_ptr(), vqtbl1q_u8(delta, order));
+            }
+        }
+        (tail_in, tail_base, tail_out)
+    };
+    let channels = [2, 1, 0, 3];
+    for ((src, base), out) in source
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(base.as_chunks::<4>().0)
+        .zip(dest.as_chunks_mut::<4>().0)
+    {
+        *out = channels.map(|c| src[c].wrapping_sub(base[c]));
     }
 }
 

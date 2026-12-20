@@ -36,12 +36,34 @@ final class FastCapturePNGTests: XCTestCase {
 
     func testParallelBlocksRoundTripWithIncompressibleRows() throws {
         let width = 801, height = 601
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         var state: UInt32 = 42
         let bytes = Data((0..<(width * height * 4)).map { index in
             state = 1_664_525 &* state &+ 1_013_904_223
             return index % 4 == 3 ? 255 : UInt8(state >> 24)
         })
+        let png = try encodeAndCheck(bytes, width: width, height: height)
+        let filters = try rowFilters(png, width: width, height: height)
+        XCTAssertTrue(filters.allSatisfy { [1, 2, 4].contains($0) })
+    }
+
+    func testParallelFiltersCompressSmoothAndRepeatedRows() throws {
+        let width = 801, height = 601
+        var bytes = Data(capacity: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                // The left side repeats above and the right side repeats to
+                // the left. Every second row repeats the entire prior row.
+                let value = x < width / 2 ? UInt8(truncatingIfNeeded: x * 31) : UInt8(20 + y / 2 % 2 * 160)
+                bytes.append(contentsOf: [value, value &* 3, value &* 5, 255])
+            }
+        }
+        let png = try encodeAndCheck(bytes, width: width, height: height)
+        XCTAssertLessThan(png.count, 50_000)
+        XCTAssertEqual(Set(try rowFilters(png, width: width, height: height)), [1, 2, 4])
+    }
+
+    private func encodeAndCheck(_ bytes: Data, width: Int, height: Int) throws -> Data {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let provider = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
         let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue))
         let image = try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
@@ -49,14 +71,17 @@ final class FastCapturePNGTests: XCTestCase {
                                          decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let png = try XCTUnwrap(FastPNGEncoder.encodeOpaqueBGRA(image))
         XCTAssertEqual(try pixels(decode(png), space: space), try pixels(image, space: space))
+        return png
+    }
 
+    private func rowFilters(_ png: Data, width: Int, height: Int) throws -> [UInt8] {
         var compressed = Data()
         var cursor = 8
         var chunks: [String] = []
         while cursor < png.count {
-            guard png.count - cursor >= 12 else { return XCTFail("Truncated PNG chunk header") }
+            guard png.count - cursor >= 12 else { throw CocoaError(.fileReadCorruptFile) }
             let length = Int(readUInt32(png, at: cursor))
-            guard length <= png.count - cursor - 12 else { return XCTFail("Truncated PNG chunk payload") }
+            guard length <= png.count - cursor - 12 else { throw CocoaError(.fileReadCorruptFile) }
             let start = cursor + 4
             let end = start + 4 + length
             let name = String(decoding: png[start ..< start + 4], as: UTF8.self)
@@ -79,7 +104,7 @@ final class FastCapturePNGTests: XCTestCase {
         }
         XCTAssertEqual(status, Z_OK)
         XCTAssertEqual(Int(size), raw.count)
-        for row in 0..<height { XCTAssertEqual(raw[row * rowBytes], 0) }
+        return (0..<height).map { raw[$0 * rowBytes] }
     }
 
     private func readUInt32(_ bytes: Data, at offset: Int) -> UInt32 {
