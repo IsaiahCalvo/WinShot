@@ -63,7 +63,7 @@ enum ScreenCapture {
         private let filter: SCContentFilter
         private let configuration: SCStreamConfiguration
 
-        init(_ filter: SCContentFilter, rect: CGRect? = nil) {
+        init(_ filter: SCContentFilter, rect: CGRect? = nil, colorSpace: CFString? = nil) {
             self.filter = filter
             let config = SCStreamConfiguration()
             let scale = CGFloat(filter.pointPixelScale)
@@ -74,6 +74,7 @@ enum ScreenCapture {
             config.showsCursor = false
             config.ignoreShadowsSingleWindow = true
             config.captureResolution = .best
+            if let colorSpace { config.colorSpaceName = colorSpace }
             configuration = config
         }
 
@@ -82,8 +83,47 @@ enum ScreenCapture {
         }
     }
 
+    @MainActor
+    struct ScrollSnapshot {
+        private let display: PreparedSnapshot
+        private let pixels: CGRect
+
+        init(_ filter: SCContentFilter, pixels: CGRect) {
+            display = PreparedSnapshot(filter, colorSpace: CGColorSpace.sRGB)
+            self.pixels = pixels.integral
+        }
+
+        func image() async throws -> CGImage {
+            let image = try await display.image()
+            guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(pixels),
+                  let crop = image.cropping(to: pixels) else {
+                throw WinShotError.message("The scroll region no longer fits this display.")
+            }
+            return crop
+        }
+    }
+
     static func snapshot(_ filter: SCContentFilter, rect: CGRect? = nil) async throws -> CGImage {
         try await PreparedSnapshot(filter, rect: rect).image()
+    }
+
+    static func directSnapshot(displayID: CGDirectDisplayID, pixels: CGRect? = nil) async -> CGImage? {
+        // The rectangle API skips window discovery but cannot exclude WinShot windows.
+        guard #available(macOS 15.2, *), CGPreflightScreenCaptureAccess(),
+              NSApp?.windows.contains(where: \.isVisible) != true,
+              CGDisplayIsOnline(displayID) != 0,
+              let mode = CGDisplayCopyDisplayMode(displayID) else { return nil }
+        let bounds = CGDisplayBounds(displayID)
+        let backing = CGRect(x: 0, y: 0, width: mode.pixelWidth, height: mode.pixelHeight)
+        let crop = pixels ?? backing
+        guard !crop.isEmpty, backing.contains(crop) else { return nil }
+        let points = CaptureRegion(displayID: displayID, pixels: crop)
+            .sourceRect(imageSize: backing.size, displaySize: bounds.size)
+            .offsetBy(dx: bounds.minX, dy: bounds.minY)
+        guard let image = try? await SCScreenshotManager.captureImage(in: points),
+              NSApp?.windows.contains(where: \.isVisible) != true,
+              CGFloat(image.width) == crop.width, CGFloat(image.height) == crop.height else { return nil }
+        return image
     }
 
     static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil) async throws -> [FrozenDisplay] {

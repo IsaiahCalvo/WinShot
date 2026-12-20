@@ -180,8 +180,18 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let isTimer = command == .timer || command == .regionTimer
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { await countdown(min(60, max(1, delay))) }
-        let content = try await ScreenCapture.shareable()
         let actions = request.actions ?? settings.after
+        if (command == .fullscreen || command == .timer), NSScreen.screens.count == 1,
+           let image = await ScreenCapture.directSnapshot(displayID: CGMainDisplayID()) {
+            deliver(image, actions: actions)
+            return
+        }
+        if command == .previous, let region = settings.previousRegion,
+           let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+            deliver(image, actions: actions)
+            return
+        }
+        let content = try await ScreenCapture.shareable()
         switch command {
         case .fullscreen, .timer:
             deliver(try ScreenCapture.composite(await ScreenCapture.freeze(content)), actions: actions)
@@ -196,7 +206,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let display = try ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
                                                    title: command == .display ? "Capture Display" : "Record Display")
             let filter = ScreenCapture.filter(display, content: content)
-            if command == .display { deliver(try await ScreenCapture.snapshot(filter), actions: actions) }
+            if command == .display {
+                if let image = await ScreenCapture.directSnapshot(displayID: display.displayID) {
+                    deliver(image, actions: actions)
+                } else {
+                    deliver(try await ScreenCapture.snapshot(filter), actions: actions)
+                }
+            }
             else { try await record(filter: filter, rect: CGRect(origin: .zero, size: filter.contentRect.size), gif: false) }
         case .previous:
             guard let region = settings.previousRegion else { throw WinShotError.message("Select a region first.") }
@@ -232,6 +248,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 case .ocr: recognize(image)
                 case .regionTimer:
                     await countdown(min(60, max(1, delay ?? settings.timer)))
+                    if let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+                        deliver(image, actions: actions)
+                        return
+                    }
                     let live = try await ScreenCapture.shareable()
                     guard let currentDisplay = live.displays.first(where: { $0.displayID == region.displayID }) else {
                         throw WinShotError.message("The selected display is no longer available.")
@@ -249,9 +269,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     }
                 case .scrolling, .scrollUp, .scrollHorizontal:
                     let mode: ScrollDirection = command == .scrollUp ? .up : (command == .scrollHorizontal ? .horizontal : .down)
-                    let session = ScrollingCapture(filter: filter, rect: rect,
+                    let session = try await ScrollingCapture(filter: filter, pixels: region.pixels, rect: rect,
                                                    pointer: CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY),
-                                                   initial: image, direction: mode)
+                                                   direction: mode)
                     if let stitched = await session.run() { deliver(stitched, actions: actions) }
                 default: deliver(image, actions: actions)
                 }
@@ -283,7 +303,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func record(filter: SCContentFilter, rect: CGRect, gif: Bool) async throws {
         guard recorder == nil else { throw WinShotError.message("A recording is already running.") }
-        let options = try RecordingOptions.choose(gif: gif, defaults: settings.recording ?? .standard)
+        let options = try RecordingOptions.choose(gif: gif, defaults: settings.recording)
         if options.microphone {
             guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
         }
@@ -419,12 +439,18 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func deliver(_ image: CGImage, actions: Set<AfterCapture>) {
         last = image
-        if settings.keepHistory {
-            do { try store.addToHistory("png", limit: settings.historyLimit) { try Images.png(image).write(to: $0, options: .atomic) } }
+        if settings.keepHistory || actions.contains(.copy) || actions.contains(.save) {
+            do {
+                let png = try Images.png(image)
+                if settings.keepHistory {
+                    do { try store.addToHistory("png", limit: settings.historyLimit) { try png.write(to: $0, options: .atomic) } }
+                    catch { report(error) }
+                }
+                if actions.contains(.copy) { Images.copyPNG(png) }
+                if actions.contains(.save) { try savePNG(png) }
+            }
             catch { report(error) }
         }
-        if actions.contains(.copy) { copy(image) }
-        if actions.contains(.save) { save(image) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
@@ -441,11 +467,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func save(_ image: CGImage) {
+        do { try savePNG(Images.png(image)) } catch { report(error) }
+    }
+
+    private func savePNG(_ png: Data) throws {
         let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
-        do {
-            try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
-            try Images.png(image).write(to: url, options: .atomic)
-        } catch { report(error) }
+        try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
+        try png.write(to: url, options: .atomic)
     }
 
     private func pin(_ image: CGImage) {

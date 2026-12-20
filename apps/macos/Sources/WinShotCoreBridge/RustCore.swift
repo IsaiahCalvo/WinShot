@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 import WinShotCore
@@ -83,6 +84,12 @@ public enum RustCore {
             try withBGRA(image) {
                 winshot_pixels_effect($0, area, options.kind, options.parameter, options.seed, output)
             }
+        }
+    }
+
+    public static func encodePNG(_ image: CGImage) throws -> Data {
+        try buffer { output in
+            try withBGRA(image) { winshot_pixels_encode($0, WINSHOT_PNG.rawValue, output) }
         }
     }
 
@@ -187,13 +194,12 @@ public enum RustCore {
         context.setBlendMode(.copy)
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         if image.alphaInfo != .none && image.alphaInfo != .noneSkipFirst && image.alphaInfo != .noneSkipLast {
-            for offset in stride(from: 0, to: row * height, by: 4) {
-                let alpha = Int(pixels[offset + 3])
-                guard alpha > 0, alpha < 255 else { continue }
-                for channel in offset..<(offset + 3) {
-                    pixels[channel] = UInt8(min(255, (Int(pixels[channel]) * 255 + alpha / 2) / alpha))
-                }
-            }
+            var premultiplied = vImage_Buffer(data: pixels, height: vImagePixelCount(height),
+                                              width: vImagePixelCount(width), rowBytes: row)
+            var straight = premultiplied
+            // vImage accepts an in-place buffer and any channel order with alpha last.
+            guard vImageUnpremultiplyData_RGBA8888(&premultiplied, &straight, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+            else { throw RustFailure(status: 2) }
         }
         return withExtendedLifetime(context) {
             call(winshot_bgra(data: pixels, len: row * height, width: w, height: h, stride: row))

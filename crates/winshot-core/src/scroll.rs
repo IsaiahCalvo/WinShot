@@ -277,6 +277,93 @@ fn fixed_bands(before: View<'_>, after: View<'_>, axis: Axis, offset: usize) -> 
     (find(false), find(true))
 }
 
+fn display_pixels_match(a: [u8; 4], b: [u8; 4]) -> bool {
+    (a[3] == b[3])
+        & (a[0].abs_diff(b[0]) <= 2)
+        & (a[1].abs_diff(b[1]) <= 2)
+        & (a[2].abs_diff(b[2]) <= 2)
+}
+
+fn measure_display_noise(
+    before: View<'_>,
+    after: View<'_>,
+    axis: Axis,
+    (leading, trailing): (usize, usize),
+    exact: Match,
+) -> Match {
+    let (length, cross) = axis.dimensions(before);
+    let end = length - trailing;
+    let max_shift = end.saturating_sub(leading + MIN_OVERLAP) as i32;
+    let columns = cross.min(48);
+    let samples = |view| {
+        (leading..end)
+            .flat_map(|y| {
+                (0..columns).map(move |x| axis.pixel(view, y, (2 * x + 1) * cross / (2 * columns)))
+            })
+            .collect::<Vec<_>>()
+    };
+    let a = samples(before);
+    let b = samples(after);
+    let rows = end - leading;
+    let row = |y| y * columns..(y + 1) * columns;
+    let moving: Vec<_> = a
+        .iter()
+        .zip(&b)
+        .map(|(&a, &b)| !display_pixels_match(a, b))
+        .collect();
+    let fits = |shift: i32, line_step: usize, exact_only: bool| {
+        let overlap = rows - shift.unsigned_abs() as usize;
+        let (ay, by) = (shift.max(0) as usize, (-shift).max(0) as usize);
+        let count = columns * overlap.div_ceil(line_step);
+        let mut mismatched = 0;
+        let mut moving_rows = 0;
+        for y in (0..overlap).step_by(line_step) {
+            let (ar, br) = (row(y + ay), row(y + by));
+            let mut moving_match = false;
+            for (i, j) in ar.zip(br) {
+                let matches = if exact_only {
+                    a[i] == b[j]
+                } else {
+                    display_pixels_match(a[i], b[j])
+                };
+                mismatched += usize::from(!matches);
+                moving_match |= matches && (moving[i] || moving[j]);
+            }
+            if mismatched * 100 > count {
+                return false;
+            }
+            moving_rows += usize::from(moving_match);
+        }
+        // Demand broad agreement and motion on several rows. White margins alone are not evidence.
+        moving_rows >= 6
+    };
+    if exact.offset != 0 && fits(exact.offset, rows.div_ceil(64), true) {
+        return exact;
+    }
+    let mut offsets = (-max_shift..=max_shift).filter(|&shift| {
+        let overlap = rows - shift.unsigned_abs() as usize;
+        shift != 0 && fits(shift, overlap.div_ceil(64), false) && fits(shift, 1, false)
+    });
+    match (offsets.next(), offsets.next()) {
+        (Some(offset), None) => Match {
+            offset,
+            votes: 1,
+            candidates: 1,
+            ambiguous: false,
+        },
+        (Some(_), Some(_)) => Match {
+            ambiguous: true,
+            ..Match::default()
+        },
+        _ => exact,
+    }
+}
+
+fn measure_overlap(before: View<'_>, after: View<'_>, axis: Axis, bands: (usize, usize)) -> Match {
+    let exact = measure(before, after, axis, bands.0, bands.1);
+    measure_display_noise(before, after, axis, bands, exact)
+}
+
 struct Tile {
     frame: Arc<Image>,
     rect: Rect,
@@ -370,9 +457,9 @@ impl Session {
         } else {
             bands
         };
-        let mut measurement = measure(previous, frame, self.axis, provisional.0, provisional.1);
+        let mut measurement = measure_overlap(previous, frame, self.axis, provisional);
         if measurement.offset == 0 && provisional != bands {
-            measurement = measure(previous, frame, self.axis, bands.0, bands.1);
+            measurement = measure_overlap(previous, frame, self.axis, bands);
         }
         if measurement.offset == 0 {
             return Err(Error::Ambiguous);
@@ -388,7 +475,7 @@ impl Session {
                 return Err(Error::Ambiguous);
             }
             if bands != provisional && bands != (0, 0) {
-                let verified = measure(previous, frame, self.axis, bands.0, bands.1);
+                let verified = measure_overlap(previous, frame, self.axis, bands);
                 if verified.offset != measurement.offset {
                     return Err(Error::Ambiguous);
                 }

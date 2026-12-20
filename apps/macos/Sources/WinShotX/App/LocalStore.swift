@@ -2,7 +2,6 @@ import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import ImageIO
-import UniformTypeIdentifiers
 
 struct Settings: Codable {
     var shortcuts = Shortcut.defaults
@@ -108,13 +107,7 @@ enum WinShotError: LocalizedError {
 
 enum Images {
     static func png(_ image: CGImage) throws -> Data {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-            throw WinShotError.message("Could not create a PNG.")
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw WinShotError.message("Could not write the PNG.") }
-        return data as Data
+        try RustCore.encodePNG(image)
     }
 
     static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
@@ -146,7 +139,10 @@ enum Images {
     }
 
     static func copy(_ image: CGImage) throws {
-        let data = try png(image)
+        copyPNG(try png(image))
+    }
+
+    static func copyPNG(_ data: Data) {
         let clipboard = NSPasteboard.general
         clipboard.clearContents()
         clipboard.setData(data, forType: .png)

@@ -15,11 +15,13 @@ struct RecordingOptions: Codable {
     var clicks: Bool
     var shortcutOverlay: Bool = false
 
-    static let standard = Self(fps: 30, ratio: nil, systemAudio: false, microphone: false,
+    static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
 
     @MainActor
-    static func choose(gif: Bool, defaults: Self) throws -> Self {
+    static func choose(gif: Bool, defaults saved: Self?) throws -> Self {
+        let defaults = saved ?? .standard
+        let fps = gif && saved == nil ? 30 : defaults.fps
         let alert = NSAlert()
         alert.messageText = gif ? "Record for GIF" : "Record Screen"
         let aspect = NSPopUpButton()
@@ -29,7 +31,7 @@ struct RecordingOptions: Codable {
         if let ratio = defaults.ratio, let index = AspectPreset.all.firstIndex(where: { $0.ratio == ratio }) {
             aspect.selectItem(at: index + 1)
         }
-        rate.selectItem(at: defaults.fps == 60 ? 1 : 0)
+        rate.selectItem(at: fps == 60 ? 1 : 0)
         let labels = gif ? ["Show cursor", "Show clicks"] :
             ["System audio", "Microphone", "Camera", "Show cursor", "Show clicks", "Show shortcuts"]
         let buttons = labels.map { NSButton(checkboxWithTitle: $0, target: nil, action: nil) }
@@ -77,6 +79,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var resuming = false
     private var lastVideo: CMTime?
     private var firstVideo: CMTime?
+    private var frameCredit = CMTime.zero
+    private var lastCaptureTime: CMTime?
     private var timeOffset = CMTime.zero
     private var failure: Error?
     private let interval: CMTime
@@ -119,7 +123,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.sourceRect = crop
         config.width = width
         config.height = height
-        config.minimumFrameInterval = interval
+        // On displays such as 75 Hz, a 1/60 s interval can skip a refresh
+        // before the writer sees it. Pace 60 FPS using the actual timestamps.
+        config.minimumFrameInterval = options.fps == 60 ? .zero : interval
         config.queueDepth = 4
         // ScreenCaptureKit draws click rings only into BGRA capture buffers.
         config.pixelFormat = options.clicks ? kCVPixelFormatType_32BGRA : pixelFormat
@@ -239,6 +245,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             }
             let time = pts - timeOffset
             guard video.isReadyForMoreMediaData, lastVideo.map({ time > $0 }) ?? true else { return }
+            if interval.timescale == 60 {
+                let elapsed = lastCaptureTime.map { time - $0 } ?? interval
+                lastCaptureTime = time
+                frameCredit = min(interval + interval, frameCredit + elapsed)
+                guard frameCredit >= interval else { return }
+                frameCredit = frameCredit - interval
+            }
             let appended: Bool
             let shortcut = pts <= shortcutUntil ? shortcutImage : nil
             // ScreenCaptureKit already draws the cursor and click rings into its frames.
