@@ -407,11 +407,23 @@ final class SelectorView: NSView {
         let showsCrosshair = preferences.showCrosshair != false
             && (mode == .always || (mode == .modifier && modifiers.contains(.control)))
         if showsCrosshair {
+            // Center odd-width strokes on a backing pixel so the white line stays bright at 1×.
+            let scale = convertToBacking(CGSize(width: 1, height: 1)).width
+            let offset: CGFloat = Int(scale.rounded()).isMultiple(of: 2) ? 0 : 0.5
+            let backing = convertToBacking(cursor)
+            let backingBounds = convertToBacking(bounds).insetBy(dx: offset, dy: offset)
+            let x = floor(backing.x - offset + 0.5) + offset
+            // The flipped view's y increases as backing y decreases.
+            let y = ceil(backing.y + offset - 0.5) - offset
+            let center = convertFromBacking(CGPoint(
+                x: min(backingBounds.maxX, max(backingBounds.minX, x)),
+                y: min(backingBounds.maxY, max(backingBounds.minY, y))
+            ))
             let path = NSBezierPath()
-            path.move(to: CGPoint(x: 0, y: cursor.y)); path.line(to: CGPoint(x: cursor.x - 5, y: cursor.y))
-            path.move(to: CGPoint(x: cursor.x + 5, y: cursor.y)); path.line(to: CGPoint(x: bounds.width, y: cursor.y))
-            path.move(to: CGPoint(x: cursor.x, y: 0)); path.line(to: CGPoint(x: cursor.x, y: cursor.y - 5))
-            path.move(to: CGPoint(x: cursor.x, y: cursor.y + 5)); path.line(to: CGPoint(x: cursor.x, y: bounds.height))
+            path.move(to: CGPoint(x: 0, y: center.y)); path.line(to: CGPoint(x: center.x - 5, y: center.y))
+            path.move(to: CGPoint(x: center.x + 5, y: center.y)); path.line(to: CGPoint(x: bounds.width, y: center.y))
+            path.move(to: CGPoint(x: center.x, y: 0)); path.line(to: CGPoint(x: center.x, y: center.y - 5))
+            path.move(to: CGPoint(x: center.x, y: center.y + 5)); path.line(to: CGPoint(x: center.x, y: bounds.height))
             NSColor.black.withAlphaComponent(0.8).setStroke()
             path.lineWidth = 3
             path.stroke()

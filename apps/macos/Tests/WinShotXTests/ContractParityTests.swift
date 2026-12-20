@@ -2720,6 +2720,10 @@ extension ContractParityTests {
     func testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1",
                          "Requires a desktop session with permission to post keyboard events.")
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        guard session?[kCGSessionOnConsoleKey as String] as? Bool == true else {
+            return XCTFail("Global hotkey dispatch requires the test user's unlocked desktop on the console.")
+        }
         XCTAssertTrue(CGPreflightPostEventAccess())
         _ = NSApplication.shared
         let store = LocalStore(directory: try scratch())
