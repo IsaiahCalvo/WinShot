@@ -17,44 +17,6 @@ struct RecordingOptions: Codable {
 
     static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
-
-    @MainActor
-    static func choose(gif: Bool, defaults saved: Self?) throws -> Self {
-        let defaults = saved ?? .standard
-        let fps = gif && saved == nil ? 30 : defaults.fps
-        let alert = NSAlert()
-        alert.messageText = gif ? "Record for GIF" : "Record Screen"
-        let aspect = NSPopUpButton()
-        aspect.addItems(withTitles: ["Selection aspect"] + AspectPreset.all.map(\.title))
-        let rate = NSPopUpButton()
-        rate.addItems(withTitles: ["30 FPS", "60 FPS"])
-        if let ratio = defaults.ratio, let index = AspectPreset.all.firstIndex(where: { $0.ratio == ratio }) {
-            aspect.selectItem(at: index + 1)
-        }
-        rate.selectItem(at: fps == 60 ? 1 : 0)
-        let labels = gif ? ["Show cursor", "Show clicks"] :
-            ["System audio", "Microphone", "Camera", "Show cursor", "Show clicks", "Show shortcuts"]
-        let buttons = labels.map { NSButton(checkboxWithTitle: $0, target: nil, action: nil) }
-        let initial = gif ? [defaults.cursor, defaults.clicks] :
-            [defaults.systemAudio, defaults.microphone, defaults.camera, defaults.cursor, defaults.clicks, defaults.shortcutOverlay]
-        for (button, enabled) in zip(buttons, initial) { button.state = enabled ? .on : .off }
-        let stack = NSStackView(views: [aspect, rate] + buttons)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.frame = CGRect(x: 0, y: 0, width: 240, height: gif ? 110 : 208)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Start")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
-        return Self(fps: rate.indexOfSelectedItem == 1 ? 60 : 30,
-                    ratio: aspect.indexOfSelectedItem > 0 ? AspectPreset.all[aspect.indexOfSelectedItem - 1].ratio : nil,
-                    systemAudio: !gif && buttons[0].state == .on,
-                    microphone: !gif && buttons[1].state == .on,
-                    camera: !gif && buttons[2].state == .on,
-                    cursor: buttons[gif ? 0 : 3].state == .on, clicks: buttons[gif ? 1 : 4].state == .on,
-                    shortcutOverlay: !gif && buttons[5].state == .on)
-    }
 }
 
 // Screen and camera callbacks, writer updates and pause state share one serial queue.

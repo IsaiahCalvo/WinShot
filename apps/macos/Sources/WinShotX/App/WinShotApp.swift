@@ -4,6 +4,7 @@ import AVFoundation
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 import os
+import Carbon
 
 @MainActor
 final class WinShotApp: NSObject, FeatureDelegate {
@@ -34,44 +35,67 @@ final class WinShotApp: NSObject, FeatureDelegate {
         guard menuNeedsItems else { return }
         menuNeedsItems = false
         menu.removeAllItems()
-        add(.region, "Capture Region", to: menu)
-        add(.window, "Capture Window…", to: menu)
-        add(.fullscreen, "Capture Fullscreen", to: menu)
-        add(.display, "Capture Display…", to: menu)
-        add(.allInOne, "All-in-One", to: menu)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        menu.addItem(withTitle: "WinShot X \(version)", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        add(.region, "Capture region", to: menu)
+        add(.window, "Capture window", to: menu)
+        add(.fullscreen, "Capture fullscreen", to: menu)
+        add(.previous, "Capture previous region", to: menu)
+        add(.timer, "Capture fullscreen (self-timer)", to: menu)
+        add(.allInOne, "All-in-one…", to: menu)
+        add(.measure, "Measure on screen", to: menu)
+        add(.color, "Pick screen color", to: menu)
         let more = NSMenu()
-        add(.previous, "Previous Region", to: more)
-        add(.windowBackground, "Window with Background…", to: more)
-        add(.timer, "Self-timer", to: more)
-        add(.regionTimer, "Self-timer Region", to: more)
-        add(.scrolling, "Scroll Down", to: more)
-        add(.scrollUp, "Scroll Up", to: more)
-        add(.scrollHorizontal, "Scroll Horizontally", to: more)
-        add(.measure, "Measure Pixels", to: more)
-        submenu("More Capture Options", more, to: menu)
+        add(.windowBackground, "Capture window with background", to: more)
+        add(.display, "Capture display…", to: more)
+        add(.regionTimer, "Capture region (self-timer)", to: more)
+        add(.scrollHorizontal, "Horizontal scrolling capture", to: more)
+        add(.scrollUp, "Scrolling capture (upward)", to: more)
+        add(.clipboard, "Open clipboard image", to: more)
+        submenu("More ways to capture", more, to: menu)
         menu.addItem(.separator())
-        add(.record, "Record Video", to: menu)
-        add(.recordDisplay, "Record Display…", to: menu)
-        add(.gif, "Record GIF", to: menu)
-        add(.ocr, "Recognize Text or QR Code", to: menu)
-        add(.color, "Screen Color Picker", to: menu)
-        submenu("Recent Colors", recentColors(), to: menu)
+        add(.record, "Record screen", to: menu)
+        add(.recordDisplay, "Record display…", to: menu)
+        add(.ocr, "Capture text (OCR)", to: menu)
+        add(.scrolling, "Scrolling capture", to: menu)
         menu.addItem(.separator())
-        add(.open, "Open Image, Project or Recording…", to: menu)
-        add(.clipboard, "Open Clipboard Image", to: menu)
-        add(.restore, "Restore Last Capture", to: menu)
+        add(.open, "Open image…", to: menu)
+        add(.restore, "Restore recently closed", to: menu)
         let pinned = NSMenu()
-        add(.pin, "Pin Last Capture", to: pinned)
-        for (title, selector) in [("Unlock All Pins", #selector(unlockPins)), ("Close All Pins", #selector(closePins))] {
+        pinned.addItem(PropertyMenuItem(title: "Pin an image…") { [weak self] in
+            let dialog = NSOpenPanel()
+            dialog.allowedContentTypes = [.image]
+            NSApp.activate(ignoringOtherApps: true)
+            if dialog.runModal() == .OK, let url = dialog.url, let bytes = try? Data(contentsOf: url),
+               let image = Images.decode(bytes) { self?.pin(image) }
+        })
+        add(.pin, "Pin last screenshot", to: pinned)
+        for (title, selector) in [("Toggle pins visibility", #selector(togglePins)),
+                                  ("Close all pins", #selector(closePins)), ("Unlock pinned windows", #selector(unlockPins))] {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             entry.target = self
             pinned.addItem(entry)
         }
-        submenu("Pinned Captures", pinned, to: menu)
-        add(.history, "History", to: menu)
+        submenu("Pins", pinned, to: menu)
+        let recent = NSMenu()
+        for item in store.load("history.json", fallback: [HistoryItem]()).prefix(8) {
+            recent.addItem(PropertyMenuItem(title: HistoryWindow.label(item)) { [weak self] in
+                if let self { openFile(store.url(for: item)) }
+            })
+        }
+        if recent.items.isEmpty { recent.addItem(withTitle: "No recent captures", action: nil, keyEquivalent: "") }
+        submenu("Recent captures", recent, to: menu)
+        if !settings.recentColors.isEmpty { submenu("Recent colors", recentColors(), to: menu) }
+        menu.addItem(.separator())
+        add(.history, "History…", to: menu)
         add(.settings, "Settings…", to: menu)
         menu.addItem(.separator())
-        add(.exit, "Quit WinShot X", to: menu)
+        menu.addItem(PropertyMenuItem(title: "About WinShot…") {
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.orderFrontStandardAboutPanel(nil)
+        })
+        add(.exit, "Exit", to: menu)
     }
 
     private func recentColors() -> NSMenu {
@@ -96,6 +120,32 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command
+        let glyphs: [Command: String] = [
+            .region: "SelectBox", .window: "TaskView", .fullscreen: "FitScreen", .previous: "Redo",
+            .timer: "Counter", .allInOne: "Shapes", .measure: "Sliders", .color: "Eyedropper",
+            .record: "Video", .recordDisplay: "Video", .ocr: "ExtractText", .scrolling: "Layers",
+            .open: "AddImage", .restore: "Undo", .pin: "Pin", .history: "Photo", .settings: "Gear",
+            .windowBackground: "Background", .display: "FitPage", .regionTimer: "Counter",
+            .scrollHorizontal: "Layers", .scrollUp: "Layers", .clipboard: "Paste"
+        ]
+        if let glyph = glyphs[command], let image = ShippedGlyph.image(glyph) {
+            let template = image.copy() as? NSImage
+            template?.isTemplate = true
+            item.image = template
+        }
+        if let shortcut = settings.shortcuts[command] {
+            let keyNames: [UInt32: String] = [18: "1", 19: "2", 20: "3", 21: "4", 23: "5",
+                                              22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 8: "c"]
+            if let key = keyNames[shortcut.key] {
+                item.keyEquivalent = key
+                var mask: NSEvent.ModifierFlags = []
+                if shortcut.modifiers & UInt32(cmdKey) != 0 { mask.insert(.command) }
+                if shortcut.modifiers & UInt32(controlKey) != 0 { mask.insert(.control) }
+                if shortcut.modifiers & UInt32(optionKey) != 0 { mask.insert(.option) }
+                if shortcut.modifiers & UInt32(shiftKey) != 0 { mask.insert(.shift) }
+                item.keyEquivalentModifierMask = mask
+            }
+        }
         menu.addItem(item)
     }
 
@@ -106,6 +156,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if let color = item.representedObject as? ScreenColor { offerColor(color) }
     }
     @objc private func unlockPins() { pins?.unlock() }
+    @objc private func togglePins() { pins?.toggleVisibility() }
     @objc private func closePins() { pins?.closeAll() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -149,12 +200,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 current.previousRegion = self.settings.previousRegion
                 current.recentColors = self.settings.recentColors
                 self.settings = current
+                self.menuNeedsItems = true
                 let conflicts = self.startup.install(value.shortcuts)
                 self.persist()
                 return conflicts
             })
         case .history:
-            show(HistoryWindow(store: store) { [weak self] in self?.openFile($0) })
+            show(HistoryWindow(store: store, pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
         case .open:
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
@@ -229,11 +281,16 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let displays = try await ScreenCapture.freeze(content)
             let overlay = FrozenOverlay()
             let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
-            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets)
+            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets, allInOne: command == .allInOne)
             switch selection {
             case .cancelled, .window: return
-            case .color(let color, let loupe): offerColor(color, loupe: loupe)
-            case .region(let region, let image):
+            case .action(let next):
+                var action = request
+                action.command = next
+                try await capture(action)
+            case .color(let color, _): offerColor(color)
+            case .region(let region, let image, let mode):
+                let command = mode ?? command
                 if command == .measure {
                     putString("\(image.width) × \(image.height) px")
                     return
@@ -257,22 +314,17 @@ final class WinShotApp: NSObject, FeatureDelegate {
                         throw WinShotError.message("The selected display is no longer available.")
                     }
                     deliver(try await ScreenCapture.snapshot(ScreenCapture.filter(currentDisplay, content: live), rect: rect), actions: actions)
-                case .record, .gif: try await record(filter: filter, rect: rect, gif: command == .gif)
-                case .allInOne:
-                    let choice = try ScreenCapture.choose(["Screenshot", "Recognize Text or QR Code", "Record Video", "Record GIF"],
-                                                          label: { $0 }, title: "Use Selected Area")
-                    switch choice {
-                    case "Recognize Text or QR Code": recognize(image)
-                    case "Record Video": try await record(filter: filter, rect: rect, gif: false)
-                    case "Record GIF": try await record(filter: filter, rect: rect, gif: true)
-                    default: deliver(image, actions: actions)
-                    }
+                case .record, .gif:
+                    let screen = frame.screen.frame
+                    let region = CGRect(x: screen.minX + rect.minX, y: screen.maxY - rect.maxY,
+                                        width: rect.width, height: rect.height)
+                    try await record(filter: filter, rect: rect, gif: command == .gif, screenRegion: region)
                 case .scrolling, .scrollUp, .scrollHorizontal:
                     let mode: ScrollDirection = command == .scrollUp ? .up : (command == .scrollHorizontal ? .horizontal : .down)
                     let session = try await ScrollingCapture(filter: filter, pixels: region.pixels, rect: rect,
                                                    pointer: CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY),
                                                    direction: mode)
-                    if let stitched = await session.run() { deliver(stitched, actions: actions) }
+                    if let stitched = await session.run() { deliver(stitched, actions: actions, kind: "scrolling") }
                 default: deliver(image, actions: actions)
                 }
             }
@@ -301,9 +353,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         panel.close()
     }
 
-    private func record(filter: SCContentFilter, rect: CGRect, gif: Bool) async throws {
+    private func record(filter: SCContentFilter, rect: CGRect, gif: Bool, screenRegion: CGRect? = nil) async throws {
         guard recorder == nil else { throw WinShotError.message("A recording is already running.") }
-        let options = try RecordingOptions.choose(gif: gif, defaults: settings.recording)
+        let scale = Double(filter.pointPixelScale)
+        let chooser = RecordingChoice(pixels: CGSize(width: rect.width * scale, height: rect.height * scale),
+                                      defaults: settings.recording ?? .standard, preferGIF: gif)
+        let (options, gif) = try chooser.run(near: screenRegion)
         if options.microphone {
             guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
         }
@@ -369,29 +424,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     static func makeRecordingHUD(timer: NSTextField, togglePause: @escaping () -> Void, stop: @escaping () -> Void,
                                  restart: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 400, height: 52),
-                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Recording"
-        panel.isFloatingPanel = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        timer.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        timer.alignment = .center
-        timer.widthAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
-        timer.setAccessibilityLabel("Elapsed time")
-        let pause = ActionButton("Pause", symbol: "pause.fill", run: togglePause)
-        pause.setButtonType(.pushOnPushOff)
-        pause.alternateTitle = "Resume"
-        pause.alternateImage = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
-        pause.widthAnchor.constraint(greaterThanOrEqualToConstant: 86).isActive = true
-        let stack = NSStackView(views: [
-            timer, pause, ActionButton("Stop", symbol: "stop.fill", run: stop),
-            ActionButton("Restart", symbol: "arrow.clockwise", run: restart),
-            ActionButton("Discard", symbol: "trash", run: discard)
-        ])
-        stack.spacing = 6
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        panel.contentView = windowMaterial(content: stack)
-        return panel
+        RecordingPanel.controlBar(timer: timer, pause: togglePause, restart: restart, stop: stop, discard: discard)
     }
 
     private func finishRecord(discard: Bool, gif: Bool) {
@@ -437,13 +470,14 @@ final class WinShotApp: NSObject, FeatureDelegate {
         return .terminateLater
     }
 
-    private func deliver(_ image: CGImage, actions: Set<AfterCapture>) {
+    private func deliver(_ image: CGImage, actions: Set<AfterCapture>, kind: String? = nil) {
         last = image
+        menuNeedsItems = true
         if settings.keepHistory || actions.contains(.copy) || actions.contains(.save) {
             do {
                 let png = try Images.png(image)
                 if settings.keepHistory {
-                    do { try store.addToHistory("png", limit: settings.historyLimit) { try png.write(to: $0, options: .atomic) } }
+                    do { try store.addToHistory("png", limit: settings.historyLimit, kind: kind) { try png.write(to: $0, options: .atomic) } }
                     catch { report(error) }
                 }
                 if actions.contains(.copy) { Images.copyPNG(png) }
@@ -479,7 +513,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private func pin(_ image: CGImage) {
         let manager = pins ?? Pins()
         pins = manager
-        manager.add(image)
+        manager.add(image, edit: { [weak self] in self?.showEditor(Project(source: image)) },
+                    copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) })
     }
 
     private func recognize(_ image: CGImage) {
@@ -507,7 +542,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func offerColor(_ color: ScreenColor, loupe: CGImage? = nil) {
+    private func offerColor(_ color: ScreenColor) {
         putString(color.hex)
         settings.recentColors.removeAll { $0 == color }
         settings.recentColors.insert(color, at: 0)
@@ -515,11 +550,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         persist()
         menuNeedsItems = true
         colorPicker?.close()
-        let picker = ColorPickerPanel(color: color, loupe: loupe, recent: settings.recentColors, copy: putString) {
+        let picker = ColorPickerPanel(color: color, recent: settings.recentColors, copy: { [weak self] in self?.putString($0) },
+                                     settings: { [weak self] in self?.run(CommandRequest(.settings)) }) {
             [weak self] in self?.run(CommandRequest(.color))
         }
         colorPicker = picker
-        picker.window?.orderFrontRegardless()
+        picker.window?.makeKeyAndOrderFront(nil)
     }
 
     private func putString(_ string: String) {

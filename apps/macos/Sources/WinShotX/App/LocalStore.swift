@@ -33,6 +33,7 @@ struct Settings: Codable {
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
     var timeout = 15
+    var sizePercent: Int?
 
     static let standard = Self()
 }
@@ -41,6 +42,7 @@ struct HistoryItem: Codable, Identifiable {
     let id: UUID
     let date: Date
     let ext: String
+    var kind: String?
 }
 
 struct LocalStore {
@@ -81,7 +83,7 @@ struct LocalStore {
         if exists { try FileManager.default.removeItem(at: removed) }
     }
 
-    func addToHistory(_ ext: String, limit: Int, save: (URL) throws -> Void) throws {
+    func addToHistory(_ ext: String, limit: Int, kind: String? = nil, save: (URL) throws -> Void) throws {
         let record = HistoryItem(id: UUID(), date: Date(), ext: ext)
         try FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
         let destination = url(for: record)

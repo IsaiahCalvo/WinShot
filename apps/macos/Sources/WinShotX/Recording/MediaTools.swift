@@ -74,6 +74,7 @@ enum MediaTools {
         generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 15)
         generator.maximumSize = CGSize(width: min(3840, width * 2), height: min(3840, width * 2))
         for entry in timeline {
+            try Task.checkCancellation()
             let seconds = Double(entry.index) * speed / fps
             let time = CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 600))
             let frame = try await generator.image(at: time).image
@@ -94,7 +95,7 @@ enum MediaTools {
     }
 
     static func video(_ asset: AVAsset, range: CMTimeRange, fps: Int32, width: Int,
-                      ratio: Double?, audio: Bool, output: URL) async throws {
+                      ratio: Double?, audio: Bool, volume: Float = 1, quality: String = AVAssetExportPresetHighestQuality, output: URL) async throws {
         let composition = AVMutableComposition()
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let edit = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -124,8 +125,17 @@ enum MediaTools {
         videoComposition.instructions = [instruction]
         videoComposition.renderSize = CGSize(width: width, height: height)
         videoComposition.frameDuration = CMTime(value: 1, timescale: fps)
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+        guard let session = AVAssetExportSession(asset: composition, presetName: quality) else {
             throw WinShotError.message("Could not prepare the video export.")
+        }
+        if audio, volume != 1 {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = composition.tracks(withMediaType: .audio).map { track in
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                parameters.setVolume(volume, at: .zero)
+                return parameters
+            }
+            session.audioMix = mix
         }
         session.videoComposition = videoComposition
         session.shouldOptimizeForNetworkUse = true
@@ -145,76 +155,270 @@ final class MediaEditor: NSWindowController {
     private let speed = NSTextField(string: "1")
     private let loops = NSTextField(string: "0")
     private let ping = NSButton(checkboxWithTitle: "Ping-pong", target: nil, action: nil)
-    private let audio = NSButton(checkboxWithTitle: "Audio", target: nil, action: nil)
+    private let mute = NSButton(checkboxWithTitle: "Mute", target: nil, action: nil)
+    private let quality = NSPopUpButton()
+    private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let ratio = NSPopUpButton()
     private let report: (Error) -> Void
+
+    private let timeline = MediaTimeline()
+    private let elapsed = ShippedChrome.label("00:00 / 00:00", size: 12, color: ShippedChrome.muted, mono: true)
+    private let summary = ShippedChrome.label("", size: 12, color: ShippedChrome.muted)
+    private var playButton: ChromeButton?
+    private var exportButton: ChromeButton?
+    private var trimButton: ChromeButton?
+    private var cancelExport: ChromeButton?
+    private var exportTask: Task<Void, Never>?
+    private var timeObserver: Any?
 
     init(url: URL, gif: Bool, proofImage: CGImage? = nil, report: @escaping (Error) -> Void) {
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         self.report = report
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 530),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let window = MediaStudioWindow(contentRect: CGRect(x: 0, y: 0, width: gif ? 700 : 760, height: gif ? 560 : 600),
+                                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = gif ? "WinShot X — GIF Editor" : "WinShot X — Video Trimmer"
-        window.minSize = CGSize(width: 600, height: 370)
+        window.contentMinSize = CGSize(width: 620, height: 480)
         window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = ShippedChrome.color(0xFF212121)
+        window.appearance = NSAppearance(named: .darkAqua)
+        let stage = ShippedChrome.surface(ShippedChrome.color(0xFF171717), radius: 6)
         let view: NSView
         if let proofImage {
             let preview = NSImageView(image: Images.appKit(proofImage))
             preview.imageScaling = .scaleProportionallyUpOrDown
             view = preview
+            timeline.thumbnails = Array(repeating: Images.appKit(proofImage), count: 8)
         } else {
             let preview = AVPlayerView()
-            preview.controlsStyle = .inline
+            preview.controlsStyle = .none
             preview.player = player
             view = preview
         }
-        let timeline = NSStackView()
-        for (label, field) in [("Start (s)", start), ("End (s)", end), ("FPS", fps), ("Width", width)] {
-            timeline.addArrangedSubview(NSTextField(labelWithString: label))
-            field.setAccessibilityLabel(label)
-            timeline.addArrangedSubview(field)
-            field.widthAnchor.constraint(equalToConstant: 65).isActive = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.setContentHuggingPriority(.init(1), for: .vertical)
+        stage.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            view.topAnchor.constraint(equalTo: stage.topAnchor),
+            view.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
+        ])
+
+        let play = ChromeButton("Play", glyph: "Play", width: 36, glyphOnly: true) { [weak self] in self?.togglePlayback() }
+        playButton = play
+        var transportViews: [NSView] = [play]
+        if !gif {
+            transportViews.append(ChromeButton("Save frame", glyph: "Download", width: 100) { [weak self] in self?.framePNG() })
         }
-        ratio.addItems(withTitles: ["Source aspect"] + AspectPreset.all.map(\.title))
-        audio.state = .on
-        let controls = NSStackView(views: [ratio])
-        let output = NSStackView()
+        transportViews += [elapsed, NSView(), ChromeButton("Fit zoom", glyph: "FitWidth", width: 82) { [weak self] in
+            guard let self else { return }
+            timeline.zoomBy(0, around: 0)
+        }]
+        let transport = NSStackView(views: transportViews)
+        transport.spacing = 8
+        timeline.trim = { [weak self] in self?.setTrim($0, inPoint: $1) }
+        timeline.seek = { [weak self] in self?.seek($0) }
+        for field in [start, end] {
+            field.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            field.target = self
+            field.action = #selector(trimFieldsChanged)
+        }
+        start.setAccessibilityLabel("In point in seconds")
+        end.setAccessibilityLabel("Out point in seconds")
+        let times = NSStackView(views: [ShippedChrome.label("In", size: 11), start, NSView(), summary,
+                                        NSView(), ShippedChrome.label("Out", size: 11), end])
+        times.spacing = 6
+        ratio.addItems(withTitles: [gif ? "Original" : "Source aspect"] + AspectPreset.all.map(\.title))
+        quality.addItems(withTitles: ["High", "Medium", "Low"])
+        quality.setAccessibilityLabel("Quality")
+        volume.setAccessibilityLabel("Volume")
+        let controls = NSStackView()
+        controls.spacing = 8
+        func field(_ name: String, _ input: NSTextField, width: CGFloat = 48) {
+            controls.addArrangedSubview(ShippedChrome.label(name, size: 11))
+            controls.addArrangedSubview(input)
+            input.setAccessibilityLabel(name)
+            input.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
         if gif {
             fps.stringValue = "20"
             width.stringValue = "640"
-            for (title, field) in [("Speed", speed), ("Repeat (0 = forever)", loops)] {
-                controls.addArrangedSubview(NSTextField(labelWithString: title))
-                controls.addArrangedSubview(field)
-                field.widthAnchor.constraint(equalToConstant: 48).isActive = true
-            }
+            controls.addArrangedSubview(ShippedChrome.label("Crop", size: 11))
+            controls.addArrangedSubview(ratio)
+            field("Resize", width)
+            field("FPS", fps, width: 34)
+            field("Speed", speed, width: 34)
             controls.addArrangedSubview(ping)
-        } else { controls.addArrangedSubview(audio) }
-        output.addArrangedSubview(NSButton(title: "Save Frame as PNG…", target: self, action: #selector(framePNG)))
-        let export = NSButton(title: gif ? "Export GIF…" : "Export MP4…", target: self,
-                              action: gif ? #selector(exportGIF(_:)) : #selector(exportVideo(_:)))
-        export.keyEquivalent = "\r"
-        output.addArrangedSubview(export)
-        let stack = NSStackView(views: [view, timeline, controls, output])
+            field("Repeat", loops, width: 34)
+            loops.toolTip = "0 loops forever. Use -1 for no looping."
+        } else {
+            field("Resolution", width, width: 52)
+            controls.addArrangedSubview(ShippedChrome.label("Quality", size: 11))
+            controls.addArrangedSubview(quality)
+            field("FPS", fps, width: 34)
+            controls.addArrangedSubview(mute)
+            controls.addArrangedSubview(ShippedChrome.label("Volume", size: 11))
+            volume.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            controls.addArrangedSubview(volume)
+            controls.addArrangedSubview(ratio)
+        }
+        let cancel = ChromeButton("Cancel", width: 70) { [weak window] in window?.performClose(nil) }
+        let cancelTask = ChromeButton("Cancel export", width: 98) { [weak self] in self?.exportTask?.cancel() }
+        cancelTask.isHidden = true
+        cancelExport = cancelTask
+        let export = ChromeButton(gif ? "Save GIF" : "Trim & convert", width: gif ? 88 : 112) { [weak self] in
+            self?.export(gif: gif)
+        }
+        export.makePrimary()
+        exportButton = export
+        var footerViews: [NSView] = [NSView(), cancel, cancelTask]
+        if !gif {
+            let trim = ChromeButton("Trim only", width: 78) { [weak self] in self?.export(gif: false, passthrough: true) }
+            trim.face = ShippedChrome.color(0xFF2A2A2A)
+            trimButton = trim
+            footerViews.append(trim)
+        }
+        footerViews.append(export)
+        let footer = NSStackView(views: footerViews)
+        footer.spacing = 8
+        let stack = NSStackView(views: [stage, transport, timeline, times, controls, footer])
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.orientation = .vertical
-        stack.spacing = 10
-        window.contentView = windowMaterial(content: stack)
-        view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
-        view.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: -130).isActive = true
+        stack.alignment = .centerX
+        stack.spacing = 8
+        window.contentView = windowMaterial(content: stack, fill: ShippedChrome.color(0xFF212121))
+        for child in [stage, transport, timeline, times, footer] {
+            child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        }
+        stage.setContentHuggingPriority(.init(2), for: .vertical)
+        stage.heightAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+        window.shortcut = { [weak self] in self?.shortcut($0, gif: gif) ?? false }
         window.center()
+
         if proofImage != nil {
-            duration = 4
-            end.doubleValue = duration
+            installDuration(4)
+            seek(1.3)
             return
         }
-        Task {
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.updateTime(time.seconds)
+                if time.seconds >= self.end.doubleValue, self.player.rate != 0 { self.togglePlayback() }
+            }
+        }
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                duration = try await asset.load(.duration).seconds
-                end.doubleValue = duration
+                installDuration(try await asset.load(.duration).seconds)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 160, height: 100)
+                var images: [NSImage] = []
+                for index in 0..<8 {
+                    if let frame = try? await generator.image(at: CMTime(seconds: duration * Double(index) / 8,
+                                                                        preferredTimescale: 600)).image {
+                        images.append(Images.appKit(frame))
+                    }
+                }
+                timeline.thumbnails = images
             } catch { report(error) }
         }
+    }
+
+    deinit { if let timeObserver { player.removeTimeObserver(timeObserver) } }
+
+    private func installDuration(_ seconds: Double) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        duration = seconds
+        end.doubleValue = duration
+        timeline.duration = duration
+        trimFieldsChanged()
+        updateTime(0)
+    }
+
+    @objc private func trimFieldsChanged() {
+        let minimum = min(duration, 0.01)
+        start.doubleValue = min(max(0, start.doubleValue), max(0, duration - minimum))
+        end.doubleValue = min(duration, max(start.doubleValue + minimum, end.doubleValue))
+        timeline.lower = start.doubleValue
+        timeline.upper = end.doubleValue
+        timeline.needsDisplay = true
+        if exportTask == nil { summary.stringValue = "Duration  \(Self.clock(end.doubleValue - start.doubleValue))" }
+    }
+
+    private func setTrim(_ time: Double, inPoint: Bool) {
+        if inPoint { start.doubleValue = min(time, max(0, end.doubleValue - 0.01)) }
+        else { end.doubleValue = max(time, start.doubleValue + 0.01) }
+        trimFieldsChanged()
+        seek(inPoint ? start.doubleValue : end.doubleValue)
+    }
+
+    private func togglePlayback() {
+        if player.rate == 0 {
+            let head = timeline.playhead
+            if head >= end.doubleValue || head < start.doubleValue { seek(start.doubleValue) }
+            player.play()
+            playButton?.glyph = nil
+            playButton?.fallbackSymbol = "pause.fill"
+        } else {
+            player.pause()
+            playButton?.glyph = "Play"
+        }
+    }
+
+    private static func clock(_ time: Double) -> String {
+        let seconds = Int(max(0, min(time.isFinite ? time : 0, 864000)))
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func seek(_ seconds: Double) {
+        let target = min(duration, max(0, seconds))
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        updateTime(target)
+    }
+
+    private func updateTime(_ time: Double) {
+        guard time.isFinite else { return }
+        timeline.playhead = time
+        timeline.needsDisplay = true
+        elapsed.stringValue = "\(Self.clock(time)) / \(Self.clock(duration))"
+    }
+
+    private func shortcut(_ event: NSEvent, gif: Bool) -> Bool {
+        let flags = event.modifierFlags
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if flags.contains(.command) {
+            if gif, key == "s" { export(gif: true); return true }
+            if !gif, key == "e" {
+                if flags.contains(.shift) { framePNG() } else { export(gif: false) }
+                return true
+            }
+            return false
+        }
+        let now = timeline.playhead
+        let step = (flags.contains(.shift) ? 10.0 : 1.0) / max(1, fps.doubleValue)
+        switch event.keyCode {
+        case 49: togglePlayback()
+        case 123: seek(now - step)
+        case 124: seek(now + step)
+        case 115: seek(0)
+        case 119: seek(duration)
+        case 53: exportTask?.cancel()
+        default:
+            switch key {
+            case "i": setTrim(now, inPoint: true)
+            case "o": setTrim(now, inPoint: false)
+            case "+" where !gif, "=" where !gif: timeline.zoomBy(1.25, around: now)
+            case "-" where !gif: timeline.zoomBy(0.8, around: now)
+            case "0" where !gif: timeline.zoomBy(0, around: 0)
+            default: return false
+            }
+        }
+        return true
     }
 
     required init?(coder: NSCoder) { nil }
@@ -247,37 +451,55 @@ final class MediaEditor: NSWindowController {
         }
     }
 
-    @objc private func exportVideo(_ sender: NSButton) { export(sender, gif: false) }
-    @objc private func exportGIF(_ sender: NSButton) { export(sender, gif: true) }
-
-    private func export(_ sender: NSButton, gif: Bool) {
+    private func export(gif: Bool, passthrough: Bool = false) {
+        guard exportTask == nil else { return }
         do {
             let range = try range()
             let selectedRatio = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
             let pixelWidth = width.integerValue, frameRate = fps.doubleValue
-            guard (16...3840).contains(pixelWidth), (1...60).contains(frameRate) else {
+            guard passthrough || ((16...(gif ? 1920 : 3840)).contains(pixelWidth) && (1...(gif ? 50 : 60)).contains(frameRate)) else {
                 throw WinShotError.message("Enter a width of 16–3840 and a frame rate of 1–60.")
             }
             guard let url = location(gif ? .gif : .mpeg4Movie, name: gif ? "Capture.gif" : "Capture.mp4") else { return }
             let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)").appendingPathExtension(gif ? "gif" : "mp4")
             let playbackSpeed = speed.doubleValue, repeatCount = loops.integerValue
-            let pingPong = ping.state == .on, includeAudio = audio.state == .on
+            let pingPong = ping.state == .on, includeAudio = mute.state != .on
+            let volume = volume.floatValue
+            let presets = [AVAssetExportPresetHighestQuality, AVAssetExportPresetMediumQuality, AVAssetExportPresetLowQuality]
+            let quality = presets[max(0, quality.indexOfSelectedItem)]
             let asset = asset
-            sender.isEnabled = false
-            Task {
-                defer { sender.isEnabled = true; try? FileManager.default.removeItem(at: temp) }
+            exportButton?.isEnabled = false
+            trimButton?.isEnabled = false
+            cancelExport?.isHidden = false
+            summary.stringValue = "Exporting…"
+            exportTask = Task {
+                defer {
+                    exportTask = nil
+                    exportButton?.isEnabled = true
+                    trimButton?.isEnabled = true
+                    cancelExport?.isHidden = true
+                    trimFieldsChanged()
+                    try? FileManager.default.removeItem(at: temp)
+                }
                 do {
                     if gif {
-                        try await Task.detached {
-                            try await MediaTools.gif(asset, range: range, fps: frameRate, speed: playbackSpeed, width: pixelWidth,
-                                               ratio: selectedRatio, pingPong: pingPong, loops: repeatCount < 0 ? nil : min(65535, repeatCount), output: temp)
-                        }.value
+                        try await MediaTools.gif(asset, range: range, fps: frameRate, speed: playbackSpeed, width: pixelWidth,
+                                                 ratio: selectedRatio, pingPong: pingPong,
+                                                 loops: repeatCount < 0 ? nil : min(65535, repeatCount), output: temp)
+                    } else if passthrough {
+                        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+                            throw WinShotError.message("Could not trim this recording.")
+                        }
+                        session.timeRange = range
+                        try await session.export(to: temp, as: .mp4)
                     } else {
                         try await MediaTools.video(asset, range: range, fps: Int32(frameRate), width: pixelWidth / 2 * 2,
-                                                   ratio: selectedRatio, audio: includeAudio, output: temp)
+                                                   ratio: selectedRatio, audio: includeAudio, volume: volume, quality: quality, output: temp)
                     }
+                    try Task.checkCancellation()
                     guard rename(temp.path, url.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-                } catch { report(error) }
+                } catch is CancellationError {}
+                catch { report(error) }
             }
         } catch { report(error) }
     }

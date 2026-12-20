@@ -36,106 +36,88 @@ struct ScreenColor: Codable, Equatable {
 
 @MainActor
 final class ColorPickerPanel: NSWindowController {
-    init(color: ScreenColor, loupe: CGImage?, recent: [ScreenColor], copy: @escaping (String) -> Void,
-         pick: @escaping () -> Void) {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 410, height: recent.isEmpty ? 179 : 218),
-                            styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
+    init(color: ScreenColor, recent: [ScreenColor], copy: @escaping (String) -> Void,
+         settings: @escaping () -> Void = {}, pick: @escaping () -> Void) {
+        let frame = CGRect(x: 0, y: 0, width: 440, height: 259)
+        let panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable, .utilityWindow],
                             backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "Screen Color Picker"
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
-
-        let preview = ColorLoupe(frame: .zero)
-        preview.color = color
-        preview.image = loupe
-        preview.widthAnchor.constraint(equalToConstant: 112).isActive = true
-        preview.heightAnchor.constraint(equalToConstant: 112).isActive = true
-
-        let formats = NSStackView()
-        formats.orientation = .vertical
-        formats.alignment = .leading
-        formats.spacing = 5
-        let status = NSTextField(labelWithString: "")
-        status.textColor = .secondaryLabelColor
-        func update(_ color: ScreenColor) {
-            preview.color = color
-            preview.needsDisplay = true
-            for view in formats.arrangedSubviews {
-                formats.removeArrangedSubview(view)
-                view.removeFromSuperview()
-            }
-            for (name, value) in [("HEX", color.hex), ("RGB", color.rgb), ("HSL", color.hsl), ("CMYK", color.cmyk)] {
-                let label = NSTextField(labelWithString: name)
-                label.font = .systemFont(ofSize: 10, weight: .semibold)
-                label.textColor = .secondaryLabelColor
-                label.widthAnchor.constraint(equalToConstant: 38).isActive = true
-                let button = ActionButton(value, symbol: "document.on.document") {
-                    copy(value)
-                    status.stringValue = "\(name) copied"
-                }
-                button.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
-                button.setAccessibilityLabel("Copy \(name) \(value)")
-                let row = NSStackView(views: [label, button])
-                row.alignment = .centerY
-                formats.addArrangedSubview(row)
-            }
+        panel.titlebarAppearsTransparent = true
+        panel.backgroundColor = ShippedChrome.canvas
+        panel.appearance = NSAppearance(named: .darkAqua)
+        let root = ShippedChrome.surface(ShippedChrome.canvas)
+        root.frame = frame
+        func add(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, to parent: NSView) {
+            view.frame = CGRect(x: x, y: parent.bounds.height - y - height, width: width, height: height)
+            parent.addSubview(view)
         }
-        update(color)
 
-        let swatches = NSStackView()
-        swatches.spacing = 5
-        for value in recent.prefix(8) {
-            let button = ActionButton("") { preview.image = nil; update(value) }
-            button.image = NSImage(size: CGSize(width: 17, height: 17), flipped: false) { rect in
-                value.appKit.setFill()
-                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4).fill()
-                return true
-            }
-            button.toolTip = value.hex
-            button.setAccessibilityLabel("Recent color \(value.hex)")
-            swatches.addArrangedSubview(button)
+        let again = ChromeButton("New", glyph: "Plus", width: 61, height: 28) { [weak panel] in
+            panel?.orderOut(nil)
+            pick()
         }
-        let details = NSStackView(views: [preview, formats])
-        details.alignment = .centerY
-        details.spacing = 16
-        let footer = NSStackView(views: [ActionButton("Pick Again", symbol: "eyedropper", run: pick), status])
-        let rows = recent.isEmpty ? [details, footer] : [details, swatches, footer]
-        let root = NSStackView(views: rows)
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 10
-        root.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        panel.contentView = windowMaterial(content: root)
+        again.face = ShippedChrome.raised
+        add(again, 14, 8, 61, 28, to: root)
+        let gear = ChromeButton("Settings", glyph: "Gear", width: 30, height: 28, glyphOnly: true, run: settings)
+        gear.face = ShippedChrome.raised
+        add(gear, 394, 8, 32, 28, to: root)
+        let strip = ShippedChrome.surface(ShippedChrome.raised, radius: 7, border: ShippedChrome.line)
+        add(strip, 83, 8, 304, 28, to: root)
+        let swatch = ShippedChrome.surface(color.appKit, radius: 7, border: ShippedChrome.line)
+        add(swatch, 14, 54, 26, 160, to: root)
+
+        var current = color
+        var fields: [NSTextField] = []
+        let status = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
+        add(status, 50, 224, 376, 19, to: root)
+        func formats() -> [String] { [current.hex, current.rgb, current.hsl, current.cmyk] }
+        func renderColor(_ value: ScreenColor, in strip: NSView) {
+            current = value
+            swatch.layer?.backgroundColor = value.appKit.cgColor
+            for (field, format) in zip(fields, formats()) { field.stringValue = format }
+            for case let chip as ChromeButton in strip.subviews {
+                chip.edge = chip.identifier?.rawValue == current.hex ? ShippedChrome.ink : ShippedChrome.line
+            }
+            status.stringValue = ""
+        }
+        for (index, title) in ["HEX", "RGB", "HSL", "CMYK"].enumerated() {
+            let row = ShippedChrome.surface(ShippedChrome.raised, radius: 7, border: ShippedChrome.line)
+            add(row, 50, 54 + CGFloat(index) * 41, 376, 37, to: root)
+            add(ShippedChrome.label(title, size: 11, color: ShippedChrome.muted, weight: .semibold),
+                12, 11, 51, 17, to: row)
+            let field = ShippedChrome.label(formats()[index], size: 13, mono: true)
+            field.isSelectable = true
+            fields.append(field)
+            add(field, 66, 10, 254, 19, to: row)
+            let button = ChromeButton("Copy \(title)", glyph: "Copy", width: 35, height: 31, glyphOnly: true) {
+                copy(formats()[index])
+                status.stringValue = "\(title) copied"
+            }
+            if title == "CMYK" { button.keyEquivalent = "c"; button.keyEquivalentModifierMask = [.command, .shift] }
+            add(button, 336, 3, 35, 31, to: row)
+        }
+        var seen: [ScreenColor] = []
+        for value in recent where !seen.contains(value) && seen.count < 8 {
+            let chip = ChromeButton("Recent color \(value.hex)", width: 27, height: 18, glyphOnly: true) { [weak strip] in
+                if let strip { renderColor(value, in: strip) }
+            }
+            chip.face = value.appKit
+            chip.radius = 4
+            chip.edge = value == current ? ShippedChrome.ink : ShippedChrome.line
+            add(chip, 8 + CGFloat(seen.count) * 36.5, 5, 27, 18, to: strip)
+            seen.append(value)
+            chip.identifier = NSUserInterfaceItemIdentifier(value.hex)
+        }
+        let escape = NSButton(title: "", target: panel, action: #selector(NSWindow.performClose(_:)))
+        escape.keyEquivalent = "\u{1b}"
+        escape.isBordered = false
+        root.addSubview(escape)
+        panel.contentView = root
         panel.center()
     }
 
     required init?(coder: NSCoder) { nil }
-}
-
-private final class ColorLoupe: NSView {
-    var color: ScreenColor?
-    var image: CGImage?
-
-    override func draw(_ dirtyRect: NSRect) {
-        let lens = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
-        NSGraphicsContext.saveGraphicsState()
-        lens.addClip()
-        color?.appKit.setFill()
-        bounds.fill()
-        if let image, let cg = NSGraphicsContext.current?.cgContext {
-            cg.interpolationQuality = .none
-            cg.draw(image, in: bounds)
-            color?.appKit.setFill()
-            let sample = bounds.insetBy(dx: 46, dy: 46)
-            sample.fill()
-            NSColor.white.setStroke()
-            NSBezierPath(rect: sample).stroke()
-            NSColor.black.withAlphaComponent(0.45).setStroke()
-            NSBezierPath(rect: sample.insetBy(dx: -1, dy: -1)).stroke()
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        NSColor.separatorColor.setStroke()
-        lens.stroke()
-    }
 }
