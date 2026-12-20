@@ -109,14 +109,14 @@ struct Project {
         }
     }
 
-    static func read(_ url: URL) throws -> Project {
+    static func read(_ url: URL, trace: ((String) -> Void)? = nil) throws -> Project {
+        trace?("zip_begin")
         guard let zip = winshot_zip_open(url.path, 0) else { throw badFile }
         defer { _ = winshot_zip_close(zip) }
         var names = Set<String>()
-        var source: CGImage?
+        var sourceData: Data?
         var json: Data?
-        var decoded: [Int: CGImage] = [:]
-        var pixels = 0
+        var imageData: [Int: Data] = [:]
         var total: Int64 = 0
         var seen = 0
         while true {
@@ -135,19 +135,24 @@ struct Project {
             total += size
             if key == "annotations.json" {
                 json = data
+            } else if let index {
+                guard imageData.updateValue(data, forKey: index) == nil else { throw badFile }
             } else {
-                guard let image = Images.decode(data) else { throw badFile }
-                pixels += image.width * image.height
-                guard pixels <= 134_217_728 else { throw badFile }
-                if let index {
-                    guard decoded[index] == nil else { throw badFile }
-                    decoded[index] = image
-                } else {
-                    source = image
-                }
+                sourceData = data
             }
         }
-        guard let source, let json,
+        trace?("zip_end")
+        guard let sourceData, let source = Images.decode(sourceData, cacheImmediately: true) else { throw badFile }
+        var decoded: [Int: CGImage] = [:]
+        var pixels = source.width * source.height
+        for (index, data) in imageData {
+            guard let image = Images.decode(data) else { throw badFile }
+            pixels += image.width * image.height
+            guard pixels <= 134_217_728 else { throw badFile }
+            decoded[index] = image
+        }
+        trace?("image_end")
+        guard let json,
               var root = try JSONSerialization.jsonObject(with: json) as? [String: Any], root["version"] as? Int == 1,
               let annotations = root.removeValue(forKey: "annotations") as? [[String: Any]] else { throw badFile }
         let marks = annotations.enumerated().sorted {
@@ -158,6 +163,7 @@ struct Project {
         for mark in marks {
             if let index = mark.fields["image"] as? Int, decoded[index] == nil { throw badFile }
         }
+        trace?("project_end")
         return Project(source: source, marks: marks, images: decoded,
                        backdrop: root.removeValue(forKey: "macBackdrop") as? [String: Any], documentFields: root)
     }

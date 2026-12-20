@@ -229,7 +229,7 @@ enum Renderer {
             path.line(to: pointer)
             path.stroke()
             NSBezierPath(ovalIn: badge).fill()
-            let numeral = EditorGeometry.stepLabel(Int(mark.number("number", default: 1)), letters: mark.fields["macLetters"] as? Bool == true)
+            let numeral = CounterFormat(mark: mark).label(Int(mark.number("number", default: 1)))
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: size * 0.59), .foregroundColor: NSColor.white]
             let labelSize = (numeral as NSString).size(withAttributes: attributes)
             (numeral as NSString).draw(at: CGPoint(x: badge.midX - labelSize.width / 2, y: badge.midY - labelSize.height / 2), withAttributes: attributes)

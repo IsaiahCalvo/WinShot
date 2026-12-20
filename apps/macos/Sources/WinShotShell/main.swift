@@ -21,12 +21,14 @@ enum FeatureLibrary {
 final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let startup: StartupContext
     private let readyPath: String?
+    private let editorTrace: String?
     private var status: NSStatusItem?
     private var features: FeatureDelegate?
 
-    init(benchmark: Bool, readyPath: String?) {
+    init(benchmark: Bool, readyPath: String?, editorTrace: String?) {
         startup = StartupContext(enabled: !benchmark)
         self.readyPath = readyPath
+        self.editorTrace = editorTrace
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -39,21 +41,19 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         status = item
+        NSApp.servicesProvider = self
+        autoreleasepool {
+            startup.startHotkeys { [weak self] in self?.loadFeatures()?.runCommand($0.rawValue) }
+        }
         if let readyPath {
             let stamp = DispatchTime.now().uptimeNanoseconds
-            try? "\(getpid()) \(stamp)".write(toFile: readyPath, atomically: true, encoding: .utf8)
+            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count)"
+                .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.servicesProvider = self
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            autoreleasepool {
-                self.startup.startHotkeys { [weak self] in self?.loadFeatures()?.runCommand($0.rawValue) }
-            }
-            _ = malloc_zone_pressure_relief(nil, 0)
-        }
+        DispatchQueue.main.async { _ = malloc_zone_pressure_relief(nil, 0) }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { loadFeatures()?.menuNeedsUpdate?(menu) }
@@ -62,7 +62,12 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if urls.allSatisfy({ CommandRequest(url: $0)?.command == .exit }) {
             application.terminate(nil)
         } else {
-            loadFeatures()?.application?(application, open: urls)
+            if let editorTrace, urls.count == 1, urls[0].pathExtension.lowercased() == "winshot" {
+                startup.editorProfile = EditorProfile(path: editorTrace)
+            }
+            let features = loadFeatures()
+            startup.editorProfile?.mark("features_loaded")
+            features?.application?(application, open: urls)
         }
     }
 
@@ -125,13 +130,15 @@ if projectProbe || arguments.contains("--benchmark-media") {
     let measure = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>?) -> Int32).self)
     exit(projectProbe ? arguments[2].withCString { measure($0) } : measure(nil))
 } else {
-    let readyPath = arguments.firstIndex(of: "--ready-file").flatMap { index in
-        arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+    func argument(after flag: String) -> String? {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+        return arguments[index + 1]
     }
     MainActor.assumeIsolated {
         let app = NSApplication.shared
         if Bundle.main.bundleIdentifier != "com.kalvoe.winshotx" { app.setActivationPolicy(.accessory) }
-        let delegate = WinShotShell(benchmark: arguments.contains("--benchmark-no-hotkeys"), readyPath: readyPath)
+        let delegate = WinShotShell(benchmark: arguments.contains("--benchmark-no-hotkeys"), readyPath: argument(after: "--ready-file"),
+                                     editorTrace: argument(after: "--editor-profile"))
         app.delegate = delegate
         app.run()
         withExtendedLifetime(delegate) {}

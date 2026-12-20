@@ -4,7 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Optional Rust ABI. RGBA8 input uses width * 4 bytes per row.
+// Bridge adapter. The optional Rust ABI comes from winshot_core.h at build time.
+// RGBA8 input uses width * 4 bytes per row.
 // Returns positive overlap, zero for no confident match, or -1 if unavailable.
 int32_t winshot_bridge_overlap(const uint8_t *previous, const uint8_t *next,
                                uint32_t width, uint32_t height, uint32_t axis);

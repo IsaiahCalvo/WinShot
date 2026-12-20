@@ -203,3 +203,43 @@ extension Project {
         for index in marks.indices { marks[index].reorient(markEdit, transform: affine) }
     }
 }
+
+extension EditorGeometry {
+    static func lassoPath(_ points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        if points.count >= 2 {
+            path.addLines(between: points)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    static func lassoCrosses(_ points: [CGPoint], zoom: CGFloat) -> Bool {
+        guard let first = points.first,
+              let turn = points.dropFirst().first(where: { abs($0.x - first.x) * zoom >= 5 }) else { return false }
+        return turn.x < first.x
+    }
+
+    static func lassoHits(_ loop: CGPath, _ mark: Mark, crossing: Bool) -> Bool {
+        guard loop.boundingBoxOfPath.intersects(mark.bounds) else { return false }
+        let shape: CGPath
+        if mark.kind == "ellipse", let rect = mark.rect {
+            shape = CGPath(ellipseIn: rect, transform: nil)
+        } else if mark.rect == nil, ["arrow", "curvedArrow", "line", "freehand", "highlighter", "polygon", "polyline"].contains(mark.kind),
+                  let first = mark.points.first, let last = mark.points.last, mark.points.count > 1 {
+            let path = CGMutablePath()
+            if let control = mark.controlPoint {
+                path.move(to: first)
+                path.addCurve(to: last, control1: control, control2: control)
+            } else { path.addLines(between: mark.points) }
+            if mark.kind == "polygon" { path.closeSubpath() }
+            shape = mark.kind == "polygon" ? path : path.copy(strokingWithWidth: max(1, mark.number("thickness", default: 4)),
+                                                                lineCap: .round, lineJoin: .round, miterLimit: 1)
+        } else {
+            shape = CGPath(rect: mark.localBounds, transform: nil)
+        }
+        var transform = mark.transform
+        guard let outline = shape.copy(using: &transform) else { return false }
+        return crossing ? loop.intersects(outline, using: .winding) : outline.subtracting(loop, using: .winding).isEmpty
+    }
+}

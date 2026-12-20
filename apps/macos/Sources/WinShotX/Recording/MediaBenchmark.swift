@@ -5,6 +5,8 @@ enum MediaBenchmark {
     private final class Counter {
         let lock = NSLock()
         var count = 0
+        var dropped = 0
+        var bytes = 0
         var error: OSStatus = noErr
         var firstOutput: UInt64?
         var lastOutput: UInt64?
@@ -26,7 +28,9 @@ enum MediaBenchmark {
             counter.lock.lock()
             defer { counter.lock.unlock() }
             if status != noErr { counter.error = status }
-            if !flags.contains(.frameDropped), sample != nil {
+            if flags.contains(.frameDropped) { counter.dropped += 1 }
+            if !flags.contains(.frameDropped), let sample, status == noErr {
+                counter.bytes += CMSampleBufferGetTotalSampleSize(sample)
                 let stamp = DispatchTime.now().uptimeNanoseconds
                 counter.firstOutput = counter.firstOutput ?? stamp
                 counter.lastOutput = stamp
@@ -69,11 +73,13 @@ enum MediaBenchmark {
                                                        presentationTimeStamp: CMTime(value: Int64(frame), timescale: 60),
                                                        duration: interval, frameProperties: nil, sourceFrameRefcon: nil, infoFlagsOut: nil))
         }
+        let submitted = DispatchTime.now().uptimeNanoseconds
         try check(VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid))
-        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+        let finished = DispatchTime.now().uptimeNanoseconds
+        let elapsed = Double(finished - start) / 1e9
         let cpuElapsed = cpuSeconds() - cpu
         count.lock.lock()
-        let output = count.count, error = count.error
+        let output = count.count, error = count.error, drops = count.dropped, bytes = count.bytes
         let firstOutput = count.firstOutput, lastOutput = count.lastOutput
         count.lock.unlock()
         try check(error)
@@ -82,7 +88,9 @@ enum MediaBenchmark {
                                          allocator: nil, valueOut: &hardware))
         var metrics: [String: Any] = ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false, "width": width, "height": height, "source_fps": 60,
                 "submitted_frames": frames, "encoded_frames": output, "dropped_frames": frames - output, "wall_ms": elapsed * 1000,
-                "throughput_fps": Double(output) / elapsed, "process_cpu_seconds": cpuElapsed,
+                "throughput_fps": Double(output) / elapsed, "encoder_reported_drops": drops,
+                "output_bytes": bytes,
+                "submit_ms": Double(submitted - start) / 1e6, "drain_ms": Double(finished - submitted) / 1e6, "process_cpu_seconds": cpuElapsed,
                 "process_cpu_percent": 100 * cpuElapsed / elapsed]
         if let firstOutput, let lastOutput, lastOutput > firstOutput {
             metrics["first_frame_ms"] = Double(firstOutput - start) / 1e6

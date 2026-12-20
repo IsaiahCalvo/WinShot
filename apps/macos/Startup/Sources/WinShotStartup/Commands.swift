@@ -72,6 +72,7 @@ public struct Shortcut: Codable, Hashable {
 final class Hotkeys {
     private var handler: EventHandlerRef?
     private var bindings: [UInt32: (Command, EventHotKeyRef)] = [:]
+    var count: Int { bindings.count }
     private let dispatch: (Command) -> Void
     private static let signature: OSType = 0x57534e58
 

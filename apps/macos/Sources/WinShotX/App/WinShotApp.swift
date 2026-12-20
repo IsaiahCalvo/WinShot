@@ -7,8 +7,7 @@ import UniformTypeIdentifiers
 @MainActor
 final class WinShotApp: NSObject, FeatureDelegate {
     private lazy var store = LocalStore()
-    private lazy var settings = Settings()
-    private var conflicts: [Command] = []
+    private lazy var settings = store.load("settings.json", fallback: Settings())
     private let startup: StartupContext
     private var menuNeedsItems = true
     private var active = false
@@ -23,8 +22,6 @@ final class WinShotApp: NSObject, FeatureDelegate {
     init(startup: StartupContext) {
         self.startup = startup
         super.init()
-        settings = store.load("settings.json", fallback: Settings())
-        conflicts = startup.conflicts
     }
 
     func runCommand(_ value: String) {
@@ -150,9 +147,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 current.previousRegion = self.settings.previousRegion
                 current.recentColors = self.settings.recentColors
                 self.settings = current
-                self.conflicts = self.startup.install(value.shortcuts)
+                let conflicts = self.startup.install(value.shortcuts)
                 self.persist()
-                return self.conflicts
+                return conflicts
             })
         case .history:
             show(HistoryWindow(store: store) { [weak self] in self?.openFile($0) })
@@ -500,7 +497,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private func openFile(_ url: URL) {
         do {
             switch url.pathExtension.lowercased() {
-            case "winshot": showEditor(try Project.read(url), url: url)
+            case "winshot":
+                let profile = startup.editorProfile
+                startup.editorProfile = nil
+                let project = try Project.read(url) { profile?.mark($0) }
+                showEditor(project, url: url, profile: profile)
             case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
@@ -511,8 +512,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
         } catch { report(error) }
     }
 
-    private func showEditor(_ project: Project, url: URL? = nil) {
-        show(AnnotationEditor(project: project, url: url, pin: { [weak self] in self?.pin($0) }, report: report))
+    private func showEditor(_ project: Project, url: URL? = nil, profile: EditorProfile? = nil) {
+        let editor = AnnotationEditor(project: project, url: url, profile: profile,
+                                      pin: { [weak self] in self?.pin($0) }, report: report)
+        show(editor)
+        profile?.mark("window_ordered")
     }
 
     private func show(_ controller: NSWindowController) {

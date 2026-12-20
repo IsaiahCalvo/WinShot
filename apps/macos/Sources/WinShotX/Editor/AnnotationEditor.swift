@@ -1,8 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
+import WinShotStartup
 
 enum EditorTool: String, CaseIterable {
-    case select = "Select", pan = "Pan", pen = "Pen", highlighter = "Highlighter", eraser = "Eraser"
+    case select = "Select", lasso = "Lasso Select", pan = "Pan", pen = "Pen", highlighter = "Highlighter", eraser = "Eraser"
     case textSelect = "Text Select", partialEraser = "Partial Eraser", polygon = "Polygon", polyline = "Polyline"
     case rectangle = "Rectangle", ellipse = "Ellipse", line = "Line", arrow = "Arrow", cloud = "Revision Cloud"
     case text = "Text", callout = "Callout", step = "Step Counter", spotlight = "Spotlight", magnifier = "Magnifier"
@@ -11,6 +12,7 @@ enum EditorTool: String, CaseIterable {
     var key: String? {
         switch self {
         case .select: return "v"
+        case .lasso: return "⌥v"
         case .pan: return "m"
         case .pen: return "p"
         case .highlighter: return "h"
@@ -35,29 +37,33 @@ enum EditorTool: String, CaseIterable {
 }
 
 @MainActor
-final class AnnotationEditor: NSWindowController {
+final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private let canvas: EditorCanvas
     private lazy var tool = NSPopUpButton()
     private var projectURL: URL?
     private let report: (Error) -> Void
 
-    init(project: Project, url: URL? = nil, pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
+    init(project: Project, url: URL? = nil, profile: EditorProfile? = nil, pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         canvas = EditorCanvas(project: project)
         self.projectURL = url
         self.report = report
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        profile?.mark("window_created")
         super.init(window: window)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
         window.minSize = CGSize(width: 680, height: 380)
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         let scroller = NSScrollView()
         scroller.hasHorizontalScroller = true
         scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
         scroller.documentView = canvas
         self.pin = pin
-        let root = NSStackView(views: [scroller])
+        let toolRow = NSView()
+        toolRow.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        let root = NSStackView(views: [toolRow, scroller])
         root.orientation = .vertical
         root.spacing = 8
         root.alignment = .leading
@@ -67,9 +73,20 @@ final class AnnotationEditor: NSWindowController {
         window.center()
         canvas.refresh()
         window.makeFirstResponder(canvas)
-        DispatchQueue.main.async { [weak self, weak root] in
-            guard let self, let root else { return }
-            root.insertArrangedSubview(self.makeControls(), at: 0)
+        canvas.showShortcuts = { [weak self] in self?.shortcuts() }
+        profile?.mark("canvas_ready")
+        canvas.firstDraw = { [weak self, weak root, weak toolRow] in
+            profile?.mark("image_drawn")
+            DispatchQueue.main.async {
+                profile?.mark("display_turn_end")
+                defer { profile?.finish() }
+                guard let self, let root, let toolRow else { return }
+                root.removeArrangedSubview(toolRow)
+                toolRow.removeFromSuperview()
+                profile?.mark("toolbar_begin")
+                root.insertArrangedSubview(self.makeControls(), at: 0)
+                profile?.mark("toolbar_end")
+            }
         }
     }
 
@@ -95,25 +112,70 @@ final class AnnotationEditor: NSWindowController {
         let actions = NSPopUpButton(frame: .zero, pullsDown: true)
         let commands = NSMenu()
         commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
-        for (title, action) in [("Background…", #selector(background)), ("Export PNG…", #selector(exportPNG)),
-                                ("Irreversible Sanitized Export…", #selector(exportSanitized)),
-                                ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
-                                ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
-                                ("Crop Aspect…", #selector(cropAspect)), ("Lettered Steps", #selector(toggleLetters)),
-                                ("Annotation Style…", #selector(annotationStyle)), ("Lock or Unlock", #selector(toggleLock)),
-                                ("Rotate Right", #selector(rotateRight)), ("Flip Horizontally", #selector(flipHorizontal)),
-                                ("Flip Vertically", #selector(flipVertical)), ("Resize…", #selector(resize)),
-                                ("Group", #selector(group)), ("Ungroup", #selector(ungroup)),
-                                ("Bring to Front", #selector(front)), ("Send to Back", #selector(back))] {
-            commands.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
-        }
+        commands.delegate = self
         actions.menu = commands
         controls.addArrangedSubview(actions)
         return controls
     }
 
+    func menuNeedsUpdate(_ commands: NSMenu) {
+        guard commands.items.count == 1 else { return }
+        for (title, action) in [("Background…", #selector(background)), ("Export PNG…", #selector(exportPNG)),
+                                ("Irreversible Sanitized Export…", #selector(exportSanitized)),
+                                ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
+                                ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
+                                ("Crop Aspect…", #selector(cropAspect)), ("Counter Series…", #selector(counterSeries)),
+                                ("Annotation Style…", #selector(annotationStyle)), ("Lock or Unlock", #selector(toggleLock)),
+                                ("Rotate Right", #selector(rotateRight)), ("Flip Horizontally", #selector(flipHorizontal)),
+                                ("Flip Vertically", #selector(flipVertical)), ("Resize…", #selector(resize)),
+                                ("Group", #selector(group)), ("Ungroup", #selector(ungroup)),
+                                ("Bring to Front", #selector(front)), ("Send to Back", #selector(back)),
+                                ("Keyboard Shortcuts…", #selector(shortcuts))] {
+            commands.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+    }
+
     required init?(coder: NSCoder) { nil }
     private var pin: ((CGImage) -> Void)?
+
+    @objc private func shortcuts() {
+        let tools = EditorTool.allCases
+        let choice = NSPopUpButton()
+        choice.addItems(withTitles: tools.map(\.rawValue))
+        let input = NSTextField(string: "")
+        input.placeholderString = "New shortcut for selected tool"
+        let entries = tools.map { "\($0.rawValue)   \(EditorShortcuts.display(canvas.shortcuts.key(for: $0)))" }
+        let half = (entries.count + 1) / 2
+        let left = NSTextField(labelWithString: entries.prefix(half).joined(separator: "\n"))
+        let right = NSTextField(labelWithString: entries.dropFirst(half).joined(separator: "\n"))
+        let table = NSStackView(views: [left, right])
+        table.spacing = 24
+        let controls = NSStackView(views: [choice, input])
+        let info = NSTextField(labelWithString: "⌘/ Shortcuts   ⌘Z Undo   ⇧⌘Z Redo   Space Pan   ⇧S Snap")
+        let stack = NSStackView(views: [table, info, controls])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.frame = CGRect(x: 0, y: 0, width: 460, height: stack.fittingSize.height)
+        let alert = NSAlert()
+        alert.messageText = "Keyboard Shortcuts"
+        alert.informativeText = "Enter a letter or digit. Use uppercase for Shift and prefix with ⌥ for Option. Leave blank to clear."
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Save Shortcut")
+        alert.addButton(withTitle: "Done")
+        alert.addButton(withTitle: "Restore Defaults")
+        do {
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                var shortcuts = canvas.shortcuts
+                try shortcuts.set(input.stringValue, for: tools[choice.indexOfSelectedItem])
+                canvas.shortcuts = shortcuts
+            case .alertThirdButtonReturn:
+                canvas.shortcuts = EditorShortcuts()
+            default: return
+            }
+        } catch { report(error) }
+        window?.makeFirstResponder(canvas)
+    }
 
     @objc private func pickTool() {
         canvas.currentTool = EditorTool.allCases[tool.indexOfSelectedItem]
@@ -214,7 +276,63 @@ final class AnnotationEditor: NSWindowController {
 
     @objc private func toggleSnap() { canvas.snaps.toggle() }
     @objc private func toggleRuler() { canvas.showsRulers.toggle() }
-    @objc private func toggleLetters() { canvas.letterSteps.toggle(); canvas.currentTool = .step }
+    @objc private func counterSeries() {
+        var series = CounterSeries.existing(in: canvas.project.marks)
+        let active = canvas.counterSeries
+        if !series.contains(where: { $0.id == active.id }) { series.append(active) }
+        let selectedID = canvas.selected.first.flatMap { index in
+            let mark = canvas.project.marks[index]
+            return mark.kind == "step" ? mark.fields["seriesId"] as? String : nil
+        }
+        let seriesPicker = NSPopUpButton()
+        for entry in series {
+            let count = canvas.project.marks.count { CounterSeries.matches($0, id: entry.id) }
+            seriesPicker.addItem(withTitle: "Count \(seriesPicker.numberOfItems + 1) · \(count) pins")
+        }
+        seriesPicker.selectItem(at: series.firstIndex { $0.id == (selectedID ?? active.id) } ?? 0)
+        series.append(CounterSeries())
+        seriesPicker.addItem(withTitle: "New Series")
+        let format = NSPopUpButton()
+        format.addItems(withTitles: CounterFormat.allCases.map(\.rawValue))
+        let start = NSTextField()
+        let options = NSGridView(views: [
+            [NSTextField(labelWithString: "Series"), seriesPicker],
+            [NSTextField(labelWithString: "Format"), format],
+            [NSTextField(labelWithString: "Start at"), start]
+        ])
+        start.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        options.frame.size = options.fittingSize
+        let pickerTarget = CounterSeriesPickerTarget {
+            let value = series[seriesPicker.indexOfSelectedItem]
+            start.integerValue = value.start
+            format.selectItem(withTitle: value.format.rawValue)
+        }
+        seriesPicker.target = pickerTarget
+        seriesPicker.action = #selector(CounterSeriesPickerTarget.update)
+        pickerTarget.update()
+        let alert = NSAlert()
+        alert.messageText = "Counter Series"
+        alert.accessoryView = options
+        alert.addButton(withTitle: "Use Series")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Series")
+        let action = withExtendedLifetime(pickerTarget) { alert.runModal() }
+        var value = series[seriesPicker.indexOfSelectedItem]
+        switch action {
+        case .alertFirstButtonReturn:
+            guard let number = Int(start.stringValue), (1...999_000).contains(number) else {
+                report(WinShotError.message("Enter a start index from 1 to 999,000."))
+                return
+            }
+            value.start = number
+            value.format = CounterFormat.allCases[format.indexOfSelectedItem]
+            canvas.setCounterSeries(value)
+        case .alertThirdButtonReturn:
+            canvas.deleteCounterSeries(value.id)
+        default: break
+        }
+        window?.makeFirstResponder(canvas)
+    }
     @objc private func toggleLock() { canvas.toggleLock() }
 
     @objc private func annotationStyle() {
@@ -316,4 +434,14 @@ final class AnnotationEditor: NSWindowController {
     @objc private func pinImage() {
         do { pin?(try Renderer.flattened(canvas.project)) } catch { report(error) }
     }
+}
+
+
+@MainActor
+private final class CounterSeriesPickerTarget: NSObject {
+    private let change: () -> Void
+
+    init(change: @escaping () -> Void) { self.change = change }
+
+    @objc func update() { change() }
 }

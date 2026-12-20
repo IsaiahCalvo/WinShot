@@ -3,6 +3,9 @@ import Foundation
 import PackageDescription
 
 let rustArchive = Context.environment["WINSHOT_FFI_ARCHIVE"]
+let rustInclude = rustArchive.map {
+    URL(fileURLWithPath: $0).deletingLastPathComponent().path
+}
 let startup: Target.Dependency = .product(name: "WinShotStartup", package: "Startup")
 let package = Package(
     name: "WinShotX",
@@ -15,8 +18,8 @@ let package = Package(
     targets: [
         .target(
             name: "WinShotCoreBridge",
-            cSettings: rustArchive == nil ? [] : [.define("WINSHOT_LINK_RUST")],
-            linkerSettings: [.linkedLibrary("archive")] + (rustArchive.map { [.unsafeFlags(["-Xlinker", "-force_load", "-Xlinker", $0])] } ?? [])
+            cSettings: rustInclude.map { [.define("WINSHOT_LINK_RUST"), .unsafeFlags(["-I", $0, "-Werror=incompatible-function-pointer-types"])] } ?? [],
+            linkerSettings: [.linkedLibrary("archive")] + (rustArchive.map { [.unsafeFlags(["-Xlinker", $0])] } ?? [])
         ),
         .executableTarget(name: "WinShotShell", dependencies: [startup],
                           swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],

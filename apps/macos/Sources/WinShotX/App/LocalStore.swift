@@ -79,7 +79,7 @@ enum Images {
         return data as Data
     }
 
-    static func decode(_ data: Data) -> CGImage? {
+    static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -88,7 +88,9 @@ enum Images {
               width * height <= 134_217_728 else { return nil }
         let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
         if orientation == 1 {
-            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+            let eager = cacheImmediately && width * height <= 3840 * 2160
+            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: eager,
+                                                               kCGImageSourceShouldCacheImmediately: eager] as CFDictionary)
         }
         // Apply the EXIF orientation for ordinary input files.
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [

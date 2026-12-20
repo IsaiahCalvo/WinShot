@@ -15,6 +15,9 @@ public final class StartupContext {
             .appendingPathComponent("WinShotX", isDirectory: true)
     }
 
+    public var editorProfile: EditorProfile?
+    public var registeredHotkeyCount: Int { hotkeys?.count ?? 0 }
+
     private let enabled: Bool
     private var hotkeys: Hotkeys?
     public private(set) var conflicts: [Command] = []
@@ -32,5 +35,23 @@ public final class StartupContext {
     public func install(_ shortcuts: [Command: Shortcut]) -> [Command] {
         conflicts = hotkeys?.install(shortcuts) ?? []
         return conflicts
+    }
+}
+
+
+@MainActor
+public final class EditorProfile {
+    private let path: String
+    private var events = ["received": DispatchTime.now().uptimeNanoseconds]
+
+    public init(path: String) { self.path = path }
+
+    public func mark(_ phase: String) {
+        events[phase] = DispatchTime.now().uptimeNanoseconds
+    }
+
+    public func finish() {
+        guard let data = try? JSONSerialization.data(withJSONObject: events) else { return }
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 }

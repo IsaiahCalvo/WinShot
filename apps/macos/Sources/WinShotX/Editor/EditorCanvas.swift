@@ -17,7 +17,10 @@ final class EditorCanvas: NSView {
     private var panMouse: CGPoint?
     var snaps = false
     var cropRatio: Double?
-    var letterSteps = false
+    private var activeSeries = CounterSeries()
+    var counterSeries: CounterSeries {
+        CounterSeries.existing(in: project.marks).first { $0.id == activeSeries.id } ?? activeSeries
+    }
     var showsRulers = false {
         didSet {
             enclosingScrollView?.hasHorizontalRuler = showsRulers
@@ -40,6 +43,13 @@ final class EditorCanvas: NSView {
     private let margin: CGFloat = 96
     private var visibleBounds: CGRect = .zero
     var color: NSColor = .systemRed
+    var shortcuts: EditorShortcuts {
+        get { EditorShortcuts(overrides: UserDefaults.standard.dictionary(forKey: "editorToolShortcuts") as? [String: String] ?? [:]) }
+        set { UserDefaults.standard.set(newValue.overrides, forKey: "editorToolShortcuts") }
+    }
+    var showShortcuts: (() -> Void)?
+    private var selectsMarks: Bool { currentTool == .select || currentTool == .lasso }
+    var firstDraw: (() -> Void)?
     var toolChanged: ((EditorTool) -> Void)?
     var currentTool: EditorTool = .select {
         didSet {
@@ -87,6 +97,10 @@ final class EditorCanvas: NSView {
         cg.scaleBy(x: zoom, y: zoom)
         cg.translateBy(x: -visibleBounds.minX, y: -visibleBounds.minY)
         Renderer.draw(project, draft: draft)
+        if let firstDraw {
+            self.firstDraw = nil
+            firstDraw()
+        }
         let selection = selectionBounds
         if currentTool == .textSelect {
             for (index, line) in textLines.enumerated() {
@@ -105,7 +119,17 @@ final class EditorCanvas: NSView {
         }
         if let start, let last = paths.last {
             if currentTool == .crop { outline(cropRect(start, last)) }
-            if marquee { outline(EditorGeometry.area(start, last)) }
+            if marquee, currentTool == .lasso, paths.count > 1 {
+                let path = NSBezierPath(cgPath: EditorGeometry.lassoPath(paths))
+                let crossing = EditorGeometry.lassoCrosses(paths, zoom: zoom)
+                let color: NSColor = crossing ? .systemGreen : .controlAccentColor
+                color.withAlphaComponent(0.13).setFill()
+                path.fill()
+                color.setStroke()
+                path.lineWidth = 1 / zoom
+                if crossing { path.setLineDash([5 / zoom, 5 / zoom], count: 2, phase: 0) }
+                path.stroke()
+            } else if marquee { outline(EditorGeometry.area(start, last)) }
         }
     }
 
@@ -172,10 +196,10 @@ final class EditorCanvas: NSView {
         if currentTool == .pan || spaceDown { beginPan(event); return }
         let tolerance = 8 / zoom
         let hit = project.marks.lastIndex {
-            (currentTool == .select || $0.fields["macLocked"] as? Bool != true) && $0.contains(p, tolerance: 3 / zoom)
+            (selectsMarks || $0.fields["macLocked"] as? Bool != true) && $0.contains(p, tolerance: 3 / zoom)
         }
         switch currentTool {
-        case .select:
+        case .select, .lasso:
             let multiple = event.modifierFlags.contains(.shift)
             originalSelection = selectionBounds
             if selected.count == 1, let index = selected.first, ["polygon", "polyline"].contains(project.marks[index].kind),
@@ -256,9 +280,9 @@ final class EditorCanvas: NSView {
         _ = autoscroll(with: event)
         let p = location(event)
         let last = paths.last ?? start
-        paths.append(p)
+        if currentTool != .lasso || hypot(p.x - last.x, p.y - last.y) * zoom >= 2 { paths.append(p) }
         switch currentTool {
-        case .select where !marquee:
+        case .select where !marquee, .lasso where !marquee:
             guard !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return }
             if let vertex = dragVertex, let index = selected.first {
                 var mark = oldProject.marks[index]
@@ -309,7 +333,7 @@ final class EditorCanvas: NSView {
             }
         case .crop:
             paths[paths.count - 1] = snap(p)
-        case .select, .textSelect, .pan: break
+        case .select, .lasso, .textSelect, .pan: break
         default:
             draft = makeMark(start, currentTool == .pen || currentTool == .highlighter ? p : snap(p), preview: true)
         }
@@ -325,10 +349,15 @@ final class EditorCanvas: NSView {
         let end = location(event)
         if panStart == nil {
             switch currentTool {
-            case .select where marquee:
+            case .select where marquee, .lasso where marquee:
+                let trail = paths + [end]
+                let loop = currentTool == .lasso ? EditorGeometry.lassoPath(trail) : nil
+                let crossing = EditorGeometry.lassoCrosses(trail, zoom: zoom)
                 let area = EditorGeometry.area(start, end)
                 let hits = project.marks.indices.filter { index in
-                    let bounds = project.marks[index].bounds
+                    let mark = project.marks[index]
+                    if let loop { return trail.count >= 3 && EditorGeometry.lassoHits(loop, mark, crossing: crossing) }
+                    let bounds = mark.bounds
                     return end.x >= start.x ? area.contains(bounds) : area.intersects(bounds)
                 }
                 let groups = Set(hits.compactMap { project.marks[$0].fields["macGroup"] as? String })
@@ -349,7 +378,7 @@ final class EditorCanvas: NSView {
                     for index in project.marks.indices { project.marks[index].shift(-rect.minX, -rect.minY) }
                     gestureChanged = true
                 }
-            case .select, .pan, .eraser, .partialEraser, .polygon, .polyline: break
+            case .select, .lasso, .pan, .eraser, .partialEraser, .polygon, .polyline: break
             default:
                 if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end), preview: false) {
                     project.marks.append(mark)
@@ -357,7 +386,10 @@ final class EditorCanvas: NSView {
                 }
             }
         }
-        if gestureChanged { register(previous) }
+        if gestureChanged {
+            if project.marks.count < previous.marks.count { renumberAfterRemoval(previous) }
+            register(previous)
+        }
         self.start = nil
         paths = []
         oldProject = nil
@@ -394,7 +426,7 @@ final class EditorCanvas: NSView {
         fields["thickness"] = fields["thickness"] ?? 4
         var rect = EditorGeometry.area(a, b)
         switch currentTool {
-        case .select, .pan, .eraser, .crop, .textSelect, .partialEraser, .polygon, .polyline: return nil
+        case .select, .lasso, .pan, .eraser, .crop, .textSelect, .partialEraser, .polygon, .polyline: return nil
         case .pen, .highlighter:
             fields["type"] = currentTool == .pen ? "freehand" : "highlighter"
             fields["points"] = (paths + [b]).map(Mark.point)
@@ -431,15 +463,12 @@ final class EditorCanvas: NSView {
         case .step:
             fields["type"] = "step"
             fields["points"] = (hypot(a.x - b.x, a.y - b.y) > 5 ? [a, b] : [a]).map(Mark.point)
-            fields["macLetters"] = letterSteps
-            if letterSteps { fields["seriesId"] = "mac-letters" }
-            fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000_000)
+            let series = counterSeries
+            series.apply(to: &fields, index: project.marks.count { CounterSeries.matches($0, id: series.id) })
+            fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
             if hypot(a.x - b.x, a.y - b.y) > 5 {
                 fields["pointerAngle"] = atan2(b.y - a.y - 17, b.x - a.x - 17) * 180 / .pi
             }
-            fields["number"] = (project.marks.filter {
-                $0.kind == "step" && ($0.fields["macLetters"] as? Bool ?? false) == letterSteps
-            }.map { Int($0.number("number")) }.max() ?? 0) + 1
         default:
             guard rect.width >= 1, rect.height >= 1 else { return nil }
             fields["type"] = currentTool == .cloud ? "rectangle" : currentTool.rawValue.lowercased()
@@ -454,12 +483,12 @@ final class EditorCanvas: NSView {
                 alert.messageText = "Redact Selection"
                 alert.informativeText = "Editable projects retain source pixels. Use Irreversible Sanitized Export to share the image safely."
                 let styles = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 220, height: 28))
-                styles.addItems(withTitles: ["Black Out", "Pixelate", "Secure Blur", "Smooth Blur"])
+                styles.addItems(withTitles: ["Black Out", "Blur", "Pixelate", "Auto (Opaque)"])
                 alert.accessoryView = styles
                 alert.addButton(withTitle: "Add Redaction")
                 alert.addButton(withTitle: "Cancel")
                 guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-                fields["style"] = ["BlackOut", "Pixelate", "SecureBlur", "SmoothBlur"][styles.indexOfSelectedItem]
+                fields["style"] = ["BlackOut", "Blur", "Pixelate", "Auto"][styles.indexOfSelectedItem]
             }
         }
         return Mark(fields: fields)
@@ -473,6 +502,34 @@ final class EditorCanvas: NSView {
                                           "rect": [project.sourceBounds.width, 0, CGFloat(image.width), CGFloat(image.height)]]))
         register(old)
         refresh()
+    }
+
+    func setCounterSeries(_ series: CounterSeries) {
+        if let existing = CounterSeries.existing(in: project.marks).first(where: { $0.id == series.id }),
+           existing.start != series.start || existing.format != series.format {
+            register(project)
+            series.renumber(&project.marks)
+        }
+        activeSeries = series
+        currentTool = .step
+        needsDisplay = true
+    }
+
+    func deleteCounterSeries(_ id: String) {
+        guard project.marks.contains(where: { CounterSeries.matches($0, id: id) }) else { return }
+        register(project)
+        project.marks.removeAll { CounterSeries.matches($0, id: id) }
+        if activeSeries.id == id { activeSeries = CounterSeries() }
+        selected.removeAll()
+        refresh()
+    }
+
+    private func renumberAfterRemoval(_ previous: Project) {
+        for series in CounterSeries.existing(in: previous.marks) {
+            let oldCount = previous.marks.count { CounterSeries.matches($0, id: series.id) }
+            let newCount = project.marks.count { CounterSeries.matches($0, id: series.id) }
+            if newCount < oldCount { series.renumber(&project.marks) }
+        }
     }
 
     func setBackdrop(_ backdrop: [String: Any]?) {
@@ -603,7 +660,9 @@ final class EditorCanvas: NSView {
         let key = event.charactersIgnoringModifiers ?? ""
         let viewport = enclosingScrollView?.contentView.bounds ?? bounds
         let center = CGPoint(x: viewport.midX, y: viewport.midY)
-        if event.modifierFlags.intersection([.command, .control]).isEmpty == false {
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command, key == "/" {
+            showShortcuts?()
+        } else if !event.modifierFlags.intersection([.command, .control]).isEmpty {
             switch key.lowercased() {
             case "z": event.modifierFlags.contains(.shift) ? redoChange() : undoChange()
             case "y": redoChange()
@@ -628,6 +687,13 @@ final class EditorCanvas: NSView {
                     var mark = project.marks[index]
                     mark.shift(12, 12)
                     mark.fields.removeValue(forKey: "macGroup")
+                    if mark.kind == "step", let id = mark.fields["seriesId"] as? String {
+                        let series = CounterSeries.existing(in: project.marks).first { $0.id == id }
+                        let offset = project.marks.count { CounterSeries.matches($0, id: id) }
+                            + selected.prefix(while: { $0 < index }).count { CounterSeries.matches(project.marks[$0], id: id) }
+                        series?.apply(to: &mark.fields, index: offset)
+                        mark.fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
+                    }
                     return mark
                 }
                 let begin = project.marks.count
@@ -649,8 +715,10 @@ final class EditorCanvas: NSView {
         } else if event.keyCode == 51 || event.keyCode == 117 {
             let unlocked = selected.filter { project.marks[$0].fields["macLocked"] as? Bool != true }
             if !unlocked.isEmpty {
-                register(project)
+                let previous = project
+                register(previous)
                 for index in unlocked.reversed() { project.marks.remove(at: index) }
+                renumberAfterRemoval(previous)
                 selected.removeAll()
                 refresh()
             }
@@ -662,9 +730,9 @@ final class EditorCanvas: NSView {
                 project.marks[index].shift(delta[Int(event.keyCode) - 123].0, delta[Int(event.keyCode) - 123].1)
             }
             refresh()
-        } else if key == "S" {
+        } else if key == "S", !event.modifierFlags.contains(.option) {
             snaps.toggle()
-        } else if let tool = EditorTool.allCases.first(where: { $0.key == key }) {
+        } else if let tool = shortcuts.tool(for: (event.modifierFlags.contains(.option) ? "⌥" : "") + key) {
             currentTool = tool
         } else { super.keyDown(with: event) }
     }

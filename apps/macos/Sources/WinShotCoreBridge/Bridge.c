@@ -30,15 +30,19 @@ extern int64_t archive_entry_size(struct archive_entry *);
 extern ssize_t archive_read_data(struct archive *, void *, size_t);
 
 #ifdef WINSHOT_LINK_RUST
-extern int32_t winshot_ffi_overlap(const uint8_t *, const uint8_t *, uint32_t, uint32_t, uint32_t) __attribute__((weak_import));
+#include <winshot_core.h>
+
+static int32_t (*const overlap_rgba8)(const uint8_t *, const uint8_t *, uint32_t, uint32_t, uint32_t)
+    = winshot_ffi_overlap;
 #endif
 
 int32_t winshot_bridge_overlap(const uint8_t *previous, const uint8_t *next,
                                uint32_t width, uint32_t height, uint32_t axis) {
 #ifdef WINSHOT_LINK_RUST
-    if (winshot_ffi_overlap) return winshot_ffi_overlap(previous, next, width, height, axis);
-#endif
+    return overlap_rgba8(previous, next, width, height, axis);
+#else
     return -1;
+#endif
 }
 
 struct WinShotZip {
