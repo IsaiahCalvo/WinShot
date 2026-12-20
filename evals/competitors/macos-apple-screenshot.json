@@ -1,0 +1,212 @@
+{
+  "schema_version": 1,
+  "product": "macos-apple-screenshot",
+  "platform": "macos",
+  "version": "Built in to macOS 26.3",
+  "environment": "Mac mini M4 | Apple M4 | macOS 26.3",
+  "metrics": {
+    "size": {
+      "value": 1589625,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-screenshot-app-logical",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    }
+  },
+  "observations": {
+    "full_1080p_png_median": {
+      "value": 155.626709,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "full_1080p_png_p95": {
+      "value": 171.262792,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "region_800x600_png_median": {
+      "value": 84.801271,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-800x600-region-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "region_800x600_png_p95": {
+      "value": 115.771,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-screencapture-800x600-region-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "clipboard_capture_median": {
+      "value": 143.824834,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-clipboard",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "clipboard_capture_p95": {
+      "value": 187.412334,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-screencapture-clipboard",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "full_1080p_png_first_run": {
+      "value": 208.95275,
+      "unit": "ms",
+      "statistic": "first run",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "full_1080p_png_peak_rss": {
+      "value": 24821760,
+      "unit": "bytes",
+      "statistic": "peak",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "full_1080p_png_footprint": {
+      "value": 6701536,
+      "unit": "bytes",
+      "statistic": "reported",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "full_1080p_png_cpu_time": {
+      "value": 70,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screenshot_ui_idle_footprint": {
+      "value": 19645136,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-screenshot-ui-idle-physical-footprint",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screenshot_ui_idle_rss": {
+      "value": 47398912,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-screenshot-ui-idle-rss",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screenshot_ui_first_process": {
+      "value": 148.744041,
+      "unit": "ms",
+      "statistic": "first observed",
+      "profile": "macos-screenshot-ui-request-to-first-process",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "recording_1080p_fps": {
+      "value": 24.78,
+      "unit": "fps",
+      "statistic": "mean",
+      "profile": "macos-screenshot-h264-1080p-5s",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "recording_1080p_cpu": {
+      "value": 1.859368,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "macos-screenshot-h264-1080p-5s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "recording_1080p_peak_rss": {
+      "value": 24264704,
+      "unit": "bytes",
+      "statistic": "peak",
+      "profile": "macos-screenshot-h264-1080p-5s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "recording_1080p_peak_footprint": {
+      "value": 9159232,
+      "unit": "bytes",
+      "statistic": "peak",
+      "profile": "macos-screenshot-h264-1080p-5s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screenshot_app_size": {
+      "value": 1589625,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-screenshot-app-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screencapture_size": {
+      "value": 1621040,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-screencapture-executable-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "screencaptureui_app_size": {
+      "value": 3067334,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-screencaptureui-app-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    },
+    "preview_app_size": {
+      "value": 12812778,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-preview-app-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live Apple Screenshot benchmark on Mac mini M4, macOS 26.3"
+    }
+  },
+  "limitations": [
+    "The capture timings use the screencapture command. The UI measurement ends at process detection.",
+    "Component sizes use logical bytes. Preview is listed separately. Recording frame rate is approximate."
+  ]
+}

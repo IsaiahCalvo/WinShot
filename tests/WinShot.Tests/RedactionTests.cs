@@ -6,6 +6,23 @@ namespace WinShot.Tests;
 
 public class RedactionTests
 {
+    [Theory]
+    [InlineData("Pixelate")]
+    [InlineData("BlurSecure")]
+    [InlineData("BlurSmooth")]
+    public void EffectMasksDoNotLetTheSourceShowThrough(string style)
+    {
+        using var source = new SD.Bitmap(16, 16);
+        using (var g = SD.Graphics.FromImage(source))
+            g.Clear(SD.Color.FromArgb(80, 255, 255, 255));
+        using var mask = Redaction.Render(source, new SD.Rectangle(0, 0, 16, 16),
+            Redaction.Parse(style), strength: 60, seed: 7);
+        Assert.NotNull(mask);
+        for (int y = 0; y < mask.Height; y++)
+        for (int x = 0; x < mask.Width; x++)
+            Assert.Equal(255, mask.GetPixel(x, y).A);
+    }
+
     private static SD.Bitmap Noise(int w = 64, int h = 48)
     {
         var bmp = new SD.Bitmap(w, h, SD.Imaging.PixelFormat.Format32bppArgb);

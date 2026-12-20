@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "version": "WinShot X macOS Wave 3",
+  "environment": "macOS Wave 3 live run | hardware and OS build unspecified",
+  "observations": {
+    "allocated_size": {
+      "value": 0.882813,
+      "unit": "MiB",
+      "statistic": "total",
+      "profile": "macos-app-bundle-allocated",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "idle_footprint": {
+      "value": 11.938255,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "macos-wave3-idle-physical-footprint",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "idle_cpu": {
+      "value": 0.015882,
+      "unit": "%",
+      "statistic": "reported",
+      "profile": "macos-wave3-idle-cpu-denominator-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "menu_ready": {
+      "value": 129.97,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave3-launch-to-menu-ready",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "winshot_editor_first_visible": {
+      "value": 177.59,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave3-first-winshot-editor-visible",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "winshot_editor_warm_visible": {
+      "value": 74.8,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave3-warm-winshot-editor-visible",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "ocr_12_line_latency": {
+      "value": 77.82,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave3-ocr-12-lines",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "ocr_12_line_accuracy": {
+      "value": 100,
+      "unit": "percent",
+      "statistic": "proportion",
+      "profile": "macos-wave3-ocr-12-lines",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "h264_4k_encode_fps": {
+      "value": 56.52,
+      "unit": "fps",
+      "statistic": "reported",
+      "profile": "macos-wave3-4k-h264-encode",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "h264_4k_encode_cpu": {
+      "value": 1.214,
+      "unit": "%",
+      "statistic": "reported",
+      "profile": "macos-wave3-4k-h264-encode-cpu-denominator-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "h264_4k_encode_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-wave3-4k-h264-encode",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "xctests_passed": {
+      "value": 41,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-wave3-xctest-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    },
+    "xctests_total": {
+      "value": 41,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-wave3-xctest-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Relayed live WinShot X macOS Wave 3 measurements"
+    }
+  },
+  "limitations": [
+    "The reported timings lack trial counts and percentiles. The reported CPU values lack a denominator.",
+    "The XCTest totals describe the Wave 3 suite. Contract coverage requires evidence for each feature ID."
+  ],
+  "historical": true
+}

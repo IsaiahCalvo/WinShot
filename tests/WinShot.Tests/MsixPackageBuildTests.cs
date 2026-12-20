@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using WinShot.Core;
 using Xunit;
@@ -59,6 +61,68 @@ public class MsixPackageBuildTests
         Assert.Equal("false", (string?)startup.Attribute("Enabled"));
         Assert.Equal("winshot", (string?)Single("uap", "Protocol").Attribute("Name"));
     }
+
+    [Fact]
+    public void StoreBuildStagesNativeTrayAndPreservesActivation()
+    {
+        var script = File.ReadAllText(Path.Combine(TestPaths.RepoRoot(), "tools", "build-msix.ps1"));
+        Assert.Contains("$hostExecutable = 'WinShot.Host.exe'", script);
+        Assert.Contains("build-host.ps1\" -OutputDir $stage -Version $v", script);
+        Assert.Contains("$required = @($hostExecutable,'WinShot.exe','WinShot.ShellExt.dll'", script);
+
+        // The packaging run supplies an exact archive for payload and manifest checks.
+        if (Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is not { } path) return;
+        using var archive = ZipFile.OpenRead(path);
+        foreach (var name in new[] { "WinShot.Host.exe", "WinShot.exe", "WinShot.ShellExt.dll", "resources.pri" })
+            Assert.True(archive.GetEntry(name)?.Length > 0, name);
+        using var manifestStream = archive.GetEntry("AppxManifest.xml")!.Open();
+        var package = XDocument.Load(manifestStream);
+        var app = package.Descendants(Manifest.Root!.Name.Namespace + "Application").Single();
+        Assert.Equal("WinShot", (string?)app.Attribute("Id"));
+        Assert.Equal("WinShot.Host.exe", (string?)app.Attribute("Executable"));
+        Assert.Equal("Windows.FullTrustApplication", (string?)app.Attribute("EntryPoint"));
+        var extensions = app.Elements().Single(e => e.Name.LocalName == "Extensions").Elements().ToArray();
+        var startup = extensions.Single(e => (string?)e.Attribute("Category") == "windows.startupTask");
+        Assert.Equal("WinShot.Host.exe", (string?)startup.Attribute("Executable"));
+        Assert.Equal("WinShotStartupTask", (string?)startup.Elements().Single().Attribute("TaskId"));
+        Assert.Equal("false", (string?)startup.Elements().Single().Attribute("Enabled"));
+        Assert.Equal("winshot", (string?)package.Descendants(Ns("uap") + "Protocol").Single().Attribute("Name"));
+        Assert.Equal(2, package.Descendants(Ns("uap") + "FileTypeAssociation").Count());
+        Assert.Equal("WinShot.ShellExt.dll", (string?)package.Descendants(Ns("com") + "Class").Single().Attribute("Path"));
+    }
+
+    [Fact]
+    public void ShellActivationPreservesArgvAndResolvesFilesBeforeTheWorkingDirectoryChanges()
+    {
+        string file = Path.Combine(AppContext.BaseDirectory, $"camera # {Guid.NewGuid():N} \u00fc.png");
+        File.WriteAllBytes(file, []);
+        try
+        {
+            string relative = Path.GetRelativePath(Environment.CurrentDirectory, file);
+            Assert.Equal(new[] { "--open", file }, ReadArguments(EntryPoint.PackagedArguments(["--open", relative])));
+            string[] args = ["--action", "winshot://capture-area?then=copy", "with \"quotes\" and slash\\", ""];
+            Assert.Equal(args, ReadArguments(EntryPoint.PackagedArguments(args)));
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static string[] ReadArguments(string arguments)
+    {
+        nint argv = CommandLineToArgvW("WinShot.Host.exe " + arguments, out int count);
+        Assert.NotEqual(0, argv);
+        try
+        {
+            return Enumerable.Range(1, count - 1)
+                .Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size))!).ToArray();
+        }
+        finally { LocalFree(argv); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint CommandLineToArgvW(string command, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint LocalFree(nint handle);
 
     [Fact]
     public void ExplorerUsesNativeCommandForEveryEditableFile()

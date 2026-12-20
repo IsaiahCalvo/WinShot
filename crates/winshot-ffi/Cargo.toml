@@ -1,0 +1,13 @@
+[package]
+name = "winshot-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+winshot-core = { path = "../winshot-core" }
+serde_json = "1"
+

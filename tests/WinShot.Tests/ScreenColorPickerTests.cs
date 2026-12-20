@@ -22,6 +22,21 @@ public class ScreenColorPickerTests
     }
 
     [Theory]
+    [InlineData(0, 0, 0, "cmyk(0%, 0%, 0%, 100%)")]
+    [InlineData(255, 255, 255, "cmyk(0%, 0%, 0%, 0%)")]
+    [InlineData(255, 0, 0, "cmyk(0%, 100%, 100%, 0%)")]
+    [InlineData(0, 255, 0, "cmyk(100%, 0%, 100%, 0%)")]
+    [InlineData(0, 0, 255, "cmyk(100%, 100%, 0%, 0%)")]
+    [InlineData(128, 128, 128, "cmyk(0%, 0%, 0%, 50%)")]
+    [InlineData(51, 102, 153, "cmyk(67%, 33%, 0%, 40%)")]
+    [InlineData(255, 0, 1, "cmyk(0%, 100%, 100%, 0%)")]
+    [InlineData(255, 118, 0, "cmyk(0%, 54%, 100%, 0%)")]
+    [InlineData(176, 98, 55, "cmyk(0%, 44%, 69%, 31%)")]
+    [InlineData(40, 39, 37, "cmyk(0%, 3%, 8%, 84%)")]
+    public void CmykMatchesRgb8ReferenceVectors(int r, int g, int b, string expected) =>
+        Assert.Equal(expected, ScreenColorFormats.Cmyk(SD.Color.FromArgb(r, g, b)));
+
+    [Theory]
     [InlineData(18, 52, 86, "#123456", "rgb(18, 52, 86)", "hsl(210, 65%, 20%)")]
     [InlineData(255, 0, 1, "#FF0001", "rgb(255, 0, 1)", "hsl(0, 100%, 50%)")]
     [InlineData(0, 0, 0, "#000000", "rgb(0, 0, 0)", "hsl(0, 0%, 0%)")]

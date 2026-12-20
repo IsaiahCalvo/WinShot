@@ -180,6 +180,10 @@ public class ThemedWindowTests
         var hex = picker.Controls.OfType<WF.Panel>().SelectMany(panel => panel.Controls.OfType<WF.TextBox>())
             .Single(box => box.AccessibleName == "HEX");
         Assert.Equal("#FFFFFF", hex.Text);
+        var cmykValue = picker.Controls.OfType<WF.Panel>()
+            .SelectMany(panel => panel.Controls.OfType<WF.TextBox>())
+            .Single(box => box.AccessibleName == "CMYK");
+        Assert.Equal("cmyk(0%, 0%, 0%, 0%)", cmykValue.Text);
 
         if (Environment.GetEnvironmentVariable("WINSHOT_RENDER_SELECTOR") == "1" &&
             Environment.GetEnvironmentVariable("WINSHOT_RENDER_OUT") is { Length: > 0 } output)

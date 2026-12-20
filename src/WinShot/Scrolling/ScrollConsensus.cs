@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using SD = System.Drawing;
 
 namespace WinShot.Scrolling;
@@ -16,8 +17,18 @@ internal readonly record struct SeamMatch(int Offset, int Votes, int Candidates,
 /// </summary>
 internal static class ScrollConsensus
 {
+    // A capture loop can reuse these buffers across frames and band refinements.
+    internal sealed class Workspace(int length)
+    {
+        internal readonly int[] Votes = new int[length + 1];
+        internal readonly ulong[] First = new ulong[length];
+        internal readonly ulong[] Second = new ulong[length];
+        internal readonly Dictionary<ulong, int> Anchors = new(length);
+        internal readonly int[] Counts = new int[length];
+    }
+
     internal static SeamMatch Measure(SD.Bitmap before, SD.Bitmap after, bool horizontal,
-        int leading, int trailing)
+        int leading, int trailing, Workspace? workspace = null)
     {
         int length = horizontal ? before.Width : before.Height;
         int cross = horizontal ? before.Height : before.Width;
@@ -34,12 +45,15 @@ internal static class ScrollConsensus
             var b = after.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                var votes = new int[length + 1];
+                if (workspace is null || workspace.First.Length < length)
+                    workspace = new Workspace(length);
+                var votes = workspace.Votes;
+                Array.Clear(votes, 0, length + 1);
                 int candidates = 0;
-                var first = new ulong[length];
-                var second = new ulong[length];
-                var anchors = new Dictionary<ulong, int>(end - start);
-                var counts = new int[length];
+                var first = workspace.First;
+                var second = workspace.Second;
+                var anchors = workspace.Anchors;
+                var counts = workspace.Counts;
                 for (int lane = 0; lane < lanes; lane++)
                 {
                     int x0 = cross * lane / lanes, x1 = cross * (lane + 1) / lanes;
@@ -53,17 +67,18 @@ internal static class ScrollConsensus
                     anchors.Clear();
                     for (int y = start + 4; y < end; y++)
                     {
-                        ulong key = Patch(second, y);
-                        if (!anchors.TryAdd(key, y)) anchors[key] = -1;
+                        ref int anchor = ref CollectionsMarshal.GetValueRefOrAddDefault(anchors, Patch(second, y), out bool exists);
+                        anchor = exists ? -1 : y;
                     }
-                    Array.Clear(counts);
-                    int best = 0;
+                    Array.Clear(counts, 0, length);
+                    int best = 0, totalVotes = 0;
                     for (int y = start + 4; y < end; y++)
                     {
                         if (!anchors.TryGetValue(Patch(first, y), out int at) || at < 0 || at >= y)
                             continue;
                         int d = y - at;
                         if (end - start - d < 24) continue;
+                        totalVotes++;
                         if (++counts[d] > counts[best]) best = d;
                     }
                     if (counts[best] < 6) continue;
@@ -79,7 +94,7 @@ internal static class ScrollConsensus
                     }
                     if (longest < 24 || matches * 2 < end - start - best) continue;
                     candidates++;
-                    if (counts[best] > 2 * (counts.Sum() - counts[best]))
+                    if (counts[best] > 2 * (totalVotes - counts[best]))
                         votes[best]++;
                 }
 

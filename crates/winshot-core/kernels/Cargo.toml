@@ -1,0 +1,13 @@
+[package]
+name = "winshot-kernels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+crc32fast = "1"
+fdeflate = "0.3"
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+safe_arch = "1.2"

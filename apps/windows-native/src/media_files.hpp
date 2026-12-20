@@ -1,0 +1,22 @@
+#pragma once
+#include "native.hpp"
+
+namespace ws {
+constexpr LONGLONG MediaSecond = 10000000;
+
+class GifFile {
+    struct State;
+    std::shared_ptr<State> state;
+public:
+    explicit GifFile(const wchar_t* path);
+    UINT Count() const;
+    Image Frame(UINT index) const;
+    void Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats) const;
+};
+
+struct VideoInfo { UINT width{}, height{}, fps{}, denominator{1}; LONGLONG duration{}; bool audio{}; };
+VideoInfo InspectVideo(const wchar_t* path);
+Image VideoFrame(const wchar_t* path, LONGLONG time);
+void SaveVideo(const wchar_t* source, const wchar_t* destination, LONGLONG first, LONGLONG last,
+    UINT width, UINT height, UINT fps, bool audio);
+}

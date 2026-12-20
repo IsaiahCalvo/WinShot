@@ -42,6 +42,7 @@ public partial class EditorWindow : Window
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
     private Func<Task>? _afterInitialPreview;
+    private Task<BitmapSource>? _openingBitmap;
     private readonly TaskCompletionSource<object?> _initialPreviewReady = new(
         TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<object?> _initialCaptureReady = new(
@@ -291,14 +292,16 @@ public partial class EditorWindow : Window
 
         SetSurfaceSize(source.Width, source.Height);
         _sourceOperationActive = true;
-        // Populate the visual tree before the first paint. Bound both axes so a
-        // very wide panorama, like a long scroll, uses the background converter.
-        if (source.Height <= BaseTileHeight && source.Width <= 4096)
+        // Keep ordinary captures, including UHD, on the first frame. Larger
+        // panoramas and scrolling captures still load in bounded tiles.
+        if (source.Height <= 2160 && source.Width <= 4096)
         {
-            try { SetBaseTiles([CaptureService.ToBitmapSource(source)]); }
-            catch (Exception ex) { Log.Error("Editor preview failed, retrying with tiles", ex); }
+            if (source.Width * source.Height >= 1_000_000)
+                _openingBitmap = PrepareOpeningBitmapAsync(source);
+            else
+                TrySetOpeningBitmap(() => CaptureService.ToBitmapSource(source));
         }
-        if (BaseTiles.Children.Count == 0) Cursor = Cursors.Wait;
+        if (_openingBitmap is null && BaseTiles.Children.Count == 0) Cursor = Cursors.Wait;
         ContentRendered += OnInitialContentRendered;
         ContentRendered += OnChromeContentRendered;
 
@@ -309,6 +312,18 @@ public partial class EditorWindow : Window
         Size want = DesiredWindowDip();
         Width = Math.Min(want.Width, wa.Width * EditorGrowLayout.MaxWorkAreaFraction);
         Height = Math.Min(want.Height, wa.Height * EditorGrowLayout.MaxWorkAreaFraction);
+    }
+
+    private async Task<BitmapSource> PrepareOpeningBitmapAsync(SD.Bitmap source)
+    {
+        using var lease = _sourceLifetime.Acquire();
+        return await Task.Run(() => CaptureService.ToBitmapSource(source)).ConfigureAwait(false);
+    }
+
+    private void TrySetOpeningBitmap(Func<BitmapSource> getBitmap)
+    {
+        try { SetBaseTiles([getBitmap()]); }
+        catch (Exception ex) { Log.Error("Editor preview failed, retrying with tiles", ex); }
     }
 
     private EditorWindow(SettingsService settings, HistoryService history)
@@ -343,12 +358,7 @@ public partial class EditorWindow : Window
             }
         };
         Loaded += (_, _) => RestorePersistedZoom();
-        Loaded += (_, _) => WirePopoverMotion();
-        Loaded += (_, _) =>
-        {
-            EditorToolKeys.Overrides = _settings?.Current.EditorToolKeyBindings;
-            AddKeysToToolTips();
-        };
+        Loaded += (_, _) => EditorToolKeys.Overrides = _settings.Current.EditorToolKeyBindings;
         Loaded += (_, _) => WireSelectModeMenu();
         Loaded += (_, _) => SyncSnappingButton();
         // Loaded applies the saved zoom once. Only the viewport knows when
@@ -424,7 +434,16 @@ public partial class EditorWindow : Window
         UpdateCursor();
         DarkTitleBar.Apply(this);
         // Use the originating monitor, or the pointer monitor for History and the CLI.
-        SourceInitialized += (_, _) => { if (!_prewarm) BeginGrowFromOrigin(); };
+        SourceInitialized += (_, _) =>
+        {
+            if (!_prewarm) BeginGrowFromOrigin();
+            if (_openingBitmap is not { } pending) return;
+            _openingBitmap = null;
+            // Overlap pixel conversion with window creation and monitor placement.
+            // Join once, before layout renders a frame with an empty canvas.
+            TrySetOpeningBitmap(() => pending.GetAwaiter().GetResult());
+            if (BaseTiles.Children.Count == 0) Cursor = Cursors.Wait;
+        };
     }
 
     /// <summary>
@@ -449,6 +468,8 @@ public partial class EditorWindow : Window
             DispatcherPriority.Background,
             new Action(() =>
             {
+                WirePopoverMotion();
+                AddKeysToToolTips();
                 UpdateContextPanels();
                 FitEditorCombos();
             }));

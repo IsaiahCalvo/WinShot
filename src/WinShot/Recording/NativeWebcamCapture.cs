@@ -154,17 +154,18 @@ internal sealed unsafe class NativeWebcamCapture : IDisposable
         }
     }
 
-    internal void Draw(Graphics g, Size canvas, RecordingWebcamOverlayLayout layout)
+    internal Bitmap? CurrentFrame()
     {
         if (Interlocked.Exchange(ref _pending, null) is { } next)
         {
             _current?.Dispose();
             _current = next;
         }
-        if (_current is { } frame) Composite(g, canvas, layout, frame);
+        return _current;
     }
 
-    internal static void Composite(Graphics g, Size canvas, RecordingWebcamOverlayLayout layout, Bitmap frame)
+    internal static (Rectangle Visible, Rectangle Image, int Radius) Placement(
+        Size canvas, RecordingWebcamOverlayLayout layout, Size frame)
     {
         int x = layout.Position.EndsWith("right", StringComparison.Ordinal)
             ? canvas.Width - layout.Width - layout.OffsetPx : layout.OffsetPx;
@@ -175,11 +176,30 @@ internal sealed unsafe class NativeWebcamCapture : IDisposable
         double sx = box.Width / (double)frame.Width, sy = box.Height / (double)frame.Height;
         double scale = layout.IsFullscreen ? Math.Max(sx, sy) : Math.Min(sx, sy);
         int w = Math.Max(1, (int)Math.Round(frame.Width * scale)), h = Math.Max(1, (int)Math.Round(frame.Height * scale));
+        var image = new Rectangle(box.X + (box.Width - w) / 2, box.Y + (box.Height - h) / 2, w, h);
+        var visible = Rectangle.Intersect(box, image);
+        return (visible, image, layout.IsFullscreen ? 0 : Math.Min(8, Math.Min(visible.Width, visible.Height) / 2));
+    }
+
+    internal static void Composite(Graphics g, Size canvas, RecordingWebcamOverlayLayout layout, Bitmap frame)
+    {
+        var (visible, image, radius) = Placement(canvas, layout, frame.Size);
         var state = g.Save();
         try
         {
-            g.SetClip(box);
-            g.DrawImage(frame, box.X + (box.Width - w) / 2, box.Y + (box.Height - h) / 2, w, h);
+            if (radius == 0) g.SetClip(visible);
+            else
+            {
+                using var mask = new System.Drawing.Drawing2D.GraphicsPath();
+                int diameter = radius * 2;
+                mask.AddArc(visible.Left, visible.Top, diameter, diameter, 180, 90);
+                mask.AddArc(visible.Right - diameter, visible.Top, diameter, diameter, 270, 90);
+                mask.AddArc(visible.Right - diameter, visible.Bottom - diameter, diameter, diameter, 0, 90);
+                mask.AddArc(visible.Left, visible.Bottom - diameter, diameter, diameter, 90, 90);
+                mask.CloseFigure();
+                g.SetClip(mask);
+            }
+            g.DrawImage(frame, image);
         }
         finally { g.Restore(state); }
     }

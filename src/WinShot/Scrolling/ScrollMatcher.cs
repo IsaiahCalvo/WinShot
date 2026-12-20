@@ -1,6 +1,5 @@
 using System.Drawing.Imaging;
 using System.Runtime.Intrinsics;
-using System.Runtime.InteropServices;
 using SD = System.Drawing;
 
 namespace WinShot.Scrolling;
@@ -386,12 +385,16 @@ public static class ScrollMatcher
 
         float bestScore = float.MinValue, secondScore = float.MinValue;
         int bestOffset = 0;
+        int currentInformative = CountInformative(currEnergy, start, end - start);
+        int previousInformative = CountInformative(prevEnergy, start, end - start);
         for (int d = 1; d < maxOffset; d++)
         {
             int overlap = end - start - d;
-            if (CountInformative(currEnergy, start, overlap) < MinInformativeRows ||
-                CountInformative(prevEnergy, start + d, overlap) < MinInformativeRows)
-                continue;
+            // Each additional offset removes one row from each overlap.
+            if (currEnergy[end - d] > EnergyFloor) currentInformative--;
+            if (prevEnergy[start + d - 1] > EnergyFloor) previousInformative--;
+            if (currentInformative < MinInformativeRows || previousInformative < MinInformativeRows)
+                break;
 
             float score = Ncc(currEnergy, start, prevEnergy, start + d, overlap);
             if (score > bestScore)
@@ -607,7 +610,7 @@ public static class ScrollMatcher
     /// sparse match is safe to treat as "no movement" — content changing ONLY between the
     /// sampled rows (a blinking caret, a spinner) is exactly what we want to ignore anyway.
     /// </summary>
-    public static ulong SparseProbe(SD.Bitmap bmp)
+    public static unsafe ulong SparseProbe(SD.Bitmap bmp)
     {
         int width = bmp.Width, height = bmp.Height;
         int margin = FrameSignature.SideMargin(width);
@@ -619,11 +622,10 @@ public static class ScrollMatcher
         try
         {
             ulong hash = ImageStitcher.FnvOffsetBasis;
-            var row = new byte[width * 4];
             int step = Math.Max(1, height / 16);
             for (int y = step / 2; y < height; y += step)
             {
-                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, row.Length);
+                byte* row = (byte*)data.Scan0 + (nint)y * data.Stride;
                 for (int i = startX * 4; i < endX * 4; i += 4) // one channel stride is plenty here
                     hash = (hash ^ row[i]) * ImageStitcher.FnvPrime;
                 hash = (hash ^ (ulong)y) * ImageStitcher.FnvPrime;

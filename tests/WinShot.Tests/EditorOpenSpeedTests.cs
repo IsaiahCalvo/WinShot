@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -47,8 +48,11 @@ public class EditorOpenSpeedTests(ITestOutputHelper output)
         var thread = new Thread(() =>
         {
             var previous = Motion.AnimationsEnabled;
+            string? previousSettings = SettingsService.DirOverride;
+            var testSettings = Directory.CreateTempSubdirectory("winshot-editor-speed-");
             try
             {
+                SettingsService.DirOverride = testSettings.FullName;
                 Motion.AnimationsEnabled = () => true;
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 var settings = new SettingsService();
@@ -63,7 +67,10 @@ public class EditorOpenSpeedTests(ITestOutputHelper output)
                 var small = Measure(647, 278, settings, history);
                 VerifyStandby(app);
                 var large = Measure(1920, 1080, settings, history);
-                Assert.True(small < 250 && large < 250, $"First image took {small:F2} / {large:F2} ms.");
+                VerifyStandby(app);
+                var ultra = Measure(3840, 2160, settings, history);
+                Assert.True(small < 250 && large < 250 && ultra < 250,
+                    $"First image took {small:F2} / {large:F2} / {ultra:F2} ms.");
                 VerifyStandby(app);
                 VerifyScrollingPreview(settings, history);
                 Assert.Empty(app.Windows);
@@ -78,6 +85,8 @@ public class EditorOpenSpeedTests(ITestOutputHelper output)
             {
                 Motion.AnimationsEnabled = previous;
                 if (Application.Current is { Dispatcher.HasShutdownStarted: false } app) app.Shutdown();
+                SettingsService.DirOverride = previousSettings;
+                testSettings.Delete(recursive: true);
             }
         });
         thread.SetApartmentState(ApartmentState.STA);

@@ -659,7 +659,7 @@ public partial class EditorWindow : Window
     /// zoom/pan (applied on the EditorSurface ancestor) never affects the output,
     /// and the selection/crop chrome lives on InteractionCanvas outside CanvasHost.
     /// </summary>
-    private SD.Bitmap Flatten()
+    internal SD.Bitmap Flatten()
     {
         CommitText();
         CommitPendingCurve();
@@ -669,6 +669,8 @@ public partial class EditorWindow : Window
         // that baked a stale redaction would ship the thing it was drawn to hide.
         FlushRedactionRefresh();
         RefreshCanvasBounds();
+        // The export owns a new raster containing only the composed pixels.
+        // Save and clipboard must never encode the source bitmap or its metadata.
         return RenderCanvas(_canvasBounds);
     }
 

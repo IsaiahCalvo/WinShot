@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <appmodel.h>
 #include <shellapi.h>
 #include <deque>
 #include "Keys.h"
@@ -70,6 +71,55 @@ wstring quote(const wstring& arg) {
     return s + L"\"";
 }
 
+wstring siblingWorker() {
+    wstring exe(32768, 0);
+    exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+    return exe.substr(0, exe.find_last_of(L'\\') + 1) + L"WinShot.exe";
+}
+
+bool launchWorker(const wstring& exe, wstring& line, bool packaged, PROCESS_INFORMATION& pi) {
+    if (!packaged) {
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        return CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW, nullptr, nullptr, &startup, &pi) != FALSE;
+    }
+
+    // Desktop Bridge children can break away by default. Keep this worker in
+    // the package so it shares settings, startup registration and the pipe name.
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    if (!size) return false;
+    vector<unsigned char> storage(size);
+    auto attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &size)) return false;
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.lpAttributeList = attributes;
+    DWORD policy = PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE;
+    bool launched = UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
+        &policy, sizeof(policy), nullptr, nullptr) && CreateProcessW(exe.c_str(), line.data(), nullptr,
+        nullptr, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr, &startup.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(attributes);
+    return launched;
+}
+
+int startManagedTray(const vector<wstring>& commands) {
+    auto exe = siblingWorker();
+    auto line = quote(exe);
+    if (!commands.empty() && commands.front().find(L"edit:") == 0) {
+        line += L" --open";
+        for (const auto& cmd : commands) line += L" " + quote(cmd.substr(5));
+    } else if (!commands.empty()) line += L" " + quote(quit(commands.front()) ? L"exit" : commands.front());
+    if (!SetEnvironmentVariableW(L"WINSHOT_HOST_FALLBACK", L"1")) return 1;
+    PROCESS_INFORMATION pi{};
+    if (!launchWorker(exe, line, true, pi)) return 1;
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
+
 constexpr UINT TrayMessage = WM_APP + 1;
 enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch };
 const struct { const wchar_t* text; const wchar_t* command; } menuItems[] = {
@@ -88,7 +138,7 @@ class Host {
     wstring settingsPath, workerExe, workerPipe;
     std::deque<wstring> pending;
     ULONGLONG deadline{};
-    bool closing = false, trayVisible = false, wantTray = false;
+    bool closing = false, trayVisible = false, wantTray = false, packaged = false;
     UINT taskbarCreated{};
     NOTIFYICONDATAW icon{};
     vector<const wchar_t*> actions;
@@ -177,11 +227,8 @@ class Host {
                 ++batched;
             }
         } else line += L"--action " + quote(cmd);
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(workerExe.c_str(), line.data(), nullptr, nullptr, FALSE,
-            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
+        if (!launchWorker(workerExe, line, packaged, pi)) return false;
         AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         child = pi.hProcess;
@@ -272,12 +319,11 @@ public:
         if (child) CloseHandle(child);
         if (icon.hIcon) DestroyIcon(icon.hIcon);
     }
-    int run(HINSTANCE module, const wstring& pipe, const vector<wstring>& commands) {
+    int run(HINSTANCE module, const wstring& pipe, const vector<wstring>& commands, bool inPackage) {
+        packaged = inPackage;
         workerPipe = pipe;
         if (!input.start(pipe + L".Host")) return 2;
-        wstring exe(32768, 0);
-        exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
-        workerExe = env(L"WINSHOT_WORKER_EXE", exe.substr(0, exe.find_last_of(L'\\') + 1) + L"WinShot.exe");
+        workerExe = env(L"WINSHOT_WORKER_EXE", siblingWorker());
         settingsPath = fullPath(env(L"WINSHOT_SETTINGS_PATH", env(L"APPDATA") + L"\\WinShot\\settings.json"));
         WNDCLASSW wc{};
         wc.lpfnWndProc = proc;
@@ -342,10 +388,22 @@ public:
 
 int wmain(int argc, wchar_t** argv) {
     auto commands = parseArgs(argc, argv);
-    auto instance = env(L"WINSHOT_HOST_INSTANCE", L"Local\\WinShot_Host_SingleInstance");
-    auto name = env(L"WINSHOT_PIPE_NAME", L"WinShot.Commands.Worker");
+    wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]{};
+    UINT32 length = ARRAYSIZE(family);
+    wstring suffix;
+    // The sparse Explorer extension shares the portable install's tray.
+    if (GetCurrentPackageFamilyName(&length, family) == ERROR_SUCCESS && _wcsnicmp(family, L"WinShot.Explorer_", 17))
+        suffix = wstring(L".") + family;
+    auto instance = env(L"WINSHOT_HOST_INSTANCE", L"Local\\WinShot_Host_SingleInstance" + suffix);
+    auto name = env(L"WINSHOT_PIPE_NAME", L"WinShot.Commands.Worker" + suffix);
     if (env(L"WINSHOT_TEST_MODE") == L"1" && (env(L"WINSHOT_SETTINGS_PATH").empty() ||
-        name == L"WinShot.Commands.Worker" || instance == L"Local\\WinShot_Host_SingleInstance")) return 6;
+        name == L"WinShot.Commands.Worker" + suffix || instance == L"Local\\WinShot_Host_SingleInstance" + suffix)) return 6;
+    if (!suffix.empty() && env(L"WINSHOT_TEST_MODE") != L"1") {
+        if (HANDLE fallback = OpenMutexW(SYNCHRONIZE, FALSE, (L"WinShot-SingleInstance" + suffix).c_str())) {
+            CloseHandle(fallback);
+            return startManagedTray(commands);
+        }
+    }
     auto pipe = L"\\\\.\\pipe\\" + name;
     HANDLE mutex = CreateMutexW(nullptr, FALSE, instance.c_str());
     if (!mutex) return 1;
@@ -359,8 +417,11 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
     } else if (commands.empty() || !quit(commands.front())) {
-        result = Host().run(GetModuleHandleW(nullptr), pipe, commands);
+        result = Host().run(GetModuleHandleW(nullptr), pipe, commands, !suffix.empty());
     }
     CloseHandle(mutex);
+    // These failures happen before any command is delivered to the worker.
+    if (!suffix.empty() && env(L"WINSHOT_TEST_MODE") != L"1" && (result == 2 || result == 3))
+        return startManagedTray(commands);
     return result;
 }

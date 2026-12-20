@@ -304,18 +304,23 @@ public static class BitmapEffects
             try
             {
                 target.CopyPixels(crop, data.Scan0, checked(data.Stride * height), data.Stride);
-                // Opaque and clear Pbgra32 pixels are already straight ARGB.
-                // Skip whole runs of them on screenshots and sparse ink.
+                // Skip already opaque and fully zero pixels. Explicitly zero RGB
+                // whenever alpha is zero before handing straight ARGB to encoders.
                 for (int y = 0; y < height; y++)
                 {
                     var row = new Span<uint>((byte*)data.Scan0 + y * data.Stride, width);
-                    int first = row.IndexOfAnyInRange(0x01000000u, 0xfeffffffu);
+                    int first = row.IndexOfAnyInRange(1u, 0xfeffffffu);
                     if (first < 0) continue;
                     var table = StraightChannel.Value;
                     for (int x = first; x < width; x++)
                     {
                         uint pixel = row[x];
                         if (pixel == 0 || pixel >= 0xff000000u) continue;
+                        if (pixel < 0x01000000u)
+                        {
+                            row[x] = 0;
+                            continue;
+                        }
                         uint a = (pixel >> 24) << 8;
                         row[x] = (pixel & 0xff000000u) | table[a | (pixel & 255)] |
                             ((uint)table[a | ((pixel >> 8) & 255)] << 8) |

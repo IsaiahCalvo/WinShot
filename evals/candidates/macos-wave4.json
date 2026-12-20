@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "version": "WinShot X macOS Wave 4 (8ff64f8)",
+  "environment": "MacBook Pro | Apple M3 | OS build unspecified",
+  "commit": "8ff64f8",
+  "limitations": [
+    "The handoff provides summary measurements. CPU denominator and raw samples were not supplied.",
+    "XCTest totals apply to the recorded suite."
+  ],
+  "observations": {
+    "allocated_size": {
+      "value": 0.882813,
+      "unit": "MiB",
+      "statistic": "total",
+      "profile": "macos-wave4-signed-app-bundle-allocated",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "idle_footprint": {
+      "value": 12.063255,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "macos-wave4-idle-physical-footprint",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "idle_cpu": {
+      "value": 0.00011273,
+      "unit": "percent",
+      "statistic": "reported",
+      "profile": "macos-wave4-idle-cpu-first-60s-denominator-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "idle_cpu_second_60s": {
+      "value": 0,
+      "unit": "percent",
+      "statistic": "reported",
+      "profile": "macos-wave4-idle-cpu-second-60s-denominator-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "menu_ready": {
+      "value": 136.86,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave4-cold-menu-launch-with-11-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "winshot_editor_first_visible": {
+      "value": 123.57,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave4-first-editor-app-receipt-to-draw",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "winshot_editor_warm_visible": {
+      "value": 14.04,
+      "unit": "ms",
+      "statistic": "reported",
+      "profile": "macos-wave4-warm-second-editor-app-receipt-to-draw",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "ocr_12_line_latency": {
+      "value": 35.7,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-wave4-warm-offline-12-line-ocr-20-runs",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "ocr_12_line_accuracy": {
+      "value": 100,
+      "unit": "percent",
+      "statistic": "proportion",
+      "profile": "macos-wave4-warm-offline-12-line-ocr-20-runs",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "ocr_runs": {
+      "value": 20,
+      "unit": "runs",
+      "statistic": "count",
+      "profile": "macos-wave4-warm-offline-12-line-ocr",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "h264_4k_encode_fps": {
+      "value": 56.74,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "macos-wave4-4k-h264-encode-240-frames",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "h264_4k_encode_cpu": {
+      "value": 1.555,
+      "unit": "percent",
+      "statistic": "reported",
+      "profile": "macos-wave4-4k-h264-encode-denominator-unspecified",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "h264_4k_encode_frames": {
+      "value": 240,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-wave4-4k-h264-encode",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "h264_4k_encode_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-wave4-4k-h264-encode",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "xctests_passed": {
+      "value": 42,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-wave4-native-xctest-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    },
+    "xctests_total": {
+      "value": 42,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "macos-wave4-native-xctest-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS Wave 4 live handoff, commit 8ff64f8"
+    }
+  }
+}

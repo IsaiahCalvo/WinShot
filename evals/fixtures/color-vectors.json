@@ -1,0 +1,432 @@
+{
+  "schema_version": 1,
+  "srgb_encoded_tolerance": 2e-06,
+  "p3_to_linear_srgb": [
+    [
+      1.224940176,
+      -0.224940176,
+      0.0
+    ],
+    [
+      -0.042056955,
+      1.042056955,
+      0.0
+    ],
+    [
+      -0.019637555,
+      -0.078636046,
+      1.098273601
+    ]
+  ],
+  "policy": "D65; transfer-decode P3, matrix to linear sRGB, clip and encode. HEX/RGB/HSL/CMYK derive from RGB8 with half-up rounding. CMYK is device-independent arithmetic reference, not a press ICC profile.",
+  "cases": [
+    {
+      "id": "black",
+      "input_space": "srgb",
+      "input_components": [
+        0,
+        0,
+        0
+      ],
+      "expect_preserved_input_components": [
+        0,
+        0,
+        0
+      ],
+      "expect_srgb_encoded": [
+        0,
+        0,
+        0
+      ],
+      "expect_rgb8": [
+        0,
+        0,
+        0
+      ],
+      "expect_hex": "#000000",
+      "expect_rgb": "rgb(0, 0, 0)",
+      "expect_hsl": "hsl(0, 0%, 0%)",
+      "expect_cmyk_percent": [
+        0,
+        0,
+        0,
+        100
+      ],
+      "expect_cmyk": "cmyk(0%, 0%, 0%, 100%)"
+    },
+    {
+      "id": "white",
+      "input_space": "srgb",
+      "input_components": [
+        1,
+        1,
+        1
+      ],
+      "expect_preserved_input_components": [
+        1,
+        1,
+        1
+      ],
+      "expect_srgb_encoded": [
+        1,
+        1,
+        1
+      ],
+      "expect_rgb8": [
+        255,
+        255,
+        255
+      ],
+      "expect_hex": "#FFFFFF",
+      "expect_rgb": "rgb(255, 255, 255)",
+      "expect_hsl": "hsl(0, 0%, 100%)",
+      "expect_cmyk_percent": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "expect_cmyk": "cmyk(0%, 0%, 0%, 0%)"
+    },
+    {
+      "id": "red",
+      "input_space": "srgb",
+      "input_components": [
+        1,
+        0,
+        0
+      ],
+      "expect_preserved_input_components": [
+        1,
+        0,
+        0
+      ],
+      "expect_srgb_encoded": [
+        1,
+        0,
+        0
+      ],
+      "expect_rgb8": [
+        255,
+        0,
+        0
+      ],
+      "expect_hex": "#FF0000",
+      "expect_rgb": "rgb(255, 0, 0)",
+      "expect_hsl": "hsl(0, 100%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        100,
+        100,
+        0
+      ],
+      "expect_cmyk": "cmyk(0%, 100%, 100%, 0%)"
+    },
+    {
+      "id": "green",
+      "input_space": "srgb",
+      "input_components": [
+        0,
+        1,
+        0
+      ],
+      "expect_preserved_input_components": [
+        0,
+        1,
+        0
+      ],
+      "expect_srgb_encoded": [
+        0,
+        1,
+        0
+      ],
+      "expect_rgb8": [
+        0,
+        255,
+        0
+      ],
+      "expect_hex": "#00FF00",
+      "expect_rgb": "rgb(0, 255, 0)",
+      "expect_hsl": "hsl(120, 100%, 50%)",
+      "expect_cmyk_percent": [
+        100,
+        0,
+        100,
+        0
+      ],
+      "expect_cmyk": "cmyk(100%, 0%, 100%, 0%)"
+    },
+    {
+      "id": "blue",
+      "input_space": "srgb",
+      "input_components": [
+        0,
+        0,
+        1
+      ],
+      "expect_preserved_input_components": [
+        0,
+        0,
+        1
+      ],
+      "expect_srgb_encoded": [
+        0,
+        0,
+        1
+      ],
+      "expect_rgb8": [
+        0,
+        0,
+        255
+      ],
+      "expect_hex": "#0000FF",
+      "expect_rgb": "rgb(0, 0, 255)",
+      "expect_hsl": "hsl(240, 100%, 50%)",
+      "expect_cmyk_percent": [
+        100,
+        100,
+        0,
+        0
+      ],
+      "expect_cmyk": "cmyk(100%, 100%, 0%, 0%)"
+    },
+    {
+      "id": "gray-128",
+      "input_space": "srgb",
+      "input_components": [
+        0.5019607843137255,
+        0.5019607843137255,
+        0.5019607843137255
+      ],
+      "expect_preserved_input_components": [
+        0.5019607843137255,
+        0.5019607843137255,
+        0.5019607843137255
+      ],
+      "expect_srgb_encoded": [
+        0.5019607843137255,
+        0.5019607843137255,
+        0.5019607843137255
+      ],
+      "expect_rgb8": [
+        128,
+        128,
+        128
+      ],
+      "expect_hex": "#808080",
+      "expect_rgb": "rgb(128, 128, 128)",
+      "expect_hsl": "hsl(0, 0%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        0,
+        0,
+        50
+      ],
+      "expect_cmyk": "cmyk(0%, 0%, 0%, 50%)"
+    },
+    {
+      "id": "mixed",
+      "input_space": "srgb",
+      "input_components": [
+        0.2,
+        0.4,
+        0.6
+      ],
+      "expect_preserved_input_components": [
+        0.2,
+        0.4,
+        0.6
+      ],
+      "expect_srgb_encoded": [
+        0.2,
+        0.4,
+        0.6
+      ],
+      "expect_rgb8": [
+        51,
+        102,
+        153
+      ],
+      "expect_hex": "#336699",
+      "expect_rgb": "rgb(51, 102, 153)",
+      "expect_hsl": "hsl(210, 50%, 40%)",
+      "expect_cmyk_percent": [
+        67,
+        33,
+        0,
+        40
+      ],
+      "expect_cmyk": "cmyk(67%, 33%, 0%, 40%)"
+    },
+    {
+      "id": "hue-wrap",
+      "input_space": "srgb",
+      "input_components": [
+        1,
+        0,
+        0.00392156862745098
+      ],
+      "expect_preserved_input_components": [
+        1,
+        0,
+        0.00392156862745098
+      ],
+      "expect_srgb_encoded": [
+        1,
+        0,
+        0.00392156862745098
+      ],
+      "expect_rgb8": [
+        255,
+        0,
+        1
+      ],
+      "expect_hex": "#FF0001",
+      "expect_rgb": "rgb(255, 0, 1)",
+      "expect_hsl": "hsl(0, 100%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        100,
+        100,
+        0
+      ],
+      "expect_cmyk": "cmyk(0%, 100%, 100%, 0%)"
+    },
+    {
+      "id": "p3-red-clips",
+      "input_space": "display-p3",
+      "input_components": [
+        1,
+        0,
+        0
+      ],
+      "expect_preserved_input_components": [
+        1,
+        0,
+        0
+      ],
+      "expect_srgb_encoded": [
+        0.9999999999999999,
+        0.0,
+        0.0
+      ],
+      "expect_rgb8": [
+        255,
+        0,
+        0
+      ],
+      "expect_hex": "#FF0000",
+      "expect_rgb": "rgb(255, 0, 0)",
+      "expect_hsl": "hsl(0, 100%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        100,
+        100,
+        0
+      ],
+      "expect_cmyk": "cmyk(0%, 100%, 100%, 0%)"
+    },
+    {
+      "id": "p3-orange-clips",
+      "input_space": "display-p3",
+      "input_components": [
+        1,
+        0.5,
+        0
+      ],
+      "expect_preserved_input_components": [
+        1,
+        0.5,
+        0
+      ],
+      "expect_srgb_encoded": [
+        0.9999999999999999,
+        0.46253291107812683,
+        0.0
+      ],
+      "expect_rgb8": [
+        255,
+        118,
+        0
+      ],
+      "expect_hex": "#FF7600",
+      "expect_rgb": "rgb(255, 118, 0)",
+      "expect_hsl": "hsl(28, 100%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        54,
+        100,
+        0
+      ],
+      "expect_cmyk": "cmyk(0%, 54%, 100%, 0%)"
+    },
+    {
+      "id": "p3-muted",
+      "input_space": "display-p3",
+      "input_components": [
+        0.65,
+        0.4,
+        0.25
+      ],
+      "expect_preserved_input_components": [
+        0.65,
+        0.4,
+        0.25
+      ],
+      "expect_srgb_encoded": [
+        0.6912714933974871,
+        0.38481324990899285,
+        0.21497608376856558
+      ],
+      "expect_rgb8": [
+        176,
+        98,
+        55
+      ],
+      "expect_hex": "#B06237",
+      "expect_rgb": "rgb(176, 98, 55)",
+      "expect_hsl": "hsl(21, 52%, 45%)",
+      "expect_cmyk_percent": [
+        0,
+        44,
+        69,
+        31
+      ],
+      "expect_cmyk": "cmyk(0%, 44%, 69%, 31%)"
+    },
+    {
+      "id": "p3-neutral",
+      "input_space": "display-p3",
+      "input_components": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "expect_preserved_input_components": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "expect_srgb_encoded": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "expect_rgb8": [
+        128,
+        128,
+        128
+      ],
+      "expect_hex": "#808080",
+      "expect_rgb": "rgb(128, 128, 128)",
+      "expect_hsl": "hsl(0, 0%, 50%)",
+      "expect_cmyk_percent": [
+        0,
+        0,
+        0,
+        50
+      ],
+      "expect_cmyk": "cmyk(0%, 0%, 0%, 50%)"
+    }
+  ]
+}

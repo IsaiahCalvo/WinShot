@@ -385,18 +385,28 @@ internal static unsafe class NativeDxgi
         return buffer;
     }
 
+    internal static nint LinearClampSampler(nint device)
+    {
+        // D3D11_SAMPLER_DESC: linear filtering, clamp U/V/W, compare NEVER,
+        // zero border and minimum LOD, FLT_MAX maximum LOD.
+        uint* desc = stackalloc uint[] { 0x15, 3, 3, 3, 0, 1, 1, 0, 0, 0, 0, 0, 0x7f7fffff };
+        nint sampler = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, uint*, nint*, int>)Slot(device, 23))(device, desc, &sampler));
+        return sampler;
+    }
+
     // The immediate context belongs to the duplication adapter. Caller holds
     // its lock and unbinds all pipeline references before returning it.
     internal static void DrawSelector(nint context, nint vertex, nint pixel, nint constants,
         nint image, nint overlay, nint target, int width, int height, Rect bright, Rect ink,
-        int borderAlpha, int washAlpha)
+        int borderAlpha, int washAlpha, int left = 0, int top = 0, nint sampler = 0)
     {
         if (constants != 0)
         {
             Rect* data = stackalloc Rect[] { bright, ink, new Rect { Left = borderAlpha, Top = washAlpha } };
             UploadPixels(context, constants, (nint)data, 0);
         }
-        float* viewport = stackalloc float[] { 0, 0, width, height, 0, 1 };
+        float* viewport = stackalloc float[] { left, top, width, height, 0, 1 };
         nint* views = stackalloc nint[] { image, overlay };
         ((delegate* unmanaged[Stdcall]<nint, uint, float*, void>)Slot(context, 44))(context, 1, viewport);
         ((delegate* unmanaged[Stdcall]<nint, uint, void>)Slot(context, 24))(context, 4); // TRIANGLELIST
@@ -404,6 +414,8 @@ internal static unsafe class NativeDxgi
         ((delegate* unmanaged[Stdcall]<nint, nint, nint, uint, void>)Slot(context, 9))(context, pixel, 0, 0);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)Slot(context, 16))(context, 0, 1, &constants);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)Slot(context, 8))(context, 0, 2, views);
+        if (sampler != 0)
+            ((delegate* unmanaged[Stdcall]<nint, uint, uint, nint*, void>)Slot(context, 10))(context, 0, 1, &sampler);
         ((delegate* unmanaged[Stdcall]<nint, uint, nint*, nint, void>)Slot(context, 33))(context, 1, &target, 0);
         ((delegate* unmanaged[Stdcall]<nint, uint, uint, void>)Slot(context, 13))(context, 3, 0);
         ((delegate* unmanaged[Stdcall]<nint, void>)Slot(context, 110))(context); // ClearState
@@ -454,6 +466,9 @@ internal static unsafe class NativeDxgi
     internal static void UploadPixels(nint context, nint texture, nint pixels, uint stride) =>
         ((delegate* unmanaged[Stdcall]<nint, nint, uint, nint, nint, uint, uint, void>)Slot(context, 48))(
             context, texture, 0, 0, pixels, stride, 0);
+
+    internal static bool DeviceRemoved(nint device) =>
+        ((delegate* unmanaged[Stdcall]<nint, int>)Slot(device, 39))(device) < 0;
 
     internal static nint GdiSurface(nint texture) => Query(texture, new("4ae63092-6327-4c1b-80ae-bfe12ea32b86"));
 

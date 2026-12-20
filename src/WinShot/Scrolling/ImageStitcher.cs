@@ -1,4 +1,5 @@
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using SD = System.Drawing;
 
 namespace WinShot.Scrolling;
@@ -69,11 +70,14 @@ public static class ImageStitcher
         // Index those anchors, then visit only offsets that actually match one.
         var anchors = new Dictionary<ulong, int>(count);
         for (int y = contentStart; y < contentEnd; y++)
-            if (!anchors.TryAdd(currHashes[y], y))
-                anchors[currHashes[y]] = -1;
+        {
+            ref int anchor = ref CollectionsMarshal.GetValueRefOrAddDefault(anchors, currHashes[y], out bool exists);
+            anchor = exists ? -1 : y;
+        }
 
         int bestRun = MinMatchedRows - 1, bestOffset = 0;
-        var visitedUntil = new int[count];
+        Span<int> visitedUntil = count <= 1024 ? stackalloc int[count] : new int[count];
+        visitedUntil.Clear();
         for (int py = contentStart + 1; py < contentEnd; py++)
         {
             if (!anchors.TryGetValue(prevHashes[py], out int y) || y < 0 || y >= py)

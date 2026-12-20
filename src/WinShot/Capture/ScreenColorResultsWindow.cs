@@ -24,7 +24,9 @@ internal sealed class ScreenColorResultsWindow : WF.Form
     private bool _canCloak = true;
     private bool _parked;
     private nint _previousForeground;
-    private static readonly string[] Formats = ["HEX", "RGB", "HSL"];
+    private const int ClientHeight = 259;
+    private const int CmykIndex = 3;
+    private static readonly string[] Formats = ["HEX", "RGB", "HSL", "CMYK"];
 
     internal static ScreenColorResultsWindow Acquire(ScreenColorResultsWindow? cached,
         MonitorPlacement target, Action pickAnother, Action openSettings)
@@ -58,7 +60,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         ShowInTaskbar = false;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new SD.Size(S(440), S(218));
+        ClientSize = new SD.Size(S(440), S(ClientHeight));
         Location = target.CenterPixels(Size);
         HandleCreated += (_, _) =>
         {
@@ -81,7 +83,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
         _history = new WF.Panel { Bounds = Box(83, 8, 304, 28), AccessibleName = "Recent colors" };
         Controls.Add(_history);
-        _sample = new WF.Panel { Bounds = Box(14, 54, 26, 119) };
+        _sample = new WF.Panel { Bounds = Box(14, 54, 26, 160) };
         PopupChrome.ApplyRegion(_sample, S(7));
         Controls.Add(_sample);
 
@@ -104,12 +106,12 @@ internal sealed class ScreenColorResultsWindow : WF.Form
             };
             _values[i] = value;
             row.Controls.Add(value);
-            Button("\uE8C8", $"Copy {format}", 340, 3, 31, 30,
+            Button("\uE8C8", index == CmykIndex ? "Copy CMYK (Ctrl+Shift+C)" : $"Copy {format}", 340, 3, 31, 30,
                 ThemePalette.SurfaceAlt, async () => await CopyAsync(_values[index].Text), _iconFont, row);
             Controls.Add(row);
         }
 
-        _status = new WF.Label { Bounds = Box(50, 176, 376, 26), ForeColor = ThemePalette.TextSecondary };
+        _status = new WF.Label { Bounds = Box(50, 217, 376, 26), ForeColor = ThemePalette.TextSecondary };
         Controls.Add(_status);
         Controls.Add(new WF.Panel { Bounds = Box(0, 44, 440, 1), BackColor = ThemePalette.SurfaceAlt });
     }
@@ -133,7 +135,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         // Measure the native frame while hidden. Restore the full client size
         // when a cached result leaves a work area that forced it to shrink.
         _ = Handle;
-        var size = SizeFromClientSize(new SD.Size(S(440), S(218)));
+        var size = SizeFromClientSize(new SD.Size(S(440), S(ClientHeight)));
         Bounds = Place(area, size);
         ShowResults();
     }
@@ -288,12 +290,13 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         _values[0].Text = ScreenColorFormats.Hex(color);
         _values[1].Text = ScreenColorFormats.Rgb(color);
         _values[2].Text = ScreenColorFormats.Hsl(color);
+        _values[CmykIndex].Text = ScreenColorFormats.Cmyk(color);
         foreach (SwatchButton chip in _history.Controls)
             chip.Checked = chip.SwatchColor.ToArgb() == color.ToArgb();
         _status.Text = "";
     }
 
-    internal Task FinishHexCopyAsync(Task copy) => CopyAsync(ScreenColorFormats.Hex(_selected), copy);
+    internal Task FinishInitialCopyAsync(string text, Task copy) => CopyAsync(text, copy);
 
     private async Task CopyAsync(string text, Task? pending = null)
     {
@@ -318,6 +321,14 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         if (keyData != WF.Keys.Escape)
             return base.ProcessDialogKey(keyData);
         Close();
+        return true;
+    }
+
+    protected override bool ProcessCmdKey(ref WF.Message msg, WF.Keys keyData)
+    {
+        if (keyData != (WF.Keys.Control | WF.Keys.Shift | WF.Keys.C))
+            return base.ProcessCmdKey(ref msg, keyData);
+        _ = CopyAsync(_values[CmykIndex].Text);
         return true;
     }
 

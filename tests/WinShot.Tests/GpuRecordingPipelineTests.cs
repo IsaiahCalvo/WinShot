@@ -13,6 +13,132 @@ namespace WinShot.Tests;
 public sealed class GpuRecordingPipelineTests(ITestOutputHelper output)
 {
     [Fact]
+    public void CameraPatchScalesMasksAndRestoresWithoutReuploadingAnUnchangedFrame()
+    {
+        Size size = new(640, 384);
+        var layout = new RecordingWebcamOverlayLayout("top-left", 25, 160, 120, 16, false);
+        var gpu = new GpuRecordingPipeline(0, size, size, 30);
+        using (gpu)
+        using (var camera = SolidCamera(64, 36))
+        using (var resized = SolidCamera(64, 48))
+        using (var overlay = new GpuWebcamOverlay(gpu))
+        using (var staging = new StagingTexture(gpu.Device, (uint)size.Width, (uint)size.Height, Bgra))
+        {
+            void CheckPixels(params (int X, int Y, Color Color)[] pixels)
+            {
+                CopyResource(gpu.Context, staging.Pointer, gpu.Canvas);
+                var data = Map(gpu.Context, staging.Pointer);
+                try
+                {
+                    foreach (var (x, y, expected) in pixels)
+                    {
+                        int bgra = Marshal.ReadInt32(data.DataPointer, checked(y * (int)data.RowPitch + x * 4));
+                        Assert.Equal(expected.ToArgb(), bgra);
+                    }
+                }
+                finally { Unmap(gpu.Context, staging.Pointer); }
+            }
+
+            ClearTexture(gpu.Device, gpu.Context, gpu.Canvas, 0, 0, 1);
+            overlay.Draw(camera, size, layout);
+            CheckPixels((16, 31, Color.Blue), (46, 24, Color.Blue), (46, 42, Color.Red));
+            overlay.Restore();
+            CheckPixels((46, 42, Color.Blue));
+            overlay.Draw(camera, size, layout);
+            overlay.Restore();
+            Assert.Equal(64L * 36 * 4, overlay.UploadedBytes);
+            overlay.Draw(resized, size, layout);
+            CheckPixels((46, 24, Color.Red));
+            overlay.Restore();
+            overlay.Draw(camera, size, new("fullscreen", 100, size.Width, size.Height, 0, true));
+            CheckPixels((0, 0, Color.Red), (size.Width - 1, size.Height - 1, Color.Red));
+            overlay.Restore();
+            CheckPixels((0, 0, Color.Blue));
+        }
+        Assert.Equal(0u, gpu.RemainingDeviceReferences);
+    }
+
+    private static Bitmap SolidCamera(int width, int height)
+    {
+        var bitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.Red);
+        return bitmap;
+    }
+
+    [Fact]
+    public void Measure4KWithCameraOnCpuAndGpu()
+    {
+        Size size = new(3840, 2160);
+        const int fps = 60, warmup = 8, measured = 60;
+        var layout = new RecordingWebcamOverlayLayout("bottom-right", 15, 576, 432, 16, false);
+        using var camera = SolidCamera(640, 480);
+        using var alternate = SolidCamera(640, 480);
+        using var media = new RecordingMedia();
+        foreach (bool useGpu in new[] { false, true })
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, $"webcam-{Guid.NewGuid():N}.mp4");
+            try
+            {
+                using var gpu = useGpu ? new GpuRecordingPipeline(0, size, size, fps) : null;
+                using var overlay = gpu == null ? null : new GpuWebcamOverlay(gpu);
+                using var writer = gpu == null ? Mp4Writer.Open(path, size, fps, 85, false) :
+                    Mp4Writer.OpenGpu(path, size, fps, 85, false, gpu.Manager);
+                using var canvas = gpu == null ? new Bitmap(size.Width, size.Height,
+                    System.Drawing.Imaging.PixelFormat.Format32bppRgb) : null;
+                using var process = Process.GetCurrentProcess();
+                var elapsed = Stopwatch.StartNew();
+                TimeSpan cpu = default;
+                long initialUpload = 0;
+                for (int i = 0; i < warmup + measured; ++i)
+                {
+                    while (gpu != null ? !gpu.Available : writer.VideoProgress().Pending >= NativeScreenRecorder.CpuQueueLimit)
+                    {
+                        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(20), "Encoder stopped accepting samples.");
+                        Thread.Sleep(1);
+                    }
+                    if (i == warmup)
+                    {
+                        elapsed.Restart();
+                        cpu = process.TotalProcessorTime;
+                        initialUpload = overlay?.UploadedBytes ?? 0;
+                    }
+                    long time = i * TimeSpan.TicksPerSecond / fps;
+                    long duration = (i + 1) * TimeSpan.TicksPerSecond / fps - time;
+                    var frame = i % 4 < 2 ? camera : alternate; // 30 camera uploads per 60 desktop samples.
+                    if (gpu != null)
+                    {
+                        ClearTexture(gpu.Device, gpu.Context, gpu.Canvas, 0, 0, 1);
+                        overlay!.Draw(frame, size, layout);
+                        gpu.Write(writer, time, duration);
+                        overlay.Restore();
+                    }
+                    else
+                    {
+                        using (var graphics = Graphics.FromImage(canvas!))
+                        {
+                            graphics.Clear(Color.Blue);
+                            NativeWebcamCapture.Composite(graphics, size, layout, frame);
+                        }
+                        writer.Video(canvas!, time, duration);
+                    }
+                }
+                writer.Finish();
+                elapsed.Stop();
+                cpu = process.TotalProcessorTime - cpu;
+                long desktopBytes = writer.CopiedVideoBytes / (warmup + measured);
+                long cameraBytes = ((overlay?.UploadedBytes ?? 0) - initialUpload) / measured;
+                output.WriteLine($"4K synthetic webcam {(useGpu ? "GPU" : "CPU")}: {measured / elapsed.Elapsed.TotalSeconds:F1} frames/s, " +
+                    $"{cpu.TotalMilliseconds / measured:F2} CPU ms/frame, {desktopBytes} full-frame CPU bytes/frame, " +
+                    $"{cameraBytes} camera upload bytes/frame");
+                Assert.Equal(useGpu ? 0 : 4L * size.Width * size.Height, desktopBytes);
+                Assert.Equal(useGpu ? 2L * camera.Width * camera.Height : 0, cameraBytes);
+            }
+            finally { File.Delete(path); }
+        }
+    }
+
+    [Fact]
     public void NativeLayoutsMatchWindowsSdk()
     {
         Assert.Equal(40, Marshal.SizeOf<VideoContent>());
@@ -178,13 +304,16 @@ public sealed class GpuRecordingPipelineTests(ITestOutputHelper output)
         GpuRecordingPipeline? device = null;
         bool lost = false;
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var recorder = new NativeScreenRecorder(new(composition, area.Size, 25, 90))
+        using var camera = SolidCamera(64, 48);
+        var layout = new RecordingWebcamOverlayLayout("top-left", 25, 160, 120, 16, false);
+        using var recorder = new NativeScreenRecorder(new(composition, area.Size, 25, 90, Webcam: layout))
         {
+            WebcamFrameSource = () => camera,
             GpuFrameSource = gpu =>
             {
                 device = gpu;
                 if (lost) throw new COMException("Simulated loss of duplication", unchecked((int)0x887A0026));
-                ClearTexture(gpu.Device, gpu.Context, gpu.Canvas, 1, 0, 0);
+                ClearTexture(gpu.Device, gpu.Context, gpu.Canvas, 0, 0, 1);
             },
             FrameSource = image => { using var g = Graphics.FromImage(image); g.Clear(Color.Lime); }
         };
@@ -222,7 +351,8 @@ public sealed class GpuRecordingPipelineTests(ITestOutputHelper output)
             for (int i = 0; i < recorder.FramesWritten; i++)
             {
                 using var frame = reader.Frame(TimeSpan.Zero, 160, 96);
-                Near(i < before ? Color.Red : Color.Lime, frame.GetPixel(80, 48));
+                Near(i < before ? Color.Blue : Color.Lime, frame.GetPixel(80, 48));
+                Near(Color.Red, frame.GetPixel(24, 20));
             }
         }
         finally

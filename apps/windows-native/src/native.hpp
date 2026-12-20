@@ -1,0 +1,111 @@
+#pragma once
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ws {
+using Microsoft::WRL::ComPtr;
+using Clock = LARGE_INTEGER;
+inline Clock Now() { Clock tick{}; QueryPerformanceCounter(&tick); return tick; }
+double Milliseconds(Clock start);
+inline int Width(RECT r) { return r.right - r.left; }
+inline int Height(RECT r) { return r.bottom - r.top; }
+void Check(HRESULT hr);
+struct Handle {
+    HANDLE value{};
+    explicit Handle(HANDLE handle = nullptr) : value(handle == INVALID_HANDLE_VALUE ? nullptr : handle) {}
+    ~Handle() { if (value) CloseHandle(value); }
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
+    explicit operator bool() const { return value != nullptr; }
+};
+struct Image {
+    UINT width{}, height{};
+    std::vector<std::uint8_t> pixels;
+};
+struct Display {
+    RECT bounds{};
+    HMONITOR monitor{};
+    DXGI_MODE_ROTATION rotation{};
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<IDXGIOutput1> output;
+    ComPtr<IDXGIOutputDuplication> duplication;
+    ComPtr<ID3D11Texture2D> snapshot;
+    const char* backend{};
+};
+struct CompositionCache;
+class Desktop {
+public:
+    std::vector<Display> displays;
+    RECT bounds{};
+    std::shared_ptr<CompositionCache> composition;
+    void Initialize();
+    void ReopenDuplication();
+    bool Freeze(UINT timeout, bool allowWgc);
+    bool Refresh(Display& display, UINT timeout, bool allowWgc);
+    Image Crop(RECT area) const;
+};
+void TestRotation(ID3D11Device* device, ID3D11DeviceContext* context);
+ComPtr<ID3D11Texture2D> CaptureWgc(Display& display, UINT timeout);
+struct WgcStream;
+std::shared_ptr<WgcStream> OpenWgc(const Display& display);
+bool PollWgc(WgcStream& stream, Display& display);
+ComPtr<ID3D11Texture2D> Texture(ID3D11Device* device, UINT width, UINT height,
+    DXGI_FORMAT format, UINT bind, D3D11_USAGE usage = D3D11_USAGE_DEFAULT, UINT cpu = 0);
+std::vector<std::uint8_t> EncodePng(const Image& image);
+void CopyImage(HWND owner, const Image& image);
+void CopyText(HWND owner, const std::wstring& text);
+std::wstring ColorAt(const Image& image);
+std::wstring Recognize(const Image& image);
+bool CheckOcr();
+void TestOcr(ID3D11Device* device);
+enum class Action { None, Region, Window, Fullscreen, All, Color, Ocr, Record, Exit, Scroll, History };
+struct Selection { RECT area{}; Action action{}; };
+Selection Select(Desktop& desktop, Action mode);
+double TestOverlay(Desktop& desktop);
+void Edit(Image image);
+int RunFileEditor(const wchar_t* path);
+bool EditMediaFile(const wchar_t* path, bool standalone);
+Image DecodeLocalImage(const wchar_t* path);
+std::wstring PickLocalFile(HWND owner, const wchar_t* filter);
+std::wstring ParseEditUri(std::wstring_view uri);
+void RememberLocalFile(std::wstring path);
+void ShowHistory(HWND owner);
+void TestImageFiles(const wchar_t* base);
+void TestEditRoute();
+void TestHistoryModel();
+void TestGifEdit(const wchar_t* base);
+void TestVideoEdit(const wchar_t* source);
+void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size);
+void TestEditorTools(ID3D11Device* device);
+void TestEditorComposition(ID3D11Device* device);
+void TestEditorPrivacy(ID3D11Device* device);
+void Pin(Image image);
+void QuickAccess(Image image);
+void PresentColor(const Image& image);
+void SaveFlatImage(HWND owner, const Image& image, bool webp = false);
+void CaptureScroll(Desktop& desktop, HWND owner, RECT area);
+void TestCaptureActions();
+void TestRedactions(ID3D11Device* device);
+double TestEditor(ID3D11Device* device);
+struct EncodeResult {
+    double fps{}, cpuPercent{}, fixtureMs{}, fixtureCpuMs{}, frameSubmitMs{}, audioSubmitMs{}, finalizeMs{};
+    double sampleAllocateMs{}, gpuConversionSubmitMs{}, videoWriterMs{};
+    bool hardware{};
+    unsigned frames{};
+};
+EncodeResult TestRecorder(const wchar_t* file, unsigned frames);
+void TestRecordingAspects();
+void Record(Desktop& desktop, HWND owner, RECT area);
+int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry = {});
+Action ParseAction(std::wstring command);
+int SelfTest(const wchar_t* report, const wchar_t* video);
+}

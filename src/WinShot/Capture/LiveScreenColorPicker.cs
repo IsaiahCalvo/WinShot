@@ -25,7 +25,7 @@ internal sealed class LiveScreenColorPicker : IDisposable
     private LivePickerInput? _input;
     private bool _zoom;
 
-    internal readonly record struct Pick(bool Available, SD.Color? Color, SD.Point? Point = null);
+    internal readonly record struct Pick(bool Available, SD.Color? Color, SD.Point? Point = null, bool CopyCmyk = false);
     private readonly record struct PreviewLayout(SD.Size Size, SD.Rectangle Label, SD.Point Point, bool Zoom, double Scale);
 
     public LiveScreenColorPicker()
@@ -110,6 +110,7 @@ internal sealed class LiveScreenColorPicker : IDisposable
                     FollowPointer();
                     return true;
                 case LivePickerInput.Confirm:
+                case LivePickerInput.ConfirmCmyk:
                     long packed = m.WParam.ToInt64();
                     SD.Point point = m.LParam == IntPtr.Zero
                         ? new SD.Point(unchecked((int)packed), (int)(packed >> 32))
@@ -118,7 +119,7 @@ internal sealed class LiveScreenColorPicker : IDisposable
                     // the next preview frame, read the exact clicked pixel live.
                     var picked = point == _pointer ? _lastColor ?? _tile.Confirm(point) : _tile.Confirm(point);
                     if (picked is SD.Color color)
-                        Finish(new Pick(true, color, point));
+                        Finish(new Pick(true, color, point, m.Msg == LivePickerInput.ConfirmCmyk));
                     return true;
                 case LivePickerInput.Cancel:
                     Finish(new Pick(true, null));

@@ -9,6 +9,7 @@ internal sealed class LivePickerInput : IDisposable
     internal const int Confirm = 0x8002;
     internal const int Cancel = 0x8003;
     internal const int ToggleZoom = 0x8004;
+    internal const int ConfirmCmyk = 0x8005;
 
     private readonly IntPtr _window;
     private readonly Hook _mouseHook;
@@ -96,6 +97,9 @@ internal sealed class LivePickerInput : IDisposable
                         PostMessageW(_window, Marshal.ReadInt32(data) == 0x1B ? Cancel : Confirm,
                             IntPtr.Zero, new IntPtr(1));
                     return new IntPtr(1);
+                case 0x43 when down && !_altPressed && IsDown(0x11) && IsDown(0x10): // Ctrl+Shift+C
+                    PostMessageW(_window, ConfirmCmyk, IntPtr.Zero, new IntPtr(1));
+                    return new IntPtr(1);
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -108,6 +112,8 @@ internal sealed class LivePickerInput : IDisposable
     }
 
     private delegate IntPtr Hook(int code, IntPtr message, IntPtr data);
+    private static bool IsDown(int key) => GetAsyncKeyState(key) < 0;
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] private static extern IntPtr SetWindowsHookExW(int id, Hook hook, IntPtr module, uint thread);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);

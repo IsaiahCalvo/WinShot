@@ -197,8 +197,27 @@ public static partial class OcrService
         var output = target.Pixels;
         // Most samples in a rotated label are flat background. Compare all
         // 16 filter inputs to the canvas colour before doing any cubic maths.
-        var fill = Vector128.Create(BitConverter.ToUInt32(output)).AsByte();
+        uint background = BitConverter.ToUInt32(output);
+        var fill = Vector128.Create(background).AsByte();
         int stride = source.Width * 4;
+        // A full page can be mostly blank. For an upright pass identify the
+        // source ink bounds once per row so the cubic loop can skip blank spans.
+        (int First, int Last)[]? inkRows = null;
+        double[]? columns = null;
+        if (emptyCanvas && s == 0 && (long)(bottom - top) * (right - left) >= 64000)
+        {
+            inkRows = new (int, int)[crop.Height];
+            for (int row = crop.Top; row < crop.Bottom; row++)
+            {
+                var pixels = MemoryMarshal.Cast<byte, uint>(input.AsSpan(row * stride + crop.Left * 4, crop.Width * 4));
+                int first = pixels.IndexOfAnyExcept(background);
+                inkRows[row - crop.Top] = first < 0 ? (int.MaxValue, int.MinValue)
+                    : (crop.Left + first, crop.Left + pixels.LastIndexOfAnyExcept(background));
+            }
+            columns = new double[right - left];
+            double u = cx + (left + .5 - x) * c;
+            for (int col = 0; col < columns.Length; col++, u += c) columns[col] = u;
+        }
         if ((long)(bottom - top) * (right - left) >= 64000 && bottom > top)
             Parallel.For(top, bottom, DrawRow);
         else
@@ -207,12 +226,31 @@ public static partial class OcrService
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         void DrawRow(int row)
         {
-            double u = cx + (left + .5 - x) * c - (row + .5 - y) * s;
             double v = cy + (left + .5 - x) * s + (row + .5 - y) * c;
+            int startCol = left, endCol = right;
+            double u = cx + (left + .5 - x) * c - (row + .5 - y) * s;
+            if (inkRows is not null && columns is not null)
+            {
+                if (v < crop.Top || v >= crop.Bottom) return;
+                int iy = (int)Math.Floor(v - .5);
+                int first = int.MaxValue, last = int.MinValue;
+                for (int j = -1; j <= 2; j++)
+                {
+                    var ink = inkRows[Math.Clamp(iy + j, crop.Top, crop.Bottom - 1) - crop.Top];
+                    first = Math.Min(first, ink.First);
+                    last = Math.Max(last, ink.Last);
+                }
+                if (first > last) return;
+                int start = LowerBound(columns, first - 1.5);
+                startCol = left + start;
+                endCol = left + LowerBound(columns, last + 2.5);
+                if (startCol >= endCol) return;
+                u = columns[start];
+            }
             // On axis-aligned rows one set of cubic weights stays constant.
             // Keep the same Mitchell filter at scale 1, including quarter turns.
             Vector4 fixedY = s == 0 ? Weights((float)(v - .5 - Math.Floor(v - .5))) : default;
-            for (int col = left; col < right; col++, u += c, v += s)
+            for (int col = startCol; col < endCol; col++, u += c, v += s)
             {
                 if (u < crop.Left || u >= crop.Right || v < crop.Top || v >= crop.Bottom) continue;
                 double sx = u - .5, sy = v - .5;
@@ -246,6 +284,18 @@ public static partial class OcrService
                 output[dst + 2] = (byte)color.Z;
             }
         }
+    }
+
+    private static int LowerBound(double[] values, double value)
+    {
+        int lo = 0, hi = values.Length;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (values[mid] < value) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
     }
 
     // Mitchell-Netravali cubic (B = C = 1/3), retaining fine strokes and

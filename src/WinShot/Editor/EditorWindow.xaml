@@ -1216,7 +1216,8 @@
                                                                   AutomationProperties.HelpText="Choose pixelate, blur (secure), blur (smooth) or black out. The style can be changed after the mark is drawn.">
                                                             <ComboBoxItem Content="Pixelate" Tag="Pixelate"/>
                                                             <ComboBoxItem Content="Blur (secure)" Tag="BlurSecure"/>
-                                                            <ComboBoxItem Content="Blur (smooth)" Tag="BlurSmooth"/>
+                                                            <ComboBoxItem Content="Blur (smooth)" Tag="BlurSmooth"
+                                                                          ToolTip="Visual effect. Choose Black out to remove sensitive pixels from export."/>
                                                             <ComboBoxItem Content="Black out" Tag="BlackOut"/>
                                                         </ComboBox>
                                                         <!-- Text only belongs to the STYLE, not the strength: "black out only the words"

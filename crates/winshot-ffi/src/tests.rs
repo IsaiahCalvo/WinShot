@@ -1,0 +1,276 @@
+use super::*;
+use std::{ptr, slice};
+
+fn input_bgra(bytes: &[u8], width: u32, height: u32) -> Bgra {
+    Bgra {
+        data: bytes.as_ptr(),
+        len: bytes.len(),
+        width,
+        height,
+        stride: width as usize * 4,
+    }
+}
+
+#[test]
+fn handles_own_independent_outputs_and_reject_invalid_inputs() {
+    assert_eq!(winshot_core_abi_version(), 1);
+    let mut original = [23, 17, 61, 255].repeat(48);
+    let mut project = ptr::null_mut();
+    unsafe {
+        assert_eq!(
+            winshot_project_new(input_bgra(&original, 8, 6), &mut project),
+            0
+        );
+        let mut output = EMPTY;
+        let annotation = br#"{"version":1,"annotations":[{"type":"redact","rect":[1,1,3,2],"style":"BlackOut"}]}"#;
+        assert_eq!(
+            winshot_project_set_schema(project, annotation.as_ptr(), annotation.len()),
+            0
+        );
+        assert_eq!(winshot_project_set_schema(project, ptr::null(), 1), 1);
+        assert_eq!(winshot_project_save(project, &mut output), 0);
+        let mut reopened = ptr::null_mut();
+        assert_eq!(
+            winshot_project_load(output.data, output.len, &mut reopened),
+            0
+        );
+        winshot_buffer_free(output);
+        original.fill(0);
+        let mut flattened = EMPTY;
+        assert_eq!(winshot_project_flatten(reopened, 0, &mut flattened), 0);
+        let bytes = slice::from_raw_parts(flattened.data, flattened.len);
+        let image = pixels::decode_png(bytes).unwrap();
+        assert_eq!(image.view().pixel(0, 0), [23, 17, 61, 255]);
+        assert_eq!(image.view().pixel(1, 1), [0, 0, 0, 255]);
+        winshot_buffer_free(flattened);
+        winshot_project_free(reopened);
+        winshot_project_free(project);
+        winshot_project_free(ptr::null_mut());
+        winshot_buffer_free(EMPTY);
+    }
+}
+
+#[test]
+fn ffi_codec_and_effect_buffers() {
+    let original = [62, 81, 94, 255].repeat(40);
+    let image = input_bgra(&original, 8, 5);
+    let mut bytes = EMPTY;
+    let mut image_out = Raster {
+        width: 0,
+        height: 0,
+        stride: 0,
+        buffer: EMPTY,
+    };
+    unsafe {
+        assert_eq!(winshot_pixels_encode(image, 1, &mut bytes), 0);
+        assert_eq!(
+            winshot_pixels_decode(bytes.data, bytes.len, 1, &mut image_out),
+            0
+        );
+        assert_eq!(
+            (image_out.width, image_out.height, image_out.stride),
+            (8, 5, 32)
+        );
+        assert_eq!(
+            slice::from_raw_parts(image_out.buffer.data, image_out.buffer.len),
+            original
+        );
+        winshot_buffer_free(std::mem::replace(&mut image_out.buffer, EMPTY));
+        winshot_buffer_free(bytes);
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 5,
+            height: 4,
+        };
+        assert_eq!(
+            winshot_pixels_effect(image, area, 19, 0, 0, &mut image_out),
+            1
+        );
+        assert_eq!(
+            winshot_pixels_effect(image, area, 4, 0x00_12_34_56, 0, &mut image_out),
+            0
+        );
+        assert_eq!(
+            slice::from_raw_parts(image_out.buffer.data, 4),
+            [0x12, 0x34, 0x56, 255]
+        );
+        winshot_buffer_free(image_out.buffer);
+    }
+}
+
+#[test]
+fn ffi_geometry_color_and_little_endian_timeline() {
+    let region = Rect {
+        x: -1500,
+        y: -30,
+        width: 450,
+        height: 250,
+    };
+    let display = Rect {
+        x: -1920,
+        y: -40,
+        width: 1920,
+        height: 1080,
+    };
+    let mut crop = Rect::default();
+    let mut color = Rgba {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0,
+    };
+    unsafe {
+        assert_eq!(
+            winshot_geometry_recording_aspect(region, display, 7, &mut crop),
+            0
+        );
+        assert_eq!(
+            (crop.x, crop.y, crop.width, crop.height),
+            (-1500, -31, 450, 253)
+        );
+        assert_eq!(winshot_color_parse(b"#CC123456".as_ptr(), 9, &mut color), 0);
+        assert_eq!(
+            (color.r, color.g, color.b, color.a),
+            (0x12, 0x34, 0x56, 0xcc)
+        );
+        let mut out = [0.0; 4];
+        assert_eq!(
+            winshot_color_convert(2, [1.0, 0.0, 0.0, 0.0].as_ptr(), out.as_mut_ptr()),
+            0
+        );
+        assert_eq!(out, [0.0, 1.0, 1.0, 0.0]);
+
+        let mut output = EMPTY;
+        let options = GifConfig {
+            fps: 30,
+            speed_num: 1,
+            speed_den: 1,
+            ping_pong: 1,
+        };
+        assert_eq!(
+            winshot_gif_timeline([8u16; 3].as_ptr(), 3, 0, 2, options, &mut output),
+            0
+        );
+        assert_eq!(
+            slice::from_raw_parts(output.data, output.len),
+            [
+                0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 4, 0, 2, 0, 0, 0, 3, 0, 1, 0, 0, 0, 3, 0
+            ]
+        );
+        winshot_buffer_free(output);
+    }
+}
+
+#[test]
+fn ffi_scroll_owns_frames_and_finish_consumes_session() {
+    let mut first = Vec::new();
+    let mut next = Vec::new();
+    let width = 192;
+    let height = 110;
+    let mut state = 41u32;
+    for y in 0..(height + 40) {
+        for _ in 0..width {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let p = state.to_le_bytes();
+            if y < height {
+                first.extend(p);
+            }
+            if y >= 40 {
+                next.extend(p);
+            }
+        }
+    }
+    let mut session = ptr::null_mut();
+    let mut result = Raster {
+        width: 0,
+        height: 0,
+        stride: 0,
+        buffer: EMPTY,
+    };
+    let mut delta = 0;
+    unsafe {
+        assert_eq!(
+            winshot_scroll_begin(
+                input_bgra(&first, width, height),
+                0,
+                1024 * 1024,
+                &mut session
+            ),
+            0
+        );
+        assert_eq!(
+            winshot_scroll_feed(session, input_bgra(&next, width, height), &mut delta),
+            0
+        );
+        assert_eq!(delta, 40);
+        assert_eq!(winshot_scroll_finish(session, &mut result), 0);
+        assert_eq!(result.height, 150);
+        assert_eq!(
+            &slice::from_raw_parts(result.buffer.data, result.buffer.len)[..first.len()],
+            &first
+        );
+        winshot_buffer_free(result.buffer);
+    }
+}
+
+#[test]
+fn ffi_native_renderer_receives_utf8_canvas_and_propagates_failures() {
+    unsafe extern "C" fn draw(
+        context: *mut core::ffi::c_void,
+        json: *const u8,
+        len: usize,
+        area: Rect,
+        canvas: Canvas,
+    ) -> i32 {
+        if context.is_null() || area.width != 8 || canvas.len != 192 {
+            return 2;
+        }
+        let text = unsafe { slice::from_raw_parts(json, len) };
+        if !text.windows(4).any(|bytes| bytes == b"text") {
+            return 2;
+        }
+        let pixels = unsafe { slice::from_raw_parts_mut(canvas.data, canvas.len) };
+        pixels[..4].copy_from_slice(&[0, 0, 0, 255]);
+        unsafe {
+            *context.cast::<u32>() += 1;
+        }
+        0
+    }
+
+    let original = [23, 17, 61, 255].repeat(48);
+    let mut project = ptr::null_mut();
+    let mut output = EMPTY;
+    let mut calls = 0u32;
+    let mark = br#"{"version":1,"annotations":[{"type":"text","points":[[0,0]],"text":"test"}]}"#;
+    unsafe {
+        assert_eq!(
+            winshot_project_new(input_bgra(&original, 8, 6), &mut project),
+            0
+        );
+        assert_eq!(
+            winshot_project_set_schema(project, mark.as_ptr(), mark.len()),
+            0
+        );
+        assert_eq!(winshot_project_flatten(project, 0, &mut output), 3);
+        assert!(output.data.is_null());
+        assert_eq!(
+            winshot_project_flatten_with(
+                project,
+                0,
+                Some(draw),
+                (&mut calls as *mut u32).cast(),
+                &mut output
+            ),
+            0
+        );
+        let flattened = pixels::decode_png(slice::from_raw_parts(output.data, output.len)).unwrap();
+        assert_eq!(flattened.view().pixel(0, 0), [0, 0, 0, 255]);
+        assert_eq!(flattened.view().pixel(1, 0), [23, 17, 61, 255]);
+        assert_eq!(calls, 1);
+        winshot_buffer_free(output);
+        winshot_project_free(project);
+    }
+}
