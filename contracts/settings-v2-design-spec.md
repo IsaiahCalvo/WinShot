@@ -18,7 +18,7 @@ Use the same tab order, card order, labels and interactions on macOS and Windows
 
 1. **App behavior** has Start WinShot at login, Check for updates on startup, Play a capture sound, Shutter sound, Show the menu bar icon (Windows uses the tray), Export location with Browse, and Hide desktop icons while capturing.
 2. Below App behavior, put **After capture** on the left, with independent Screenshot and Recording columns. Show Quick Access, copy, save, annotate, pin, and open recording editor in that order. Show a dash in cells where the action does not apply.
-3. In the 248 px right column, stack **Pinned images** and **Text capture**. Pinned images has Round pin corners, Show pin shadow, and Show pin border. Text capture has Join recognized lines and Detect links in recognized text.
+3. In the 268 px right column, stack **Pinned images** and **Text capture**. Pinned images has Round pin corners, Show pin shadow, and Show pin border. Text capture has Join recognized lines and Detect links in recognized text.
 
 ### Shortcuts
 

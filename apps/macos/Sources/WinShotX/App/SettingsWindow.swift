@@ -67,7 +67,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             view.layer?.borderWidth = 1
             view.layer?.cornerRadius = 14
             (pair ?? page).addArrangedSubview(view)
-            if pair == nil { view.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -48).isActive = true }
+            if let pair, pair.orientation == .vertical {
+                view.widthAnchor.constraint(equalTo: pair.widthAnchor).isActive = true
+            } else if pair == nil {
+                view.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -48).isActive = true
+            }
             return view
         }
         func row(_ label: String, _ control: NSView, in group: NSStackView) {
@@ -91,6 +95,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let advancedTab = tab("Advanced")
         let aboutTab = tab("About")
         let behavior = card("App behavior", in: stack)
+        behavior.spacing = 5
         let shortcuts = card("Global shortcuts", in: shortcutPage)
         let quickPage = card("Screen placement", in: quickTab)
         let quickBehavior = card("Card behavior", in: quickTab)
@@ -125,8 +130,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let sounds = toggle("Play a capture sound", \.playSounds)
         for control in [login, toggle("Check for updates on startup", \.checkForUpdates), sounds] {
             switchRow(control, in: behavior)
-            rule(in: behavior)
         }
+        rule(in: behavior)
         let shutter = NSPopUpButton()
         for sound in ShutterSound.allCases {
             shutter.menu?.addItem(PropertyMenuItem(title: sound.rawValue) { [weak self, weak sounds] in
@@ -221,10 +226,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         let extras = NSStackView()
         extras.orientation = .vertical
-        extras.alignment = .width
+        extras.alignment = .leading
         extras.spacing = 12
         lowerGeneral.addArrangedSubview(extras)
-        extras.widthAnchor.constraint(equalToConstant: 248).isActive = true
+        extras.widthAnchor.constraint(equalToConstant: 268).isActive = true
         let pins = card("Pinned images", in: stack, pair: extras)
         switchRow(toggle("Round pin corners", \.pinRoundedCorners, fallback: true), in: pins)
         switchRow(toggle("Show pin shadow", \.pinShadow, fallback: true), in: pins)
