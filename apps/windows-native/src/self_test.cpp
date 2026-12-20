@@ -463,12 +463,16 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     });
     overlay.Run([&] {
         if (desktop.displays.empty()) Check(DXGI_ERROR_NOT_FOUND);
-        for (const auto& display : desktop.displays) if (!display.snapshot) Check(E_UNEXPECTED);
+        // Check the compositor on its own even when this session cannot duplicate an output.
+        if (std::any_of(desktop.displays.begin(),desktop.displays.end(),[](const Display& d){return !d.snapshot;}))
+            desktop.Freeze(500, true);
         coldOverlayMs = TestOverlay(desktop);
         for (int i = 0; i < 20; ++i) {
-            const auto start = Now();
-            if (desktop.Freeze(0, false)) ++warmFreshCount;
-            warmFreezeSamples.push_back(Milliseconds(start));
+            if (SUCCEEDED(duplication.error)) {
+                const auto start = Now();
+                if (desktop.Freeze(0, false)) ++warmFreshCount;
+                warmFreezeSamples.push_back(Milliseconds(start));
+            }
             overlaySamples.push_back(TestOverlay(desktop));
         }
     });
@@ -495,6 +499,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     imageFiles.Run([&] { TestImageFiles(report); });
     uri.Run(TestEditRoute);
     history.Run(TestHistoryModel);
+    Result historyPersistence;
+    historyPersistence.Run([&] { requireDevice(); Check(recording.error); TestHistoryPersistence(gpu.Get(),report,video); });
     gif.Run([&] { TestGifEdit(report); });
     videoEdit.Run([&] { Check(recording.error); TestVideoEdit(video); });
     selectorGeometry.Run(TestSelectorGeometry);
@@ -613,53 +619,63 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     core.Run(TestCoreBridge);
     editableProject.Run([&] { requireDevice(); TestEditableProject(gpu.Get()); });
 #endif
-    struct NativeCheck { const char* id; std::function<void()> test; Result result{}; };
-    NativeCheck nativeChecks[]{
-        {"app_icon_resource_16_32_48_256",TestAppIcon},
-        {"settings_v2_general",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),0,report); }},
-        {"settings_v2_shortcuts",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),1,report); }},
-        {"settings_v2_quick_access",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),2,report); }},
-        {"settings_v2_recording",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),3,report); }},
-        {"settings_v2_screenshots",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),4,report); }},
-        {"settings_v2_annotate",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),5,report); }},
-        {"settings_v2_advanced",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),6,report); }},
-        {"settings_v2_about",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),7,report); }},
-        {"CFG-001",[&]{ TestConfiguredExport(report,1); }},
-        {"CFG-002",[&]{ TestConfiguredExport(report,2); }},
-        {"settings_v2_export_jpeg",[&]{ TestConfiguredExport(report,3); }},
-#ifdef WINSHOT_USE_RUST_CORE
-        {"settings_v2_export_webp",[&]{ TestConfiguredExport(report,4); }},
-#endif
-        {"CFG-003",[&]{ TestShortcutBinding(report,0,Action::Region); }},
-        {"CFG-004",[&]{ TestShortcutBinding(report,7,Action::Window); }},
-        {"CFG-005",[&]{ TestShortcutBinding(report,1,Action::Fullscreen); }},
-        {"CFG-006",[&]{ TestShortcutBinding(report,2,Action::Record); }},
-        {"CFG-007",[&]{ TestShortcutBinding(report,3,Action::Ocr); }},
-        {"CFG-008",[&]{ TestShortcutBinding(report,5,Action::Scroll); }},
-        {"CFG-009",[&]{ TestShortcutBinding(report,9,Action::Previous); TestPreviousRegion(); }},
-        {"CFG-010",[&]{ TestShortcutBinding(report,6,Action::All); }},
-        {"CFG-011",[&]{ TestShortcutBinding(report,8,Action::History); }},
-        {"CFG-015",[&]{ TestShortcutBinding(report,4,Action::Color); }},
-        {"CFG-017",[&]{ requireDevice(); TestConfiguredRecording(gpu.Get(),report,false); }},
-        {"CFG-018",[&]{ requireDevice(); TestConfiguredRecording(gpu.Get(),report,true); }},
-        {"CFG-021",[&]{ TestConfiguredExport(report,21); }},
-        {"CFG-039",[&]{ requireDevice(); TestOcr(gpu.Get(),report,39); }},
-        {"CFG-040",[&]{ TestEditorTopmost(report); }},
-        {"CFG-044",[&]{ TestHistorySettings(report,44); }},
-        {"CFG-045",[&]{ TestHistorySettings(report,45); }},
-        {"CFG-059",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,59); }},
-        {"CFG-060",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,60); }},
-        {"CFG-061",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,61); }},
-        {"CFG-062",[&]{ TestSelectorSettings(gpu.Get(),report,62); }},
-        {"CFG-065",[&]{ TestSelectorSettings(gpu.Get(),report,65); }},
-        {"CFG-072",[&]{ TestScreenshotPin(report); }},
-        {"CAP-005",TestPreviousRegion},
-        {"CFG-100",[&]{ requireDevice(); TestOcr(gpu.Get(),report,100); }},
-        {"HIS-002",[&]{ TestHistorySettings(report,2); TestHistoryModel(); }},
-        {"HIS-003",[&]{ TestHistorySort(report); }},
-        {"OCR-002",[&]{ requireDevice(); TestOcr(gpu.Get(),report,2); }},
+    struct NativeCheck {
+        const char* id;
+        void (*test)(ID3D11Device*, PCWSTR);
+        Result result{};
     };
-    for (auto& item : nativeChecks) item.result.Run(item.test);
+    NativeCheck nativeChecks[]{
+        {"app_icon_resource_16_32_48_256",[](ID3D11Device*,PCWSTR){ TestAppIcon(); }},
+        {"settings_v2_general",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,0,report); }},
+        {"settings_v2_shortcuts",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,1,report); }},
+        {"settings_v2_quick_access",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,2,report); }},
+        {"settings_v2_recording",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,3,report); }},
+        {"settings_v2_screenshots",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,4,report); }},
+        {"settings_v2_annotate",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,5,report); }},
+        {"settings_v2_advanced",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,6,report); }},
+        {"settings_v2_about",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,7,report); }},
+        {"CFG-001",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,1); }},
+        {"CFG-002",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,2); }},
+        {"settings_v2_export_jpeg",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,3); }},
+#ifdef WINSHOT_USE_RUST_CORE
+        {"settings_v2_export_webp",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,4); }},
+#endif
+        {"CFG-003",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,0,Action::Region); }},
+        {"CFG-004",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,7,Action::Window); }},
+        {"CFG-005",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,1,Action::Fullscreen); }},
+        {"CFG-006",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,2,Action::Record); }},
+        {"CFG-007",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,3,Action::Ocr); }},
+        {"CFG-008",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,5,Action::Scroll); }},
+        {"CFG-009",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,9,Action::Previous); TestPreviousRegion(); }},
+        {"CFG-010",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,6,Action::All); }},
+        {"CFG-011",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,8,Action::History); }},
+        {"CFG-015",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,4,Action::Color); }},
+        {"CFG-017",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,false); }},
+        {"CFG-018",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,true); }},
+        {"CFG-021",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,21); }},
+        {"CFG-039",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,39); }},
+        {"CFG-040",[](ID3D11Device*,PCWSTR report){ TestEditorTopmost(report); }},
+        {"CFG-044",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,44); }},
+        {"CFG-045",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,45); }},
+        {"CFG-059",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,59); }},
+        {"CFG-060",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,60); }},
+        {"CFG-061",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,61); }},
+        {"CFG-062",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,62); }},
+        {"CFG-065",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,65); }},
+        {"CFG-070",[](ID3D11Device*,PCWSTR report){ TestScreenshotSave(report); }},
+        {"CFG-072",[](ID3D11Device*,PCWSTR report){ TestScreenshotPin(report); }},
+        {"CFG-074",[](ID3D11Device*,PCWSTR report){ TestCardDismiss(report,false); }},
+        {"CFG-075",[](ID3D11Device*,PCWSTR report){ TestCardDismiss(report,true); }},
+        {"CFG-076",[](ID3D11Device*,PCWSTR report){ TestCardPlacement(report,false); }},
+        {"CFG-078",[](ID3D11Device*,PCWSTR report){ TestCardPlacement(report,true); }},
+        {"CAP-005",[](ID3D11Device*,PCWSTR){ TestPreviousRegion(); }},
+        {"CFG-100",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,100); }},
+        {"EDT-001",[](ID3D11Device*,PCWSTR report){ TestEditorOpenFile(report); }},
+        {"HIS-002",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,2); TestHistoryModel(); }},
+        {"HIS-003",[](ID3D11Device*,PCWSTR report){ TestHistorySort(report); }},
+        {"OCR-002",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,2); }},
+    };
+    for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n  \"checks\": {\n    ", monitorCount, CoreVersion());
     nativeDevice.Print(out, "hardware_d3d11");
     fprintf(out, ",\n    "); crop.Print(out, "negative_origin_crop_hex_and_png");
@@ -679,6 +695,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     fprintf(out, ",\n    "); imageFiles.Print(out, "wic_image_import_round_trip");
     fprintf(out, ",\n    "); uri.Print(out, "local_edit_and_history_url_routes");
     fprintf(out, ",\n    "); history.Print(out, "local_history_order_deduplication_and_limit");
+    fprintf(out, ",\n    "); historyPersistence.Print(out, "HIS-001");
     fprintf(out, ",\n    "); gif.Print(out, "gif_ping_pong_loop_cumulative_delay_and_decode");
     fprintf(out, ",\n    "); videoEdit.Print(out, "video_preview_trim_resolution_fps_and_audio");
     fprintf(out, ",\n    "); selectorGeometry.Print(out, "selector_resize_and_move_across_negative_origin");
@@ -746,7 +763,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         FAILED(editor.error) || FAILED(ocr.error) || FAILED(recording.error) ||
         FAILED(color.error) || FAILED(redactions.error) || FAILED(wgc.error) || FAILED(aspects.error) ||
         FAILED(editorTools.error) || FAILED(composition.error) || FAILED(magnifierPrivacy.error) ||
-        FAILED(imageFiles.error) || FAILED(uri.error) || FAILED(history.error) || FAILED(gif.error) ||
+        FAILED(imageFiles.error) || FAILED(uri.error) || FAILED(history.error) || FAILED(historyPersistence.error) || FAILED(gif.error) ||
         FAILED(videoEdit.error) || FAILED(selectorGeometry.error) || FAILED(selectorActions.error) ||
         FAILED(cardLayout.error) || FAILED(editorHandles.error) || FAILED(audioMix.error) ||
         FAILED(cardVisual.error) || FAILED(editorVisual.error) || FAILED(hudVisual.error) || FAILED(settings.error) || FAILED(settingsVisual.error) || FAILED(historyVisual.error) ? 11 : 0;

@@ -256,7 +256,7 @@ fn down_rows<'a>(
     let height = scale.values.len();
     // Keep the running sums and the three hot row segments in L1.
     #[cfg(target_arch = "x86_64")]
-    const TILE: usize = 512 * 4;
+    const TILE: usize = 1024 * 4;
     #[cfg(not(target_arch = "x86_64"))]
     const TILE: usize = 256 * 4;
     let rows = target.len() / stride;

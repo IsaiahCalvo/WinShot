@@ -31,28 +31,47 @@ impl Bits {
     }
 }
 
-fn tables() -> &'static [u8] {
-    static TABLES: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    TABLES.get_or_init(|| {
-        let mut bits = Bits::new(Vec::new());
-        bits.put(0, 3);
-        for channel in 0..4 {
-            let lengths = if channel == 0 { 15 } else { 12 };
-            bits.put(0, 1);
-            bits.put(lengths - 4, 4);
-            for i in 0..lengths {
-                bits.put(u32::from(i == 11 || channel == 0 && i == 12), 3);
-            }
-            bits.put(0, 1);
-            if channel == 0 {
-                for i in 0..280 {
-                    bits.put(u32::from(i >= 232), 1);
-                }
+const TABLES: [u8; 58] = {
+    let mut bytes = [0; 58];
+    let mut offset = 3; // No transforms, color cache, or meta Huffman codes.
+    let mut channel = 0;
+    while channel < 4 {
+        let green = channel == 0;
+        let lengths = if green { 15 } else { 12 };
+        table_bits(&mut bytes, &mut offset, 0, 1); // Full tree.
+        table_bits(&mut bytes, &mut offset, lengths - 4, 4);
+        let mut i = 0;
+        while i < lengths {
+            table_bits(
+                &mut bytes,
+                &mut offset,
+                (i == 11 || green && i == 12) as u8,
+                3,
+            );
+            i += 1;
+        }
+        table_bits(&mut bytes, &mut offset, 0, 1); // Use the full alphabet.
+        if green {
+            let mut symbol = 0;
+            while symbol < 280 {
+                table_bits(&mut bytes, &mut offset, (symbol >= 232) as u8, 1);
+                symbol += 1;
             }
         }
-        bits.put(9, 4);
-        bits.finish()
-    })
+        channel += 1;
+    }
+    table_bits(&mut bytes, &mut offset, 9, 4); // Singleton distance tree.
+    assert!(offset == bytes.len() * 8);
+    bytes
+};
+
+const fn table_bits(bytes: &mut [u8], offset: &mut usize, mut value: u8, count: usize) {
+    let end = *offset + count;
+    while *offset < end {
+        bytes[*offset / 8] |= (value & 1) << (*offset % 8);
+        value >>= 1;
+        *offset += 1;
+    }
 }
 
 pub fn encode_webp(view: View<'_>) -> Result<Vec<u8>> {
@@ -60,7 +79,7 @@ pub fn encode_webp(view: View<'_>) -> Result<Vec<u8>> {
         return Err(Error::Limit);
     }
     let mut header = vec![0; 25];
-    header.extend_from_slice(tables());
+    header.extend_from_slice(&TABLES);
     let mut bits = Bits::new(header);
     let mut alpha = false;
     for y in 0..view.height() {
@@ -145,7 +164,7 @@ fn same_pixels(row: &[[u8; 4]], pixel: [u8; 4]) -> usize {
 }
 
 pub fn decode_webp(bytes: &[u8]) -> Result<Image> {
-    let offset = 25 + tables().len();
+    let offset = 25 + TABLES.len();
     if bytes.len() < offset
         || &bytes[..4] != b"RIFF"
         || &bytes[8..16] != b"WEBPVP8L"
@@ -164,7 +183,7 @@ pub fn decode_webp(bytes: &[u8]) -> Result<Image> {
     {
         return Err(Error::InvalidData);
     }
-    if &bytes[25..offset] != tables() {
+    if bytes[25..offset] != TABLES {
         return Err(Error::Unsupported);
     }
     let (w, h) = ((size & 16383) + 1, ((size >> 14) & 16383) + 1);

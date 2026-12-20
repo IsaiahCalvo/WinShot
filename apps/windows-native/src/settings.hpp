@@ -19,7 +19,7 @@ struct NativeSettings {
     unsigned imageFormat{}, historyAge{}, recordingRate{}, gifRate{};
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
     unsigned historyEnabled{1}, ocrJoin{}, editorTopmost{}, screenshotPin{};
-    unsigned quickCorner{3}, quickScale{100}, quickDismiss{};
+    unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
     unsigned recordingQuality{}, cameraCorner{3};
     std::array<unsigned,5> recordingInputs{};
     unsigned annotateColor{}, annotateStroke{}, redactionStyle{}, sanitizedExport{1};

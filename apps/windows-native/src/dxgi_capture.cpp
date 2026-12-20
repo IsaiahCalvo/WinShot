@@ -2,6 +2,7 @@
 #include "rust_core.hpp"
 #include <d2d1_1.h>
 #include <d3d11_4.h>
+#include <dxgi1_5.h>
 #include <wincodec.h>
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,17 @@
 #include <string_view>
 
 namespace ws {
+namespace {
+HRESULT OpenDuplication(Display& display) {
+    auto result=display.output->DuplicateOutput(display.device.Get(),&display.duplication);
+    ComPtr<IDXGIOutput5> modern;
+    if (result==DXGI_ERROR_UNSUPPORTED && SUCCEEDED(display.output.As(&modern))) {
+        constexpr DXGI_FORMAT format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        result=modern->DuplicateOutput1(display.device.Get(),0,1,&format,&display.duplication);
+    }
+    return result;
+}
+}
 ComPtr<ID3D11Texture2D> Texture(ID3D11Device* device, UINT width, UINT height,
     DXGI_FORMAT format, UINT bind, D3D11_USAGE usage, UINT cpu) {
     D3D11_TEXTURE2D_DESC desc{width, height, 1, 1, format, {1, 0}, usage, bind, cpu, 0};
@@ -52,7 +64,7 @@ void Desktop::Initialize() {
             display.device = device;
             display.context = context;
             Check(output.As(&display.output));
-            display.output->DuplicateOutput(device.Get(), &display.duplication);
+            display.duplicationError=OpenDuplication(display);
             RECT merged{};
             UnionRect(&merged, &next.bounds, &display.bounds);
             next.bounds = merged;
@@ -220,7 +232,7 @@ void TestRotation(ID3D11Device* device, ID3D11DeviceContext* context) {
 }
 
 bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
-    HRESULT hr = DXGI_ERROR_UNSUPPORTED;
+    HRESULT hr = display.duplicationError;
     if (display.duplication) {
         DXGI_OUTDUPL_FRAME_INFO info{};
         ComPtr<IDXGIResource> resource;
@@ -254,7 +266,8 @@ bool Desktop::Freeze(UINT timeout, bool allowWgc) {
 void Desktop::ReopenDuplication() {
     for (auto& display : displays) {
         display.duplication.Reset();
-        Check(display.output->DuplicateOutput(display.device.Get(), &display.duplication));
+        display.duplicationError=OpenDuplication(display);
+        Check(display.duplicationError);
     }
 }
 

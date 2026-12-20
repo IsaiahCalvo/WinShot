@@ -1749,7 +1749,7 @@ void TestScreenshotPin(PCWSTR base) {
             pin->image.pixels!=image.pixels) Check(E_FAIL);
     }
 }
-HWND OpenImageFile(const wchar_t* path) {
+HWND OpenImageFile(const wchar_t* path, bool show) {
 #ifdef WINSHOT_USE_RUST_CORE
     const std::wstring_view value(path);
     if (value.size() >= 8 && !_wcsicmp(path+value.size()-8,L".winshot")) {
@@ -1762,7 +1762,7 @@ HWND OpenImageFile(const wchar_t* path) {
         if (!ReadFile(file.value,bytes.data(),DWORD(bytes.size()),&got,nullptr) || got != bytes.size()) Check(E_FAIL);
         Project project;
         if (winshot_project_load(bytes.data(),bytes.size(),&project.value) != WINSHOT_OK) Check(E_FAIL);
-        auto editor = OpenEditor(ProjectImage(project,-1),false,true,Settings().editorTopmost!=0);
+        auto editor = OpenEditor(ProjectImage(project,-1),false,show,Settings().editorTopmost!=0);
         try { LoadProject(*editor,project); }
         catch (...) { DestroyWindow(editor->window); throw; }
         editor->history.erase(editor->history.begin());
@@ -1771,7 +1771,28 @@ HWND OpenImageFile(const wchar_t* path) {
         return editor->window;
     }
 #endif
-    return OpenEditor(DecodeLocalImage(path),false,true,Settings().editorTopmost!=0)->window;
+    return OpenEditor(DecodeLocalImage(path),false,show,Settings().editorTopmost!=0)->window;
+}
+void TestEditorOpenFile(PCWSTR base) {
+    const Image input{16,10,std::vector<BYTE>(16*10*4,255)};
+    const auto verify=[&](std::wstring path, const std::vector<BYTE>& encoded, bool valid) {
+        struct Cleanup { const wchar_t* path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+        WriteLocalFile(path.c_str(),encoded.data(),encoded.size());
+        HWND window{};
+        try { window=OpenImageFile(path.c_str(),false); }
+        catch (HRESULT error) {
+            if (!valid && (error==WINCODEC_ERR_COMPONENTNOTFOUND || error==WINCODEC_ERR_BADIMAGE ||
+                error==WINCODEC_ERR_UNKNOWNIMAGEFORMAT)) return;
+            throw;
+        }
+        struct Close { HWND window; ~Close() { if (window) DestroyWindow(window); } } close{window};
+        const auto editor=reinterpret_cast<Editor*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if (!valid || !editor || editor->image.width!=input.width || editor->image.height!=input.height ||
+            editor->image.pixels!=input.pixels) Check(E_FAIL);
+    };
+    verify(std::wstring(base)+L".open.png",EncodePng(input),true);
+    verify(std::wstring(base)+L".open.jpg",EncodeJpeg(input),true);
+    verify(std::wstring(base)+L".open.invalid",{0,1,2,3},false);
 }
 int RunFileEditor(const wchar_t* path) {
     try {

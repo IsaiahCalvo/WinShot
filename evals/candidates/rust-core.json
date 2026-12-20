@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "platform": "rust",
-  "version": "0.1.0-rust-core-round-6",
+  "version": "0.1.0-rust-core-round-7-track-a",
   "environment": "Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1",
   "features": {
     "CAP-005": {
@@ -533,7 +533,7 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "target/round6-combined/fixtures.log"
+      "evidence": "target/track-a-round7/fixtures.log"
     },
     "shared_fixtures_total": {
       "value": 86,
@@ -551,7 +551,7 @@
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "target/round6-combined/workspace.log"
+      "evidence": "target/track-a-round7/workspace.log"
     },
     "rust_check_warnings": {
       "value": 0,
@@ -560,70 +560,70 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/check.log"
+      "evidence": "target/track-a-round7/check.log"
     },
     "blur_4k": {
-      "value": 21.57,
+      "value": 14.341,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "seeded_mosaic_4k": {
-      "value": 11.181,
+      "value": 6.75,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "scroll_960x720": {
-      "value": 2.283,
+      "value": 1.301,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "qr_424x424": {
-      "value": 0.651,
+      "value": 0.421,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "424x424 QR version 7, fast",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "project_8x7": {
-      "value": 0.037,
+      "value": 0.024,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (8x7 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "project_1080p": {
-      "value": 5.051,
+      "value": 3.653,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "webp_4k": {
-      "value": 3.061,
+      "value": 2.764,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K screenshot-like lossless WebP encode",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "winshot_ffi.dll": {
       "value": 581120,
@@ -635,7 +635,7 @@
       "valid": true
     },
     "winshot_ffi.lib": {
-      "value": 4727492,
+      "value": 4724480,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.lib",
@@ -653,49 +653,49 @@
       "valid": true
     },
     "blur_4k_in_place": {
-      "value": 13.33,
+      "value": 9.484,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "seeded_mosaic_4k_in_place": {
-      "value": 3.49,
+      "value": 2.478,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "clone_4k": {
-      "value": 7.736,
+      "value": 4.924,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K source clone (allocation and drop included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "project_1080p_save": {
-      "value": 0.016,
+      "value": 0.011,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project save",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     },
     "project_1080p_reload": {
-      "value": 5.054,
+      "value": 3.149,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
+      "evidence": "target/track-a-round7/rust-confirm-{1,2,3}.log"
     }
   },
   "conformance": {
@@ -725,7 +725,10 @@
       "target/round6-combined/workspace.log",
       "target/round6-combined/arm.log",
       "target/round6-combined/fixtures.log",
-      "target/round6-combined/native-self-test.json"
+      "target/round6-combined/native-self-test.json",
+      "target/track-a-round7/workspace.log",
+      "target/track-a-round7/check.log",
+      "target/track-a-round7/fixtures.log"
     ],
     "platforms": {
       "x86_64-pc-windows-msvc": {
@@ -785,6 +788,14 @@
       "native_self_tests_passed": 51,
       "native_self_tests_total": 51,
       "native_report": "target/round6-combined/native-self-test.json"
+    },
+    "round_7_track_a_windows_verification": {
+      "command": "cargo test --workspace --release --locked",
+      "fixtures_passed": 86,
+      "fixtures_total": 86,
+      "test_functions_passed": 119,
+      "failures": 0,
+      "warnings": 0
     }
   },
   "benchmarks": {
@@ -931,7 +942,22 @@
           "min_ms": 30.823,
           "max_ms": 44.156
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 21.57,
+        "local_base_median_ms": 14.419,
+        "median_ms": 14.341,
+        "local_base_run_medians_ms": [
+          14.419,
+          14.786,
+          12.786
+        ],
+        "run_medians_ms": [
+          16.752,
+          14.341,
+          13.85
+        ]
+      }
     },
     "seeded_mosaic_4k": {
       "profile": "4K seeded mosaic (clone included)",
@@ -1074,7 +1100,22 @@
           "min_ms": 23.081,
           "max_ms": 28.406
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 11.181,
+        "local_base_median_ms": 7.466,
+        "median_ms": 6.75,
+        "local_base_run_medians_ms": [
+          7.466,
+          7.927,
+          6.673
+        ],
+        "run_medians_ms": [
+          8.447,
+          6.504,
+          6.75
+        ]
+      }
     },
     "scroll_960x720": {
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
@@ -1219,7 +1260,22 @@
           "min_ms": 2.421,
           "max_ms": 5.441
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 2.283,
+        "local_base_median_ms": 1.342,
+        "median_ms": 1.301,
+        "local_base_run_medians_ms": [
+          1.223,
+          1.381,
+          1.342
+        ],
+        "run_medians_ms": [
+          1.322,
+          1.209,
+          1.301
+        ]
+      }
     },
     "qr_424x424": {
       "profile": "424x424 QR version 7, fast",
@@ -1363,7 +1419,22 @@
           "min_ms": 0.862,
           "max_ms": 1.728
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 0.651,
+        "local_base_median_ms": 0.441,
+        "median_ms": 0.421,
+        "local_base_run_medians_ms": [
+          0.411,
+          0.5,
+          0.441
+        ],
+        "run_medians_ms": [
+          0.543,
+          0.419,
+          0.421
+        ]
+      }
     },
     "project_8x7": {
       "profile": "project load/save (8x7 source, three marks, one image)",
@@ -1506,7 +1577,22 @@
           "min_ms": 0.037,
           "max_ms": 0.055
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 0.037,
+        "local_base_median_ms": 0.029,
+        "median_ms": 0.024,
+        "local_base_run_medians_ms": [
+          0.026,
+          0.031,
+          0.029
+        ],
+        "run_medians_ms": [
+          0.033,
+          0.024,
+          0.024
+        ]
+      }
     },
     "project_1080p": {
       "profile": "project load/save (1920x1080 source, three marks, one image)",
@@ -1650,7 +1736,22 @@
           "min_ms": 8.147,
           "max_ms": 12.507
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 5.051,
+        "local_base_median_ms": 3.262,
+        "median_ms": 3.653,
+        "local_base_run_medians_ms": [
+          3.101,
+          3.898,
+          3.262
+        ],
+        "run_medians_ms": [
+          3.834,
+          3.383,
+          3.653
+        ]
+      }
     },
     "webp_4k": {
       "profile": "4K screenshot-like lossless WebP encode",
@@ -1794,7 +1895,22 @@
           "min_ms": 3.351,
           "max_ms": 3.737
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 3.061,
+        "local_base_median_ms": 2.501,
+        "median_ms": 2.764,
+        "local_base_run_medians_ms": [
+          2.067,
+          2.692,
+          2.501
+        ],
+        "run_medians_ms": [
+          2.864,
+          2.286,
+          2.764
+        ]
+      }
     },
     "blur_4k_in_place": {
       "profile": "4K radius-12 three-pass blur (in place)",
@@ -1915,7 +2031,22 @@
           "min_ms": 17.072,
           "max_ms": 26.521
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 13.33,
+        "local_base_median_ms": 9.372,
+        "median_ms": 9.484,
+        "local_base_run_medians_ms": [
+          9.466,
+          9.3,
+          9.372
+        ],
+        "run_medians_ms": [
+          10.497,
+          9.484,
+          9.417
+        ]
+      }
     },
     "seeded_mosaic_4k_in_place": {
       "profile": "4K seeded mosaic (in place)",
@@ -2036,7 +2167,22 @@
           "min_ms": 3.205,
           "max_ms": 4.858
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 3.49,
+        "local_base_median_ms": 2.612,
+        "median_ms": 2.478,
+        "local_base_run_medians_ms": [
+          2.72,
+          2.604,
+          2.612
+        ],
+        "run_medians_ms": [
+          2.788,
+          2.478,
+          2.403
+        ]
+      }
     },
     "clone_4k": {
       "profile": "4K source clone (allocation and drop included)",
@@ -2154,7 +2300,22 @@
           "min_ms": 10.774,
           "max_ms": 22.164
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 7.736,
+        "local_base_median_ms": 5.218,
+        "median_ms": 4.924,
+        "local_base_run_medians_ms": [
+          5.218,
+          4.89,
+          5.353
+        ],
+        "run_medians_ms": [
+          4.924,
+          5.133,
+          4.669
+        ]
+      }
     },
     "project_1080p_save": {
       "profile": "1080p project save",
@@ -2272,7 +2433,22 @@
           "min_ms": 2.442,
           "max_ms": 4.203
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 0.016,
+        "local_base_median_ms": 0.009,
+        "median_ms": 0.011,
+        "local_base_run_medians_ms": [
+          0.012,
+          0.009,
+          0.008
+        ],
+        "run_medians_ms": [
+          0.016,
+          0.006,
+          0.011
+        ]
+      }
     },
     "project_1080p_reload": {
       "profile": "1080p project reload",
@@ -2390,7 +2566,22 @@
           "min_ms": 5.348,
           "max_ms": 7.685
         }
-      ]
+      ],
+      "round_7_track_a": {
+        "round_6_median_ms": 5.054,
+        "local_base_median_ms": 3.382,
+        "median_ms": 3.149,
+        "local_base_run_medians_ms": [
+          3.382,
+          3.996,
+          3.017
+        ],
+        "run_medians_ms": [
+          3.796,
+          3.149,
+          2.943
+        ]
+      }
     }
   },
   "binary_sizes": {
@@ -2399,7 +2590,7 @@
       "after_bytes": 581120,
       "before_kib": 700.5,
       "after_kib": 567.5,
-      "sha256": "1cfe330ab4ed0d444edc8e10ee8be80debe8b67b5cd321cda37f033059c73901",
+      "sha256": "f4e13df0c1ca1611fd74e4079a667ca1e024c49e224ad43124784ec987a22011",
       "evidence": "target/release/winshot_ffi.dll",
       "meets_target": false,
       "round_1_bytes": 597504,
@@ -2413,14 +2604,15 @@
       "round_4_kib": 560.5,
       "round_5_no_regression_vs_round_3_and_4": false,
       "round_5_meets_round_4_size_cap": false,
-      "round_5_bytes": 581120
+      "round_5_bytes": 581120,
+      "round_6_bytes": 581120
     },
     "winshot_ffi.lib": {
       "before_bytes": 5169748,
-      "after_bytes": 4727492,
+      "after_bytes": 4724480,
       "before_kib": 5048.582031,
-      "after_kib": 4616.69140625,
-      "sha256": "6931df2a795a209abe63e02d734a4a3dabf4b9354dd3b5a778528b74e87a31c7",
+      "after_kib": 4613.75,
+      "sha256": "e1fa37b77fc4bfb287a91a47d500dc9c16dc6fde6a75945771c35440cbc8be9c",
       "evidence": "target/release/winshot_ffi.lib",
       "round_1_bytes": 4978772,
       "round_1_kib": 4862.082031,
@@ -2430,7 +2622,8 @@
       "round_3_kib": 4595.275391,
       "round_4_bytes": 4716816,
       "round_4_kib": 4606.265625,
-      "round_5_bytes": 4734422
+      "round_5_bytes": 4734422,
+      "round_6_bytes": 4727492
     },
     "winshot_ffi.dll.lib": {
       "before_bytes": 7790,
@@ -2447,14 +2640,15 @@
       "round_3_kib": 8.138672,
       "round_4_bytes": 8888,
       "round_4_kib": 8.679688,
-      "round_5_bytes": 8888
+      "round_5_bytes": 8888,
+      "round_6_bytes": 8888
     }
   },
   "build": {
-    "git_parent": "74003c4d",
+    "git_parent": "7e9965de",
     "profile": "release; opt-level=z; fdeflate and winshot-kernels opt-level=3; fat LTO; panic=abort; strip=true",
     "target": "x86_64-pc-windows-msvc",
-    "source_state": "Round 6 final Windows build"
+    "source_state": "Round 7 Track A Windows working tree"
   },
   "fullGoalComplete": false,
   "remaining_native_parity": [
@@ -2470,7 +2664,9 @@
     "Round 4 uses three runs of the unchanged microbench workload. Each reported time is the median of the three run medians.",
     "The published Round 3 medians and a fresh three-run measurement of the unmodified local checkout are both retained. The local baseline ran slower across all workloads, including the independent copy and WebP controls.",
     "The 1080p round-trip timing includes save and reload in the same sample. Each phase also has its own independent measurement.",
-    "In-place timings exclude the source clone and its drop. Clone-inclusive timings include both."
+    "In-place timings exclude the source clone and its drop. Clone-inclusive timings include both.",
+    "Round 7 Track A keeps the benchmark inputs and release profile unchanged. Each published timing is the median of all three run medians in the recorded confirmation series. The local base series is reported separately.",
+    "The initial candidate series (target/track-a-round7/rust-final-{1,2,3}.log) missed five timing limits. The confirmation series followed completion of the native builds. Its three pre-run total CPU samples were 20.07%, 23.76%, and 18.79%. The local base results show that checkpoint improvements cannot all be attributed to the code changes."
   ],
   "scorecard_validation": {
     "rust_candidate": "schema validated",

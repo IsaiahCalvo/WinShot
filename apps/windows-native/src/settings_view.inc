@@ -217,7 +217,7 @@ Image SettingsPixels(Dialog& d) {
                 }
             }
         } else if (d.page==QuickAccessPage) {
-            card(116,473,L"Card position and size",L"Click a corner on the display or use the buttons.");
+            card(116,513,L"Card position and size",L"Click a corner on the display or use the buttons.");
             const auto monitor=rect(254,193,272,170);
             g.Round(monitor,12,ui::Color(0x14171D));
             ui::Outline(g,monitor,12,ui::Color(0x656A76));
@@ -253,11 +253,13 @@ Image SettingsPixels(Dialog& d) {
             g.Round(rect(thumb-8,394,16,16),8,ui::Ink);
             click(SliderBox,[&v]{v.quickScale=v.quickScale>=150 ? 75 : v.quickScale+5;});
             line(426);
-            row(L"Auto-dismiss the card",450,v.quickDismiss!=0,[&v]{v.quickDismiss^=1;},L"After 8 seconds");
-            card(489,630,L"Capture history");
-            row(L"Keep capture history",547,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
-            line(568);
-            choices(L"History retention",596,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
+            row(L"Auto-dismiss the card",450,v.quickDismiss!=0,[&v]{v.quickDismiss^=1;});
+            choices(L"Dismiss after",488,580,72,v.quickDismissSeconds,{L"3 sec",L"5 sec",L"8 sec",L"15 sec"},
+                {3,5,8,15});
+            card(529,654,L"Capture history");
+            row(L"Keep capture history",573,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
+            line(594);
+            choices(L"History retention",622,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
         } else if (d.page==RecordingPage) {
             card(116,283,L"Video");
             const auto badge=rect(689,128,195,29);
@@ -409,6 +411,7 @@ Image SettingsPixels(Dialog& d) {
                 break;
             case QuickAccessPage:
                 v.quickCorner=defaults.quickCorner; v.quickScale=defaults.quickScale; v.quickDismiss=defaults.quickDismiss;
+                v.quickDismissSeconds=defaults.quickDismissSeconds;
                 break;
             case RecordingPage:
                 v.recordingInputs=defaults.recordingInputs; v.cameraCorner=defaults.cameraCorner;

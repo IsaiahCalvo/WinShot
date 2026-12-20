@@ -55,11 +55,11 @@ struct Option {
 const Option Options[]{
     {Screenshots,L"ImageFormat",L"Image format",&NativeSettings::imageFormat,{L"PNG",L"BMP",L"WebP",L"JPEG"},0},
     {Screenshots,L"ScreenshotPin",L"Pin after capture",&NativeSettings::screenshotPin,{L"Off",L"On"},1},
-    {Screenshots,L"CrosshairMode",L"Crosshair mode",&NativeSettings::crosshairMode,{L"Hold Ctrl",L"Always",L"Never"},2},
-    {Screenshots,L"ShowCrosshair",L"Show crosshair",&NativeSettings::showCrosshair,{L"Off",L"On"},3},
-    {Screenshots,L"ShowMagnifier",L"Magnifier",&NativeSettings::showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"},4},
-    {Screenshots,L"AdjustSelection",L"Adjust region before capture",&NativeSettings::adjustSelection,{L"Off",L"On"},5},
-    {Screenshots,L"RememberAllInOne",L"Reuse region in All-in-one",&NativeSettings::rememberAllInOne,{L"Off",L"On"},6},
+    {Advanced,L"CrosshairMode",L"Crosshair mode",&NativeSettings::crosshairMode,{L"Hold Ctrl",L"Always",L"Never"},2},
+    {Advanced,L"ShowCrosshair",L"Show crosshair",&NativeSettings::showCrosshair,{L"Off",L"On"},3},
+    {Advanced,L"ShowMagnifier",L"Magnifier",&NativeSettings::showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"},4},
+    {Advanced,L"AdjustSelection",L"Adjust region before capture",&NativeSettings::adjustSelection,{L"Off",L"On"},5},
+    {Advanced,L"RememberAllInOne",L"Reuse region in All-in-one",&NativeSettings::rememberAllInOne,{L"Off",L"On"},6},
     {QuickAccessPage,L"HistoryEnabled",L"Keep capture history",&NativeSettings::historyEnabled,{L"Off",L"On"},0},
     {QuickAccessPage,L"HistoryAge",L"History retention",&NativeSettings::historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"},1},
     {RecordingPage,L"RecordingRate",L"Video frame rate",&NativeSettings::recordingRate,{L"60 fps",L"30 fps",L"24 fps"},0},
@@ -72,6 +72,7 @@ constexpr NumberSetting NewSettings[]{
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
     {L"QuickScale",&NativeSettings::quickScale,75,150},
     {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
+    {L"QuickDismissSeconds",&NativeSettings::quickDismissSeconds,3,15},
     {L"RecordingQuality",&NativeSettings::recordingQuality,0,2},
     {L"CameraCorner",&NativeSettings::cameraCorner,0,3},
     {L"AnnotateColor",&NativeSettings::annotateColor,0,5},
@@ -358,7 +359,7 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
             const unsigned glowY=i&2 ? unsigned(344-35*scale+2) : 213;
             if (pixel(glowX,glowY)!=0x0A84FF) Check(E_FAIL);
         }
-        click(625,227); click(841,400); click(862,449);
+        click(625,227); click(841,400); click(862,449); click(722,488);
         break;
     case RecordingPage:
         click(648,177); click(830,216);
@@ -389,7 +390,9 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     switch (page) {
     case General: if (!v.startAtLogin || v.screenshot[0]) Check(E_FAIL); break;
     case Shortcuts: if (v.shortcuts[0]!=Shortcut{MOD_CONTROL|MOD_SHIFT,VK_F8}) Check(E_FAIL); break;
-    case QuickAccessPage: if (v.quickCorner!=0 || v.quickScale!=150 || !v.quickDismiss) Check(E_FAIL); break;
+    case QuickAccessPage:
+        if (v.quickCorner!=0 || v.quickScale!=150 || !v.quickDismiss || v.quickDismissSeconds!=5) Check(E_FAIL);
+        break;
     case RecordingPage:
         if (RecordingFps(v,false)!=30 || v.recordingQuality!=2 || v.cameraCorner!=0 ||
             v.recordingInputs!=std::array<unsigned,5>{1,1,1,1,1}) Check(E_FAIL);

@@ -323,13 +323,12 @@ void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>&
     WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
         reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
 }
-void Reload(HistoryPanel& panel) {
-    const auto& settings=Settings();
-    const auto path=HistoryDirectory();
-    if (settings.historyAge) StoreHistory(path,{},L"",settings.historyAge,HistoryNow());
+void Reload(HistoryPanel& panel, const std::wstring& path, unsigned age) {
+    if (age) StoreHistory(path,{},L"",age,HistoryNow());
     panel.paths=ReadHistory(path);
     LoadThumbnails(panel);
 }
+void Reload(HistoryPanel& panel) { Reload(panel,HistoryDirectory(),Settings().historyAge); }
 void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
     if (action==SelectAll) { ToggleAll(panel); return; }
     std::vector<std::wstring> paths;
@@ -766,5 +765,35 @@ void TestHistoryModel() {
     AddRecent(paths, L"CAPTURE 2");
     if (paths.size() != HistoryLimit || paths.front() != L"CAPTURE 2" || paths.back() != L"Capture 1" ||
         std::count(paths.begin(), paths.end(), L"Capture 2")) Check(E_FAIL);
+}
+void TestHistoryPersistence(ID3D11Device* device, PCWSTR base, PCWSTR video) {
+    if (GetFileAttributesW(video)==INVALID_FILE_ATTRIBUTES || FileKind(video)!=3) Check(E_FAIL);
+    const auto directory=std::wstring(base)+L".history-reopen";
+    const auto still=directory+L"\\capture.png";
+    const auto index=directory+L"\\NativeHistory.txt";
+    if (!CreateDirectoryW(directory.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Cleanup {
+        const std::wstring& directory;
+        const std::wstring& still;
+        const std::wstring& index;
+        ~Cleanup() { DeleteFileW(still.c_str()); DeleteFileW(index.c_str()); RemoveDirectoryW(directory.c_str()); }
+    } cleanup{directory,still,index};
+    const auto png=EncodePng({2,1,{11,25,32,255,18,46,20,255}});
+    WriteLocalFile(still.c_str(),png.data(),png.size());
+    const auto settings=DefaultSettings();
+    RememberFile(settings,directory,still,HistoryNow());
+    RememberFile(settings,directory,video,HistoryNow());
+    HistoryPanel reopened;
+    reopened.graphics.Open(device);
+    Reload(reopened,directory,settings.historyAge);
+    FilterHistory(reopened);
+    if (reopened.paths!=std::vector{std::wstring(video),still} || reopened.shown!=std::vector<size_t>{0,1} ||
+        reopened.thumbs.size()!=2 || reopened.thumbs[0] || !reopened.thumbs[1]) Check(E_FAIL);
+    reopened.filter=3;
+    FilterHistory(reopened);
+    if (reopened.shown!=std::vector<size_t>{0}) Check(E_FAIL);
+    reopened.filter=1;
+    FilterHistory(reopened);
+    if (reopened.shown!=std::vector<size_t>{1}) Check(E_FAIL);
 }
 }
