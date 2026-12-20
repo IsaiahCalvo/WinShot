@@ -43,18 +43,26 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var projectURL: URL?
     private let report: (Error) -> Void
 
-    init(project: Project, url: URL? = nil, profile: EditorProfile? = nil, pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
-        canvas = EditorCanvas(project: project)
-        self.projectURL = url
-        self.report = report
+    static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil) -> NSWindow {
+        profile?.mark("window_begin")
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
-                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: true)
-        profile?.mark("window_created")
-        super.init(window: window)
+                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
         window.minSize = CGSize(width: 680, height: 380)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
+        window.center()
+        profile?.mark("window_created")
+        return window
+    }
+
+    init(project: Project, url: URL? = nil, window: NSWindow, profile: EditorProfile? = nil,
+         pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
+        profile?.mark("canvas_begin")
+        canvas = EditorCanvas(project: project)
+        projectURL = url
+        self.report = report
+        super.init(window: window)
         let root = window.contentView!
         let inset: CGFloat = 9
         let rowHeight: CGFloat = 30
@@ -62,25 +70,27 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
                                                   height: root.bounds.height - 2 * inset - rowHeight - spacing))
         scroller.autoresizingMask = [.width, .height]
-        scroller.hasHorizontalScroller = true
-        scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
-        scroller.documentView = canvas
         self.pin = pin
         root.addSubview(scroller)
-        window.center()
         canvas.refresh()
+        scroller.documentView = canvas
         window.makeFirstResponder(canvas)
         canvas.showShortcuts = { [weak self] in self?.shortcuts() }
         profile?.mark("canvas_ready")
-        canvas.firstDraw = { [weak self, weak root] in
+        canvas.firstDraw = { [weak self, weak root, weak scroller] in
             profile?.mark("image_drawn")
-            DispatchQueue.main.async {
-                profile?.mark("display_turn_end")
+            if let profile {
+                DispatchQueue.main.async { profile.mark("display_turn_end") }
+            }
+            // Give AppKit a display turn before adding controls and scrollbars.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(17)) {
                 defer { profile?.finish() }
                 guard let self, let root else { return }
                 profile?.mark("toolbar_begin")
                 let controls = self.makeControls()
+                scroller?.hasHorizontalScroller = true
+                scroller?.hasVerticalScroller = true
                 controls.frame = CGRect(x: inset, y: root.bounds.height - inset - rowHeight,
                                         width: controls.fittingSize.width, height: rowHeight)
                 controls.autoresizingMask = [.minYMargin, .maxXMargin]

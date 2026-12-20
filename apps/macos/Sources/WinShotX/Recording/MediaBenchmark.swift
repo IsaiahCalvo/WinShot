@@ -42,7 +42,6 @@ enum MediaBenchmark {
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse))
-        let frameDelayStatus = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 1 as CFNumber)
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
         try check(VTCompressionSessionPrepareToEncodeFrames(session))
         guard let pool = VTCompressionSessionGetPixelBufferPool(session) else { throw WinShotError.message("No encoder buffer pool.") }
@@ -50,7 +49,8 @@ enum MediaBenchmark {
             var buffer: CVPixelBuffer?
             try check(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer))
             guard let buffer else { throw WinShotError.message("No encoder buffer.") }
-            CVPixelBufferLockBaseAddress(buffer, [])
+            try check(CVPixelBufferLockBaseAddress(buffer, []))
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
             for plane in 0..<2 {
                 guard let data = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { continue }
                 let row = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
@@ -62,12 +62,12 @@ enum MediaBenchmark {
                     }
                 }
             }
-            CVPixelBufferUnlockBaseAddress(buffer, [])
             return buffer
         }
-        let start = DispatchTime.now().uptimeNanoseconds
-        let cpu = cpuSeconds()
         let interval = CMTime(value: 1, timescale: 60)
+        let cpu = cpuSeconds()
+        let start = DispatchTime.now().uptimeNanoseconds
+        // Submit immutable pool surfaces back to back. Drain once after the last submission.
         for frame in 0..<frames {
             try check(VTCompressionSessionEncodeFrame(session, imageBuffer: buffers[frame % buffers.count],
                                                        presentationTimeStamp: CMTime(value: Int64(frame), timescale: 60),
@@ -86,10 +86,11 @@ enum MediaBenchmark {
         var hardware: Unmanaged<CFBoolean>?
         try check(VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
                                          allocator: nil, valueOut: &hardware))
-        var metrics: [String: Any] = ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false, "width": width, "height": height, "source_fps": 60,
+        var metrics: [String: Any] = ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false,
+                "codec": "h264", "width": width, "height": height, "source_fps": 60,
                 "submitted_frames": frames, "encoded_frames": output, "dropped_frames": frames - output, "wall_ms": elapsed * 1000,
                 "throughput_fps": Double(output) / elapsed, "encoder_reported_drops": drops,
-                "max_frame_delay_1_status": frameDelayStatus, "preallocated_nv12_buffers": buffers.count,
+                "preallocated_nv12_buffers": buffers.count,
                 "output_bytes": bytes,
                 "submit_ms": Double(submitted - start) / 1e6, "drain_ms": Double(finished - submitted) / 1e6, "process_cpu_seconds": cpuElapsed,
                 "process_cpu_percent": 100 * cpuElapsed / elapsed]

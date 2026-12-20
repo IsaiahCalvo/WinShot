@@ -64,6 +64,7 @@ final class EditorCanvas: NSView {
     }
 
     override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var undoManager: UndoManager? { changes }
 

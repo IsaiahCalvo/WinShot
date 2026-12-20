@@ -3,6 +3,7 @@ import WinShotStartup
 import AVFoundation
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+import os
 
 @MainActor
 final class WinShotApp: NSObject, FeatureDelegate {
@@ -500,8 +501,23 @@ final class WinShotApp: NSObject, FeatureDelegate {
             case "winshot":
                 let profile = startup.editorProfile
                 startup.editorProfile = nil
-                let project = try Project.read(url) { profile?.mark($0) }
-                showEditor(project, url: url, profile: profile)
+                let loaded = OSAllocatedUnfairLock(uncheckedState: Optional<(Result<Project, Error>, [String: UInt64])>.none)
+                let trace = profile != nil
+                let load = DispatchWorkItem {
+                    var timings: [String: UInt64] = [:]
+                    let project = Result {
+                        try Project.read(url) { phase in
+                            if trace { timings[phase] = DispatchTime.now().uptimeNanoseconds }
+                        }
+                    }
+                    loaded.withLockUnchecked { $0 = (project, timings) }
+                }
+                DispatchQueue.global(qos: .userInitiated).async(execute: load)
+                let window = AnnotationEditor.makeWindow(url: url, profile: profile)
+                load.wait()
+                let (project, timings) = loaded.withLockUnchecked { $0! }
+                for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
+                showEditor(try project.get(), url: url, window: window, profile: profile)
             case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
@@ -512,12 +528,15 @@ final class WinShotApp: NSObject, FeatureDelegate {
         } catch { report(error) }
     }
 
-    private func showEditor(_ project: Project, url: URL? = nil, profile: EditorProfile? = nil) {
-        let editor = AnnotationEditor(project: project, url: url, profile: profile,
+    private func showEditor(_ project: Project, url: URL? = nil, window: NSWindow? = nil, profile: EditorProfile? = nil) {
+        let window = window ?? AnnotationEditor.makeWindow(url: url, profile: profile)
+        let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
-        show(editor)
+        windows.removeAll { $0.window?.isVisible != true }
+        windows.append(editor)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
         profile?.mark("window_ordered")
-        editor.window?.displayIfNeeded()
     }
 
     private func show(_ controller: NSWindowController) {

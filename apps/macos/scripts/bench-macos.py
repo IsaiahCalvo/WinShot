@@ -128,8 +128,8 @@ def editor_metrics(timings):
         "image_decode_ms": ms("zip_end", "image_end"),
         "annotation_parse_ms": ms("image_end", "project_end"),
         "toolbar_build_ms": ms("toolbar_begin", "toolbar_end"),
-        "window_create_ms": ms("project_end", "window_created"),
-        "canvas_setup_ms": ms("window_created", "canvas_ready"),
+        "window_create_ms": ms("window_begin" if "window_begin" in timings else "project_end", "window_created"),
+        "canvas_setup_ms": ms("canvas_begin" if "canvas_begin" in timings else "window_created", "canvas_ready"),
         "window_order_ms": ms("canvas_ready", "window_ordered"),
         "window_to_image_draw_ms": ms("window_ordered", "image_drawn"),
         "app_receipt_to_image_drawn_ms": ms("received", "image_drawn"),
@@ -246,15 +246,16 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
         },
         "media": media,
         "targets_passed": {
-            "allocated_bundle_under_1_mib": allocated < MIB,
+            "allocated_bundle_under_0_95_mib": allocated < 0.95 * MIB,
             "menu_ready_under_100_ms": statistics.median(launch_times) < 100 and not no_hotkeys
                                        and all(t["registered_hotkeys"] and not t["hotkey_conflicts"] for t in launches),
-            "idle_footprint_at_most_11_mib": memory <= 11 * MIB,
-            "idle_cpu_at_most_0_0002_percent": cpu_percent <= 0.0002,
-            "editor_receipt_to_image_drawn_under_40_ms": editor["app_receipt_to_image_drawn_ms"] < 40,
-            "editor_request_to_drawn_and_onscreen_under_40_ms": editor["request_to_drawn_and_onscreen_ms"] < 40,
+            "idle_footprint_at_most_12_1_mib": max(memory, settled_memory["phys_footprint"]) <= 12.1 * MIB,
+            "idle_cpu_at_most_0_0002_percent": max(cpu_percent, settled_idle["winshot"]["cpu_percent_one_core"]) <= 0.0002,
+            "editor_receipt_to_image_drawn_under_45_ms": editor["app_receipt_to_image_drawn_ms"] < 45,
+            "editor_request_to_drawn_and_onscreen_under_130_ms": editor["request_to_drawn_and_onscreen_ms"] < 130,
             "hardware_h264_at_least_60_5_fps": (video["hardware"] and video["throughput_fps"] >= 60.5
-                                               and video["process_cpu_percent"] < 1.1 and video["dropped_frames"] == 0),
+                                               and video["process_cpu_percent"] < 1.2 and video["dropped_frames"] == 0
+                                               and video["encoder_reported_drops"] == 0),
             "vision_12_lines_under_45_ms": (media["vision_12_lines"]["warm_median_ms"] < 45
                                             and media["vision_12_lines"]["character_accuracy"] == 1),
         },

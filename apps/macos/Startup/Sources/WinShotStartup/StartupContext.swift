@@ -46,8 +46,8 @@ public final class EditorProfile {
 
     public init(path: String) { self.path = path }
 
-    public func mark(_ phase: String) {
-        events[phase] = DispatchTime.now().uptimeNanoseconds
+    public func mark(_ phase: String, at stamp: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        events[phase] = stamp
     }
 
     public func finish() {
