@@ -44,7 +44,7 @@ final class EditorWaveThreeTests: XCTestCase {
             window.contentView = canvas
             canvas.refresh()
             canvas.currentTool = .lasso
-            func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            @MainActor func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
                 let location = canvas.convert(CGPoint(x: x + 96, y: y + 96), to: nil)
                 return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                     timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

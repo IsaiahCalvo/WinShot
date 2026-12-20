@@ -92,6 +92,52 @@ final class RustCoreTests: XCTestCase {
         XCTAssertNil(try? RustCore.decodeWebP(Data(webp.prefix(16))))
     }
 
+    func testFastPNGSavesAnAlphaImageToDisk() throws {
+        let context = try XCTUnwrap(Images.context(3, 2))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        context.fill(CGRect(x: 0, y: 1, width: 3, height: 1))
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 2, y: 0, width: 1, height: 1))
+        let source = try XCTUnwrap(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Images.png(source).write(to: url, options: .atomic)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        let result = try XCTUnwrap(Images.decode(data))
+        XCTAssertEqual(result.width, 3)
+        XCTAssertEqual(result.height, 2)
+        XCTAssertEqual(try RustCore.encodeWebP(result), try RustCore.encodeWebP(source))
+    }
+
+    func testScrollStitchesScreenFramesWithSmallColorChanges() throws {
+        let width = 80, height = 100, shift = 30
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue))
+        func frame(offset: Int, noise: Int, period: Int = .max) throws -> CGImage {
+            var pixels = Data()
+            for y in offset..<offset + height {
+                let row = y % period
+                for x in 0..<width {
+                    let value = 16 + ((row * 73) ^ (x * 13) ^ (row * row)) % 192 + noise
+                    pixels.append(contentsOf: [UInt8(value), UInt8(value + 4), UInt8(value + 8), 255])
+                }
+            }
+            let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))
+            return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                         bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmap,
+                                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        }
+        let stitcher = ScrollStitcher(try frame(offset: 0, noise: 0), direction: .down)
+        XCTAssertTrue(stitcher.add(try frame(offset: shift, noise: 2)))
+        XCTAssertTrue(stitcher.add(try frame(offset: shift * 2, noise: 0)))
+        XCTAssertEqual(stitcher.output()?.height, height + 2 * shift)
+
+        let repeating = ScrollStitcher(try frame(offset: 0, noise: 0, period: 8), direction: .down)
+        XCTAssertFalse(repeating.add(try frame(offset: shift, noise: 2, period: 8)))
+        XCTAssertNil(repeating.output())
+    }
+
     func testRustV1ProjectRoundTripAndDestructiveRedaction() throws {
         let fixture = fixtures.appendingPathComponent("project-v1-sample/annotation-suite.winshot")
         let project = try Project.read(fixture)

@@ -22,6 +22,7 @@ struct RecordingOptions {
         aspect.addItems(withTitles: ["Selection aspect"] + AspectPreset.all.map(\.title))
         let rate = NSPopUpButton()
         rate.addItems(withTitles: ["30 FPS", "60 FPS"])
+        rate.selectItem(at: gif ? 0 : 1)
         let labels = gif ? ["Show cursor", "Show clicks"] :
             ["System audio", "Microphone", "Camera", "Show cursor", "Show clicks", "Show shortcuts"]
         let buttons = labels.map { NSButton(checkboxWithTitle: $0, target: nil, action: nil) }
@@ -63,6 +64,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var resuming = false
     private var lastVideo: CMTime?
     private var firstVideo: CMTime?
+    private var frameCredit = CMTime.zero
+    private var lastCaptureTime: CMTime?
     private var timeOffset = CMTime.zero
     private var failure: Error?
     private let interval: CMTime
@@ -105,7 +108,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.sourceRect = crop
         config.width = width
         config.height = height
-        config.minimumFrameInterval = interval
+        // On displays such as 75 Hz, a 1/60 s interval can skip a refresh
+        // before the writer sees it. Pace 60 FPS using the actual timestamps.
+        config.minimumFrameInterval = options.fps == 60 ? .zero : interval
         config.queueDepth = 4
         // ScreenCaptureKit draws click rings only into BGRA capture buffers.
         config.pixelFormat = options.clicks ? kCVPixelFormatType_32BGRA : pixelFormat
@@ -225,6 +230,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             }
             let time = pts - timeOffset
             guard video.isReadyForMoreMediaData, lastVideo.map({ time > $0 }) ?? true else { return }
+            if interval.timescale == 60 {
+                let elapsed = lastCaptureTime.map { time - $0 } ?? interval
+                lastCaptureTime = time
+                frameCredit = min(interval + interval, frameCredit + elapsed)
+                guard frameCredit >= interval else { return }
+                frameCredit = frameCredit - interval
+            }
             let appended: Bool
             let shortcut = pts <= shortcutUntil ? shortcutImage : nil
             let needsRender = cameraImage != nil || shortcut != nil
