@@ -147,28 +147,31 @@ struct Clipboard {
 };
 }
 
-std::vector<std::uint8_t> EncodePng(const Image& image) {
-#ifdef WINSHOT_USE_RUST_CORE
-    winshot_buffer png{};
-    if (winshot_pixels_encode(CoreImage(image), WINSHOT_PNG, &png) != WINSHOT_OK) Check(E_FAIL);
-    struct OwnedPng { winshot_buffer buffer; ~OwnedPng() { winshot_buffer_free(buffer); } } owned{png};
-    return {png.data, png.data + png.len};
-#else
+static std::vector<std::uint8_t> EncodeWic(const Image& image,bool jpeg) {
     ComPtr<IWICImagingFactory> factory;
     Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
     ComPtr<IStream> stream;
     Check(CreateStreamOnHGlobal(nullptr, TRUE, &stream));
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
-    Check(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    Check(factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr, &encoder));
     Check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
     Check(encoder->CreateNewFrame(&frame, nullptr));
     Check(frame->Initialize(nullptr));
     Check(frame->SetSize(image.width, image.height));
-    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    const auto expected=jpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+    auto format=expected;
     Check(frame->SetPixelFormat(&format));
-    if (format != GUID_WICPixelFormat32bppBGRA) Check(WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT);
-    Check(frame->WritePixels(image.height, image.width * 4, static_cast<UINT>(image.pixels.size()),
+    if (format!=expected) Check(WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT);
+    if (jpeg) {
+        ComPtr<IWICBitmap> bitmap;
+        Check(factory->CreateBitmapFromMemory(image.width,image.height,GUID_WICPixelFormat32bppBGRA,
+            image.width*4,static_cast<UINT>(image.pixels.size()),const_cast<BYTE*>(image.pixels.data()),&bitmap));
+        ComPtr<IWICFormatConverter> converter;
+        Check(factory->CreateFormatConverter(&converter));
+        Check(converter->Initialize(bitmap.Get(),expected,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+        Check(frame->WriteSource(converter.Get(),nullptr));
+    } else Check(frame->WritePixels(image.height,image.width*4,static_cast<UINT>(image.pixels.size()),
         const_cast<BYTE*>(image.pixels.data())));
     Check(frame->Commit());
     Check(encoder->Commit());
@@ -181,6 +184,15 @@ std::vector<std::uint8_t> EncodePng(const Image& image) {
     Check(stream->Read(result.data(), stat.cbSize.LowPart, &read));
     if (read != result.size()) Check(E_FAIL);
     return result;
+}
+std::vector<std::uint8_t> EncodeJpeg(const Image& image) { return EncodeWic(image,true); }
+std::vector<std::uint8_t> EncodePng(const Image& image) {
+#ifdef WINSHOT_USE_RUST_CORE
+    CoreBuffer png;
+    if (winshot_pixels_encode(CoreImage(image),WINSHOT_PNG,&png.value)!=WINSHOT_OK) Check(E_FAIL);
+    return {png.value.data,png.value.data+png.value.len};
+#else
+    return EncodeWic(image,false);
 #endif
 }
 

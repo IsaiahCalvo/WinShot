@@ -6,7 +6,8 @@ struct Shortcut {
     UINT modifiers{}, key{};
     bool operator==(const Shortcut&) const = default;
 };
-enum class ImageFormat { Png, Bmp };
+enum class ImageFormat { Png, Bmp, WebP, Jpeg };
+inline constexpr unsigned AnnotationColors[]{0xFF453A,0x30D158,0x0A84FF,0xFF9F0A,0x1C1C1E,0xFFFFFF};
 struct NativeSettings {
     std::array<Shortcut,10> shortcuts{};
     std::wstring folder;
@@ -18,6 +19,10 @@ struct NativeSettings {
     unsigned imageFormat{}, historyAge{}, recordingRate{}, gifRate{};
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
     unsigned historyEnabled{1}, ocrJoin{}, editorTopmost{}, screenshotPin{};
+    unsigned quickCorner{3}, quickScale{100}, quickDismiss{};
+    unsigned recordingQuality{}, cameraCorner{3};
+    std::array<unsigned,5> recordingInputs{};
+    unsigned annotateColor{}, annotateStroke{}, redactionStyle{}, sanitizedExport{1};
     std::wstring ocrLanguage;
     std::wstring name{L"WinShot X {kind} {date} {time}"};
 };
@@ -36,4 +41,7 @@ bool EditSettings(HWND owner, NativeSettings& candidate);
 void StoreSettings(const NativeSettings& settings);
 void TestSettings();
 void TestSettingsPersistence(PCWSTR base);
+void TestSettingsPage(ID3D11Device* device, unsigned page, PCWSTR base);
+PCWSTR ScreenshotExtension(unsigned format);
+bool WebPExportAvailable();
 }

@@ -1,0 +1,2 @@
+#define IDI_APPICON 101
+#define WINSHOT_NATIVE_VERSION L"0.1.0"

@@ -226,6 +226,7 @@ $baseline = [ordered]@{
         bytes = $binary.Length
         kib = [Math]::Round($binary.Length / 1KB, 3)
         mib = [Math]::Round($binary.Length / 1MB, 6)
+        sha256 = (Get-FileHash -LiteralPath $binary.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     startup = [ordered]@{
         method = 'Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.'
@@ -277,7 +278,7 @@ $baseline = [ordered]@{
 }
 $json = $baseline | ConvertTo-Json -Depth 12
 if (!$selfTestExit -and !$RustLibrary -and !$NoPublish) {
-    foreach ($name in 'native-baseline-v5.json', 'native-baseline.json') {
+    foreach ($name in 'native-baseline-v9.json', 'native-baseline.json') {
         $destination = Join-Path $PSScriptRoot $name
         [IO.File]::WriteAllText($destination, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     }

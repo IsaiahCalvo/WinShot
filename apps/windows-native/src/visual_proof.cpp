@@ -24,10 +24,12 @@ Image VisualFixture(ID3D11Device* device) {
         }
     });
 }
-void RenderVisualProof(const wchar_t* directory) {
+void RenderVisualProof(const wchar_t* directory, bool settingsOnly) {
     ComPtr<ID3D11Device> gpu;
     Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         nullptr, 0, D3D11_SDK_VERSION, &gpu, nullptr, nullptr));
+    RenderSettingsProof(gpu.Get(),directory);
+    if (settingsOnly) return;
     const auto save = [&](PCWSTR name, const Image& image) {
         const auto bytes = EncodePng(image);
         const auto path = std::wstring(directory) + L"\\" + name;

@@ -149,7 +149,8 @@ struct Tray {
             icon.dwState = icon.dwStateMask = NIS_HIDDEN;
         }
         icon.uCallbackMessage = TrayEvent;
-        icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        const auto dpi=GetDpiForWindow(window);
+        icon.hIcon=AppIcon(GetSystemMetricsForDpi(SM_CXSMICON,dpi),GetSystemMetricsForDpi(SM_CYSMICON,dpi));
         wcscpy_s(icon.szTip, L"WinShot X");
     }
     void RestoreIcon() {
@@ -563,6 +564,7 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
     tray.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, className, L"WinShot X", WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, instance, &tray);
     if (!tray.window) return 4;
+    SetAppWindowIcons(tray.window);
     trace.Mark(StartupTrace::Window);
     tray.PrepareIcon();
     IconStartup icon{trace, tray.icon, Handle{}};

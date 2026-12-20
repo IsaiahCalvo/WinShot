@@ -177,7 +177,7 @@ struct Encoder {
     bool hardware{};
     EncodeResult* profile{};
 
-    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate)
+    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate, unsigned quality=0)
         : gpu(device), width(w), height(h), rate(fps) {
         ComPtr<ID3D11DeviceContext> immediate;
         gpu->GetImmediateContext(&immediate);
@@ -209,7 +209,8 @@ struct Encoder {
         Check(MFCreateMediaType(&output));
         Check(MFCreateMediaType(&input));
         VideoType(output.Get(), MFVideoFormat_H264, w, h,rate);
-        Check(output->SetUINT32(MF_MT_AVG_BITRATE, w * h * 3));
+        constexpr UINT bitrateMultipliers[]{3,2,5};
+        Check(output->SetUINT32(MF_MT_AVG_BITRATE,w*h*bitrateMultipliers[quality]));
         VideoType(input.Get(), MFVideoFormat_NV12, w, h,rate);
         Check(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&allocator)));
         Check(allocator->SetDirectXManager(manager.Get()));
@@ -633,6 +634,7 @@ void OpenHud(Hud& hud, HWND owner) {
     hud.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,HudClass,L"WinShot X Recorder",WS_POPUP,
         0,0,HudWidth,HudHeight,owner,nullptr,instance,&hud);
     if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(hud.window);
     SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
     PositionHud(hud);
     RefreshHud(hud);
@@ -873,6 +875,8 @@ void TestRecordingAspects() {
 
 void Record(Desktop& desktop, HWND owner, RECT area) {
     Hud hud;
+    const auto& options=Settings();
+    for (size_t i=0;i<std::size(HudOptions);++i) hud.options[i]=options.recordingInputs[i]!=0;
     hud.area=area; hud.desktop=desktop.bounds;
     OpenHud(hud, owner);
     while (!hud.begin && !hud.closed) Pump(hud, true);
@@ -906,7 +910,6 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     dialog.lpstrDefExt = hud.gif ? L"gif" : L"mp4";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
-    const auto& options=Settings();
     const auto rate=hud.gif ? Rate : RecordingFps(options,false);
     const auto gifRate=RecordingFps(options,true);
     const auto gifFrameLimit=std::min(833ULL*rate,10000ULL*rate/gifRate);
@@ -915,7 +918,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     std::unique_ptr<Loopback> audio;
     if (!hud.gif && (hud.options[0] || hud.options[1])) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
     RecordingFile output(path);
-    Encoder encoder(base->device.Get(), output.temporary.c_str(), Width(area), Height(area), bool(audio),rate);
+    Encoder encoder(base->device.Get(),output.temporary.c_str(),Width(area),Height(area),
+        bool(audio),rate,options.recordingQuality);
     auto frame = Texture(base->device.Get(), Width(area), Height(area), DXGI_FORMAT_B8G8R8A8_UNORM,
         D3D11_BIND_RENDER_TARGET);
     auto frameInput = encoder.InputView(frame.Get());
@@ -995,8 +999,9 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
             auto webcam = PollCamera(*camera);
             D3D11_TEXTURE2D_DESC size{};
             webcam->GetDesc(&size);
-            context->CopySubresourceRegion(frame.Get(), 0, Width(area) - size.Width, Height(area) - size.Height,
-                0, webcam, 0, nullptr);
+            const auto x=options.cameraCorner&1 ? Width(area)-size.Width : 0;
+            const auto y=options.cameraCorner&2 ? Height(area)-size.Height : 0;
+            context->CopySubresourceRegion(frame.Get(),0,x,y,0,webcam,0,nullptr);
         }
         POINT pointer{};
         if (GetCursorPos(&pointer) && PtInRect(&area, pointer)) {

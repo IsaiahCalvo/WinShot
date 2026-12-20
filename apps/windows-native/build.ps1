@@ -36,7 +36,12 @@ $batch = @"
 @echo off
 call "$vcvars" >nul
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++20 /permissive- /W4 /EHsc /utf-8 $opt /GL /Gy /Gw /$Runtime /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX $rustFlags /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" $($sources -join ' ') /link /OUT:WinShotX.Native.exe /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /LTCG /OPT:REF /OPT:ICF /DEBUG:NONE $delayFlags delayimp.lib user32.lib shell32.lib gdi32.lib advapi32.lib dwmapi.lib ole32.lib oleaut32.lib uuid.lib runtimeobject.lib d3d11.lib dxgi.lib dcomp.lib d2d1.lib dwrite.lib windowscodecs.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib shlwapi.lib comdlg32.lib $rustLink
+pushd "$PSScriptRoot\src"
+rc /nologo /fo "$out\winshot.res" winshot.rc
+if errorlevel 1 exit /b 1
+popd
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++20 /permissive- /W4 /EHsc /utf-8 $opt /GL /Gy /Gw /$Runtime /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX $rustFlags /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" $($sources -join ' ') winshot.res /link /OUT:WinShotX.Native.exe /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /LTCG /OPT:REF /OPT:ICF /DEBUG:NONE $delayFlags delayimp.lib user32.lib shell32.lib gdi32.lib advapi32.lib dwmapi.lib ole32.lib oleaut32.lib uuid.lib runtimeobject.lib d3d11.lib dxgi.lib dcomp.lib d2d1.lib dwrite.lib windowscodecs.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib shlwapi.lib comdlg32.lib $rustLink
 exit /b %errorlevel%
 "@
 $compile = Join-Path $out 'compile.cmd'

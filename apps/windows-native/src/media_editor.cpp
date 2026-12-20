@@ -311,6 +311,7 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
     const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, MediaClass, gif ? L"WinShot X GIF Editor" : L"WinShot X Video Trimmer",
         WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, gif ? 700 : 760, gif ? 560 : 600, nullptr, nullptr, instance, nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(window);
     editor->window = window;
     ui::DarkTitle(window);
     try { AddControls(*editor); editor->Read(); }

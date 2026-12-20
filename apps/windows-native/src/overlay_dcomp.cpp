@@ -371,6 +371,7 @@ std::unique_ptr<Pane> CreatePane(Selector& state, Display& display) {
     pane.window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, ClassName, L"",
         WS_POPUP, pane.bounds.left, pane.bounds.top, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), &state);
     if (!pane.window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(pane.window);
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory2> factory;

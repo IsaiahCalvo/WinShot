@@ -5,6 +5,7 @@
 #include <windowsx.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <wincodec.h>
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -36,6 +37,7 @@ HWND Control(HWND parent, PCWSTR kind, PCWSTR label, DWORD style, int x, int y, 
 
 constexpr UINT OcrId = 14, CloseId = 15, NewColorId = 16, ColorSettingsId = 17, RecentId = 30;
 constexpr int CardWidth = 192, CaptureHeight = 120, ColorWidth = 440, ColorHeight = 259;
+constexpr UINT_PTR DismissCardTimer=1;
 struct CardButton { UINT id; ui::Icon icon; RECT box; };
 constexpr CardButton CaptureButtons[]{
     {PinId,ui::Icon::CardPin,{9,9,37,37}}, {CloseId,ui::Icon::CardClose,{155,9,183,37}},
@@ -156,6 +158,7 @@ struct Card {
     bool dragReady{};
     POINT dragStart{};
     int active{};
+    int scale{100};
     void Refresh(HWND window) {
         surface = PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),active,hover,!recording.empty());
         InvalidateRect(window, nullptr, FALSE);
@@ -201,31 +204,44 @@ void ArrangeCaptures(HMONITOR monitor) {
     MONITORINFO info{sizeof(info)};
     if (!GetMonitorInfoW(monitor,&info)) return;
     const auto& windows=OpenCaptures();
-    int index=0, bottom=info.rcWork.bottom;
+    const auto corner=Settings().quickCorner;
+    const bool right=(corner&1)!=0, bottom=(corner&2)!=0;
+    int index=0, edge=bottom ? info.rcWork.bottom : info.rcWork.top;
     for (auto it=windows.rbegin(); it!=windows.rend(); ++it) {
         const auto window=*it;
         const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
         if (!card || card->monitor!=monitor) continue;
         const auto dpi=GetDpiForWindow(window);
-        const int w=MulDiv(CardWidth,dpi,96), h=MulDiv(CaptureHeight,dpi,96);
+        const int w=MulDiv(CardWidth,dpi*card->scale,9600), h=MulDiv(CaptureHeight,dpi*card->scale,9600);
         const int margin=MulDiv(16,dpi,96);
-        if (index==0) bottom-=margin;
-        if (index>=5 || bottom-h<info.rcWork.top+margin) ShowWindow(window,SW_HIDE);
-        else SetWindowPos(window,HWND_TOPMOST,info.rcWork.right-w-margin,bottom-h,w,h,
-            SWP_NOACTIVATE|SWP_SHOWWINDOW);
-        bottom-=h+MulDiv(12,dpi,96);
+        if (index==0) edge+=bottom ? -margin : margin;
+        const int y=bottom ? edge-h : edge;
+        if (index>=5 || y<info.rcWork.top+margin || y+h>info.rcWork.bottom-margin) ShowWindow(window,SW_HIDE);
+        else SetWindowPos(window,HWND_TOPMOST,right ? info.rcWork.right-w-margin : info.rcWork.left+margin,
+            y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        const auto step=h+MulDiv(12,dpi,96);
+        edge+=bottom ? -step : step;
         ++index;
     }
 }
 POINT CardClient(HWND window,LPARAM value) {
-    const auto dpi=GetDpiForWindow(window);
-    return {MulDiv(GET_X_LPARAM(value),96,dpi),MulDiv(GET_Y_LPARAM(value),96,dpi)};
+    RECT r{};
+    GetClientRect(window,&r);
+    const auto card=reinterpret_cast<const Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    return {MulDiv(GET_X_LPARAM(value),card->color ? ColorWidth : CardWidth,Width(r)),
+        MulDiv(GET_Y_LPARAM(value),card->color ? ColorHeight : CaptureHeight,Height(r))};
 }
 LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     auto card = reinterpret_cast<Card*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (!card) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case WM_TIMER:
+            if (wp==DismissCardTimer && !card->hover && !card->dragReady) {
+                KillTimer(window,DismissCardTimer);
+                DestroyWindow(window);
+            }
+            return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
             const auto dc = BeginPaint(window, &paint);
@@ -333,6 +349,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     card->recording=std::move(recording);
     card->color = color;
     card->owner = owner;
+    if (!color) card->scale=int(Settings().quickScale);
     if (card->color) {
         const auto& p = card->image.pixels;
         AddColor(RecentColors(), DWORD(p[2])<<16 | DWORD(p[1])<<8 | p[0]);
@@ -355,8 +372,10 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
         monitor.rcWork.right - Width(size) - 16, monitor.rcWork.bottom - Height(size) - 16,
         Width(size), Height(size), nullptr, nullptr, instance, nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(window);
     const auto dpi=GetDpiForWindow(window);
-    const int w=MulDiv(Width(size),dpi,96), h=MulDiv(Height(size),dpi,96), inset=MulDiv(16,dpi,96);
+    const int w=MulDiv(Width(size),dpi*card->scale,9600), h=MulDiv(Height(size),dpi*card->scale,9600);
+    const int inset=MulDiv(16,dpi,96);
     const int corner=MulDiv(22,dpi,96);
     SetWindowPos(window,nullptr,monitor.rcWork.right-w-inset,monitor.rcWork.bottom-h-inset,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
     auto region=CreateRoundRectRgn(0,0,w+1,h+1,corner,corner);
@@ -368,7 +387,10 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     if (!isColor) OpenCaptures().push_back(window);
     SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(card.release()));
     if (isColor) ShowWindow(window,SW_SHOWNOACTIVATE);
-    else ArrangeCaptures(display);
+    else {
+        ArrangeCaptures(display);
+        if (Settings().quickDismiss) SetTimer(window,DismissCardTimer,8000,nullptr);
+    }
 }
 bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t size, bool replace=true) {
     GUID id{};
@@ -427,12 +449,25 @@ LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 
 void QuickAccess(Image image) { OpenCard(std::move(image)); }
 void RecordingCard(Image preview,const std::wstring& path) { OpenCard(std::move(preview),false,nullptr,path); }
+PCWSTR ScreenshotExtension(unsigned format) {
+    constexpr PCWSTR extensions[]{L".png",L".bmp",L".webp",L".jpg"};
+    if (format==unsigned(ImageFormat::WebP) && !WebPExportAvailable()) return extensions[0];
+    return format<std::size(extensions) ? extensions[format] : extensions[0];
+}
+bool WebPExportAvailable() {
+#ifdef WINSHOT_USE_RUST_CORE
+    return true;
+#else
+    return false;
+#endif
+}
 static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time) {
-    const bool bmp=settings.imageFormat==unsigned(ImageFormat::Bmp);
-    const auto extension=bmp ? L".bmp" : L".png";
+    auto format=ImageFormat(settings.imageFormat);
+    if (format==ImageFormat::WebP && !WebPExportAvailable()) format=ImageFormat::Png;
+    const auto extension=ScreenshotExtension(unsigned(format));
     const auto name=CaptureFilename(settings.name,L"capture",L"",time);
     std::vector<std::uint8_t> bytes;
-    if (bmp) {
+    if (format==ImageFormat::Bmp) {
         const auto size=image.pixels.size();
         constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);
         if (size>MAXDWORD-offset) Check(E_INVALIDARG);
@@ -443,7 +478,15 @@ static std::wstring ExportScreenshot(const NativeSettings& settings,const Image&
         memcpy(bytes.data(),&header,sizeof(header));
         memcpy(bytes.data()+sizeof(header),&info,sizeof(info));
         memcpy(bytes.data()+offset,image.pixels.data(),size);
-    } else bytes=EncodePng(image);
+    } else if (format==ImageFormat::Jpeg) bytes=EncodeJpeg(image);
+#ifdef WINSHOT_USE_RUST_CORE
+    else if (format==ImageFormat::WebP) {
+        CoreBuffer encoded;
+        if (winshot_pixels_encode(CoreImage(image),WINSHOT_LOSSLESS_WEBP,&encoded.value)!=WINSHOT_OK) Check(E_FAIL);
+        bytes.assign(encoded.value.data,encoded.value.data+encoded.value.len);
+    }
+#endif
+    else bytes=EncodePng(image);
     for (unsigned suffix=0;suffix<100;++suffix) {
         const auto stem=suffix ? name+L" ("+std::to_wstring(suffix)+L")" : name;
         const auto path=settings.folder+L"\\"+stem+extension;
@@ -526,6 +569,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     state.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name, L"Scrolling capture", WS_POPUP | WS_CAPTION | WS_SYSMENU,
         area.left, area.top, 416, 130, owner, nullptr, instance, &state);
     if (!state.window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(state.window);
     const auto status = Control(state.window, L"STATIC", L"Scroll down, leaving some of the last frame visible.", SS_LEFT,
         12, 10, 386, 32, 0);
     Control(state.window, L"BUTTON", L"Add frame", BS_PUSHBUTTON, 12, 50, 117, 29, 1);
@@ -587,25 +631,56 @@ void TestConfiguredExport(PCWSTR base, unsigned control) {
     const auto png=folder+L"\\capture 03.04.05.png";
     const auto collision=folder+L"\\capture 03.04.05 (1).png";
     const auto bmp=folder+L"\\capture 03.04.05.bmp";
+    const auto jpg=folder+L"\\capture 03.04.05.jpg";
+    const auto webp=folder+L"\\capture 03.04.05.webp";
     struct Cleanup {
-        const std::wstring &dir,&config,&first,&second,&third;
+        const std::wstring &dir,&config,&first,&second,&third,&fourth,&fifth;
         ~Cleanup() {
-            for (const auto* file : {&config,&first,&second,&third}) DeleteFileW(file->c_str());
+            for (const auto* file : {&config,&first,&second,&third,&fourth,&fifth}) DeleteFileW(file->c_str());
             RemoveDirectoryW(dir.c_str());
         }
-    } cleanup{folder,ini,png,collision,bmp};
+    } cleanup{folder,ini,png,collision,bmp,jpg,webp};
     auto settings=DefaultSettings();
     settings.folder=folder;
     settings.name=L"{KIND} {TIME}";
-    settings.imageFormat=control==2 ? unsigned(ImageFormat::Bmp) : unsigned(ImageFormat::Png);
+    const auto format=control==2 ? ImageFormat::Bmp : control==3 ? ImageFormat::Jpeg :
+        control==4 ? ImageFormat::WebP : ImageFormat::Png;
+    settings.imageFormat=unsigned(format);
     WriteSettingsFile(ini,settings);
     const auto reopened=ReadSettingsFile(ini);
     const SYSTEMTIME time{2026,12,0,19,3,4,5,0};
     const Image scene{2,1,{70,80,90,255,1,2,3,255}};
-    const auto expected=control==2 ? bmp : png;
+    const auto expected=format==ImageFormat::Bmp ? bmp : format==ImageFormat::Jpeg ? jpg :
+        format==ImageFormat::WebP ? webp : png;
     const auto path=ExportScreenshot(reopened,scene,time);
     if (path!=expected || reopened.folder!=folder || reopened.name!=settings.name ||
-        reopened.imageFormat!=settings.imageFormat || DecodeLocalImage(path.c_str()).pixels!=scene.pixels) Check(E_FAIL);
+        reopened.imageFormat!=settings.imageFormat) Check(E_FAIL);
+    if (format==ImageFormat::Jpeg || format==ImageFormat::WebP) {
+        Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
+        LARGE_INTEGER size{};
+        if (!file || !GetFileSizeEx(file.value,&size) || size.QuadPart<12 || size.QuadPart>65536) Check(E_FAIL);
+        std::vector<BYTE> bytes(size.LowPart);
+        DWORD read{};
+        if (!ReadFile(file.value,bytes.data(),size.LowPart,&read,nullptr) || read!=size.LowPart) Check(E_FAIL);
+        if (format==ImageFormat::Jpeg) {
+            const auto decoded=DecodeLocalImage(path.c_str());
+            if (bytes[0]!=0xFF || bytes[1]!=0xD8 || decoded.width!=scene.width || decoded.height!=scene.height)
+                Check(E_FAIL);
+        }
+#ifdef WINSHOT_USE_RUST_CORE
+        else {
+            winshot_raster decoded{};
+            if (winshot_pixels_decode(bytes.data(),bytes.size(),WINSHOT_LOSSLESS_WEBP,&decoded)!=WINSHOT_OK) Check(E_FAIL);
+            CoreBuffer pixels;
+            pixels.value=decoded.buffer;
+            if (memcmp(bytes.data()+8,"WEBP",4) || decoded.width!=scene.width || decoded.height!=scene.height ||
+                decoded.buffer.len!=scene.pixels.size() || memcmp(decoded.buffer.data,scene.pixels.data(),scene.pixels.size()))
+                Check(E_FAIL);
+        }
+#endif
+        return;
+    }
+    if (DecodeLocalImage(path.c_str()).pixels!=scene.pixels) Check(E_FAIL);
     if (control==2) {
         Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
         char magic[2]{};

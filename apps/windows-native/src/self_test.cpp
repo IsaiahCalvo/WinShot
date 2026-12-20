@@ -544,10 +544,9 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     settingsVisual.Run([&] {
         requireDevice();
         const auto image=SettingsVisual(gpu.Get());
-        proof(image,660,720);
-        expectPixel(image,200,166,0x0A84FF);
-        expectPixel(image,176,533,0x0A84FF);
-        expectPixel(image,589,647,0x0A73E0);
+        proof(image,936,724);
+        expectPixel(image,170,119,0x0A84FF);
+        expectPixel(image,205,350,0x1C1C1E);
     });
     historyVisual.Run([&] {
         requireDevice();
@@ -616,8 +615,21 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
 #endif
     struct NativeCheck { const char* id; std::function<void()> test; Result result{}; };
     NativeCheck nativeChecks[]{
+        {"app_icon_resource_16_32_48_256",TestAppIcon},
+        {"settings_v2_general",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),0,report); }},
+        {"settings_v2_shortcuts",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),1,report); }},
+        {"settings_v2_quick_access",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),2,report); }},
+        {"settings_v2_recording",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),3,report); }},
+        {"settings_v2_screenshots",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),4,report); }},
+        {"settings_v2_annotate",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),5,report); }},
+        {"settings_v2_advanced",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),6,report); }},
+        {"settings_v2_about",[&]{ requireDevice(); TestSettingsPage(gpu.Get(),7,report); }},
         {"CFG-001",[&]{ TestConfiguredExport(report,1); }},
         {"CFG-002",[&]{ TestConfiguredExport(report,2); }},
+        {"settings_v2_export_jpeg",[&]{ TestConfiguredExport(report,3); }},
+#ifdef WINSHOT_USE_RUST_CORE
+        {"settings_v2_export_webp",[&]{ TestConfiguredExport(report,4); }},
+#endif
         {"CFG-003",[&]{ TestShortcutBinding(report,0,Action::Region); }},
         {"CFG-004",[&]{ TestShortcutBinding(report,7,Action::Window); }},
         {"CFG-005",[&]{ TestShortcutBinding(report,1,Action::Fullscreen); }},

@@ -31,6 +31,10 @@ struct Image {
     UINT width{}, height{};
     std::vector<std::uint8_t> pixels;
 };
+HICON AppIcon(int width, int height);
+void SetAppWindowIcons(HWND window);
+Image AppIconPixels(unsigned size);
+void TestAppIcon();
 struct Display {
     RECT bounds{};
     HMONITOR monitor{};
@@ -62,6 +66,7 @@ bool PollWgc(WgcStream& stream, Display& display);
 ComPtr<ID3D11Texture2D> Texture(ID3D11Device* device, UINT width, UINT height,
     DXGI_FORMAT format, UINT bind, D3D11_USAGE usage = D3D11_USAGE_DEFAULT, UINT cpu = 0);
 std::vector<std::uint8_t> EncodePng(const Image& image);
+std::vector<std::uint8_t> EncodeJpeg(const Image& image);
 void CopyImage(HWND owner, const Image& image);
 void CopyText(HWND owner, const std::wstring& text);
 std::wstring ColorAt(const Image& image);
@@ -134,7 +139,7 @@ void TestCaptureActions();
 void TestConfiguredExport(PCWSTR base, unsigned control);
 void TestHistorySettings(PCWSTR base, unsigned control);
 void TestCardLayout();
-void RenderVisualProof(const wchar_t* directory);
+void RenderVisualProof(const wchar_t* directory, bool settingsOnly=false);
 void TestRedactions(ID3D11Device* device);
 double TestEditor(ID3D11Device* device);
 struct EncodeResult {

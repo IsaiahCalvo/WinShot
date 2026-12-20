@@ -1,7 +1,11 @@
 #include "settings.hpp"
 #include "chrome.hpp"
+#include "resource.h"
+#include "rust_core.hpp"
 #include <dwmapi.h>
 #include <shlobj.h>
+#include <shellapi.h>
+#include <mfapi.h>
 #include <algorithm>
 #include <cwctype>
 #include <optional>
@@ -49,7 +53,7 @@ struct Option {
     unsigned row;
 };
 const Option Options[]{
-    {Screenshots,L"ImageFormat",L"Image format",&NativeSettings::imageFormat,{L"PNG",L"BMP"},0},
+    {Screenshots,L"ImageFormat",L"Image format",&NativeSettings::imageFormat,{L"PNG",L"BMP",L"WebP",L"JPEG"},0},
     {Screenshots,L"ScreenshotPin",L"Pin after capture",&NativeSettings::screenshotPin,{L"Off",L"On"},1},
     {Screenshots,L"CrosshairMode",L"Crosshair mode",&NativeSettings::crosshairMode,{L"Hold Ctrl",L"Always",L"Never"},2},
     {Screenshots,L"ShowCrosshair",L"Show crosshair",&NativeSettings::showCrosshair,{L"Off",L"On"},3},
@@ -63,6 +67,19 @@ const Option Options[]{
     {Annotate,L"EditorTopmost",L"Keep editor above other windows",&NativeSettings::editorTopmost,{L"Off",L"On"},0},
     {Advanced,L"OcrJoin",L"Join OCR text into one line",&NativeSettings::ocrJoin,{L"Off",L"On"},1},
 };
+struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
+constexpr NumberSetting NewSettings[]{
+    {L"QuickCorner",&NativeSettings::quickCorner,0,3},
+    {L"QuickScale",&NativeSettings::quickScale,75,150},
+    {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
+    {L"RecordingQuality",&NativeSettings::recordingQuality,0,2},
+    {L"CameraCorner",&NativeSettings::cameraCorner,0,3},
+    {L"AnnotateColor",&NativeSettings::annotateColor,0,5},
+    {L"AnnotateStroke",&NativeSettings::annotateStroke,0,3},
+    {L"RedactionStyle",&NativeSettings::redactionStyle,0,2},
+    {L"SanitizedExport",&NativeSettings::sanitizedExport,0,1},
+};
+constexpr PCWSTR InputKeys[]{L"RecordMic",L"RecordSystemAudio",L"RecordCamera",L"RecordClicks",L"RecordKeystrokes"};
 NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
     auto result = DefaultSettings();
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return result;
@@ -92,6 +109,10 @@ NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
         const auto value=read(option.key,result.*option.value);
         if (value<option.labels.size()) result.*option.value=value;
     }
+    for (const auto& item : NewSettings)
+        result.*item.value=std::clamp(read(item.key,result.*item.value),item.low,item.high);
+    for (size_t i=0;i<std::size(InputKeys);++i)
+        result.recordingInputs[i]=read(InputKeys[i],0)!=0;
     GetPrivateProfileStringW(L"Native",L"OcrLanguage",L"",text,DWORD(std::size(text)),path.c_str());
     result.ocrLanguage=text;
     return result;
@@ -100,322 +121,7 @@ NativeSettings ReadSettings(bool trayOnly=false) {
     const auto folder = SettingsFolder();
     return folder.empty() ? DefaultSettings() : ReadFile(folder+L"\\Native.ini",trayOnly);
 }
-constexpr UINT RestoreDefaults=312, Browse=313;
-constexpr float ContentTop=72, ContentBottom=625;
-struct Tab { PCWSTR label; ui::Icon icon; float center, width; };
-constexpr Tab Tabs[]{
-    {L"General",ui::Icon::Gear,63,44}, {L"Shortcuts",ui::Icon::Keyboard,131,50},
-    {L"Quick Access",ui::Icon::TaskView,209,68}, {L"Recording",ui::Icon::Video,289,62},
-    {L"Screenshots",ui::Icon::Camera,367,70}, {L"Annotate",ui::Icon::Pen,443,57},
-    {L"Advanced",ui::Icon::Sliders,513,58}, {L"About",ui::Icon::Info,582,44}};
-constexpr PCWSTR Actions[]{L"Show the Quick Access card",L"Copy file to clipboard",
-    L"Save to export location",L"Open the annotation editor"};
-constexpr float BehaviorRows[]{146,172,198,260,378};
-constexpr float MatrixRow(size_t i) { return 534+30*float(i); }
-struct Dialog {
-    NativeSettings values;
-    std::array<HWND,std::size(Fields)> keys{};
-    HWND folder{}, name{}, browse{}, language{};
-    std::array<HWND,std::size(Options)> choices{};
-    std::vector<std::wstring> languages;
-    bool accept{};
-    unsigned page{};
-    int scroll{};
-    Graphics graphics;
-    ComPtr<ID3D11Device> device;
-    Image surface;
-};
-void Checkbox(Graphics& g, float x, float y, bool checked) {
-    const D2D1_RECT_F box{x,y-9,x+18,y+9};
-    g.Round(box,5,checked ? ui::Accent : ui::Field);
-    if (checked) ui::Glyph(g,ui::Icon::Check,box,15);
-    else ui::Outline(g,box,5,D2D1::ColorF(0xFFFFFF,.05f));
-}
-Image SettingsPixels(Dialog& dialog, bool proof=false) {
-    auto& g=dialog.graphics;
-    g.draw->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    const auto label=ui::Format(g,12), heading=ui::Format(g,13,false,true), center=ui::Format(g,11,true);
-    const auto caption=ui::Format(g,11);
-    const auto body=D2D1::ColorF(0x242426), background=D2D1::ColorF(0x1B1B1D);
-    const auto field=D2D1::ColorF(0x363638), border=D2D1::ColorF(0xFFFFFF,.78f);
-    return RenderPixels(g,dialog.device.Get(),660,720,[&] {
-        g.draw->Clear(D2D1::ColorF(0x131313));
-        g.Fill({0,0,660,ContentTop},background);
-        g.Fill({0,71,660,72},border);
-        for (size_t i=0;i<std::size(Tabs);++i) {
-            const auto& tab=Tabs[i];
-            const auto left=tab.center-tab.width/2, right=tab.center+tab.width/2;
-            if (dialog.page==i) g.Round({left,17,right,55},8,field);
-            ui::Glyph(g,tab.icon,{left,17,right,36},14,ui::Muted);
-            ui::Text(g,tab.label,{left,37,right,55},center.Get(),ui::Muted);
-        }
-        g.draw->PushAxisAlignedClip({0,ContentTop,660,ContentBottom},D2D1_ANTIALIAS_MODE_ALIASED);
-        const auto offset=float(dialog.scroll);
-        const auto at=[&](float l,float t,float r,float b) { return D2D1_RECT_F{l,t-offset,r,b-offset}; };
-        const auto card=[&](float top,float bottom,PCWSTR title) {
-            const auto box=at(20,top,626,bottom);
-            g.Round(box,16,body);
-            ui::Outline(g,box,16,border);
-            ui::Text(g,title,at(35,top+21,610,top+47),heading.Get(),ui::Muted);
-        };
-        if (dialog.page==General) {
-            card(83,402,L"App behavior");
-            constexpr PCWSTR names[]{L"Startup",L"Updates",L"Sounds",L"System tray",L"Desktop icons"};
-            constexpr PCWSTR captions[]{L"Start at login",L"Check for updates on startup",L"Play sounds",
-                L"Show icon",L"Hide while capturing"};
-            for (size_t i=0;i<std::size(BehaviorRows);++i) {
-                const auto y=BehaviorRows[i];
-                ui::Text(g,names[i],at(35,y-12,183,y+12),label.Get(),ui::Muted);
-                Checkbox(g,197,y-offset,dialog.values.*BehaviorFlags[i]);
-                ui::Text(g,captions[i],at(223,y-12,610,y+12),label.Get());
-            }
-            ui::Text(g,L"Shutter sound",at(35,215,183,243),label.Get(),ui::Muted);
-            g.Round(at(197,215,611,243),10,field);
-            ui::Text(g,SoundNames[dialog.values.shutterSound],at(207,215,580,243),label.Get());
-            ui::Glyph(g,ui::Icon::ChevronDown,at(587,215,611,243),12,ui::Muted);
-            ui::Text(g,L"With the icon hidden, your shortcuts still work and winshot://settings reopens this",
-                at(197,271,610,291),caption.Get(),ui::Muted);
-            ui::Text(g,L"window.",at(197,289,610,307),caption.Get(),ui::Muted);
-            g.Fill(at(35,318,611,319),ui::Hairline);
-            ui::Text(g,L"Export location",at(35,331,183,361),label.Get(),ui::Muted);
-            g.Round(at(197,331,511,361),10,field);
-            if (proof) {
-                ui::Text(g,dialog.values.folder,at(216,331,508,361),label.Get());
-                g.Round(at(523,331,607,361),10,ui::Raised);
-                ui::Outline(g,at(523,331,607,361),10);
-                ui::Text(g,L"Browse...",at(523,331,607,361),center.Get());
-            }
-            card(411,655,L"After capture");
-            ui::Text(g,L"Every action you tick runs. Nothing is exclusive.",at(35,457,610,480),caption.Get(),ui::Muted);
-        }
-        if (dialog.page==General || dialog.page==RecordingPage || dialog.page==Screenshots || dialog.page==QuickAccessPage) {
-            const auto matrixY=dialog.page==General ? 0.0f : -365.0f;
-            if (dialog.page!=General) card(83,292,Tabs[dialog.page].label);
-            const bool shots=dialog.page!=RecordingPage, videos=dialog.page!=Screenshots;
-            g.Round(at(135,490+matrixY,511,642+matrixY),9,body);
-            g.Round(at(135,490+matrixY,511,519+matrixY),9,ui::Raised);
-            ui::Outline(g,at(135,490+matrixY,511,642+matrixY),9);
-            if (shots) ui::Text(g,L"Screenshot",at(135,490+matrixY,219,519+matrixY),center.Get(),ui::Muted);
-            if (videos) ui::Text(g,L"Recording",at(219,490+matrixY,299,519+matrixY),center.Get(),ui::Muted);
-            ui::Text(g,L"Action",at(312,490+matrixY,511,519+matrixY),caption.Get(),ui::Muted);
-            for (size_t i=0;i<std::size(Actions);++i) {
-                const auto y=MatrixRow(i)+matrixY;
-                if (shots) Checkbox(g,168,y-offset,dialog.values.screenshot[i]);
-                if (videos && i!=2) Checkbox(g,250,y-offset,dialog.values.recording[i]);
-                if (videos && i==2) ui::Text(g,L"\u2014",at(247,y-12,271,y+12),center.Get(),ui::Muted);
-                ui::Text(g,Actions[i],at(312,y-12,505,y+12),label.Get());
-            }
-        } else if (dialog.page==Shortcuts) {
-            card(83,569,L"Global shortcuts");
-            for (size_t i=0;i<dialog.keys.size();++i) {
-                const float y=143+42*float(i);
-                ui::Text(g,Fields[i],at(35,y,193,y+28),label.Get(),ui::Muted);
-                g.Round(at(197,y,377,y+28),9,field);
-                if (proof) ui::Text(g,ShortcutText(dialog.values.shortcuts[i]),at(216,y,370,y+28),label.Get());
-            }
-        } else if (dialog.page==Advanced) {
-            card(83,224,L"Export settings");
-            ui::Text(g,L"Filename template",at(35,143,193,173),label.Get(),ui::Muted);
-            g.Round(at(197,143,611,173),9,field);
-            ui::Text(g,L"{kind}   {date}   {time}",at(197,179,610,205),label.Get(),ui::Muted);
-        } else if (dialog.page==Annotate || dialog.page==About) {
-            card(83,181,dialog.page==About ? L"WinShot X" : L"Annotation editor");
-            ui::Text(g,dialog.page==About ? L"Native Windows edition" : L"Open the editor and press Ctrl+/ for shortcuts.",
-                at(35,137,611,157),label.Get(),ui::Muted);
-        }
-        for (const auto& option : Options) if (dialog.page==option.page) {
-            const float y=324.0f+38.0f*option.row;
-            ui::Text(g,option.label,at(35,y,310,y+28),label.Get(),ui::Muted);
-        }
-        if (dialog.page==Advanced)
-            ui::Text(g,L"OCR language",at(35,324,310,352),label.Get(),ui::Muted);
-        if (dialog.page==General)
-            g.Round({633,85+offset,638,540+offset},3,border);
-        g.draw->PopAxisAlignedClip();
-        g.Fill({20,629,626,631},border);
-        if (proof) {
-            const auto button=[&](PCWSTR text,D2D1_RECT_F box,bool primary) {
-                g.Round(box,7,primary ? ui::Primary : ui::Raised);
-                if (!primary) ui::Outline(g,box,7,border);
-                const auto format=ui::Format(g,12,true);
-                ui::Text(g,text,box,format.Get());
-            };
-            button(L"Restore defaults",{24,640,149,670},false);
-            button(L"Close",{486,640,550,670},false);
-            button(L"Done",{560,642,620,668},true);
-        }
-    });
-}
-void Layout(HWND window, Dialog& dialog, unsigned page) {
-    if (dialog.page!=page) dialog.scroll=0;
-    dialog.page=page;
-    for (auto key : dialog.keys) ShowWindow(key,page==Shortcuts ? SW_SHOWNA : SW_HIDE);
-    const auto general=page==General;
-    MoveWindow(dialog.folder,216,337-dialog.scroll,279,19,TRUE);
-    MoveWindow(dialog.browse,523,331-dialog.scroll,84,30,TRUE);
-    ShowWindow(dialog.folder,general ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(dialog.browse,general ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(dialog.name,page==Advanced ? SW_SHOWNA : SW_HIDE);
-    for (size_t i=0;i<std::size(Options);++i)
-        ShowWindow(dialog.choices[i],page==Options[i].page ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(dialog.language,page==Advanced ? SW_SHOWNA : SW_HIDE);
-    dialog.surface=SettingsPixels(dialog);
-    InvalidateRect(window,nullptr,FALSE);
-}
-std::wstring ControlText(HWND hwnd) {
-    std::wstring text(size_t(GetWindowTextLengthW(hwnd))+1,L'\0');
-    text.resize(GetWindowTextW(hwnd,text.data(),int(text.size())));
-    return text;
-}
-LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
-    const auto dialog = reinterpret_cast<Dialog*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-    if (!dialog) return DefWindowProcW(window,message,wp,lp);
-    if (message==WM_KEYDOWN && dialog->page==General && (wp==VK_NEXT || wp==VK_PRIOR)) {
-        dialog->scroll=wp==VK_NEXT ? 48 : 0;
-        Layout(window,*dialog,General);
-        return 0;
-    }
-    if (message==WM_KEYDOWN && wp==VK_ESCAPE) { DestroyWindow(window); return 0; }
-    if (message==WM_CTLCOLOREDIT) return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),true));
-    if (message==WM_DRAWITEM) {
-        const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
-        ui::DarkButton(item,item.CtlID==IDOK);
-        return TRUE;
-    }
-    if (message==WM_PAINT) {
-        PAINTSTRUCT paint{};
-        const auto dc=BeginPaint(window,&paint);
-        ui::Blit(dc,dialog->surface,{0,0,660,720});
-        EndPaint(window,&paint);
-        return 0;
-    }
-    if (message==WM_MOUSEWHEEL && dialog->page==General) {
-        dialog->scroll=std::clamp(dialog->scroll-GET_WHEEL_DELTA_WPARAM(wp)/3,0,48);
-        Layout(window,*dialog,General);
-        return 0;
-    }
-    if (message==WM_LBUTTONUP) {
-        const float x=float(GET_X_LPARAM(lp)), y=float(GET_Y_LPARAM(lp));
-        if (y<ContentTop) {
-            for (unsigned i=0;i<std::size(Tabs);++i)
-                if (std::abs(x-Tabs[i].center)<=Tabs[i].width/2) { Layout(window,*dialog,i); break; }
-        } else if (dialog->page==General && x>=630 && y<ContentBottom) {
-            dialog->scroll=y>312 ? 48 : 0;
-            Layout(window,*dialog,General);
-        } else if (y<ContentBottom) {
-            const auto row=y+float(dialog->scroll);
-            if (dialog->page==General) {
-                for (size_t i=0;i<std::size(BehaviorRows);++i)
-                    if (x>=197 && x<495 && std::abs(row-BehaviorRows[i])<=10)
-                        dialog->values.*BehaviorFlags[i]=!(dialog->values.*BehaviorFlags[i]);
-                if (x>=197 && x<611 && row>=215 && row<243) {
-                    if (auto menu=CreatePopupMenu()) {
-                        for (UINT i=0;i<std::size(SoundNames);++i)
-                            AppendMenuW(menu,MF_STRING|(i==dialog->values.shutterSound ? MF_CHECKED : 0),i+1,SoundNames[i]);
-                        POINT point{197,243-dialog->scroll};
-                        ClientToScreen(window,&point);
-                        const auto choice=TrackPopupMenu(menu,TPM_RETURNCMD,point.x,point.y,0,window,nullptr);
-                        DestroyMenu(menu);
-                        if (choice) dialog->values.shutterSound=choice-1;
-                    }
-                }
-            }
-            if (dialog->page==General || dialog->page==RecordingPage ||
-                dialog->page==Screenshots || dialog->page==QuickAccessPage) {
-                const auto matrixY=dialog->page==General ? 0.0f : -365.0f;
-                for (size_t i=0;i<std::size(Actions);++i) if (std::abs(row-MatrixRow(i)-matrixY)<=11) {
-                    if (x>=159 && x<195 && dialog->page!=RecordingPage)
-                        dialog->values.screenshot[i]=!dialog->values.screenshot[i];
-                    if (x>=241 && x<277 && i!=2 && dialog->page!=Screenshots)
-                        dialog->values.recording[i]=!dialog->values.recording[i];
-                }
-            }
-            Layout(window,*dialog,dialog->page);
-        }
-        return 0;
-    }
-    if (message == WM_COMMAND) {
-        switch (LOWORD(wp)) {
-        case Browse: {
-            const auto folder=PickFolder(window,L"Choose an export folder");
-            if (!folder.empty()) SetWindowTextW(dialog->folder,folder.c_str());
-            return 0;
-        }
-        case RestoreDefaults: {
-            const auto defaults=DefaultSettings();
-            if (dialog->page==Shortcuts) {
-                for (size_t i=0; i<dialog->keys.size(); ++i)
-                    SetWindowTextW(dialog->keys[i],ShortcutText(defaults.shortcuts[i]).c_str());
-            } else if (dialog->page==General) {
-                for (const auto flag : BehaviorFlags) dialog->values.*flag=defaults.*flag;
-                dialog->values.shutterSound=defaults.shutterSound;
-                dialog->values.screenshot=defaults.screenshot;
-                dialog->values.recording=defaults.recording;
-                SetWindowTextW(dialog->folder,defaults.folder.c_str());
-            } else if (dialog->page==Advanced) SetWindowTextW(dialog->name,defaults.name.c_str());
-            else if (dialog->page!=About && dialog->page!=Annotate) {
-                if (dialog->page!=RecordingPage) dialog->values.screenshot=defaults.screenshot;
-                if (dialog->page!=Screenshots) dialog->values.recording=defaults.recording;
-            }
-            for (size_t i=0;i<std::size(Options);++i) if (dialog->page==Options[i].page)
-                SendMessageW(dialog->choices[i],CB_SETCURSEL,defaults.*Options[i].value,0);
-            if (dialog->page==Advanced) SendMessageW(dialog->language,CB_SETCURSEL,0,0);
-            Layout(window,*dialog,dialog->page);
-            return 0;
-        }
-        case IDCANCEL: DestroyWindow(window); return 0;
-        case IDOK: {
-            auto& values = dialog->values;
-            for (size_t i = 0; i < values.shortcuts.size(); ++i) {
-                const auto shortcut = ParseShortcut(ControlText(dialog->keys[i]));
-                if (!shortcut || (shortcut->key && std::find(values.shortcuts.begin(),values.shortcuts.begin()+i,*shortcut) !=
-                    values.shortcuts.begin()+i)) {
-                    MessageBoxW(window,L"Enter a unique shortcut such as Ctrl+F8, or clear the field to unbind it.",
-                        Fields[i],MB_ICONWARNING);
-                    Layout(window,*dialog,Shortcuts);
-                    SetFocus(dialog->keys[i]);
-                    return 0;
-                }
-                values.shortcuts[i] = *shortcut;
-            }
-            values.folder = ControlText(dialog->folder);
-            values.name = ControlText(dialog->name);
-            if (values.folder.find_first_of(L"\r\n")!=std::wstring::npos) {
-                Layout(window,*dialog,General);
-                SetFocus(dialog->folder);
-                return 0;
-            }
-            if (!values.folder.empty()) {
-                const auto attributes = GetFileAttributesW(values.folder.c_str());
-                if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                    MessageBoxW(window,L"Enter an existing save folder or leave the field empty.",L"Save folder",MB_ICONWARNING);
-                    Layout(window,*dialog,General);
-                    SetFocus(dialog->folder);
-                    return 0;
-                }
-            }
-            if (values.name.empty() || values.name.size() > 180 ||
-                values.name.find_first_of(L"<>:\"/\\|?*\r\n") != std::wstring::npos) {
-                MessageBoxW(window,L"Enter a filename template with up to 180 characters.",
-                    L"Filename template",MB_ICONWARNING);
-                Layout(window,*dialog,Advanced);
-                SetFocus(dialog->name);
-                return 0;
-            }
-            for (size_t i=0;i<std::size(Options);++i) {
-                const auto index=SendMessageW(dialog->choices[i],CB_GETCURSEL,0,0);
-                if (index!=CB_ERR) values.*Options[i].value=unsigned(index);
-            }
-            const auto language=SendMessageW(dialog->language,CB_GETCURSEL,0,0);
-            if (language!=CB_ERR) values.ocrLanguage=dialog->languages[size_t(language)];
-            dialog->accept = true;
-            DestroyWindow(window);
-            return 0;
-        }
-        }
-    }
-    return DefWindowProcW(window,message,wp,lp);
-}
+#include "settings_view.inc"
 }
 NativeSettings DefaultSettings() {
     NativeSettings out;
@@ -479,6 +185,8 @@ void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings)
     for (size_t i=0;i<std::size(BehaviorFlags);++i) append(BehaviorKeys[i],settings.*BehaviorFlags[i]);
     append(L"ShutterSound",settings.shutterSound);
     for (const auto& option : Options) append(option.key,settings.*option.value);
+    for (const auto& item : NewSettings) append(item.key,settings.*item.value);
+    for (size_t i=0;i<std::size(InputKeys);++i) append(InputKeys[i],settings.recordingInputs[i]);
     text+=L"OcrLanguage="+settings.ocrLanguage+L"\r\n";
     for (size_t i=0;i<settings.screenshot.size();++i) {
         append(L"Screenshot"+std::to_wstring(i),settings.screenshot[i]);
@@ -502,86 +210,198 @@ std::wstring PickFolder(HWND owner, PCWSTR title) {
     CoTaskMemFree(item);
     return found ? std::wstring(name) : std::wstring{};
 }
-bool EditSettings(HWND owner, NativeSettings& candidate) {
-    Dialog dialog{};
-    dialog.values=candidate;
-    dialog.device=ui::SurfaceDevice(dialog.graphics);
-    const auto instance = GetModuleHandleW(nullptr);
-    const auto clsName = L"WinShotX.Native.Settings";
-    const WNDCLASSW cls{0,SettingsProc,0,0,instance,nullptr,LoadCursorW(nullptr,IDC_ARROW),
-        nullptr,nullptr,clsName};
-    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
-    RECT size{0,0,660,720};
-    AdjustWindowRectEx(&size,WS_CAPTION|WS_SYSMENU,FALSE,WS_EX_CONTROLPARENT);
-    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT,clsName,L"WinShot X Settings",
-        WS_CAPTION|WS_SYSMENU,CW_USEDEFAULT,CW_USEDEFAULT,Width(size),Height(size),owner,nullptr,instance,nullptr);
-    if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
-    struct Scope {
-        HWND hwnd, owner;
-        ~Scope() { if (IsWindow(hwnd)) DestroyWindow(hwnd); EnableWindow(owner,TRUE); }
-    } scope{window,owner};
-    const auto child = [&](PCWSTR kind, PCWSTR text, DWORD flags, int x, int y, int w, int h, UINT id = 0) {
-        const auto control = CreateWindowExW(0,kind,text,WS_CHILD|WS_VISIBLE|flags,x,y,w,h,window,
-            reinterpret_cast<HMENU>(UINT_PTR(id)),instance,nullptr);
-        if (!control) Check(HRESULT_FROM_WIN32(GetLastError()));
-        SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
-        return control;
-    };
-    for (size_t i=0; i<dialog.keys.size(); ++i) {
-        const int y=143+42*int(i);
-        const auto value=ShortcutText(candidate.shortcuts[i]);
-        dialog.keys[i]=child(L"EDIT",value.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,216,y+5,151,19);
-    }
-    dialog.folder=child(L"EDIT",candidate.folder.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,216,337,279,19);
-    dialog.name=child(L"EDIT",candidate.name.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,216,149,380,19);
-    constexpr DWORD combo=WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST;
-    for (size_t i=0;i<std::size(Options);++i) {
-        const auto& option=Options[i];
-        const auto list=dialog.choices[i]=child(L"COMBOBOX",L"",combo,314,324+38*int(option.row),294,170);
-        for (const auto label : option.labels)
-            SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-        SendMessageW(list,CB_SETCURSEL,candidate.*option.value,0);
-    }
-    dialog.language=child(L"COMBOBOX",L"",combo,314,324,294,170);
-    dialog.languages=OcrLanguages();
-    dialog.languages.insert(dialog.languages.begin(),std::wstring{});
-    if (std::find(dialog.languages.begin(),dialog.languages.end(),candidate.ocrLanguage)==dialog.languages.end())
-        dialog.languages.push_back(candidate.ocrLanguage);
-    size_t languageIndex{};
-    for (size_t i=0;i<dialog.languages.size();++i) {
-        const auto& tag=dialog.languages[i];
-        SendMessageW(dialog.language,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(tag.empty() ? L"Auto" : tag.c_str()));
-        if (tag==candidate.ocrLanguage) languageIndex=i;
-    }
-    SendMessageW(dialog.language,CB_SETCURSEL,languageIndex,0);
-    dialog.browse=child(L"BUTTON",L"Browse...",WS_TABSTOP|BS_OWNERDRAW,523,331,84,30,Browse);
-    child(L"BUTTON",L"Restore defaults",WS_TABSTOP|BS_OWNERDRAW,24,640,125,30,RestoreDefaults);
-    child(L"BUTTON",L"Close",WS_TABSTOP|BS_OWNERDRAW,486,640,64,30,IDCANCEL);
-    child(L"BUTTON",L"Done",WS_TABSTOP|BS_OWNERDRAW,560,642,60,26,IDOK);
-    SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&dialog));
-    Layout(window,dialog,General);
-    EnableWindow(owner,FALSE);
-    ShowWindow(window,SW_SHOW);
-    SetFocus(dialog.folder);
-    MSG msg{};
-    while (IsWindow(window)) {
-        const auto status = GetMessageW(&msg,nullptr,0,0);
-        if (status <= 0) { if (!status) PostQuitMessage(int(msg.wParam)); break; }
-        if (!IsDialogMessageW(window,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-    }
-    if (dialog.accept) candidate = std::move(dialog.values);
-    return dialog.accept;
+namespace {
+bool HardwareRecordingAvailable() {
+    if (FAILED(MFStartup(MF_VERSION,MFSTARTUP_LITE))) return false;
+    MFT_REGISTER_TYPE_INFO output{MFMediaType_Video,MFVideoFormat_H264};
+    IMFActivate** encoders{};
+    UINT32 count{};
+    const auto status=MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,MFT_ENUM_FLAG_HARDWARE,nullptr,&output,&encoders,&count);
+    for (UINT32 i=0;i<count;++i) encoders[i]->Release();
+    CoTaskMemFree(encoders);
+    MFShutdown();
+    return SUCCEEDED(status) && count!=0;
 }
-Image SettingsVisual(ID3D11Device* device) {
-    Dialog dialog{};
-    dialog.values=DefaultSettings();
-    dialog.values.folder=L"C:\\Pictures\\WinShot";
-    dialog.device=device;
-    dialog.graphics.Open(device);
-    dialog.graphics.Text();
-    return SettingsPixels(dialog,true);
+struct SettingsWindow {
+    HWND window{};
+    Dialog& dialog;
+    SettingsWindow(Dialog& d, HWND owner, bool fit) : dialog(d) {
+        const auto instance=GetModuleHandleW(nullptr);
+        constexpr auto clsName=L"WinShotX.Native.Settings";
+        const WNDCLASSW cls{0,SettingsProc,0,0,instance,nullptr,LoadCursorW(nullptr,IDC_ARROW),nullptr,nullptr,clsName};
+        if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
+        constexpr DWORD style=WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN;
+        RECT size{0,0,SettingsWidth,SettingsHeight};
+        AdjustWindowRectExForDpi(&size,style,FALSE,0,GetDpiForSystem());
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor);
+        const auto work=monitor.rcWork;
+        const auto scale=fit ? std::min({float(GetDpiForSystem())/96.f,
+            float(Width(work)-32)/Width(size),float(Height(work)-32)/Height(size)}) : 1.f;
+        const auto w=int(Width(size)*scale), h=int(Height(size)*scale);
+        window=CreateWindowExW(0,clsName,L"WinShot X Settings",style,work.left+(Width(work)-w)/2,
+            work.top+(Height(work)-h)/2,w,h,owner,nullptr,instance,nullptr);
+        if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+        d.window=window;
+        d.field=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,0,0,
+            window,nullptr,instance,nullptr);
+        if (!d.field) {
+            const auto error=GetLastError();
+            DestroyWindow(window);
+            Check(HRESULT_FROM_WIN32(error));
+        }
+        RECT client{};
+        GetClientRect(window,&client);
+        d.editFont=CreateFontW(-MulDiv(14,Height(client),SettingsHeight),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
+            DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        SendMessageW(d.field,WM_SETFONT,reinterpret_cast<WPARAM>(d.editFont),FALSE);
+        SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&d));
+        SetAppWindowIcons(window);
+        ui::DarkTitle(window);
+    }
+    ~SettingsWindow() {
+        if (IsWindow(window)) DestroyWindow(window);
+        if (dialog.editFont) DeleteObject(dialog.editFont);
+    }
+};
+}
+bool EditSettings(HWND owner, NativeSettings& candidate) {
+    Dialog d{};
+    d.SetValues(candidate);
+    OpenSettingsGraphics(d);
+    d.hardware=HardwareRecordingAvailable();
+    d.languages=OcrLanguages();
+    d.languages.insert(d.languages.begin(),std::wstring{});
+    if (std::find(d.languages.begin(),d.languages.end(),candidate.ocrLanguage)==d.languages.end())
+        d.languages.push_back(candidate.ocrLanguage);
+    SettingsWindow window(d,owner,true);
+    Refresh(d);
+    struct Owner {
+        HWND hwnd;
+        bool enabled;
+        ~Owner() { if (enabled) EnableWindow(hwnd,TRUE); }
+    } restore{owner,IsWindowEnabled(owner)!=FALSE};
+    if (restore.enabled) EnableWindow(owner,FALSE);
+    ShowWindow(d.window,SW_SHOW);
+    SetFocus(d.window);
+    MSG msg{};
+    while (IsWindow(d.window)) {
+        const auto status=GetMessageW(&msg,nullptr,0,0);
+        if (status<=0) { if (!status) PostQuitMessage(int(msg.wParam)); break; }
+        if (msg.hwnd==d.field && msg.message==WM_KEYDOWN &&
+            (msg.wParam==VK_RETURN || msg.wParam==VK_ESCAPE || msg.wParam==VK_TAB)) {
+            EndEdit(d);
+            SetFocus(d.window);
+            if (msg.wParam==VK_TAB) SendMessageW(d.window,WM_KEYDOWN,VK_TAB,msg.lParam);
+            else Refresh(d);
+        } else { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    if (d.accept) candidate=std::move(d.values);
+    return d.accept;
+}
+Image SettingsVisual(ID3D11Device* device,unsigned page) {
+    Dialog d{};
+    d.SetValues(DefaultSettings());
+    d.values.folder=L"C:\\Pictures\\WinShot";
+    d.hardware=page==RecordingPage && HardwareRecordingAvailable();
+    d.page=page;
+    OpenSettingsGraphics(d,device);
+    return SettingsPixels(d);
+}
+void RenderSettingsProof(ID3D11Device* device, PCWSTR directory) {
+    for (unsigned i=0;i<std::size(Tabs);++i) {
+        const auto image=SettingsVisual(device,i);
+        const auto bytes=EncodePng(image);
+        const auto path=std::wstring(directory)+L"\\settings-v2-"+Tabs[i].file+L".png";
+        WriteLocalFile(path.c_str(),bytes.data(),bytes.size());
+    }
+}
+void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
+    Dialog d{};
+    d.SetValues(DefaultSettings());
+    OpenSettingsGraphics(d,device);
+    SettingsWindow window(d,nullptr,false);
+    Refresh(d);
+    const auto click=[&](int x,int y) {
+        RECT r{};
+        GetClientRect(d.window,&r);
+        const auto point=MAKELPARAM(MulDiv(x,Width(r),SettingsWidth),MulDiv(y,Height(r),SettingsHeight));
+        SendMessageW(d.window,WM_LBUTTONDOWN,MK_LBUTTON,point);
+        SendMessageW(d.window,WM_LBUTTONUP,0,point);
+    };
+    click(83,119+44*int(page));
+    if (d.page!=page || d.surface.width!=SettingsWidth || d.surface.height!=SettingsHeight) Check(E_FAIL);
+    const auto pixel=[&](unsigned x,unsigned y) {
+        const auto i=(size_t(y)*d.surface.width+x)*4;
+        const auto& b=d.surface.pixels;
+        return unsigned(b[i]) | (unsigned(b[i+1])<<8) | (unsigned(b[i+2])<<16);
+    };
+    if (pixel(170,119+44*page)!=0x0A84FF || pixel(205,350)!=0x1C1C1E) Check(E_FAIL);
+    switch (page) {
+    case General: click(861,176); click(679,507); break;
+    case Shortcuts:
+        click(655,172);
+        if (d.editing!=0) Check(E_FAIL);
+        SetWindowTextW(d.field,d.keys[1].c_str());
+        if (!d.Conflict(0) || !d.Conflict(1)) Check(E_FAIL);
+        click(853,172);
+        if (d.Conflict(0) || d.keys[0]!=ShortcutText(DefaultSettings().shortcuts[0])) Check(E_FAIL);
+        click(655,172);
+        SetWindowTextW(d.field,L"Ctrl+Shift+F8");
+        break;
+    case QuickAccessPage:
+        for (unsigned i=0;i<4;++i) {
+            click(i&1 ? 485 : 293,i&2 ? 323 : 226);
+            if (d.values.quickCorner!=i) Check(E_FAIL);
+            const float scale=float(d.values.quickScale)/100;
+            const unsigned glowX=i&1 ? 479 : 301;
+            const unsigned glowY=i&2 ? unsigned(344-35*scale+2) : 213;
+            if (pixel(glowX,glowY)!=0x0A84FF) Check(E_FAIL);
+        }
+        click(625,227); click(841,400); click(862,449);
+        break;
+    case RecordingPage:
+        click(648,177); click(830,216);
+        for (const auto y:{351,391,490,567,609}) click(864,y);
+        click(506,526);
+        break;
+    case Screenshots:
+        click(827,175); click(288,342);
+        if (d.editing!=EditName) Check(E_FAIL);
+        SetWindowTextW(d.field,L"QA {date}");
+        click(373,342); click(456,342);
+        if (CaptureFilename(d.values.name,L"capture",ScreenshotExtension(d.values.imageFormat),
+            {2026,12,0,20,14,32,8,0})!=L"QA 2026-12-20 2026-12-20 14.32.08.jpg") Check(E_FAIL);
+        break;
+    case Annotate: click(710,178); click(745,227); click(709,368); click(863,418); break;
+    case Advanced: click(861,483); click(861,334); break;
+    case About:
+        if (!SendMessageW(d.window,WM_GETICON,ICON_SMALL,0) ||
+            !SendMessageW(d.window,WM_GETICON,ICON_BIG,0) || pixel(568,218)==0x262628) Check(E_FAIL);
+        break;
+    }
+    click(861,692);
+    if (!d.accept) Check(E_FAIL);
+    const auto path=std::wstring(base)+L".settings-tab.ini";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    WriteSettingsFile(path,d.values);
+    const auto v=ReadSettingsFile(path);
+    switch (page) {
+    case General: if (!v.startAtLogin || v.screenshot[0]) Check(E_FAIL); break;
+    case Shortcuts: if (v.shortcuts[0]!=Shortcut{MOD_CONTROL|MOD_SHIFT,VK_F8}) Check(E_FAIL); break;
+    case QuickAccessPage: if (v.quickCorner!=0 || v.quickScale!=150 || !v.quickDismiss) Check(E_FAIL); break;
+    case RecordingPage:
+        if (RecordingFps(v,false)!=30 || v.recordingQuality!=2 || v.cameraCorner!=0 ||
+            v.recordingInputs!=std::array<unsigned,5>{1,1,1,1,1}) Check(E_FAIL);
+        break;
+    case Screenshots:
+        if (v.imageFormat!=unsigned(ImageFormat::Jpeg) || v.name!=L"QA {date} {date} {time}") Check(E_FAIL);
+        break;
+    case Annotate:
+        if (v.annotateColor!=2 || v.annotateStroke!=2 || v.redactionStyle!=1 || v.sanitizedExport) Check(E_FAIL);
+        break;
+    case Advanced: if (!v.ocrJoin || !v.rememberAllInOne) Check(E_FAIL); break;
+    }
 }
 void TestSettingsPersistence(PCWSTR base) {
     const auto path=std::wstring(base)+L".settings.ini";

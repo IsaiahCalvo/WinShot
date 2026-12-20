@@ -1,0 +1,2159 @@
+{
+    "timestamp_utc":  "2026-12-20T18:39:12.7966287Z",
+    "machine":  {
+                    "Manufacturer":  "Dell Inc.",
+                    "Model":  "XPS 14 DA14260",
+                    "NumberOfLogicalProcessors":  16
+                },
+    "windows":  {
+                    "version":  "26H2",
+                    "build":  "26300.10253"
+                },
+    "gpu":  [
+                "Intel(R) Arc(TM) B390 GPU"
+            ],
+    "build":  {
+                  "runtime":  "MT",
+                  "optimize":  "Size",
+                  "binary":  "out/MT-Size/WinShotX.Native.exe",
+                  "bytes":  758784,
+                  "kib":  741,
+                  "mib":  0.723633,
+                  "sha256":  "69aa32cf243fa20dfd98d98d3dad2ce134a8c9150c745785f36462d846463fb3"
+              },
+    "startup":  {
+                    "method":  "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+                    "ready":  {
+                                  "count":  20,
+                                  "min_ms":  142.5653,
+                                  "median_ms":  181.7054,
+                                  "p95_ms":  270.5154,
+                                  "max_ms":  293.8044
+                              },
+                    "samples_ms":  [
+                                       177.8607,
+                                       155.5663,
+                                       145.9201,
+                                       149.6877,
+                                       158.2743,
+                                       162.2085,
+                                       154.0958,
+                                       151.1921,
+                                       142.5653,
+                                       258.5589,
+                                       293.8044,
+                                       246.2353,
+                                       191.2587,
+                                       270.5154,
+                                       205.6411,
+                                       253.6459,
+                                       182.4166,
+                                       187.4805,
+                                       180.9962,
+                                       182.4147
+                                   ],
+                    "inputs_method":  "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+                    "inputs_ready":  {
+                                         "count":  20,
+                                         "min_ms":  75.0308,
+                                         "median_ms":  96.5312,
+                                         "p95_ms":  176.1801,
+                                         "max_ms":  176.6746
+                                     },
+                    "inputs_samples_ms":  [
+                                              82.9594,
+                                              75.0308,
+                                              79.2049,
+                                              82.3027,
+                                              88.4258,
+                                              89.748,
+                                              83.4429,
+                                              84.2331,
+                                              75.9027,
+                                              127.073,
+                                              176.6746,
+                                              145.1356,
+                                              104.0571,
+                                              168.1525,
+                                              119.7615,
+                                              176.1801,
+                                              99.2552,
+                                              93.8073,
+                                              103.3028,
+                                              99.6347
+                                          ],
+                    "hotkey_conflict_retries":  0,
+                    "process_start_return":  {
+                                                 "count":  20,
+                                                 "min_ms":  7.6464,
+                                                 "median_ms":  11.7926,
+                                                 "p95_ms":  44.2696,
+                                                 "max_ms":  103.1069
+                                             },
+                    "phases_ms_from_entry":  {
+                                                 "entry":  {
+                                                               "count":  20,
+                                                               "min_ms":  0,
+                                                               "median_ms":  0,
+                                                               "p95_ms":  0,
+                                                               "max_ms":  0
+                                                           },
+                                                 "pipe_listening":  {
+                                                                        "count":  20,
+                                                                        "min_ms":  4.1631,
+                                                                        "median_ms":  4.7836,
+                                                                        "p95_ms":  9.5555,
+                                                                        "max_ms":  10.1265
+                                                                    },
+                                                 "window_created":  {
+                                                                        "count":  20,
+                                                                        "min_ms":  33.8539,
+                                                                        "median_ms":  39.7514,
+                                                                        "p95_ms":  67.4506,
+                                                                        "max_ms":  77.3662
+                                                                    },
+                                                 "hotkeys_registered":  {
+                                                                            "count":  20,
+                                                                            "min_ms":  4.2436,
+                                                                            "median_ms":  5.1249,
+                                                                            "p95_ms":  9.638,
+                                                                            "max_ms":  10.2269
+                                                                        },
+                                                 "shell_loaded":  {
+                                                                      "count":  20,
+                                                                      "min_ms":  37.2608,
+                                                                      "median_ms":  44.0086,
+                                                                      "p95_ms":  77.033,
+                                                                      "max_ms":  88.3418
+                                                                  },
+                                                 "tray_added":  {
+                                                                    "count":  20,
+                                                                    "min_ms":  70.8159,
+                                                                    "median_ms":  85.995,
+                                                                    "p95_ms":  127.5595,
+                                                                    "max_ms":  140.993
+                                                                },
+                                                 "ready_signal_prepared":  {
+                                                                               "count":  20,
+                                                                               "min_ms":  71.4492,
+                                                                               "median_ms":  86.6446,
+                                                                               "p95_ms":  128.1983,
+                                                                               "max_ms":  141.6585
+                                                                           },
+                                                 "entry_since_process_creation":  {
+                                                                                      "count":  20,
+                                                                                      "min_ms":  67.0713,
+                                                                                      "median_ms":  81.096,
+                                                                                      "p95_ms":  161.2767,
+                                                                                      "max_ms":  162.0124
+                                                                                  },
+                                                 "inputs_ready":  {
+                                                                      "count":  20,
+                                                                      "min_ms":  4.3072,
+                                                                      "median_ms":  5.2202,
+                                                                      "p95_ms":  9.7002,
+                                                                      "max_ms":  10.4721
+                                                                  }
+                                             },
+                    "shell_load_duration":  {
+                                                "count":  20,
+                                                "min_ms":  33.0172,
+                                                "median_ms":  39.2689,
+                                                "p95_ms":  66.8061,
+                                                "max_ms":  78.7038
+                                            },
+                    "tray_ipc_duration":  {
+                                              "count":  20,
+                                              "min_ms":  31.4763,
+                                              "median_ms":  42.1431,
+                                              "p95_ms":  52.6512,
+                                              "max_ms":  59.9713
+                                          },
+                    "launch_traces":  [
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.7091,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  35.3245,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.8155,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  39.7157,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  99.687,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  100.3307,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  73.476,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.8851,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.5475,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  35.3199,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.652,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  38.6906,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  85.0475,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  85.7036,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  67.0713,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.7378,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.6399,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  36.1585,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.7227,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  39.9441,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  71.4204,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  72.0464,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  70.5528,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.793,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.304,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  35.1402,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.5099,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  38.7171,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  71.8734,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  72.5245,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  73.9988,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.6079,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  5.1035,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  39.7841,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.2162,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  43.6192,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  75.145,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  75.8371,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  77.4269,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  5.3408,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.9531,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  35.912,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.0336,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  41.3252,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  77.4301,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  78.1014,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  79.2539,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  5.0996,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.2062,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  35.7683,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.2912,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  39.0757,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  74.9603,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  75.6164,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  74.9766,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.3547,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.3897,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  36.6276,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  6.3627,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  40.766,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  73.0903,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  73.717,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  74.0659,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  6.439,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.1631,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  33.8539,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.2436,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  37.2608,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  70.8159,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  71.4492,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  67.4694,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.3072,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  9.5555,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  77.3662,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  9.638,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  88.3418,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  140.993,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  141.6585,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  113.2006,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  9.7002,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  10.1265,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  67.4506,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  10.2269,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  77.033,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  127.5595,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  128.1983,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  162.0124,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  10.4721,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  6.5024,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  53.2965,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  6.6117,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  57.0399,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  106.9624,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  108.6155,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  133.5706,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  6.7046,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  5.4951,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  41.4075,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.6067,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  46.5962,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  92.7733,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  93.5203,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  93.5189,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  5.7188,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  6.8855,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  45.4461,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  6.9749,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  59.4986,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  108.8864,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  109.9388,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  156.5987,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  7.0412,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.252,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  39.4579,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.3738,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  46.1885,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  89.7921,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  90.6986,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  82.6416,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.4584,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.4942,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  40.2427,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.6202,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  44.1466,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  81.1443,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  82.6241,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  161.2767,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.7071,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  5.5052,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  42.8879,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.6124,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  47.5059,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  88.7203,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  89.5128,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  79.5773,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  5.695,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  5.8694,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  47.7823,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.9543,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  55.5351,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  99.6395,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  100.3319,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  82.6148,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  6.0274,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.7934,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  40.0528,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  5.5176,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  45.727,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  83.0202,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  83.705,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  91.9008,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  5.6371,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          },
+                                          {
+                                              "entry":  {
+                                                            "ms_from_entry":  0,
+                                                            "modules":  [
+                                                                            "ucrtbase.dll"
+                                                                        ]
+                                                        },
+                                              "pipe_listening":  {
+                                                                     "ms_from_entry":  4.7737,
+                                                                     "modules":  [
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "window_created":  {
+                                                                     "ms_from_entry":  39.7187,
+                                                                     "modules":  [
+                                                                                     "combase.dll",
+                                                                                     "MSCTF.dll",
+                                                                                     "ucrtbase.dll"
+                                                                                 ]
+                                                                 },
+                                              "hotkeys_registered":  {
+                                                                         "ms_from_entry":  4.8592,
+                                                                         "modules":  [
+                                                                                         "ucrtbase.dll"
+                                                                                     ]
+                                                                     },
+                                              "shell_loaded":  {
+                                                                   "ms_from_entry":  43.8706,
+                                                                   "modules":  [
+                                                                                   "shell32.dll",
+                                                                                   "combase.dll",
+                                                                                   "MSCTF.dll",
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               },
+                                              "tray_added":  {
+                                                                 "ms_from_entry":  86.9424,
+                                                                 "modules":  [
+                                                                                 "shell32.dll",
+                                                                                 "combase.dll",
+                                                                                 "windows.storage.dll",
+                                                                                 "shlwapi.dll",
+                                                                                 "MSCTF.dll",
+                                                                                 "ucrtbase.dll"
+                                                                             ]
+                                                             },
+                                              "ready_signal_prepared":  {
+                                                                            "ms_from_entry":  87.5855,
+                                                                            "modules":  [
+                                                                                            "shell32.dll",
+                                                                                            "combase.dll",
+                                                                                            "windows.storage.dll",
+                                                                                            "shlwapi.dll",
+                                                                                            "MSCTF.dll",
+                                                                                            "ucrtbase.dll"
+                                                                                        ]
+                                                                        },
+                                              "entry_since_process_creation":  {
+                                                                                   "ms_from_entry":  91.5125,
+                                                                                   "modules":  [
+                                                                                                   "ucrtbase.dll"
+                                                                                               ]
+                                                                               },
+                                              "inputs_ready":  {
+                                                                   "ms_from_entry":  4.9179,
+                                                                   "modules":  [
+                                                                                   "ucrtbase.dll"
+                                                                               ]
+                                                               }
+                                          }
+                                      ]
+                },
+    "idle":  {
+                 "method":  "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+                 "private_bytes":  6443008,
+                 "private_mib":  6.1445,
+                 "working_set_bytes":  19759104,
+                 "working_set_mib":  18.8438,
+                 "trimmed_private_bytes":  6443008,
+                 "trimmed_working_set_bytes":  0,
+                 "trimmed_private_mib":  6.1445,
+                 "trimmed_working_set_mib":  0,
+                 "loaded_modules":  [
+                                        "ADVAPI32.dll",
+                                        "bcryptPrimitives.dll",
+                                        "combase.dll",
+                                        "FLTLIB.DLL",
+                                        "GDI32.dll",
+                                        "gdi32full.dll",
+                                        "IconCodecService.dll",
+                                        "IMM32.DLL",
+                                        "InProcessClient64.dll",
+                                        "kern3l32.dll",
+                                        "KERNEL32.DLL",
+                                        "KERNELBASE.dll",
+                                        "MSCTF.dll",
+                                        "msvcp_win.dll",
+                                        "msvcrt.dll",
+                                        "ntd1l.dll",
+                                        "ntdll.dll",
+                                        "RPCRT4.dll",
+                                        "sechost.dll",
+                                        "shcore.dll",
+                                        "shell32.dll",
+                                        "shlwapi.dll",
+                                        "ucrtbase.dll",
+                                        "USER32.dll",
+                                        "uxtheme.dll",
+                                        "VERSION.dll",
+                                        "win32u.dll",
+                                        "windows.storage.dll",
+                                        "WindowsCodecs.dll",
+                                        "WinShotX.Native.exe"
+                                    ],
+                 "cpu_sample_ms":  3014.184,
+                 "cpu_time_ms":  0,
+                 "cpu_percent_of_one_core":  0
+             },
+    "dxgi":  {
+                 "method":  "Real desktop acquisition plus GPU copy submission on a warm device. Separate series for re-created duplication, continuous duplication, and warm nonblocking snapshot reuse.",
+                 "first_frame_after_reopening_duplication":  {
+                                                                 "count":  20,
+                                                                 "min_ms":  0.885,
+                                                                 "median_ms":  2.8816,
+                                                                 "p95_ms":  7.77,
+                                                                 "max_ms":  10.0289
+                                                             },
+                 "reopen_duplication":  {
+                                            "count":  20,
+                                            "min_ms":  0.723,
+                                            "median_ms":  0.9832,
+                                            "p95_ms":  1.3107,
+                                            "max_ms":  1.7105
+                                        },
+                 "continuous_fresh_capture":  {
+                                                  "count":  20,
+                                                  "min_ms":  0.4754,
+                                                  "median_ms":  1.5024,
+                                                  "p95_ms":  34.9833,
+                                                  "max_ms":  38.9549
+                                              },
+                 "warm_snapshot_poll":  {
+                                            "count":  20,
+                                            "min_ms":  0.0687,
+                                            "median_ms":  0.2149,
+                                            "p95_ms":  0.5654,
+                                            "max_ms":  0.6685
+                                        },
+                 "crop_readback":  {
+                                       "count":  20,
+                                       "min_ms":  0.8044,
+                                       "median_ms":  0.9418,
+                                       "p95_ms":  5.7193,
+                                       "max_ms":  14.217
+                                   },
+                 "hidden_dcomp_commit":  {
+                                             "count":  20,
+                                             "min_ms":  0.2984,
+                                             "median_ms":  0.5285,
+                                             "p95_ms":  1.46,
+                                             "max_ms":  4.9867
+                                         },
+                 "warm_snapshot_plus_hidden_commit":  {
+                                                          "count":  20,
+                                                          "min_ms":  0.5448,
+                                                          "median_ms":  0.961,
+                                                          "p95_ms":  1.7786,
+                                                          "max_ms":  5.0951
+                                                      },
+                 "visible_overlay_measured":  false
+             },
+    "named_pipe_protocol_forwarded":  true,
+    "self_test_exit_code":  0,
+    "self_test_passed":  71,
+    "self_test_total":  71,
+    "self_test":  {
+                      "monitor_count":  1,
+                      "rust_core_abi":  0,
+                      "checks":  {
+                                     "hardware_d3d11":  {
+                                                            "ok":  true,
+                                                            "hresult":  "0x00000000"
+                                                        },
+                                     "negative_origin_crop_hex_and_png":  {
+                                                                              "ok":  true,
+                                                                              "hresult":  "0x00000000"
+                                                                          },
+                                     "synthetic_gpu_portrait_rotation":  {
+                                                                             "ok":  true,
+                                                                             "hresult":  "0x00000000"
+                                                                         },
+                                     "dxgi_20_frames_with_reopen":  {
+                                                                        "ok":  true,
+                                                                        "hresult":  "0x00000000"
+                                                                    },
+                                     "dcomp_hidden_commit":  {
+                                                                 "ok":  true,
+                                                                 "hresult":  "0x00000000"
+                                                             },
+                                     "d2d_fixture_and_opaque_pixel":  {
+                                                                          "ok":  true,
+                                                                          "hresult":  "0x00000000"
+                                                                      },
+                                     "ocr_horizontal_and_rotated_fixture":  {
+                                                                                "ok":  true,
+                                                                                "hresult":  "0x00000000"
+                                                                            },
+                                     "mf_hardware_h264_aac_4k60":  {
+                                                                       "ok":  true,
+                                                                       "hresult":  "0x00000000"
+                                                                   },
+                                     "native_four_format_color_picker":  {
+                                                                             "ok":  true,
+                                                                             "hresult":  "0x00000000"
+                                                                         },
+                                     "flattened_redaction_pixels_and_png_chunks":  {
+                                                                                       "ok":  true,
+                                                                                       "hresult":  "0x00000000"
+                                                                                   },
+                                     "wgc_monitor_gpu_frame":  {
+                                                                   "ok":  true,
+                                                                   "hresult":  "0x00000000"
+                                                               },
+                                     "recording_13_aspects_and_freeform":  {
+                                                                               "ok":  true,
+                                                                               "hresult":  "0x00000000"
+                                                                           },
+                                     "d2d_paths_counters_erasers_undo_redo":  {
+                                                                                  "ok":  true,
+                                                                                  "hresult":  "0x00000000"
+                                                                              },
+                                     "d2d_image_layer_spotlight_background_crop":  {
+                                                                                       "ok":  true,
+                                                                                       "hresult":  "0x00000000"
+                                                                                   },
+                                     "d2d_magnifier_does_not_duplicate_redacted_pixels":  {
+                                                                                              "ok":  true,
+                                                                                              "hresult":  "0x00000000"
+                                                                                          },
+                                     "wic_image_import_round_trip":  {
+                                                                         "ok":  true,
+                                                                         "hresult":  "0x00000000"
+                                                                     },
+                                     "local_edit_and_history_url_routes":  {
+                                                                               "ok":  true,
+                                                                               "hresult":  "0x00000000"
+                                                                           },
+                                     "local_history_order_deduplication_and_limit":  {
+                                                                                         "ok":  true,
+                                                                                         "hresult":  "0x00000000"
+                                                                                     },
+                                     "gif_ping_pong_loop_cumulative_delay_and_decode":  {
+                                                                                            "ok":  true,
+                                                                                            "hresult":  "0x00000000"
+                                                                                        },
+                                     "video_preview_trim_resolution_fps_and_audio":  {
+                                                                                         "ok":  true,
+                                                                                         "hresult":  "0x00000000"
+                                                                                     },
+                                     "selector_resize_and_move_across_negative_origin":  {
+                                                                                             "ok":  true,
+                                                                                             "hresult":  "0x00000000"
+                                                                                         },
+                                     "selector_action_bar_hit_and_copy":  {
+                                                                              "ok":  true,
+                                                                              "hresult":  "0x00000000"
+                                                                          },
+                                     "card_hit_targets_and_recent_swatches":  {
+                                                                                  "ok":  true,
+                                                                                  "hresult":  "0x00000000"
+                                                                              },
+                                     "editor_bend_endpoint_resize_and_hit_testing":  {
+                                                                                         "ok":  true,
+                                                                                         "hresult":  "0x00000000"
+                                                                                     },
+                                     "recorder_hud_targets_and_saturating_mix":  {
+                                                                                     "ok":  true,
+                                                                                     "hresult":  "0x00000000"
+                                                                                 },
+                                     "offscreen_quick_access_and_color_picker":  {
+                                                                                     "ok":  true,
+                                                                                     "hresult":  "0x00000000"
+                                                                                 },
+                                     "offscreen_editor_toolbar_and_document":  {
+                                                                                   "ok":  true,
+                                                                                   "hresult":  "0x00000000"
+                                                                               },
+                                     "offscreen_recording_hud":  {
+                                                                     "ok":  true,
+                                                                     "hresult":  "0x00000000"
+                                                                 },
+                                     "settings_hotkey_and_filename_template":  {
+                                                                                   "ok":  true,
+                                                                                   "hresult":  "0x00000000"
+                                                                               },
+                                     "offscreen_general_settings_and_capture_matrix":  {
+                                                                                           "ok":  true,
+                                                                                           "hresult":  "0x00000000"
+                                                                                       },
+                                     "history_bulk_selection_and_render":  {
+                                                                               "ok":  true,
+                                                                               "hresult":  "0x00000000"
+                                                                           },
+                                     "app_icon_resource_16_32_48_256":  {
+                                                                            "ok":  true,
+                                                                            "hresult":  "0x00000000"
+                                                                        },
+                                     "settings_v2_general":  {
+                                                                 "ok":  true,
+                                                                 "hresult":  "0x00000000"
+                                                             },
+                                     "settings_v2_shortcuts":  {
+                                                                   "ok":  true,
+                                                                   "hresult":  "0x00000000"
+                                                               },
+                                     "settings_v2_quick_access":  {
+                                                                      "ok":  true,
+                                                                      "hresult":  "0x00000000"
+                                                                  },
+                                     "settings_v2_recording":  {
+                                                                   "ok":  true,
+                                                                   "hresult":  "0x00000000"
+                                                               },
+                                     "settings_v2_screenshots":  {
+                                                                     "ok":  true,
+                                                                     "hresult":  "0x00000000"
+                                                                 },
+                                     "settings_v2_annotate":  {
+                                                                  "ok":  true,
+                                                                  "hresult":  "0x00000000"
+                                                              },
+                                     "settings_v2_advanced":  {
+                                                                  "ok":  true,
+                                                                  "hresult":  "0x00000000"
+                                                              },
+                                     "settings_v2_about":  {
+                                                               "ok":  true,
+                                                               "hresult":  "0x00000000"
+                                                           },
+                                     "CFG-001":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-002":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "settings_v2_export_jpeg":  {
+                                                                     "ok":  true,
+                                                                     "hresult":  "0x00000000"
+                                                                 },
+                                     "CFG-003":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-004":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-005":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-006":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-007":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-008":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-009":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-010":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-011":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-015":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-017":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-018":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-021":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-039":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-040":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-044":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-045":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-059":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-060":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-061":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-062":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-065":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-072":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CAP-005":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "CFG-100":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "HIS-002":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "HIS-003":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 },
+                                     "OCR-002":  {
+                                                     "ok":  true,
+                                                     "hresult":  "0x00000000"
+                                                 }
+                                 },
+                      "fresh_dxgi_capture_ms":  [
+                                                    4.0450,
+                                                    7.7700,
+                                                    0.8850,
+                                                    2.6749,
+                                                    1.2541,
+                                                    4.1097,
+                                                    4.4253,
+                                                    3.3096,
+                                                    10.0289,
+                                                    4.5452,
+                                                    2.4260,
+                                                    1.1875,
+                                                    3.0882,
+                                                    1.1146,
+                                                    2.2904,
+                                                    3.2549,
+                                                    3.4251,
+                                                    1.4782,
+                                                    2.5625,
+                                                    1.4719
+                                                ],
+                      "reopen_dxgi_duplication_ms":  [
+                                                         1.1778,
+                                                         0.9855,
+                                                         1.3107,
+                                                         1.0676,
+                                                         1.2458,
+                                                         1.0784,
+                                                         0.7418,
+                                                         0.9342,
+                                                         1.7105,
+                                                         0.7388,
+                                                         0.7368,
+                                                         1.1105,
+                                                         0.8348,
+                                                         0.9979,
+                                                         0.7230,
+                                                         1.0040,
+                                                         0.7653,
+                                                         0.8329,
+                                                         0.9809,
+                                                         0.8196
+                                                     ],
+                      "continuous_fresh_dxgi_ms":  [
+                                                       8.3880,
+                                                       4.4477,
+                                                       0.9655,
+                                                       38.9549,
+                                                       0.9043,
+                                                       2.5863,
+                                                       1.0911,
+                                                       34.9833,
+                                                       0.9707,
+                                                       4.7251,
+                                                       1.6879,
+                                                       31.1216,
+                                                       1.0566,
+                                                       4.3687,
+                                                       1.2103,
+                                                       11.9819,
+                                                       1.3169,
+                                                       0.8937,
+                                                       0.5928,
+                                                       0.4754
+                                                   ],
+                      "warm_snapshot_poll_ms":  [
+                                                    0.4135,
+                                                    0.1084,
+                                                    0.4804,
+                                                    0.0753,
+                                                    0.2776,
+                                                    0.0889,
+                                                    0.1301,
+                                                    0.1383,
+                                                    0.0687,
+                                                    0.1079,
+                                                    0.2420,
+                                                    0.6685,
+                                                    0.4170,
+                                                    0.2338,
+                                                    0.1277,
+                                                    0.1762,
+                                                    0.2006,
+                                                    0.2631,
+                                                    0.2292,
+                                                    0.5654
+                                                ],
+                      "selected_crop_readback_ms":  [
+                                                        14.2170,
+                                                        0.9928,
+                                                        5.0962,
+                                                        0.9570,
+                                                        0.8376,
+                                                        1.0475,
+                                                        0.8495,
+                                                        0.9838,
+                                                        0.9270,
+                                                        0.8251,
+                                                        1.2716,
+                                                        0.9565,
+                                                        5.7193,
+                                                        0.9032,
+                                                        0.8044,
+                                                        0.8642,
+                                                        0.8908,
+                                                        1.5233,
+                                                        0.8357,
+                                                        0.8788
+                                                    ],
+                      "hidden_dcomp_commit_ms":  [
+                                                     1.3651,
+                                                     4.9867,
+                                                     1.0552,
+                                                     0.9478,
+                                                     1.1106,
+                                                     1.4600,
+                                                     1.0435,
+                                                     0.8906,
+                                                     0.7025,
+                                                     0.4556,
+                                                     0.3269,
+                                                     0.2984,
+                                                     0.5380,
+                                                     0.4746,
+                                                     0.4410,
+                                                     0.3686,
+                                                     0.3614,
+                                                     0.3110,
+                                                     0.3695,
+                                                     0.5189
+                                                 ],
+                      "continuous_fresh_dxgi_timeout_count":  7,
+                      "warm_snapshot_poll_fresh_count":  2,
+                      "first_hidden_dcomp_commit_ms":  104.7112,
+                      "d2d_render_and_pixel_fence_mean_ms":  2.0096,
+                      "mf_encode":  {
+                                        "frames":  120,
+                                        "width":  3840,
+                                        "height":  2160,
+                                        "target_fps":  60,
+                                        "fps_including_finalize":  65.885,
+                                        "process_cpu_percent_of_one_core":  16.300,
+                                        "hardware_verified":  true,
+                                        "gpu_fixture_wall_ms":  238.945,
+                                        "gpu_fixture_process_cpu_ms":  15.625,
+                                        "video_submit_wall_ms":  1674.207,
+                                        "audio_submit_wall_ms":  1.086,
+                                        "finalize_wall_ms":  146.041,
+                                        "fps_excluding_finalize":  71.629,
+                                        "sample_allocate_wall_ms":  1302.595,
+                                        "gpu_conversion_submit_wall_ms":  87.516,
+                                        "video_writer_wall_ms":  282.832
+                                    }
+                  },
+    "encoded_mp4_streams":  [
+                                {
+                                    "codec_name":  "h264",
+                                    "width":  3840,
+                                    "height":  2160,
+                                    "avg_frame_rate":  "60/1",
+                                    "nb_read_packets":  "120"
+                                },
+                                {
+                                    "codec_name":  "aac",
+                                    "avg_frame_rate":  "0/0",
+                                    "nb_read_packets":  "94"
+                                }
+                            ],
+    "other_build_variants":  [
+
+                             ]
+}

@@ -630,6 +630,7 @@ void ShowHistory(HWND owner) {
     const auto window=CreateWindowExW(WS_EX_CONTROLPARENT,className,L"WinShot X History",
         WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1200,760,owner,nullptr,instance,nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    SetAppWindowIcons(window);
     struct Dialog {
         HWND window,owner;
         bool restore{};

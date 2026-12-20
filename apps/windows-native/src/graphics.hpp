@@ -94,6 +94,7 @@ Image VisualFixture(ID3D11Device* device);
 Image EditorVisual(ID3D11Device* device);
 Image CardVisual(ID3D11Device* device, bool color);
 Image RecorderVisual(ID3D11Device* device);
-Image SettingsVisual(ID3D11Device* device);
+Image SettingsVisual(ID3D11Device* device,unsigned page=0);
+void RenderSettingsProof(ID3D11Device* device, PCWSTR directory);
 Image HistoryVisual(ID3D11Device* device);
 }

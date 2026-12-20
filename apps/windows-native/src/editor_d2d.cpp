@@ -51,7 +51,7 @@ int GroupFor(Tool tool) {
         if (std::find(GroupTools[i].begin(), GroupTools[i].end(), tool) != GroupTools[i].end()) return i;
     return -1;
 }
-constexpr uint32_t Palette[]{0xFF453A,0x30D158,0x0A84FF,0xFF9F0A,0x1C1C1E,0xFFFFFF};
+constexpr auto& Palette=AnnotationColors;
 constexpr UINT ToolBase = 100;
 constexpr UINT CopyId = 201, UndoId = 202, RedoId = 203, PinId = 204, PreviewId = 205, SaveId = 206;
 constexpr UINT ShortcutsId = 209, BackgroundId = 210, RemoveBackgroundId = 211;
@@ -277,11 +277,15 @@ void FilterPixels(Image& image, RECT rect, Tool tool, int size) {
     blur(width, height, temp, pixel);
 }
 
-void FlattenRedactions(Image& image, const Document& doc, float x, float y) {
+void FlattenRedactions(Image& image, const Document& doc, float x, float y, bool sanitize) {
     for (const auto& mark : doc.marks)
         if (mark.tool == Opaque) Blackout(image, PixelBounds(mark, image, x, y));
     for (const auto& mark : doc.marks)
-        if (mark.tool == Blur || mark.tool == Pixelate) FilterPixels(image, PixelBounds(mark, image, x, y), mark.tool, mark.radius);
+        if (mark.tool == Blur || mark.tool == Pixelate) {
+            const auto box=PixelBounds(mark,image,x,y);
+            if (sanitize) Blackout(image,box);
+            else FilterPixels(image,box,mark.tool,mark.radius);
+        }
     for (const auto& mark : doc.marks)
         if (mark.tool == Opaque) Blackout(image, PixelBounds(mark, image, x, y));
 }
@@ -315,6 +319,8 @@ struct Editor {
     int handle{-1}, pinOpacity{255};
     uint32_t color{Palette[0]};
     float stroke{};
+    Tool defaultRedaction{Opaque};
+    bool sanitizedExport{};
     int font{20}, radius{12}, head{1}, counter{1};
     ComPtr<IDWriteTextFormat> customAnnotation;
     int customSize{};
@@ -821,7 +827,7 @@ struct Editor {
         draw->SetTarget(nullptr);
         Check(swap->Present(0, 0));
     }
-    Image Flatten() {
+    Image Flatten(bool sanitize=false) {
         const auto bounds = Bounds(Current());
         const float x = std::floor(bounds.left), y = std::floor(bounds.top);
         const float w = std::ceil(bounds.right) - x, h = std::ceil(bounds.bottom) - y;
@@ -850,7 +856,7 @@ struct Editor {
             for (UINT col = 0; col < out.width; ++col) targetRow[col * 4 + 3] = 255;
         }
         gpu->Unmap(staging.Get(), 0);
-        FlattenRedactions(out, Current(), x, y);
+        FlattenRedactions(out,Current(),x,y,sanitize);
         for (unsigned turn = 0; turn < Current().rotation; ++turn) {
             Image rotated{out.height,out.width,std::vector<BYTE>(out.pixels.size())};
             for (UINT y0 = 0; y0 < out.height; ++y0)
@@ -1124,7 +1130,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         ReleaseCapture();
         if (path.size()<2) return;
         if (e->selectionMode==TextSelectId) {
-            const auto flattened=e->Flatten();
+            const auto flattened=e->Flatten(e->sanitizedExport);
             const auto bounds=e->ViewBounds();
             const auto a=path.front(), b=path.back();
             const auto axis=[&](float value,float view,float origin,UINT limit) {
@@ -1210,7 +1216,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 selectTool(SelectTool);
                 e->selectionMode=id;
             } else if (id == DoneId) {
-                finish(); CopyImage(hwnd,e->Flatten()); DestroyWindow(hwnd); return 0;
+                finish(); CopyImage(hwnd,e->Flatten(e->sanitizedExport)); DestroyWindow(hwnd); return 0;
             } else if (id == RotateId) {
                 finish();
                 auto doc = e->Current();
@@ -1251,11 +1257,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     DestroyWindow(entry);
                 }
-            } else if (id == CopyId) { finish(); CopyImage(hwnd, e->Flatten()); }
+            } else if (id == CopyId) { finish(); CopyImage(hwnd, e->Flatten(e->sanitizedExport)); }
             else if (id == UndoId || id == RedoId) e->StepRevision(id==RedoId,width,height);
-            else if (id == PinId) { finish(); OpenEditor(e->Flatten(), true); }
-            else if (id == PreviewId) { finish(); QuickAccess(e->Flatten()); }
-            else if (id == SaveId) { finish(); SaveFlatImage(hwnd, e->Flatten()); }
+            else if (id == PinId) { finish(); OpenEditor(e->Flatten(e->sanitizedExport), true); }
+            else if (id == PreviewId) { finish(); QuickAccess(e->Flatten(e->sanitizedExport)); }
+            else if (id == SaveId) { finish(); SaveFlatImage(hwnd, e->Flatten(e->sanitizedExport)); }
             else if (id == BackgroundId) { finish(); ComposeBackground(hwnd, *e); }
             else if (id == HistoryId) ShowHistory(hwnd);
             else if (id == LockId) e->locked = !e->locked;
@@ -1272,9 +1278,9 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     L"Editor shortcuts", MB_OK);
             }
 #ifdef WINSHOT_USE_RUST_CORE
-            else if (id == WebpId) { finish(); SaveFlatImage(hwnd, e->Flatten(), true); }
+            else if (id == WebpId) { finish(); SaveFlatImage(hwnd, e->Flatten(e->sanitizedExport), true); }
             else if (id == ProjectId) { finish(); SaveProject(hwnd, *e); }
-            else if (id == QrId) { finish(); CopyQr(hwnd, e->Flatten()); }
+            else if (id == QrId) { finish(); CopyQr(hwnd, e->Flatten(e->sanitizedExport)); }
 #endif
             redraw();
             return 0;
@@ -1437,7 +1443,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         std::abs(screen.y-e->previous.y)>=GetSystemMetrics(SM_CYDRAG)) {
                         e->dragOut=false; ReleaseCapture();
                         SYSTEMTIME now{}; GetLocalTime(&now);
-                        BeginPngDrag(e->Flatten(),CaptureFilename(Settings().name,L"capture",L".png",now));
+                        BeginPngDrag(e->Flatten(e->sanitizedExport),CaptureFilename(Settings().name,L"capture",L".png",now));
                     }
                     return 0;
                 }
@@ -1591,7 +1597,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 case 'C': selectTool(shift ? Crop : Step); break;
                 case 'T': selectTool(Text); break;
                 case 'Q': selectTool(Callout); break;
-                case 'X': selectTool(Opaque); break;
+                case 'X': selectTool(e->defaultRedaction); break;
                 case 'B': command(BackgroundId); break;
                 case 'I': selectTool(ImageLayer); break;
                 case 'S': if (shift) command(SnapId); break;
@@ -1662,6 +1668,14 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
     auto e = std::make_unique<Editor>(std::move(image));
     e->pinned = pin;
+    if (show && !pin) {
+        const auto& options=Settings();
+        constexpr Tool styles[]{Opaque,Blur,Pixelate};
+        e->color=Palette[options.annotateColor];
+        e->stroke=2.f*options.annotateStroke;
+        e->defaultRedaction=styles[options.redactionStyle];
+        e->sanitizedExport=options.sanitizedExport!=0;
+    }
     if (!pin) e->Device();
     HMENU menu{};
     if (!pin) {
@@ -1696,6 +1710,7 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         if (menu) DestroyMenu(menu);
         Check(HRESULT_FROM_WIN32(GetLastError()));
     }
+    SetAppWindowIcons(window);
     e->window = window;
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
