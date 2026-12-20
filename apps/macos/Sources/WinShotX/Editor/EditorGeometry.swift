@@ -37,10 +37,15 @@ extension Mark {
         if rect != nil || kind == "step" || kind == "text" || kind == "emoji" || kind == "polygon" { return true }
         var path = points
         if let control = controlPoint, let a = points.first, let b = points.last {
-            path = (0...20).map { index in
-                let t = CGFloat(index) / 20, u = 1 - t
-                return CGPoint(x: u*u*u*a.x + 3*u*t*control.x + t*t*t*b.x,
-                               y: u*u*u*a.y + 3*u*t*control.y + t*t*t*b.y)
+            path = (0...20).map { index -> CGPoint in
+                let t: CGFloat = CGFloat(index) / 20
+                let u: CGFloat = 1 - t
+                let startWeight = u * u * u
+                let controlWeight = 3 * u * t
+                let endWeight = t * t * t
+                let x = startWeight * a.x + controlWeight * control.x + endWeight * b.x
+                let y = startWeight * a.y + controlWeight * control.y + endWeight * b.y
+                return CGPoint(x: x, y: y)
             }
         }
         let radius = tolerance + max(0.5, number("thickness", default: 4)) / 2

@@ -1,6 +1,6 @@
 cask "winshot-x" do
   version "0.1.0"
-  sha256 "d4ca6c1c694e5acc4acf1b5d0775df4913bd1b16fa704d2cbf4482f278986f46"
+  sha256 "77b1833b1a03e0bd50a596c5a2bb94f2071af3cefba719c2abe681e1995c28bc"
 
   url "https://github.com/IsaiahCalvo/WinShot/releases/download/macos-v#{version}/WinShot-X-macOS-arm64.dmg"
   name "WinShot X"
