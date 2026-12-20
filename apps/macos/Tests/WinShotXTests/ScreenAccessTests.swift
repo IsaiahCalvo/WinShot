@@ -17,6 +17,56 @@ final class ScreenAccessTests: XCTestCase {
         XCTAssertFalse(config.allowsChangingSelectedContent)
     }
 
+    func testWindowStreamUsesNativePixelsWithoutShadowsOrChildWindows() async throws {
+        let config = try SingleWindowPicker.streamConfiguration(size: CGSize(width: 360.5, height: 236), scale: 2)
+        XCTAssertEqual(config.width, 721)
+        XCTAssertEqual(config.height, 472)
+        XCTAssertEqual(config.sourceRect, .zero)
+        XCTAssertTrue(config.ignoreShadowsSingleWindow)
+        XCTAssertFalse(config.includeChildWindows)
+        XCTAssertFalse(config.showsCursor)
+        XCTAssertFalse(config.capturesAudio)
+        XCTAssertThrowsError(try SingleWindowPicker.streamConfiguration(size: .zero, scale: 1))
+        XCTAssertThrowsError(try SingleWindowPicker.streamConfiguration(size: CGSize(width: 10, height: 10), scale: .nan))
+    }
+
+    func testWindowCaptureUsesOnlyTheFirstReply() async throws {
+        let reply = WindowCaptureReply<Int>()
+        let value = try await reply.wait(timeout: .seconds(1)) {
+            reply.finish(.success(42))
+            reply.finish(.failure(CancellationError()))
+        }
+        XCTAssertEqual(value, 42)
+        XCTAssertFalse(reply.isPending)
+    }
+
+    func testWindowCaptureTimeoutIgnoresLateFrame() async {
+        let reply = WindowCaptureReply<Int>()
+        do {
+            _ = try await reply.wait(timeout: .milliseconds(10))
+            XCTFail("Expected a timeout")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("timed out"))
+        }
+        reply.finish(.success(1))
+        XCTAssertFalse(reply.isPending)
+    }
+
+    func testWindowCaptureCancellationIgnoresLateFrame() async {
+        let reply = WindowCaptureReply<Int>()
+        let task = Task {
+            try await reply.wait(timeout: .seconds(1)) {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        reply.finish(.success(1))
+        XCTAssertFalse(reply.isPending)
+    }
+
     func testSingleWindowSnapshotUsesOnlySyntheticPanel() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_OWN_WINDOW"] == "1",
                           "Requires a desktop session for a synthetic window.")
