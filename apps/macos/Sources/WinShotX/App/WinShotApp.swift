@@ -32,7 +32,7 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !sandboxBenchmark { settings = store.load("settings.json", fallback: Settings()) }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "WinShot X")
+        item.button?.image = Self.statusIcon()
         item.button?.toolTip = "WinShot X"
         item.menu = makeMenu()
         status = item
@@ -50,6 +50,27 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
         let startup = queued
         queued.removeAll()
         startup.forEach(run)
+    }
+
+    private static func statusIcon() -> NSImage {
+        let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
+            let brackets = NSBezierPath()
+            brackets.lineWidth = 1.5
+            brackets.lineCapStyle = .round
+            for (x, y, dx, dy) in [(2.5, 2.5, 4.0, 4.0), (15.5, 2.5, -4.0, 4.0),
+                                   (2.5, 15.5, 4.0, -4.0), (15.5, 15.5, -4.0, -4.0)] {
+                brackets.move(to: CGPoint(x: x + dx, y: y))
+                brackets.line(to: CGPoint(x: x, y: y))
+                brackets.line(to: CGPoint(x: x, y: y + dy))
+            }
+            NSColor.black.set()
+            brackets.stroke()
+            NSBezierPath(ovalIn: CGRect(x: 7.5, y: 7.5, width: 3, height: 3)).fill()
+            return true
+        }
+        icon.isTemplate = true
+        icon.accessibilityDescription = "WinShot X"
+        return icon
     }
 
     private func makeMenu() -> NSMenu {

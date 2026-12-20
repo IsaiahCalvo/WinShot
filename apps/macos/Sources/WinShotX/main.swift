@@ -16,7 +16,7 @@ if arguments.contains("--benchmark-media") {
     }
     MainActor.assumeIsolated {
         let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
+        if Bundle.main.bundleIdentifier != "com.kalvoe.winshotx" { app.setActivationPolicy(.accessory) }
         let delegate = WinShotApp(benchmark: arguments.contains("--benchmark-no-hotkeys"), readyPath: readyPath)
         app.delegate = delegate
         app.run()
