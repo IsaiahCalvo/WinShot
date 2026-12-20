@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import WinShotStartup
 
 @MainActor
 enum CapturePermissions {
@@ -49,27 +50,28 @@ enum CapturePermissions {
         }
     }
 
-    // Preflight can be stale. Let ScreenCaptureKit decide on the first capture.
-    // After a denial, avoid triggering another system request until access changes.
+    // Keep single-window selection separate from all modes that need a display.
     @MainActor
     final class ScreenAccess {
         private var denied = false
 
-        func load<T>(preflight: () -> Bool, discover: () async throws -> T,
-                     recover: () -> Void) async throws -> T {
-            if denied && !preflight() {
-                recover()
-                throw CancellationError()
+        func perform(_ command: Command, preflight: () -> Bool, capture: () async throws -> Void,
+                     pickWindow: () async throws -> Void, recover: () -> Void) async throws {
+            // Do not ask for broad access just to pick one window. For other modes,
+            // let ScreenCaptureKit decide on first use, even if preflight is stale.
+            if (command == .window || denied) && !preflight() {
+                if command == .window { try await pickWindow() }
+                else { recover() }
+                return
             }
             do {
-                let content = try await discover()
+                try await capture()
                 denied = false
-                return content
             } catch let error as NSError where error.domain == SCStreamError.errorDomain
                     && error.code == SCStreamError.Code.userDeclined.rawValue {
                 denied = true
-                recover()
-                throw CancellationError()
+                if command == .window { try await pickWindow() }
+                else { recover() }
             }
         }
     }
