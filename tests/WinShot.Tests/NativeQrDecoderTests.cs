@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Drawing;
 using WinShot.Ocr;
@@ -250,6 +251,74 @@ public sealed class NativeQrDecoderTests(ITestOutputHelper output)
         Assert.Equal(0, image.Pixels[before + 4]);
         Assert.Equal(255, clean.Pixels[before + 4]);
         Assert.Null(NativeQrDecoder.DecodeFast(clean));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CaptureWithoutLanguagePackKeepsQrFallback(bool withQr)
+    {
+        // Simulate the cached outcome of Windows failing to create an OCR engine.
+        // Leave the machine's installed languages alone.
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        var fields = new[] { "_engine", "_engineLanguage", "_engineInitialized" }
+            .Select(name => typeof(OcrService).GetField(name, flags)!).ToArray();
+        var saved = fields.Select(field => field.GetValue(null)).ToArray();
+        var image = withQr ? Render(Symbol(Url, 5, "M"), 460, gradient: true, noise: 4) : null;
+        using var bitmap = new Bitmap(image?.Width ?? 64, image?.Height ?? 64);
+        if (image is not null)
+        {
+            Assert.Null(NativeQrDecoder.DecodeFast(image));
+            var bounds = new Rectangle(Point.Empty, bitmap.Size);
+            var data = bitmap.LockBits(bounds, System.Drawing.Imaging.ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try
+            {
+                for (int y = 0; y < bitmap.Height; y++)
+                    Marshal.Copy(image.Pixels, y * bitmap.Width * 4, data.Scan0 + y * data.Stride, bitmap.Width * 4);
+            }
+            finally { bitmap.UnlockBits(data); }
+        }
+
+        try
+        {
+            fields[0].SetValue(null, null);
+            fields[1].SetValue(null, OcrService.PreferredLanguage);
+            fields[2].SetValue(null, true);
+            if (withQr)
+            {
+                var result = await OcrService.ExtractAsync(bitmap, joinLines: false);
+                Assert.Equal(Url, Assert.Single(result.QrCodes));
+                Assert.Empty(result.Lines);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<OcrUnavailableException>(() => OcrService.ExtractAsync(bitmap, joinLines: false));
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < fields.Length; i++) fields[i].SetValue(null, saved[i]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BenchmarkDeepScan(bool shadedSymbol)
+    {
+        var image = shadedSymbol ? Render(Symbol(Url, 5, "M"), 460, gradient: true, noise: 4) : Page(false);
+        string? expected = shadedSymbol ? Url : null;
+        var samples = new double[15];
+        for (int i = -5; i < samples.Length; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            var hit = NativeQrDecoder.DecodeDeep(image);
+            double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            Assert.Equal(expected, hit?.Text);
+            if (i >= 0) samples[i] = ms;
+        }
+        Array.Sort(samples);
+        output.WriteLine($"Deep QR shaded symbol={shadedSymbol}: median {samples[samples.Length / 2]:F3} ms");
     }
 
     [Theory]

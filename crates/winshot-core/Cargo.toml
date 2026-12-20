@@ -1,0 +1,25 @@
+[package]
+name = "winshot-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+winshot-kernels = { path = "kernels" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+fdeflate = "0.3"
+crc32fast = "1"
+foldhash = "0.2"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+sha2 = "0.10"
+
+[build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+safe_arch = "1.2"

@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "local_time": "2026-12-19T14:03:22",
+  "path_policy": "Use WinShot's Windows-compatible filename character set on both OSes.",
+  "foreground_policy": "Sanitize and truncate app and title to 60 UTF-16 units first, with Desktop/app fallback. Use a virtual directory populated with exactly the named existing files.",
+  "cases": [
+    {
+      "id": "default",
+      "operation": "template",
+      "template": "",
+      "extension": ".png",
+      "counter": 1,
+      "expect_name": "WinShot 2026-12-19 at 14.03.22.png",
+      "expect_counter": 1
+    },
+    {
+      "id": "tokens",
+      "operation": "template",
+      "template": "{DATE} {time} [{n}-{N}] {app} - {title}",
+      "extension": "jpg",
+      "counter": 7,
+      "app": "Browser",
+      "title": "Report: East/West?",
+      "expect_name": "2026-12-19 14.03.22 [7-7] Browser - Report- East-West-.jpg",
+      "expect_counter": 8
+    },
+    {
+      "id": "punctuation",
+      "operation": "template",
+      "template": "...  ",
+      "extension": "png",
+      "counter": 9,
+      "expect_name": "WinShot 2026-12-19 at 14.03.22.png",
+      "expect_counter": 9
+    },
+    {
+      "id": "unknown-token",
+      "operation": "template",
+      "template": "Shot-{other}",
+      "extension": "png",
+      "counter": 9,
+      "expect_name": "Shot-{other}.png",
+      "expect_counter": 9
+    },
+    {
+      "id": "foreground-empty",
+      "operation": "template",
+      "template": "{app} - {title}",
+      "extension": "webp",
+      "counter": 9,
+      "app": "",
+      "title": "",
+      "expect_name": "Desktop - Desktop.webp",
+      "expect_counter": 9
+    },
+    {
+      "id": "truncate-and-trim",
+      "operation": "template",
+      "template": "{title}",
+      "extension": "png",
+      "counter": 9,
+      "app": "Viewer",
+      "title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA. tail",
+      "expect_name": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.png",
+      "expect_counter": 9
+    },
+    {
+      "id": "invalid-characters",
+      "operation": "template",
+      "template": " A<>:\"/\\|?*\tB... ",
+      "extension": "png",
+      "counter": 2,
+      "expect_name": "A----------B.png",
+      "expect_counter": 2
+    },
+    {
+      "id": "auto-collision",
+      "operation": "templated-unique",
+      "template": "Shot {n}",
+      "extension": "png",
+      "counter": 2,
+      "existing": [
+        "Shot 2.png",
+        "Shot 2 2.png",
+        "Shot 2 3.png"
+      ],
+      "expect_name": "Shot 2 4.png",
+      "expect_counter": 3
+    },
+    {
+      "id": "prompt-collision",
+      "operation": "explicit-unique",
+      "base_name": "Shot",
+      "extension": ".png",
+      "existing": [
+        "Shot.png",
+        "Shot (2).png"
+      ],
+      "expect_name": "Shot (3).png"
+    },
+    {
+      "id": "prompt-no-collision",
+      "operation": "explicit-unique",
+      "base_name": "Shot",
+      "extension": "png",
+      "existing": [
+        "Other.png"
+      ],
+      "expect_name": "Shot.png"
+    }
+  ]
+}

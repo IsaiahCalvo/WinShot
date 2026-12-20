@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "product": "cleanshot-x",
+  "platform": "macos",
+  "version": "5.0.4",
+  "environment": "MacBook Pro | Apple M3 | 16 GiB | macOS 27.2.1",
+  "observations": {
+    "allocated_size": {
+      "value": 77340672,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-allocated",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "direction": "lower",
+      "valid": true
+    },
+    "expanded_size": {
+      "value": 76937596,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "direction": "lower",
+      "valid": true
+    },
+    "idle_footprint": {
+      "value": 212747752,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-physical-footprint-idle-60s",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "direction": "lower",
+      "valid": true
+    },
+    "lifetime_peak_footprint": {
+      "value": 1094814096,
+      "unit": "bytes",
+      "statistic": "peak",
+      "profile": "macos-process-lifetime-physical-footprint",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "direction": "lower",
+      "valid": true
+    },
+    "idle_cpu": {
+      "value": 0.033,
+      "unit": "core_percent",
+      "statistic": "observed",
+      "profile": "macos-cleanshot-idle-cpu",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "direction": "lower",
+      "valid": true
+    }
+  },
+  "metrics": {
+    "size": {
+      "value": 76937596,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed live measurement of CleanShot X 5.0.4 on MacBook Pro",
+      "valid": true
+    }
+  }
+}

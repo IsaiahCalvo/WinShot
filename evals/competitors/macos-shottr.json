@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "product": "shottr",
+  "platform": "macos",
+  "version": "1.10.0",
+  "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
+  "observations": {
+    "dmg_download": {
+      "value": 2587276,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-official-dmg-download",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "expanded_size": {
+      "value": 7266713,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "executable_size": {
+      "value": 5947776,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-executable-logical",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "idle_footprint": {
+      "value": 61817744,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-physical-footprint-idle-30s",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "idle_cpu": {
+      "value": 0.00018,
+      "unit": "core_percent",
+      "statistic": "observed",
+      "profile": "macos-shottr-idle-cpu",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "editor_footprint": {
+      "value": 117.24,
+      "unit": "MiB",
+      "statistic": "peak",
+      "profile": "macos-1080p-png-editor-physical-footprint",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "launch_to_pid": {
+      "value": 79.77,
+      "unit": "ms",
+      "statistic": "observed",
+      "profile": "macos-launch-request-to-pid",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "launchservices_checkin": {
+      "value": 25.4,
+      "unit": "ms",
+      "statistic": "observed",
+      "profile": "macos-launchservices-check-in",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    }
+  },
+  "metrics": {
+    "size": {
+      "value": 7266713,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4",
+      "valid": true
+    }
+  },
+  "features": {
+    "REC-001": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no screen recording."
+    },
+    "REC-002": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no screen recording."
+    },
+    "REC-004": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no screen recording."
+    },
+    "REC-005": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no screen recording."
+    },
+    "VID-001": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no video or GIF editor."
+    },
+    "GIF-001": {
+      "status": "unsupported",
+      "evidence": "Relayed live measurement of Shottr 1.10.0 on Mac mini M4 found no video or GIF editor."
+    }
+  },
+  "limitations": [
+    "No MP4 or GIF screen recording",
+    "No video or GIF editor"
+  ]
+}

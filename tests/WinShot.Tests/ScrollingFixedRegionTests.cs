@@ -175,7 +175,7 @@ public class ScrollingFixedRegionTests
         return bitmap;
     }
 
-    private static SD.Bitmap MakeHorizontalFrame(int left, int leftBand, int rightBand, int frameIndex)
+    internal static SD.Bitmap MakeHorizontalFrame(int left, int leftBand, int rightBand, int frameIndex)
     {
         var bitmap = new SD.Bitmap(Width, Height, PixelFormat.Format32bppArgb);
         for (int x = 0; x < Width; x++)

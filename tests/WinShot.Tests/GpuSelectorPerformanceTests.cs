@@ -390,6 +390,122 @@ public class GpuSelectorPerformanceTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void AllInOneOpenAndCropUsesOnlyTheSelectedGpuPixels()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        using var scene = new Scene();
+        var oldGpuGrab = SelectorFreeze.GpuGrab;
+        var oldWarmGrab = SelectorFreeze.WarmGrab;
+        var oldCursor = FastAllInOneSelectorDialog.CursorProvider;
+        Func<Task<List<WindowInfo>>> windows = () => Task.FromResult(new List<WindowInfo>());
+        var settings = new SettingsService();
+        settings.Current.FreezeScreen = true;
+        settings.Current.ShowMagnifier = settings.Current.ShowCrosshair = false;
+        var span = new Rectangle(1800, -500, 400, 400);
+        var relative = span;
+        relative.Offset(-Desktop.X, -Desktop.Y);
+        using var reference = scene.Cpu();
+        using var expected = Crop(reference, span);
+        var type = typeof(FastAllInOneSelectorDialog);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var reset = type.GetMethod("ResetForUse", flags)!;
+        var confirm = type.GetMethod("Confirm", flags)!;
+        var cropFrozen = type.GetMethod("CropFrozen", flags)!;
+        GpuDesktopSnapshot? snapshot = null;
+        try
+        {
+            FastAllInOneSelectorDialog.CursorProvider = () => new Point(310, 225);
+            foreach (bool gpu in new[] { false, true })
+            {
+                SelectorFreeze.WarmGrab = gpu ? CaptureService.TryCaptureFreezeFrameWarm : scene.Cpu;
+                SelectorFreeze.GpuGrab = () => snapshot = scene.Freeze();
+                using var dialog = new FastAllInOneSelectorDialog(windows, settings) { MonitorsForRender = Screens };
+                List<double> open = [], crop = [];
+                for (int i = -3; i < 10; i++)
+                {
+                    reset.Invoke(dialog, [windows, settings]);
+                    var timer = Stopwatch.StartNew();
+                    var completion = dialog.ShowAsync();
+                    double opened = timer.Elapsed.TotalMilliseconds;
+                    Assert.False(completion.IsFaulted, completion.Exception?.ToString());
+                    Assert.Equal(gpu, dialog.UsesGpu);
+                    if (gpu) Assert.Equal(0, snapshot!.ReadbackBytes);
+
+                    timer.Restart();
+                    using var result = (Bitmap?)cropFrozen.Invoke(dialog, [relative]);
+                    double cropped = timer.Elapsed.TotalMilliseconds;
+                    Assert.NotNull(result);
+                    SamePixels(expected, result);
+                    if (gpu) Assert.Equal(640_000, snapshot!.ReadbackBytes);
+
+                    confirm.Invoke(dialog, [relative, IntPtr.Zero]);
+                    using var confirmed = dialog.TakeCapturedRegion();
+                    Assert.NotNull(confirmed);
+                    SamePixels(expected, confirmed);
+                    Assert.False(dialog.UsesGpu);
+                    Assert.Null(dialog.TakeCapturedRegion());
+                    WF.Application.DoEvents();
+                    Assert.True(completion.IsCompletedSuccessfully);
+                    Assert.Equal(WF.DialogResult.OK, dialog.DialogResult);
+                    if (i < 0) continue;
+                    open.Add(opened);
+                    crop.Add(cropped);
+                }
+                output.WriteLine($"All-in-One hidden {(gpu ? "GPU" : "CPU")} open {Median(open):F3} ms, " +
+                    $"crop {Median(crop):F3} ms (10 warm three-monitor samples)");
+            }
+        }
+        finally
+        {
+            SelectorFreeze.WarmGrab = oldWarmGrab;
+            SelectorFreeze.GpuGrab = oldGpuGrab;
+            FastAllInOneSelectorDialog.CursorProvider = oldCursor;
+        }
+    }
+
+    [Fact]
+    public void AllInOneReturnsToLiveWhenTheFrozenGpuFrameIsLost()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        using var scene = new Scene();
+        var oldGrab = SelectorFreeze.GpuGrab;
+        var oldCursor = FastAllInOneSelectorDialog.CursorProvider;
+        GpuDesktopSnapshot? snapshot = null;
+        try
+        {
+            SelectorFreeze.GpuGrab = () => snapshot = scene.Freeze();
+            FastAllInOneSelectorDialog.CursorProvider = () => new Point(310, 225);
+            var settings = new SettingsService();
+            settings.Current.FreezeScreen = true;
+            settings.Current.ShowMagnifier = true;
+            settings.Current.ShowCrosshair = false;
+            using var dialog = new FastAllInOneSelectorDialog(
+                () => Task.FromResult(new List<WindowInfo>()), settings) { MonitorsForRender = Screens };
+            var session = dialog.ShowAsync();
+            Assert.False(session.IsFaulted, session.Exception?.ToString());
+            Assert.True(dialog.UsesGpu);
+            Assert.Equal(16_384, snapshot!.ReadbackBytes);
+            dialog.Refresh();
+            Assert.Equal(16_384, snapshot.ReadbackBytes);
+
+            snapshot.Dispose();
+            dialog.Refresh();
+            Assert.False(dialog.UsesGpu);
+            Assert.False(dialog.HasFullSurfaceBackground);
+
+            dialog.HandleKeyDown(new WF.KeyEventArgs(WF.Keys.Escape));
+            WF.Application.DoEvents();
+            Assert.True(session.IsCompletedSuccessfully);
+            Assert.Equal(WF.DialogResult.Cancel, dialog.DialogResult);
+        }
+        finally
+        {
+            SelectorFreeze.GpuGrab = oldGrab;
+            FastAllInOneSelectorDialog.CursorProvider = oldCursor;
+        }
+    }
+
+    [Fact]
     public void HiddenWarmOpenAndResources()
     {
         new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();

@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "platform": "windows",
+  "version": "WinShot X Windows Native Wave 3 (MT/Size standalone and Rust-linked)",
+  "environment": "XPS 14 DA14260 | Windows 26H2 26300.10253 | Intel(R) Arc(TM) B390 GPU | hidden native tray",
+  "builds": {
+    "standalone": {
+      "source": "apps/windows-native/native-baseline-v3.json",
+      "timestamp_utc": "2026-12-20T03:03:41.1304441Z",
+      "binary": "out/MT-Size/WinShotX.Native.exe"
+    },
+    "rust-linked": {
+      "source": "apps/windows-native/out/wave3-rust.json",
+      "timestamp_utc": "2026-12-20T03:04:52.0826139Z",
+      "binary": "out/MT-Size-Rust/WinShotX.Native.exe"
+    }
+  },
+  "limitations": [
+    "Executable sizes cover one file per build.",
+    "GPU capture and composition use the hidden/native harness. Visible overlay timing was not measured.",
+    "Recording throughput covers the hardware-verified H.264/AAC fixture, including MP4 finalization."
+  ],
+  "observations": {
+    "executable_size": {
+      "value": 446976,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-wave3-standalone-x64-logical-executable-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/build/bytes"
+    },
+    "ready": {
+      "value": 77.5006,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-standalone-process-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/startup/ready/median_ms"
+    },
+    "ready_p95": {
+      "value": 90.3565,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave3-standalone-process-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/startup/ready/p95_ms"
+    },
+    "idle_private": {
+      "value": 6619136,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave3-standalone-hidden-tray-private-bytes-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/idle/private_bytes"
+    },
+    "idle_working_set": {
+      "value": 18812928,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave3-standalone-hidden-tray-working-set-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/idle/working_set_bytes"
+    },
+    "idle_working_set_trimmed": {
+      "value": 0,
+      "unit": "MiB",
+      "statistic": "sample",
+      "profile": "windows-wave3-standalone-hidden-tray-working-set-after-explicit-trim",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/idle/trimmed_working_set_mib"
+    },
+    "native_idle_cpu": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave3-standalone-hidden-tray-idle-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/idle/cpu_percent_of_one_core"
+    },
+    "dxgi_reopen_first_frame": {
+      "value": 0.9603,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-standalone-first-frame-after-dxgi-duplication-reopen-warm-device",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/dxgi/first_frame_after_reopening_duplication/median_ms"
+    },
+    "dcomp_hidden_commit": {
+      "value": 0.4674,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-standalone-hidden-directcomposition-commit",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/dxgi/hidden_dcomp_commit/median_ms"
+    },
+    "d2d_render_fence": {
+      "value": 1.3201,
+      "unit": "ms",
+      "statistic": "mean",
+      "profile": "windows-wave3-standalone-direct2d-render-and-pixel-fence-per-frame",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test/d2d_render_and_pixel_fence_mean_ms"
+    },
+    "h264_aac_4k_fps": {
+      "value": 82.239,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "windows-wave3-standalone-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu": {
+      "value": 18.204,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave3-standalone-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_frames": {
+      "value": 120,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "windows-wave3-standalone-4k60-h264-aac-hardware-fixture",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test/mf_encode/frames"
+    },
+    "h264_aac_4k_video_packets": {
+      "value": 120,
+      "unit": "packets",
+      "statistic": "count",
+      "profile": "windows-wave3-standalone-4k60-h264-aac-finalized-mp4-h264",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/encoded_mp4_streams/0/nb_read_packets"
+    },
+    "h264_aac_4k_audio_packets": {
+      "value": 94,
+      "unit": "packets",
+      "statistic": "count",
+      "profile": "windows-wave3-standalone-4k60-h264-aac-finalized-mp4-aac",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/encoded_mp4_streams/1/nb_read_packets"
+    },
+    "headless_checks_passed": {
+      "value": 20,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave3-standalone-native-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test_passed"
+    },
+    "headless_checks_total": {
+      "value": 20,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave3-standalone-native-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/native-baseline-v3.json#/self_test_total"
+    },
+    "executable_size_rust_linked": {
+      "value": 1162752,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-wave3-rust-linked-x64-logical-executable-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/build/bytes"
+    },
+    "ready_rust_linked": {
+      "value": 94.4023,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-rust-linked-process-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/startup/ready/median_ms"
+    },
+    "ready_p95_rust_linked": {
+      "value": 120.0704,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-wave3-rust-linked-process-launch-to-hidden-tray-and-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/startup/ready/p95_ms"
+    },
+    "idle_private_rust_linked": {
+      "value": 6610944,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave3-rust-linked-hidden-tray-private-bytes-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/idle/private_bytes"
+    },
+    "idle_working_set_rust_linked": {
+      "value": 18763776,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-wave3-rust-linked-hidden-tray-working-set-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/idle/working_set_bytes"
+    },
+    "idle_working_set_trimmed_rust_linked": {
+      "value": 0,
+      "unit": "MiB",
+      "statistic": "sample",
+      "profile": "windows-wave3-rust-linked-hidden-tray-working-set-after-explicit-trim",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/idle/trimmed_working_set_mib"
+    },
+    "native_idle_cpu_rust_linked": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave3-rust-linked-hidden-tray-idle-cpu",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/idle/cpu_percent_of_one_core"
+    },
+    "dxgi_reopen_first_frame_rust_linked": {
+      "value": 0.9816,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-rust-linked-first-frame-after-dxgi-duplication-reopen-warm-device",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/dxgi/first_frame_after_reopening_duplication/median_ms"
+    },
+    "dcomp_hidden_commit_rust_linked": {
+      "value": 0.3767,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-wave3-rust-linked-hidden-directcomposition-commit",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/dxgi/hidden_dcomp_commit/median_ms"
+    },
+    "d2d_render_fence_rust_linked": {
+      "value": 1.2588,
+      "unit": "ms",
+      "statistic": "mean",
+      "profile": "windows-wave3-rust-linked-direct2d-render-and-pixel-fence-per-frame",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test/d2d_render_and_pixel_fence_mean_ms"
+    },
+    "h264_aac_4k_fps_rust_linked": {
+      "value": 79.141,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "windows-wave3-rust-linked-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_rust_linked": {
+      "value": 15.457,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "windows-wave3-rust-linked-4k60-h264-aac-hardware-fixture-including-mp4-finalize",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_frames_rust_linked": {
+      "value": 120,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "windows-wave3-rust-linked-4k60-h264-aac-hardware-fixture",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test/mf_encode/frames"
+    },
+    "h264_aac_4k_video_packets_rust_linked": {
+      "value": 120,
+      "unit": "packets",
+      "statistic": "count",
+      "profile": "windows-wave3-rust-linked-4k60-h264-aac-finalized-mp4-h264",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/encoded_mp4_streams/0/nb_read_packets"
+    },
+    "h264_aac_4k_audio_packets_rust_linked": {
+      "value": 94,
+      "unit": "packets",
+      "statistic": "count",
+      "profile": "windows-wave3-rust-linked-4k60-h264-aac-finalized-mp4-aac",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/encoded_mp4_streams/1/nb_read_packets"
+    },
+    "headless_checks_passed_rust_linked": {
+      "value": 21,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave3-rust-linked-native-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test_passed"
+    },
+    "headless_checks_total_rust_linked": {
+      "value": 21,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-wave3-rust-linked-native-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "apps/windows-native/out/wave3-rust.json#/self_test_total"
+    }
+  }
+}

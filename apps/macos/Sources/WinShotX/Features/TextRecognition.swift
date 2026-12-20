@@ -1,3 +1,4 @@
+import WinShotCoreBridge
 import AppKit
 import Vision
 
@@ -130,7 +131,10 @@ enum TextRecognition {
             }
         }
         let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
-        let codes = (qr.results ?? []).compactMap(\.payloadStringValue)
+        var codes = (qr.results ?? []).compactMap(\.payloadStringValue)
+        if let decoded = try? RustCore.decodeQR(image), !codes.contains(decoded) {
+            codes.insert(decoded, at: 0)
+        }
         let pattern = #"(?i)\b(?:https?://|www\.)[^\s<>()]+"#
         let detector = detectLinks ? try NSRegularExpression(pattern: pattern) : nil
         let links: [String] = detector?.matches(in: string, range: NSRange(string.startIndex..., in: string)).compactMap {

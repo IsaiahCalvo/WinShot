@@ -1,0 +1,928 @@
+{
+  "schema_version": 1,
+  "platform": "rust",
+  "version": "0.1.0-rust-core-round-2",
+  "environment": "Dell XPS, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Rust 1.98.1",
+  "features": {
+    "CAP-016": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "CAP-022": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "CAP-023": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "CAP-024": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "SCR-001": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-002": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-006": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SCR-013": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; strict finish regression rejects a capture that exceeds its byte budget"
+    },
+    "SCR-015": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json"
+    },
+    "OCR-006": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/qr-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "CLR-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
+    },
+    "CLR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
+    },
+    "CLR-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
+    },
+    "CLR-006": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
+    },
+    "CLR-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
+    },
+    "EDT-065": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/project-v1-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "EDT-067": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/project-v1-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "REC-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "GIF-002": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "GIF-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json"
+    },
+    "GIF-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "GIF-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json"
+    },
+    "GIF-006": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "GIF-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "SET-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/filename-template-vectors.json"
+    }
+  },
+  "metrics": {
+    "size": {
+      "value": 505344,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-stripped-rust-core-dll",
+      "valid": true,
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll"
+    }
+  },
+  "observations": {
+    "shared_fixtures_passed": {
+      "value": 86,
+      "unit": "fixtures",
+      "statistic": "count",
+      "profile": "rust-shared-fixture-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/rust-core.json#/conformance/passed"
+    },
+    "shared_fixtures_total": {
+      "value": 86,
+      "unit": "fixtures",
+      "statistic": "count",
+      "profile": "rust-shared-fixture-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/rust-core.json#/conformance/required"
+    },
+    "rust_release_tests_passed": {
+      "value": 41,
+      "unit": "tests",
+      "statistic": "count",
+      "profile": "rust-core-release-test-suite",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/rust-core.json#/conformance/release_test_functions_passed"
+    },
+    "rust_check_warnings": {
+      "value": 0,
+      "unit": "warnings",
+      "statistic": "count",
+      "profile": "rust-shared-fixture-suite",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/rust-core.json#/conformance/warnings"
+    },
+    "blur_4k": {
+      "value": 21.15,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K radius-12 three-pass blur (clone included)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "seeded_mosaic_4k": {
+      "value": 10.215,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K seeded mosaic (clone included)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "scroll_960x720": {
+      "value": 3.27,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "qr_424x424": {
+      "value": 0.706,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "424x424 QR version 7, fast",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "project_8x7": {
+      "value": 0.039,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "project load/save (8x7 source, three marks, one image)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "project_1080p": {
+      "value": 13.823,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "project load/save (1920x1080 source, three marks, one image)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "webp_4k": {
+      "value": 2.935,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K screenshot-like lossless WebP encode",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "winshot_ffi.dll": {
+      "value": 505344,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-release-stripped-winshot_ffi.dll",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
+      "direction": "lower",
+      "valid": true
+    },
+    "winshot_ffi.lib": {
+      "value": 4556128,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-release-stripped-winshot_ffi.lib",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
+      "direction": "lower",
+      "valid": true
+    },
+    "winshot_ffi.dll.lib": {
+      "value": 7790,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-release-stripped-winshot_ffi.dll.lib",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
+      "direction": "lower",
+      "valid": true
+    },
+    "blur_4k_in_place": {
+      "value": 13.737,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K radius-12 three-pass blur (in place)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "seeded_mosaic_4k_in_place": {
+      "value": 3.302,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K seeded mosaic (in place)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "clone_4k": {
+      "value": 6.593,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "4K source clone (allocation and drop included)",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "project_1080p_save": {
+      "value": 1.939,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "1080p project save",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    },
+    "project_1080p_reload": {
+      "value": 10.584,
+      "unit": "ms",
+      "statistic": "median-of-three-run-medians",
+      "profile": "1080p project reload",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+    }
+  },
+  "conformance": {
+    "passed": 86,
+    "required": 86,
+    "failures": 0,
+    "warnings": 0,
+    "by_fixture_file": {
+      "geometry-vectors.json": 32,
+      "color-vectors.json": 12,
+      "project-v1-vectors.json": 3,
+      "scroll-vectors/vectors.json": 9,
+      "qr-vectors/vectors.json": 5,
+      "gif-timing-vectors.json": 15,
+      "filename-template-vectors.json": 10
+    },
+    "release_test_functions_passed": 41,
+    "ffi_release_test_functions_passed": 9,
+    "fixture_cases_rechecked_through_ffi": 26,
+    "native_abi_smoke": [
+      "C DLL",
+      "C static library",
+      "C++ DLL",
+      "C# P/Invoke"
+    ],
+    "evidence": [
+      "crates/winshot-core/target/round2-release-tests.log",
+      "crates/winshot-ffi/target/round2-abi.log"
+    ]
+  },
+  "benchmarks": {
+    "blur_4k": {
+      "profile": "4K radius-12 three-pass blur (clone included)",
+      "supplied_before_median_ms": 80.98,
+      "local_before_median_ms": 47.332,
+      "after_median_ms": 21.15,
+      "target_lt_ms": 10,
+      "meets_target": false,
+      "speedup_vs_supplied": 3.829,
+      "speedup_vs_local_before": 2.238,
+      "after_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 22.346,
+          "min_ms": 20.602,
+          "max_ms": 24.785
+        },
+        {
+          "iterations": 9,
+          "median_ms": 21.15,
+          "min_ms": 19.833,
+          "max_ms": 26.948
+        },
+        {
+          "iterations": 9,
+          "median_ms": 20.024,
+          "min_ms": 19.289,
+          "max_ms": 26.427
+        }
+      ],
+      "round_1_median_ms": 36.025,
+      "round_1_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 36.025,
+          "min_ms": 34.272,
+          "max_ms": 45.093
+        },
+        {
+          "iterations": 9,
+          "median_ms": 36.898,
+          "min_ms": 34.395,
+          "max_ms": 45.226
+        },
+        {
+          "iterations": 9,
+          "median_ms": 34.66,
+          "min_ms": 33.202,
+          "max_ms": 37.772
+        }
+      ]
+    },
+    "seeded_mosaic_4k": {
+      "profile": "4K seeded mosaic (clone included)",
+      "supplied_before_median_ms": 45.05,
+      "local_before_median_ms": 24.009,
+      "after_median_ms": 10.215,
+      "target_lt_ms": 4,
+      "meets_target": false,
+      "speedup_vs_supplied": 4.41,
+      "speedup_vs_local_before": 2.35,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 10.757,
+          "min_ms": 10.275,
+          "max_ms": 11.892
+        },
+        {
+          "iterations": 11,
+          "median_ms": 9.994,
+          "min_ms": 9.485,
+          "max_ms": 11.123
+        },
+        {
+          "iterations": 11,
+          "median_ms": 10.215,
+          "min_ms": 9.001,
+          "max_ms": 11.287
+        }
+      ],
+      "round_1_median_ms": 14.71,
+      "round_1_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 14.804,
+          "min_ms": 14.321,
+          "max_ms": 24.29
+        },
+        {
+          "iterations": 11,
+          "median_ms": 14.71,
+          "min_ms": 14.224,
+          "max_ms": 24.511
+        },
+        {
+          "iterations": 11,
+          "median_ms": 14.414,
+          "min_ms": 13.752,
+          "max_ms": 14.996
+        }
+      ]
+    },
+    "scroll_960x720": {
+      "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
+      "supplied_before_median_ms": 13.14,
+      "local_before_median_ms": 6.76,
+      "after_median_ms": 3.27,
+      "target_lt_ms": 3.5,
+      "meets_target": true,
+      "speedup_vs_supplied": 4.018,
+      "speedup_vs_local_before": 2.067,
+      "after_runs": [
+        {
+          "iterations": 13,
+          "median_ms": 3.422,
+          "min_ms": 3.183,
+          "max_ms": 3.99
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.073,
+          "min_ms": 2.887,
+          "max_ms": 3.666
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.27,
+          "min_ms": 2.755,
+          "max_ms": 4.276
+        }
+      ],
+      "round_1_median_ms": 5.712,
+      "round_1_runs": [
+        {
+          "iterations": 13,
+          "median_ms": 5.712,
+          "min_ms": 5.493,
+          "max_ms": 6.206
+        },
+        {
+          "iterations": 13,
+          "median_ms": 6.459,
+          "min_ms": 5.035,
+          "max_ms": 7.098
+        },
+        {
+          "iterations": 13,
+          "median_ms": 5.191,
+          "min_ms": 4.896,
+          "max_ms": 5.661
+        }
+      ]
+    },
+    "qr_424x424": {
+      "profile": "424x424 QR version 7, fast",
+      "supplied_before_median_ms": 1.72,
+      "local_before_median_ms": 0.83,
+      "after_median_ms": 0.706,
+      "target_lt_ms": 1,
+      "meets_target": true,
+      "speedup_vs_supplied": 2.436,
+      "speedup_vs_local_before": 1.176,
+      "after_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.744,
+          "min_ms": 0.712,
+          "max_ms": 0.857
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.676,
+          "min_ms": 0.663,
+          "max_ms": 0.948
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.706,
+          "min_ms": 0.625,
+          "max_ms": 0.832
+        }
+      ],
+      "round_1_median_ms": 1.563,
+      "round_1_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 1.563,
+          "min_ms": 1.525,
+          "max_ms": 1.819
+        },
+        {
+          "iterations": 31,
+          "median_ms": 1.157,
+          "min_ms": 1.133,
+          "max_ms": 1.634
+        },
+        {
+          "iterations": 31,
+          "median_ms": 1.563,
+          "min_ms": 1.092,
+          "max_ms": 1.672
+        }
+      ]
+    },
+    "project_8x7": {
+      "profile": "project load/save (8x7 source, three marks, one image)",
+      "supplied_before_median_ms": null,
+      "local_before_median_ms": 0.806,
+      "after_median_ms": 0.039,
+      "target_lt_ms": null,
+      "meets_target": null,
+      "speedup_vs_supplied": null,
+      "speedup_vs_local_before": 20.667,
+      "after_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.046,
+          "min_ms": 0.045,
+          "max_ms": 0.062
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.039,
+          "min_ms": 0.038,
+          "max_ms": 0.095
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.036,
+          "min_ms": 0.035,
+          "max_ms": 0.053
+        }
+      ],
+      "round_1_median_ms": 0.055,
+      "round_1_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.055,
+          "min_ms": 0.052,
+          "max_ms": 0.151
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.057,
+          "min_ms": 0.055,
+          "max_ms": 0.096
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.044,
+          "min_ms": 0.042,
+          "max_ms": 0.053
+        }
+      ]
+    },
+    "project_1080p": {
+      "profile": "project load/save (1920x1080 source, three marks, one image)",
+      "supplied_before_median_ms": 106.84,
+      "local_before_median_ms": 74.106,
+      "after_median_ms": 13.823,
+      "target_lt_ms": 18,
+      "meets_target": true,
+      "speedup_vs_supplied": 7.729,
+      "speedup_vs_local_before": 5.361,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 13.677,
+          "min_ms": 10.203,
+          "max_ms": 15.49
+        },
+        {
+          "iterations": 11,
+          "median_ms": 13.956,
+          "min_ms": 9.907,
+          "max_ms": 14.891
+        },
+        {
+          "iterations": 11,
+          "median_ms": 13.823,
+          "min_ms": 8.763,
+          "max_ms": 19.09
+        }
+      ],
+      "round_1_median_ms": 31.034,
+      "round_1_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 31.034,
+          "min_ms": 22.998,
+          "max_ms": 33.237
+        },
+        {
+          "iterations": 11,
+          "median_ms": 33.181,
+          "min_ms": 27.442,
+          "max_ms": 33.701
+        },
+        {
+          "iterations": 11,
+          "median_ms": 30.359,
+          "min_ms": 26.332,
+          "max_ms": 34.3
+        }
+      ]
+    },
+    "webp_4k": {
+      "profile": "4K screenshot-like lossless WebP encode",
+      "supplied_before_median_ms": 7.86,
+      "local_before_median_ms": 5.237,
+      "after_median_ms": 2.935,
+      "target_lt_ms": 5.5,
+      "meets_target": true,
+      "speedup_vs_supplied": 2.678,
+      "speedup_vs_local_before": 1.784,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 2.935,
+          "min_ms": 2.117,
+          "max_ms": 3.216
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.984,
+          "min_ms": 2.905,
+          "max_ms": 3.357
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.069,
+          "min_ms": 1.926,
+          "max_ms": 2.528
+        }
+      ],
+      "round_1_median_ms": 6.804,
+      "round_1_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 6.546,
+          "min_ms": 5.918,
+          "max_ms": 6.868
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.888,
+          "min_ms": 6.656,
+          "max_ms": 7.806
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.804,
+          "min_ms": 6.197,
+          "max_ms": 7.806
+        }
+      ]
+    },
+    "blur_4k_in_place": {
+      "profile": "4K radius-12 three-pass blur (in place)",
+      "after_median_ms": 13.737,
+      "after_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 14.556,
+          "min_ms": 13.642,
+          "max_ms": 16.708
+        },
+        {
+          "iterations": 9,
+          "median_ms": 13.737,
+          "min_ms": 12.885,
+          "max_ms": 15.462
+        },
+        {
+          "iterations": 9,
+          "median_ms": 13.234,
+          "min_ms": 12.442,
+          "max_ms": 14.139
+        }
+      ],
+      "target_lt_ms": 10,
+      "meets_target": false,
+      "stretch_target_lt_ms": 6,
+      "meets_stretch_target": false
+    },
+    "seeded_mosaic_4k_in_place": {
+      "profile": "4K seeded mosaic (in place)",
+      "after_median_ms": 3.302,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 3.497,
+          "min_ms": 3.256,
+          "max_ms": 3.986
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.302,
+          "min_ms": 2.917,
+          "max_ms": 3.862
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.19,
+          "min_ms": 2.911,
+          "max_ms": 3.737
+        }
+      ],
+      "target_lt_ms": 4,
+      "meets_target": true,
+      "stretch_target_lt_ms": 2.5,
+      "meets_stretch_target": false
+    },
+    "clone_4k": {
+      "profile": "4K source clone (allocation and drop included)",
+      "after_median_ms": 6.593,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 6.666,
+          "min_ms": 6.563,
+          "max_ms": 13.041
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.593,
+          "min_ms": 6.262,
+          "max_ms": 9.17
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.523,
+          "min_ms": 6.052,
+          "max_ms": 8.535
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null
+    },
+    "project_1080p_save": {
+      "profile": "1080p project save",
+      "after_median_ms": 1.939,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 1.583,
+          "min_ms": 1.437,
+          "max_ms": 2.557
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.147,
+          "min_ms": 1.973,
+          "max_ms": 2.255
+        },
+        {
+          "iterations": 11,
+          "median_ms": 1.939,
+          "min_ms": 1.392,
+          "max_ms": 2.076
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null
+    },
+    "project_1080p_reload": {
+      "profile": "1080p project reload",
+      "after_median_ms": 10.584,
+      "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 10.584,
+          "min_ms": 7.478,
+          "max_ms": 12.732
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.809,
+          "min_ms": 9.845,
+          "max_ms": 12.859
+        },
+        {
+          "iterations": 11,
+          "median_ms": 7.138,
+          "min_ms": 6.603,
+          "max_ms": 14.807
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null
+    }
+  },
+  "binary_sizes": {
+    "winshot_ffi.dll": {
+      "before_bytes": 717312,
+      "after_bytes": 505344,
+      "before_kib": 700.5,
+      "after_kib": 493.5,
+      "sha256": "1b42e095fa01a77b344a5f556153840df52c8646129853bf3d482a69eb9fcb87",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
+      "target_lt_bytes": 532480,
+      "meets_target": true,
+      "round_1_bytes": 597504,
+      "round_1_kib": 583.5
+    },
+    "winshot_ffi.lib": {
+      "before_bytes": 5169748,
+      "after_bytes": 4556128,
+      "before_kib": 5048.582031,
+      "after_kib": 4449.34375,
+      "sha256": "e5168ddef595b5a43940b4bf356192b5245157cf21ade88336ad199403a4dd0c",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
+      "round_1_bytes": 4978772,
+      "round_1_kib": 4862.082031
+    },
+    "winshot_ffi.dll.lib": {
+      "before_bytes": 7790,
+      "after_bytes": 7790,
+      "before_kib": 7.607422,
+      "after_kib": 7.607422,
+      "sha256": "30d734e092f0ceb5a3372d3486a658541e26993e1bcbb9960687f9b09d8289c6",
+      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
+      "round_1_bytes": 7790,
+      "round_1_kib": 7.607422
+    }
+  },
+  "build": {
+    "git_parent": "5c7f9d2c42b93fa715cbe4d3868de01504f7c6d3",
+    "profile": "release; opt-level=z; png, fdeflate and winshot-kernels opt-level=3; fat LTO; panic=abort; strip=true",
+    "target": "x86_64-pc-windows-msvc",
+    "pe_section_audit": "crates/winshot-ffi/target/round2-dll-headers.txt"
+  },
+  "fullGoalComplete": false,
+  "remaining_native_parity": [
+    "The rectangular and elliptical stroke APIs match the sampled C# controls. Polygon and polyline joins, saved vertex fits, cloud fills and integration into project flatten remain open.",
+    "The explicit Windows GDI+ resize API matches the sampled C# pixels. The portable resize and seeded mosaic routes continue to use their existing interpolation."
+  ],
+  "measurement_notes": [
+    "Round 2 uses three consecutive runs on the same Dell XPS, with the Round 1 workloads and historical figures retained. Each reported time is the median of the three run medians.",
+    "For in-place timings, a fresh clone is prepared before the timer and dropped after it. The clone-inclusive workloads use the original allocation, kernel and drop timing.",
+    "Shared fixture and C# reference coverage applies to the named cases, with no claim about unmeasured competitor performance."
+  ],
+  "scorecard_validation": {
+    "rust_candidate": "passed",
+    "mapped_fixture_feature_ids": 29,
+    "scope": "Candidate schema validation against the repository contract through scorecard.validate_report."
+  },
+  "native_parity_verified": {
+    "revision_cloud": {
+      "rectangle_stroke_commands": 50,
+      "ellipse_stroke_commands": 60,
+      "comparison": "Direct comparison of rounded move coordinates, Bezier control points and endpoints from RevisionCloud.Outline.",
+      "evidence": [
+        "crates/winshot-core/tests/fixtures/cloud_rectangle_csharp.txt",
+        "crates/winshot-core/tests/fixtures/cloud_ellipse_csharp.txt"
+      ]
+    },
+    "windows_resampling": {
+      "byte_exact_cases": 4,
+      "comparison": "GDI+ HighQualityBilinear and HighQualityBicubic against C# System.Drawing, upsample and downsample with mixed alpha.",
+      "evidence": "crates/winshot-core/src/pixels/gdiplus.rs"
+    }
+  }
+}

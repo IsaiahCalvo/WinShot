@@ -1,3 +1,4 @@
+import WinShotCoreBridge
 import AppKit
 import UniformTypeIdentifiers
 import WinShotStartup
@@ -130,7 +131,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     func menuNeedsUpdate(_ commands: NSMenu) {
         guard commands.items.count == 1 else { return }
-        for (title, action) in [("Background…", #selector(background)), ("Export PNG…", #selector(exportPNG)),
+        for (title, action) in [("Background…", #selector(background)), ("Export Image…", #selector(exportPNG)),
                                 ("Irreversible Sanitized Export…", #selector(exportSanitized)),
                                 ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
                                 ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
@@ -247,16 +248,20 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc private func exportPNG() {
         let alert = NSAlert()
-        alert.messageText = "Export Flattened PNG?"
-        alert.informativeText = "The exported PNG merges the source and annotations. Save a WinShot project if you need to edit the layers again."
-        alert.addButton(withTitle: "Export PNG")
+        alert.messageText = "Export Flattened Image?"
+        alert.informativeText = "The exported image merges the source and annotations. Save a WinShot project if you need to edit the layers again."
+        alert.addButton(withTitle: "Export")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
+        panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Capture.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try Images.png(Renderer.flattened(canvas.project)).write(to: url, options: .atomic) }
+        do {
+            let image = try Renderer.flattened(canvas.project)
+            let data = try url.pathExtension.lowercased() == "webp" ? RustCore.encodeWebP(image) : Images.png(image)
+            try data.write(to: url, options: .atomic)
+        }
         catch { report(error) }
     }
 

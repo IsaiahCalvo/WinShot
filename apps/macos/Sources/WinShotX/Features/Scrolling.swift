@@ -10,93 +10,19 @@ enum ScrollDirection: UInt32 {
 
 struct ScrollStitcher {
     let direction: ScrollDirection
-    private(set) var previous: CGImage
-    private var pieces: [CGImage]
-    private var length: Int
+    private let session: RustScroll?
 
     init(_ image: CGImage, direction: ScrollDirection) {
         self.direction = direction
-        previous = image
-        pieces = [image]
-        length = direction.across ? image.width : image.height
+        session = try? RustScroll(first: image, horizontal: direction.across)
     }
 
-    mutating func add(_ frame: CGImage) -> Bool {
-        guard frame.width == previous.width, frame.height == previous.height,
-              let old = rgba(previous), let new = rgba(frame),
-              let a = old.data?.assumingMemoryBound(to: UInt8.self),
-              let b = new.data?.assumingMemoryBound(to: UInt8.self) else { return false }
-        let w = frame.width, h = frame.height
-        let size = direction.across ? w : h
-        let across = direction.across ? h : w
-        let custom = winshot_bridge_overlap(a, b, UInt32(w), UInt32(h), direction.rawValue)
-        let shift: Int
-        if custom > 0 { shift = size - Int(custom) }
-        else if custom == 0 { return false }
-        else {
-            func value(_ bytes: UnsafePointer<UInt8>, _ stride: Int, _ row: Int, _ col: Int) -> Int {
-                let i = direction.across ? col * stride + row * 4 : row * stride + col * 4
-                return Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2])
-            }
-            func difference(_ shift: Int) -> Double {
-                var sum = 0, seen = 0
-                let start = min(12, (size - shift) / 5)
-                for row in stride(from: start, to: size - shift - start, by: max(1, (size - shift) / 56)) {
-                    let r1 = direction == .up ? row : row + shift
-                    let r2 = direction == .up ? row + shift : row
-                    for col in stride(from: across / 8, to: across - across / 8, by: max(1, across / 18)) {
-                        sum += abs(value(a, old.bytesPerRow, r1, col) - value(b, new.bytesPerRow, r2, col))
-                        seen += 1
-                    }
-                }
-                return seen == 0 ? .infinity : Double(sum) / Double(seen)
-            }
-            guard size >= 30, difference(0) > 0.5 else { return false }
-            var best = (score: Double.infinity, shift: 0)
-            var runnerUp = Double.infinity
-            for candidate in 1...max(1, size * 3 / 4) {
-                let score = difference(candidate)
-                if score < best.score {
-                    runnerUp = best.score
-                    best = (score, candidate)
-                } else { runnerUp = min(runnerUp, score) }
-            }
-            guard best.score < 12, runnerUp > best.score + 0.35 else { return false }
-            shift = best.shift
-        }
-        guard shift > 0, shift < size, length + shift <= 32_768, (length + shift) * across <= 134_217_728 else { return false }
-        let rect: CGRect
-        if direction.across { rect = CGRect(x: w - shift, y: 0, width: shift, height: h) }
-        else { rect = CGRect(x: 0, y: direction == .up ? 0 : h - shift, width: w, height: shift) }
-        guard let patch = frame.cropping(to: rect) else { return false }
-        if direction == .up { pieces.insert(patch, at: 0) } else { pieces.append(patch) }
-        previous = frame
-        length += shift
-        return true
+    func add(_ frame: CGImage) -> Bool {
+        guard let offset = try? session?.feed(frame) else { return false }
+        return offset != 0
     }
 
-    func output() -> CGImage? {
-        if pieces.count == 1 { return pieces.first }
-        let width = direction.across ? length : previous.width
-        let height = direction.across ? previous.height : length
-        guard let context = Images.context(width, height) else { return nil }
-        var offset = 0
-        for piece in pieces {
-            let rect = direction.across ? CGRect(x: offset, y: 0, width: piece.width, height: piece.height) :
-                CGRect(x: 0, y: height - offset - piece.height, width: piece.width, height: piece.height)
-            context.draw(piece, in: rect)
-            offset += direction.across ? piece.width : piece.height
-        }
-        return context.makeImage()
-    }
-
-    private func rgba(_ image: CGImage) -> CGContext? {
-        let width = image.width, height = image.height
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context
-    }
+    func output() -> CGImage? { try? session?.finish() }
 }
 
 @MainActor
@@ -105,14 +31,14 @@ final class ScrollingCapture: NSObject {
     private var task: Task<Void, Never>?
     private var automatic = false
     private var result: CheckedContinuation<CGImage?, Never>?
-    private var stitcher: ScrollStitcher
-    private let filter: SCContentFilter
+    private let stitcher: ScrollStitcher
+    private let snapshot: ScreenCapture.PreparedSnapshot
     private let rect: CGRect
     private let pointer: CGPoint
     private let status = NSTextField(labelWithString: "Scroll slowly within the selected area.")
 
     init(filter: SCContentFilter, rect: CGRect, pointer: CGPoint, initial: CGImage, direction: ScrollDirection) {
-        self.filter = filter
+        snapshot = ScreenCapture.PreparedSnapshot(filter, rect: rect)
         self.rect = rect
         self.pointer = pointer
         stitcher = ScrollStitcher(initial, direction: direction)
@@ -147,16 +73,12 @@ final class ScrollingCapture: NSObject {
                     if automatic { postScroll() }
                     do {
                         try await Task.sleep(for: .milliseconds(automatic ? 330 : 240))
-                        let image = try await ScreenCapture.snapshot(filter, rect: rect)
+                        let image = try await snapshot.image()
                         guard !Task.isCancelled else { return }
-                        let proposed = stitcher
-                        let updated = await Task.detached { () -> ScrollStitcher? in
-                            var copy = proposed
-                            return copy.add(image) ? copy : nil
-                        }.value
+                        let stitcher = self.stitcher
+                        let matched = await Task.detached { stitcher.add(image) }.value
                         guard !Task.isCancelled else { return }
-                        if let updated {
-                            stitcher = updated
+                        if matched {
                             stepsWithoutMatch = 0
                             status.stringValue = "Overlap found. Keep scrolling or choose Done."
                         } else if automatic {
@@ -169,7 +91,7 @@ final class ScrollingCapture: NSObject {
                         }
                     } catch is CancellationError { return }
                     catch {
-                        status.stringValue = "Capture stopped. You can save the rows captured so far."
+                        status.stringValue = "Capture stopped. Choose Done to finish the stitch."
                         return
                     }
                 }
@@ -198,7 +120,16 @@ final class ScrollingCapture: NSObject {
         sender.title = "Pause Auto-scroll"
     }
 
-    @objc private func done() { finish(stitcher.output()) }
+    @objc private func done() {
+        let image = stitcher.output()
+        finish(image)
+        if image == nil {
+            let alert = NSAlert()
+            alert.messageText = "WinShot could not finish stitching"
+            alert.informativeText = "Try the capture again with more overlap between scrolls."
+            alert.runModal()
+        }
+    }
     @objc private func cancel() { finish(nil) }
 
     private func finish(_ image: CGImage?) {

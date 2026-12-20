@@ -9,6 +9,7 @@ capture history, and recording sources in `~/Library/Application Support/WinShot
 From this directory, run:
 
 ```sh
+cargo build --locked --manifest-path ../../Cargo.toml --release -p winshot-ffi
 swift test
 scripts/build-app.sh --run
 ```
@@ -57,7 +58,7 @@ open 'winshot://capture-area?then=copy,edit'
 ```
 
 Use **Save Project** to keep the source, layers, and annotations editable in a
-v1 `.winshot` file. **Export PNG** flattens the visible canvas and keeps the
+v1 `.winshot` file. **Export Image** saves PNG or lossless WebP. It flattens the visible canvas and keeps the
 appearance of editable blur and pixelation. Choose **Irreversible Sanitized
 Export** to replace opaque, blur, and pixelate regions with black and save only
 the flattened PNG with no metadata or editable layers. The **Before/After GIF**
@@ -70,10 +71,10 @@ overlay depend on the relevant Privacy & Security grants. A GIF recording opens
 the GIF editor from the captured video. In the repeat field, zero loops forever
 and a negative value plays once.
 
-The Swift scrolling stitcher is built in. To link a compatible Rust static
-library, put its matching `winshot_core.h` alongside `libwinshot_ffi.a` and set
-`WINSHOT_FFI_ARCHIVE` to the archive's absolute path. The bridge checks
-the overlap signature at compile time and requires the symbol at link time.
+The signed release builds and links the shared Rust archive from the repository.
+The feature library checks ABI version 1 when it loads. The Rust core handles
+v1 project I/O, scrolling, color conversion, QR decode, lossless WebP, and GIF
+timing. The editor can also read older v1 files with gaps in embedded image IDs.
 
 ## First-build limits
 

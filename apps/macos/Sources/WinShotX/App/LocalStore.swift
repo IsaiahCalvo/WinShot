@@ -1,3 +1,4 @@
+import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import ImageIO
@@ -80,6 +81,9 @@ enum Images {
     }
 
     static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
+        if data.prefix(4).elementsEqual("RIFF".utf8),
+           data.dropFirst(8).prefix(4).elementsEqual("WEBP".utf8),
+           let image = try? RustCore.decodeWebP(data) { return image }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,

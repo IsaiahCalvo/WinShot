@@ -1,0 +1,854 @@
+{
+  "schema_version": 1,
+  "rectangle": "xywh; origin included, right and bottom excluded",
+  "scale": "physical pixels per logical unit; a ratio is [numerator, denominator]",
+  "coordinate_system": "top-left origin and y grows downward, after native coordinate normalization",
+  "cases": [
+    {
+      "id": "negative-origin-primary-join",
+      "operation": "monitor-crop",
+      "desktop_xywh": [
+        -1600,
+        -200,
+        3520,
+        1280
+      ],
+      "desktop_crop_xywh": [
+        -12,
+        24,
+        22,
+        13
+      ],
+      "expect_bitmap_xywh": [
+        1588,
+        224,
+        22,
+        13
+      ]
+    },
+    {
+      "id": "retina-with-negative-origin",
+      "operation": "monitor-logical-to-physical",
+      "monitor_origin_px": [
+        -2880,
+        -180
+      ],
+      "scale": [
+        2,
+        1
+      ],
+      "local_logical_xywh": [
+        12,
+        15,
+        40,
+        20
+      ],
+      "expect_desktop_px_xywh": [
+        -2856,
+        -150,
+        80,
+        40
+      ]
+    },
+    {
+      "id": "windows-150-percent",
+      "operation": "monitor-logical-to-physical",
+      "monitor_origin_px": [
+        1920,
+        -300
+      ],
+      "scale": [
+        3,
+        2
+      ],
+      "local_logical_xywh": [
+        8,
+        14,
+        36,
+        22
+      ],
+      "expect_desktop_px_xywh": [
+        1932,
+        -279,
+        54,
+        33
+      ]
+    },
+    {
+      "id": "retina-downscale-ties-even",
+      "operation": "downscale",
+      "source_size": [
+        301,
+        303
+      ],
+      "scale": [
+        2,
+        1
+      ],
+      "expect_size": [
+        150,
+        152
+      ],
+      "expect_changed": true
+    },
+    {
+      "id": "windows-150-downscale",
+      "operation": "downscale",
+      "source_size": [
+        300,
+        156
+      ],
+      "scale": [
+        3,
+        2
+      ],
+      "expect_size": [
+        200,
+        104
+      ],
+      "expect_changed": true
+    },
+    {
+      "id": "native-scale",
+      "operation": "downscale",
+      "source_size": [
+        301,
+        303
+      ],
+      "scale": [
+        1,
+        1
+      ],
+      "expect_size": [
+        301,
+        303
+      ],
+      "expect_changed": false
+    },
+    {
+      "id": "half-open-interior",
+      "operation": "crop",
+      "source": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          10,
+          11,
+          12,
+          13
+        ],
+        [
+          20,
+          21,
+          22,
+          23
+        ]
+      ],
+      "crop_xywh": [
+        1,
+        0,
+        2,
+        2
+      ],
+      "expect_pixels": [
+        [
+          1,
+          2
+        ],
+        [
+          11,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "last-pixel",
+      "operation": "crop",
+      "source": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          10,
+          11,
+          12,
+          13
+        ],
+        [
+          20,
+          21,
+          22,
+          23
+        ]
+      ],
+      "crop_xywh": [
+        3,
+        2,
+        1,
+        1
+      ],
+      "expect_pixels": [
+        [
+          23
+        ]
+      ]
+    },
+    {
+      "id": "full-grid",
+      "operation": "crop",
+      "source": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          10,
+          11,
+          12,
+          13
+        ],
+        [
+          20,
+          21,
+          22,
+          23
+        ]
+      ],
+      "crop_xywh": [
+        0,
+        0,
+        4,
+        3
+      ],
+      "expect_pixels": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          10,
+          11,
+          12,
+          13
+        ],
+        [
+          20,
+          21,
+          22,
+          23
+        ]
+      ]
+    },
+    {
+      "id": "one-left",
+      "operation": "nudge",
+      "key": "Left",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -30,
+        4,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "one-right",
+      "operation": "nudge",
+      "key": "Right",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -28,
+        4,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "one-up",
+      "operation": "nudge",
+      "key": "Up",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -29,
+        3,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "one-down",
+      "operation": "nudge",
+      "key": "Down",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -29,
+        5,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "shift-down",
+      "operation": "nudge",
+      "key": "Down",
+      "shift": true,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -29,
+        14,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "ctrl-right",
+      "operation": "nudge",
+      "key": "Right",
+      "shift": false,
+      "control": true,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -29,
+        4,
+        21,
+        12
+      ]
+    },
+    {
+      "id": "grow-all",
+      "operation": "nudge",
+      "key": "]",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -30,
+        3,
+        22,
+        14
+      ]
+    },
+    {
+      "id": "clamp-left",
+      "operation": "nudge",
+      "key": "Left",
+      "shift": false,
+      "control": false,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -100,
+        4,
+        20,
+        12
+      ],
+      "expect_xywh": [
+        -100,
+        4,
+        20,
+        12
+      ]
+    },
+    {
+      "id": "clamp-minimum-width",
+      "operation": "nudge",
+      "key": "Left",
+      "shift": false,
+      "control": true,
+      "bounds_xywh": [
+        -100,
+        -50,
+        200,
+        100
+      ],
+      "region_xywh": [
+        -29,
+        4,
+        1,
+        12
+      ],
+      "expect_xywh": [
+        -29,
+        4,
+        1,
+        12
+      ]
+    },
+    {
+      "id": "aspect-00",
+      "operation": "recording-aspect",
+      "preset": "Freeform",
+      "ratio": null,
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ]
+    },
+    {
+      "id": "aspect-01",
+      "operation": "recording-aspect",
+      "preset": "1:1",
+      "ratio": [
+        1,
+        1
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        -15,
+        160,
+        160
+      ]
+    },
+    {
+      "id": "aspect-02",
+      "operation": "recording-aspect",
+      "preset": "5:4",
+      "ratio": [
+        5,
+        4
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        1,
+        160,
+        128
+      ]
+    },
+    {
+      "id": "aspect-03",
+      "operation": "recording-aspect",
+      "preset": "4:3",
+      "ratio": [
+        4,
+        3
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        5,
+        160,
+        120
+      ]
+    },
+    {
+      "id": "aspect-04",
+      "operation": "recording-aspect",
+      "preset": "7:5",
+      "ratio": [
+        7,
+        5
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        8,
+        160,
+        114
+      ]
+    },
+    {
+      "id": "aspect-05",
+      "operation": "recording-aspect",
+      "preset": "3:2",
+      "ratio": [
+        3,
+        2
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        12,
+        160,
+        107
+      ]
+    },
+    {
+      "id": "aspect-06",
+      "operation": "recording-aspect",
+      "preset": "16:10",
+      "ratio": [
+        16,
+        10
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ]
+    },
+    {
+      "id": "aspect-07",
+      "operation": "recording-aspect",
+      "preset": "16:9",
+      "ratio": [
+        16,
+        9
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        20,
+        160,
+        90
+      ]
+    },
+    {
+      "id": "aspect-08",
+      "operation": "recording-aspect",
+      "preset": "1.85:1",
+      "ratio": [
+        185,
+        100
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        22,
+        160,
+        86
+      ]
+    },
+    {
+      "id": "aspect-09",
+      "operation": "recording-aspect",
+      "preset": "2.35:1",
+      "ratio": [
+        235,
+        100
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        31,
+        160,
+        68
+      ]
+    },
+    {
+      "id": "aspect-10",
+      "operation": "recording-aspect",
+      "preset": "4:5",
+      "ratio": [
+        4,
+        5
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        -40,
+        160,
+        200
+      ]
+    },
+    {
+      "id": "aspect-11",
+      "operation": "recording-aspect",
+      "preset": "3:4",
+      "ratio": [
+        3,
+        4
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        -53,
+        160,
+        213
+      ]
+    },
+    {
+      "id": "aspect-12",
+      "operation": "recording-aspect",
+      "preset": "2:3",
+      "ratio": [
+        2,
+        3
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -80,
+        -80,
+        160,
+        240
+      ]
+    },
+    {
+      "id": "aspect-13",
+      "operation": "recording-aspect",
+      "preset": "9:16",
+      "ratio": [
+        9,
+        16
+      ],
+      "region_xywh": [
+        -80,
+        15,
+        160,
+        100
+      ],
+      "bounds_xywh": [
+        -240,
+        -100,
+        480,
+        260
+      ],
+      "expect_xywh": [
+        -28,
+        15,
+        56,
+        100
+      ]
+    }
+  ]
+}

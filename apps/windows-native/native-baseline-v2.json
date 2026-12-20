@@ -1,0 +1,366 @@
+{
+    "timestamp_utc":  "2026-12-20T02:36:57.0585556Z",
+    "machine":  {
+                    "Manufacturer":  "Dell Inc.",
+                    "Model":  "XPS 14 DA14260",
+                    "NumberOfLogicalProcessors":  16
+                },
+    "windows":  {
+                    "version":  "26H2",
+                    "build":  "26300.10253"
+                },
+    "gpu":  [
+                "Intel(R) Arc(TM) B390 GPU"
+            ],
+    "build":  {
+                  "runtime":  "MT",
+                  "optimize":  "Size",
+                  "binary":  "out/MT-Size/WinShotX.Native.exe",
+                  "bytes":  375808,
+                  "kib":  367,
+                  "mib":  0.358398
+              },
+    "startup":  {
+                    "method":  "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+                    "ready":  {
+                                  "count":  20,
+                                  "min_ms":  76.5694,
+                                  "median_ms":  93.2122,
+                                  "p95_ms":  117.5984,
+                                  "max_ms":  140.1909
+                              },
+                    "samples_ms":  [
+                                       140.1909,
+                                       116.0439,
+                                       117.5984,
+                                       114.889,
+                                       101.4785,
+                                       103.9117,
+                                       93.697,
+                                       93.4252,
+                                       102.6751,
+                                       92.9991,
+                                       97.0774,
+                                       89.2525,
+                                       86.3064,
+                                       76.5694,
+                                       87.9034,
+                                       84.7959,
+                                       88.1272,
+                                       88.467,
+                                       81.93,
+                                       81.2165
+                                   ],
+                    "hotkey_conflict_retries":  2,
+                    "process_start_return":  {
+                                                 "count":  20,
+                                                 "min_ms":  5.7193,
+                                                 "median_ms":  7.8034,
+                                                 "p95_ms":  10.2636,
+                                                 "max_ms":  10.5861
+                                             }
+                },
+    "idle":  {
+                 "method":  "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+                 "private_bytes":  6266880,
+                 "private_mib":  5.9766,
+                 "working_set_bytes":  19243008,
+                 "working_set_mib":  18.3516,
+                 "loaded_modules":  [
+                                        "ADVAPI32.dll",
+                                        "bcryptPrimitives.dll",
+                                        "combase.dll",
+                                        "FLTLIB.DLL",
+                                        "GDI32.dll",
+                                        "gdi32full.dll",
+                                        "IMM32.DLL",
+                                        "InProcessClient64.dll",
+                                        "kern3l32.dll",
+                                        "KERNEL32.DLL",
+                                        "KERNELBASE.dll",
+                                        "MSCTF.dll",
+                                        "msvcp_win.dll",
+                                        "msvcrt.dll",
+                                        "ntd1l.dll",
+                                        "ntdll.dll",
+                                        "RPCRT4.dll",
+                                        "sechost.dll",
+                                        "shcore.dll",
+                                        "SHELL32.dll",
+                                        "shlwapi.dll",
+                                        "ucrtbase.dll",
+                                        "USER32.dll",
+                                        "uxtheme.dll",
+                                        "VERSION.dll",
+                                        "win32u.dll",
+                                        "windows.storage.dll",
+                                        "WinShotX.Native.exe"
+                                    ],
+                 "cpu_sample_ms":  3007.182,
+                 "cpu_time_ms":  0,
+                 "cpu_percent_of_one_core":  0
+             },
+    "dxgi":  {
+                 "method":  "Real desktop acquisition plus GPU copy submission on a warm device. Separate series for re-created duplication, continuous duplication, and warm nonblocking snapshot reuse.",
+                 "first_frame_after_reopening_duplication":  {
+                                                                 "count":  20,
+                                                                 "min_ms":  0.9171,
+                                                                 "median_ms":  1.0736,
+                                                                 "p95_ms":  4.7909,
+                                                                 "max_ms":  5.3995
+                                                             },
+                 "reopen_duplication":  {
+                                            "count":  20,
+                                            "min_ms":  0.7594,
+                                            "median_ms":  0.9898,
+                                            "p95_ms":  1.2771,
+                                            "max_ms":  1.3944
+                                        },
+                 "continuous_fresh_capture":  {
+                                                  "count":  4,
+                                                  "min_ms":  5.0959,
+                                                  "median_ms":  7.496,
+                                                  "p95_ms":  27.1374,
+                                                  "max_ms":  27.1374
+                                              },
+                 "warm_snapshot_poll":  {
+                                            "count":  20,
+                                            "min_ms":  0.0918,
+                                            "median_ms":  0.1574,
+                                            "p95_ms":  0.7793,
+                                            "max_ms":  1.2458
+                                        },
+                 "crop_readback":  {
+                                       "count":  20,
+                                       "min_ms":  0.7924,
+                                       "median_ms":  0.9156,
+                                       "p95_ms":  4.3245,
+                                       "max_ms":  14.4242
+                                   },
+                 "hidden_dcomp_commit":  {
+                                             "count":  20,
+                                             "min_ms":  0.2562,
+                                             "median_ms":  0.5804,
+                                             "p95_ms":  1.6564,
+                                             "max_ms":  5.9902
+                                         },
+                 "warm_snapshot_plus_hidden_commit":  {
+                                                          "count":  20,
+                                                          "min_ms":  0.3727,
+                                                          "median_ms":  0.9182,
+                                                          "p95_ms":  1.7813,
+                                                          "max_ms":  6.1446
+                                                      },
+                 "visible_overlay_measured":  false
+             },
+    "named_pipe_protocol_forwarded":  true,
+    "self_test_exit_code":  0,
+    "self_test_passed":  12,
+    "self_test_total":  12,
+    "self_test":  {
+                      "monitor_count":  1,
+                      "rust_core_abi":  0,
+                      "checks":  {
+                                     "hardware_d3d11":  {
+                                                            "ok":  true,
+                                                            "hresult":  "0x00000000"
+                                                        },
+                                     "negative_origin_crop_hex_and_png":  {
+                                                                              "ok":  true,
+                                                                              "hresult":  "0x00000000"
+                                                                          },
+                                     "synthetic_gpu_portrait_rotation":  {
+                                                                             "ok":  true,
+                                                                             "hresult":  "0x00000000"
+                                                                         },
+                                     "dxgi_20_frames_with_reopen":  {
+                                                                        "ok":  true,
+                                                                        "hresult":  "0x00000000"
+                                                                    },
+                                     "dcomp_hidden_commit":  {
+                                                                 "ok":  true,
+                                                                 "hresult":  "0x00000000"
+                                                             },
+                                     "d2d_fixture_and_opaque_pixel":  {
+                                                                          "ok":  true,
+                                                                          "hresult":  "0x00000000"
+                                                                      },
+                                     "ocr_horizontal_and_rotated_fixture":  {
+                                                                                "ok":  true,
+                                                                                "hresult":  "0x00000000"
+                                                                            },
+                                     "mf_hardware_h264_aac_4k60":  {
+                                                                       "ok":  true,
+                                                                       "hresult":  "0x00000000"
+                                                                   },
+                                     "native_four_format_color_picker":  {
+                                                                             "ok":  true,
+                                                                             "hresult":  "0x00000000"
+                                                                         },
+                                     "flattened_redaction_pixels_and_png_chunks":  {
+                                                                                       "ok":  true,
+                                                                                       "hresult":  "0x00000000"
+                                                                                   },
+                                     "wgc_monitor_gpu_frame":  {
+                                                                   "ok":  true,
+                                                                   "hresult":  "0x00000000"
+                                                               },
+                                     "recording_13_aspects_and_freeform":  {
+                                                                               "ok":  true,
+                                                                               "hresult":  "0x00000000"
+                                                                           }
+                                 },
+                      "fresh_dxgi_capture_ms":  [
+                                                    1.4729,
+                                                    1.0189,
+                                                    1.0397,
+                                                    1.0998,
+                                                    1.7612,
+                                                    3.0038,
+                                                    5.3995,
+                                                    2.9240,
+                                                    1.0586,
+                                                    1.0153,
+                                                    1.0076,
+                                                    1.0503,
+                                                    2.2987,
+                                                    1.0303,
+                                                    0.9987,
+                                                    0.9171,
+                                                    1.0209,
+                                                    1.7032,
+                                                    4.7909,
+                                                    1.0886
+                                                ],
+                      "reopen_dxgi_duplication_ms":  [
+                                                         1.2771,
+                                                         1.3944,
+                                                         1.0423,
+                                                         1.0720,
+                                                         0.9718,
+                                                         1.1530,
+                                                         1.1232,
+                                                         0.9859,
+                                                         0.9923,
+                                                         0.8823,
+                                                         1.0701,
+                                                         0.8263,
+                                                         0.9648,
+                                                         0.9432,
+                                                         0.8602,
+                                                         0.9874,
+                                                         0.7594,
+                                                         0.9733,
+                                                         1.0191,
+                                                         1.2559
+                                                     ],
+                      "continuous_fresh_dxgi_ms":  [
+                                                       6.0459,
+                                                       5.0959,
+                                                       27.1374,
+                                                       8.9460
+                                                   ],
+                      "warm_snapshot_poll_ms":  [
+                                                    0.4194,
+                                                    0.1544,
+                                                    0.1118,
+                                                    0.1007,
+                                                    0.1066,
+                                                    0.1481,
+                                                    0.0985,
+                                                    0.0918,
+                                                    0.1249,
+                                                    0.1507,
+                                                    0.3312,
+                                                    0.7793,
+                                                    0.1701,
+                                                    0.2815,
+                                                    0.3937,
+                                                    0.1604,
+                                                    0.1715,
+                                                    1.2458,
+                                                    0.4369,
+                                                    0.1068
+                                                ],
+                      "selected_crop_readback_ms":  [
+                                                        14.4242,
+                                                        1.4121,
+                                                        0.9220,
+                                                        0.9222,
+                                                        0.9092,
+                                                        1.0459,
+                                                        1.0120,
+                                                        1.0648,
+                                                        0.8616,
+                                                        0.9015,
+                                                        0.8223,
+                                                        0.8155,
+                                                        1.0516,
+                                                        0.7924,
+                                                        0.9045,
+                                                        0.8924,
+                                                        0.8037,
+                                                        1.0852,
+                                                        4.3245,
+                                                        0.8035
+                                                    ],
+                      "hidden_dcomp_commit_ms":  [
+                                                     1.2416,
+                                                     5.9902,
+                                                     1.4056,
+                                                     1.1379,
+                                                     1.1091,
+                                                     0.9407,
+                                                     0.8392,
+                                                     0.7746,
+                                                     1.6564,
+                                                     0.7479,
+                                                     0.4008,
+                                                     0.3870,
+                                                     0.4129,
+                                                     0.3336,
+                                                     0.3254,
+                                                     0.2880,
+                                                     0.2562,
+                                                     0.3528,
+                                                     0.2790,
+                                                     0.2659
+                                                 ],
+                      "continuous_fresh_dxgi_timeout_count":  36,
+                      "warm_snapshot_poll_fresh_count":  1,
+                      "first_hidden_dcomp_commit_ms":  118.2550,
+                      "d2d_render_and_pixel_fence_mean_ms":  2.0695,
+                      "mf_encode":  {
+                                        "frames":  120,
+                                        "width":  3840,
+                                        "height":  2160,
+                                        "target_fps":  60,
+                                        "fps_including_finalize":  58.921,
+                                        "process_cpu_percent_of_one_core":  14.577,
+                                        "hardware_verified":  true,
+                                        "gpu_fixture_wall_ms":  97.684,
+                                        "gpu_fixture_process_cpu_ms":  15.625,
+                                        "video_submit_wall_ms":  1643.862,
+                                        "audio_submit_wall_ms":  2.869,
+                                        "finalize_wall_ms":  389.887,
+                                        "fps_excluding_finalize":  72.872
+                                    }
+                  },
+    "encoded_mp4_streams":  [
+                                {
+                                    "codec_name":  "h264",
+                                    "width":  3840,
+                                    "height":  2160,
+                                    "avg_frame_rate":  "60/1",
+                                    "nb_read_packets":  "120"
+                                },
+                                {
+                                    "codec_name":  "aac",
+                                    "avg_frame_rate":  "0/0",
+                                    "nb_read_packets":  "94"
+                                }
+                            ],
+    "other_build_variants":  [
+
+                             ]
+}

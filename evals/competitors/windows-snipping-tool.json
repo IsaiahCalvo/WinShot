@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "product": "windows-snipping-tool",
+  "platform": "windows",
+  "version": "11.2610.26.0",
+  "environment": "Dell XPS 14 DA14260 | Windows 26H2 26300.10253 | Intel(R) Arc(TM) B390 GPU 32.0.101.8860 | interactive desktop",
+  "measured_at_utc": "2026-12-20T02:27:26.9996261Z",
+  "source": "artifacts/evals/windows-snipping-tool/baseline.json",
+  "sampling": {
+    "startup_trials": 12,
+    "overlay_trials": 12,
+    "home_gpu_samples": 10
+  },
+  "metrics": {
+    "size": {
+      "value": 613022329,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-snipping-tool-main-package-logical",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/footprint/bytes"
+    }
+  },
+  "observations": {
+    "main_package_size": {
+      "value": 613022329,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-snipping-tool-main-package-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/footprint/bytes"
+    },
+    "shared_framework_size": {
+      "value": 159200119,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-snipping-tool-shared-framework-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/dependencies (kind=shared framework, sum of footprint/bytes)"
+    },
+    "resource_split_size": {
+      "value": 118989,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-x64-snipping-tool-resource-split-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/dependencies (kind=resource split, sum of footprint/bytes)"
+    },
+    "ready": {
+      "value": 1054.5566,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-live-aumid-to-responsive-home-hwnd",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/ready_ms/median"
+    },
+    "ready_p95": {
+      "value": 1997.9679,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-live-aumid-to-responsive-home-hwnd",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/ready_ms/p95"
+    },
+    "rectangle_overlay_ready": {
+      "value": 884.97475000000009,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-live-rectangle-request-to-responsive-overlay-hwnd",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/overlay/ready_ms/median"
+    },
+    "rectangle_overlay_ready_p95": {
+      "value": 1584.6352000000002,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-live-rectangle-request-to-responsive-overlay-hwnd",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/overlay/ready_ms/p95"
+    },
+    "home_private": {
+      "value": 83056640,
+      "unit": "bytes",
+      "statistic": "median",
+      "profile": "windows-live-snipping-tool-home-6s-private-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/resources/private_bytes/median"
+    },
+    "home_working_set": {
+      "value": 161112064,
+      "unit": "bytes",
+      "statistic": "median",
+      "profile": "windows-live-snipping-tool-home-6s-working-set-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/resources/working_set_bytes/median"
+    },
+    "home_shared_gpu": {
+      "value": 29298688,
+      "unit": "bytes",
+      "statistic": "median",
+      "profile": "windows-live-snipping-tool-home-6s-gpu-shared-bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/resources/gpu_shared_bytes/median"
+    }
+  },
+  "limitations": [
+    "AUMID activation to a responsive, visible, noncloaked owned top-level HWND. This is a window proxy for readiness, not pixel presentation.",
+    "Rectangle overlay request to first responsive matching visible fullscreen-size HWND. Activation route is stored per trial.",
+    "Expanded logical file lengths. NTFS allocation, compression and package staging overhead are excluded."
+  ]
+}

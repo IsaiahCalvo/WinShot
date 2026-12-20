@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "product": "winshot-x-probe",
+  "platform": "macos",
+  "version": "initial native Apple Silicon probe",
+  "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
+  "observations": {
+    "executable_size": {
+      "value": 165456,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-stripped-probe-executable-logical",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "expanded_size": {
+      "value": 168331,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "idle_footprint": {
+      "value": 11092616,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-probe-idle-physical-footprint",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "capture_median": {
+      "value": 44.8,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-warm-1080p-screencapturekit",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "capture_p95": {
+      "value": 859.86,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-warm-1080p-screencapturekit",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "ocr_median": {
+      "value": 168.75,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-1080p-offline-vision-ocr-12-lines",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "ocr_p95": {
+      "value": 178.77,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-1080p-offline-vision-ocr-12-lines",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "ocr_lines": {
+      "value": 12,
+      "unit": "lines",
+      "statistic": "count",
+      "profile": "macos-1080p-offline-vision-ocr-12-lines",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "higher",
+      "valid": true
+    },
+    "h264_frames": {
+      "value": 300,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-videotoolbox-h264-4k60-300-frames",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "higher",
+      "valid": true
+    },
+    "h264_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-videotoolbox-h264-4k60-300-frames",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "h264_burst_fps": {
+      "value": 60.66,
+      "unit": "fps",
+      "statistic": "observed",
+      "profile": "macos-videotoolbox-h264-4k60-burst",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "higher",
+      "valid": true
+    },
+    "h264_burst_cpu": {
+      "value": 1.56,
+      "unit": "core_percent",
+      "statistic": "observed",
+      "profile": "macos-videotoolbox-h264-4k60-burst",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    },
+    "h264_paced_fps": {
+      "value": 59.4,
+      "unit": "fps",
+      "statistic": "observed",
+      "profile": "macos-videotoolbox-h264-4k60-paced",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "higher",
+      "valid": true
+    },
+    "h264_paced_cpu": {
+      "value": 1.87,
+      "unit": "core_percent",
+      "statistic": "observed",
+      "profile": "macos-videotoolbox-h264-4k60-paced",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "direction": "lower",
+      "valid": true
+    }
+  },
+  "metrics": {
+    "size": {
+      "value": 168331,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "evidence": "Relayed initial native Apple Silicon probe run on Mac mini M4",
+      "valid": true
+    }
+  },
+  "scope": "prototype",
+  "workload": {
+    "ocr_expected_lines": 12,
+    "h264_submitted_frames": 300
+  }
+}

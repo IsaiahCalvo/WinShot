@@ -9,10 +9,10 @@ namespace WinShot.Editor;
 /// </summary>
 internal enum RedactStyle
 {
-    /// <summary>Randomized mosaic. Jittered per cell, so the text cannot be reconstructed.</summary>
+    /// <summary>Randomized mosaic. Jittered per cell to obscure detail.</summary>
     Pixelate,
 
-    /// <summary>Mosaic first, then smoothed — soft to look at, still non-invertible.</summary>
+    /// <summary>Mosaic first, then smoothed to further obscure detail.</summary>
     BlurSecure,
 
     /// <summary>A plain blur. The gentle look; readable shapes survive, so it is not a redaction of last resort.</summary>
@@ -69,10 +69,20 @@ internal static class Redaction
             region, new SD.Rectangle(0, 0, source.Width, source.Height));
         if (inside.Width < 1 || inside.Height < 1) return null;
 
-        SD.Bitmap crop = CaptureService.Crop(source, inside);
+        // Store the mask in an opaque format. Resampling at a mosaic tile edge
+        // can introduce alpha even when every source pixel is opaque.
+        var crop = new SD.Bitmap(inside.Width, inside.Height, SD.Imaging.PixelFormat.Format32bppRgb);
         try
         {
             var whole = new SD.Rectangle(0, 0, crop.Width, crop.Height);
+            // A partially transparent effect would let the original canvas show
+            // through the mask. Composite the sample on black before filtering.
+            lock (source)
+            {
+                using var graphics = SD.Graphics.FromImage(crop);
+                graphics.Clear(SD.Color.Black);
+                graphics.DrawImage(source, whole, inside, SD.GraphicsUnit.Pixel);
+            }
             switch (style)
             {
                 case RedactStyle.Pixelate:
@@ -82,9 +92,8 @@ internal static class Redaction
                     BitmapEffects.Blur(crop, whole, RadiusFor(strength));
                     break;
                 case RedactStyle.BlurSecure:
-                    // A blur is a convolution and can be partly inverted; a randomized
-                    // mosaic cannot. Destroy the information first, then smooth the mosaic
-                    // so it still reads as a blur rather than a grid of squares.
+                    // Reduce spatial detail first, then smooth the mosaic so it
+                    // reads as a blur rather than a grid of squares.
                     BitmapEffects.PixelateRandomized(crop, whole, seed, Math.Max(3, CellFor(strength)));
                     BitmapEffects.Blur(crop, whole, Math.Max(2, RadiusFor(strength) / 2));
                     break;
@@ -95,7 +104,7 @@ internal static class Redaction
 
             // Part of the mark hangs off the image: compose onto a black tile of the mark's
             // own size so the covered pixels stay 1:1 under it.
-            var tile = new SD.Bitmap(region.Width, region.Height, SD.Imaging.PixelFormat.Format32bppArgb);
+            var tile = new SD.Bitmap(region.Width, region.Height, SD.Imaging.PixelFormat.Format32bppRgb);
             try
             {
                 using (var g = SD.Graphics.FromImage(tile))

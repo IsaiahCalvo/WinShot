@@ -1,0 +1,669 @@
+use crate::{Error, Result, geometry::Rect};
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod gdiplus;
+mod gif;
+#[cfg(windows)]
+pub use gdiplus::WindowsResample;
+mod random;
+mod webp;
+pub use gif::GifEncoder;
+pub use webp::{decode_webp, encode_webp};
+
+pub const IMAGE_BUDGET: usize = 512 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    data: &'a [u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+impl<'a> View<'a> {
+    pub fn new(data: &'a [u8], width: u32, height: u32, stride: usize) -> Result<Self> {
+        let row = image_len(width, 1)?;
+        image_len(width, height)?;
+        let needed = stride
+            .checked_mul(height as usize - 1)
+            .and_then(|n| n.checked_add(row))
+            .ok_or(Error::Limit)?;
+        if stride < row || data.len() < needed {
+            return Err(Error::InvalidInput);
+        }
+        Ok(Self {
+            data,
+            width: width as usize,
+            height: height as usize,
+            stride,
+        })
+    }
+
+    pub fn width(self) -> usize {
+        self.width
+    }
+    pub fn height(self) -> usize {
+        self.height
+    }
+
+    pub fn row(self, y: usize) -> &'a [u8] {
+        &self.data[y * self.stride..y * self.stride + self.width * 4]
+    }
+
+    pub fn pixel(self, x: usize, y: usize) -> [u8; 4] {
+        self.row(y)[x * 4..x * 4 + 4].try_into().unwrap()
+    }
+
+    pub fn bounds(self) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: self.width as i32,
+            height: self.height as i32,
+        }
+    }
+
+    pub(crate) fn packed_bytes(self) -> Option<&'a [u8]> {
+        (self.stride == self.width * 4).then(|| &self.data[..self.stride * self.height])
+    }
+
+    pub fn crop(self, rect: Rect) -> Result<Image> {
+        let area = self.subview(rect)?;
+        let bytes = area.width * area.height * 4;
+        let data = if area.stride == area.width * 4 {
+            area.data[..bytes].to_vec()
+        } else {
+            let mut data = Vec::with_capacity(bytes);
+            for y in 0..area.height {
+                data.extend_from_slice(area.row(y));
+            }
+            data
+        };
+        Image::from_bgra(area.width as u32, area.height as u32, data)
+    }
+
+    pub fn subview(self, rect: Rect) -> Result<Self> {
+        let rect = self.bounds().intersect(rect).ok_or(Error::InvalidInput)?;
+        Ok(Self {
+            data: &self.data[rect.y as usize * self.stride + rect.x as usize * 4..],
+            width: rect.width as usize,
+            height: rect.height as usize,
+            stride: self.stride,
+        })
+    }
+
+    pub fn resize(self, width: u32, height: u32) -> Result<Image> {
+        let mut output = Image::new(width, height)?;
+        let coord = |i: usize, length: usize, dest: u32| {
+            let x = ((i as f64 + 0.5) * length as f64 / f64::from(dest) - 0.5)
+                .clamp(0.0, (length - 1) as f64);
+            (x as usize, (x as usize + 1).min(length - 1), x.fract())
+        };
+        // Keep coefficient storage bounded for extremely wide, short images.
+        let columns: Vec<_> = (0..(width as usize).min(65_536))
+            .map(|i| coord(i, self.width, width))
+            .collect();
+        for y in 0..height as usize {
+            let (y0, y1, fy) = coord(y, self.height, height);
+            let (row0, row1) = (self.row(y0), self.row(y1));
+            let read =
+                |row: &[u8], x: usize| -> [u8; 4] { row[4 * x..4 * x + 4].try_into().unwrap() };
+            let remaining = columns.len()..width as usize;
+            let coordinates = columns
+                .iter()
+                .copied()
+                .chain(remaining.map(|x| coord(x, self.width, width)));
+            for (out, (x0, x1, fx)) in output.row_mut(y).chunks_exact_mut(4).zip(coordinates) {
+                let samples = [
+                    read(row0, x0),
+                    read(row0, x1),
+                    read(row1, x0),
+                    read(row1, x1),
+                ];
+                if samples[1..].iter().all(|pixel| *pixel == samples[0]) {
+                    let pixel = samples[0];
+                    out.copy_from_slice(if pixel[3] == 0 { &[0; 4] } else { &pixel });
+                    continue;
+                }
+                let weights = [
+                    (1.0 - fx) * (1.0 - fy),
+                    fx * (1.0 - fy),
+                    (1.0 - fx) * fy,
+                    fx * fy,
+                ];
+                let alpha: f64 = samples
+                    .iter()
+                    .zip(weights)
+                    .map(|(p, w)| f64::from(p[3]) * w)
+                    .sum();
+                let mut pixel = [0; 4];
+                if alpha > 0.0 {
+                    for (c, value) in pixel[..3].iter_mut().enumerate() {
+                        *value = (samples
+                            .iter()
+                            .zip(weights)
+                            .map(|(p, w)| f64::from(p[c]) * f64::from(p[3]) * w)
+                            .sum::<f64>()
+                            / alpha)
+                            .round() as u8;
+                    }
+                    pixel[3] = alpha.round() as u8;
+                }
+                out.copy_from_slice(&pixel);
+            }
+        }
+        Ok(output)
+    }
+
+    /// Resample with the same Windows GDI+ modes and pixel offset as the editor.
+    #[cfg(windows)]
+    pub fn resize_windows(self, width: u32, height: u32, mode: WindowsResample) -> Result<Image> {
+        gdiplus::resize(self, width, height, mode)
+    }
+
+    pub fn transform(self, turns: u32, flip_x: bool, flip_y: bool) -> Result<Image> {
+        let (w, h) = if turns % 2 == 0 {
+            (self.width, self.height)
+        } else {
+            (self.height, self.width)
+        };
+        let mut output = Image::new(w as u32, h as u32)?;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                let (xx, yy) = match turns % 4 {
+                    0 => (x, y),
+                    1 => (w - 1 - y, x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    _ => (y, h - 1 - x),
+                };
+                output.set(
+                    if flip_x { w - 1 - xx } else { xx },
+                    if flip_y { h - 1 - yy } else { yy },
+                    self.pixel(x, y),
+                );
+            }
+        }
+        Ok(output)
+    }
+}
+
+fn image_len(width: u32, height: u32) -> Result<usize> {
+    if width == 0 || height == 0 {
+        return Err(Error::InvalidInput);
+    }
+    let bytes = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|n| n.checked_mul(4))
+        .ok_or(Error::Limit)?;
+    if bytes > IMAGE_BUDGET as u64 {
+        return Err(Error::Limit);
+    }
+    Ok(bytes as usize)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Image {
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+}
+
+impl Image {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        Ok(Self {
+            width,
+            height,
+            data: vec![0; image_len(width, height)?],
+        })
+    }
+
+    pub fn from_bgra(width: u32, height: u32, data: Vec<u8>) -> Result<Self> {
+        if data.len() != image_len(width, height)? {
+            return Err(Error::InvalidInput);
+        }
+        Ok(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
+    pub fn view(&self) -> View<'_> {
+        View {
+            data: &self.data,
+            width: self.width as usize,
+            height: self.height as usize,
+            stride: self.width as usize * 4,
+        }
+    }
+
+    pub fn row_mut(&mut self, y: usize) -> &mut [u8] {
+        let stride = self.width as usize * 4;
+        &mut self.data[y * stride..(y + 1) * stride]
+    }
+
+    pub fn set(&mut self, x: usize, y: usize, pixel: [u8; 4]) {
+        self.row_mut(y)[4 * x..4 * x + 4].copy_from_slice(&pixel);
+    }
+
+    pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.data
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.data
+    }
+
+    pub fn fill(&mut self, rect: Rect, pixel: [u8; 4]) {
+        if let Some(r) = self.view().bounds().intersect(rect) {
+            for y in r.y..r.y + r.height {
+                for p in self.row_mut(y as usize)[r.x as usize * 4..(r.x + r.width) as usize * 4]
+                    .chunks_exact_mut(4)
+                {
+                    p.copy_from_slice(&pixel);
+                }
+            }
+        }
+    }
+
+    pub fn blit(&mut self, source: View<'_>, x: i32, y: i32) {
+        let target = Rect {
+            x,
+            y,
+            ..source.bounds()
+        };
+        if let Some(inside) = target.intersect(self.view().bounds()) {
+            let from = (inside.x - x) as usize * 4;
+            let to = inside.x as usize * 4;
+            let count = inside.width as usize * 4;
+            for dy in inside.y..inside.y + inside.height {
+                self.row_mut(dy as usize)[to..to + count]
+                    .copy_from_slice(&source.row((dy - y) as usize)[from..from + count]);
+            }
+        }
+    }
+
+    fn fast_blur(&mut self, rect: Rect, radius: usize, passes: usize) -> Result<()> {
+        let (width, height) = (rect.width as usize, rect.height as usize);
+        let workers = workers_for(width * height * 4, height, 512 * 1024, 8);
+        winshot_kernels::blur(
+            &mut self.data,
+            self.width as usize * 4,
+            [rect.x as usize, rect.y as usize, width, height],
+            radius,
+            passes,
+            workers,
+        );
+        Ok(())
+    }
+
+    pub fn box_blur(&mut self, rect: Rect, radius: u32) -> Result<()> {
+        if radius == 0 {
+            return Ok(());
+        }
+        if radius > 32768 {
+            return Err(Error::Limit);
+        }
+        let Some(r) = self.view().bounds().intersect(rect) else {
+            return Ok(());
+        };
+        if radius <= 126 {
+            return self.fast_blur(r, radius as usize, 1);
+        }
+        let (w, h) = (r.width as usize, r.height as usize);
+        let mut scratch = Image::new(r.width as u32, r.height as u32)?;
+        let radius = radius as usize;
+        for y in 0..h {
+            let row = self.view().row(y + r.y as usize);
+            let offset = r.x as usize * 4;
+            let row = &row[offset..offset + 4 * w];
+            blur_line(
+                w,
+                radius,
+                |x| row[x * 4..x * 4 + 4].try_into().unwrap(),
+                |x, pixel| scratch.set(x, y, pixel),
+            );
+        }
+        let radius = radius.min(h - 1);
+        let mut sums = vec![[0u32; 4]; w];
+        let accumulate = |sums: &mut [[u32; 4]], row: &[u8], add: bool| {
+            for (sum, pixel) in sums.iter_mut().zip(row.chunks_exact(4)) {
+                for c in 0..4 {
+                    if add {
+                        sum[c] += u32::from(pixel[c]);
+                    } else {
+                        sum[c] -= u32::from(pixel[c]);
+                    }
+                }
+            }
+        };
+        let source = scratch.view();
+        for y in 0..=radius {
+            accumulate(&mut sums, source.row(y), true);
+        }
+        let x = r.x as usize * 4;
+        for y in 0..h {
+            let count = (y + radius).min(h - 1) - y.saturating_sub(radius) + 1;
+            let dst = &mut self.row_mut(y + r.y as usize)[x..x + w * 4];
+            for (sum, pixel) in sums.iter().zip(dst.chunks_exact_mut(4)) {
+                pixel.copy_from_slice(&mean(*sum, count));
+            }
+            if y + radius + 1 < h {
+                accumulate(&mut sums, source.row(y + radius + 1), true);
+            }
+            if y >= radius {
+                accumulate(&mut sums, source.row(y - radius), false);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn gaussian_blur(&mut self, rect: Rect, radius: u32) -> Result<()> {
+        if radius == 0 {
+            return Ok(());
+        }
+        if radius <= 126 {
+            if let Some(rect) = self.view().bounds().intersect(rect) {
+                return self.fast_blur(rect, radius as usize, 3);
+            }
+            return Ok(());
+        }
+        for _ in 0..3 {
+            self.box_blur(rect, radius)?;
+        }
+        Ok(())
+    }
+
+    pub fn pixelate(&mut self, rect: Rect, cell: u32, seed: Option<i32>) -> Result<()> {
+        if cell == 0 {
+            return Err(Error::InvalidInput);
+        }
+        let Some(r) = self.view().bounds().intersect(rect) else {
+            return Ok(());
+        };
+        if let Some(seed) = seed {
+            if r.width < 2 || r.height < 2 {
+                return Ok(());
+            }
+            let dimension = |size| {
+                (f64::from(size) / f64::from(cell))
+                    .round_ties_even()
+                    .max(1.0) as u32
+            };
+            let crop = self.view().subview(r)?;
+            let (w, h) = (dimension(r.width), dimension(r.height));
+            let mut small = crop.resize(w, h)?;
+            let mut rng = random::SeededRandom::new(seed);
+            for pixel in small.data.chunks_exact_mut(4) {
+                let shift = rng.next(-26, 27);
+                for c in (0..3).rev() {
+                    pixel[c] =
+                        (i32::from(pixel[c]) + shift + rng.next(-12, 13)).clamp(0, 255) as u8;
+                }
+            }
+            let span = r.width as usize;
+            // The nearest-neighbor source index is monotonic. Record each
+            // cell's end once, then write whole runs when a new row is needed.
+            let columns: Vec<_> = (0..w as usize)
+                .map(|x| ((2 * (x + 1) as u64 * span as u64).div_ceil(u64::from(w)) / 2) as usize)
+                .collect();
+            let x0 = r.x as usize * 4;
+            let x1 = x0 + r.width as usize * 4;
+            let stride = self.width as usize * 4;
+            let y0 = r.y as usize;
+            let height = r.height as usize;
+            let target = &mut self.data[y0 * stride..(y0 + height) * stride];
+            let workers = workers_for(span * height * 4, height, 2 * 1024 * 1024, 8);
+            let rows = height.div_ceil(workers);
+            let paint = |part: &mut [u8], top| {
+                let mut wide_row = vec![0; x1 - x0];
+                let mut previous = usize::MAX;
+                for (index, row) in part.chunks_exact_mut(stride).enumerate() {
+                    let y = top + index;
+                    let sy = ((2 * y as u64 + 1) * u64::from(h) / (2 * height as u64)) as usize;
+                    let dst = &mut row[x0..x1];
+                    if sy != previous {
+                        let (src, _) = small.view().row(sy).as_chunks::<4>();
+                        let (dst, _) = wide_row.as_chunks_mut::<4>();
+                        let mut start = 0;
+                        for (&pixel, &end) in src.iter().zip(&columns) {
+                            dst[start..end].fill(pixel);
+                            start = end;
+                        }
+                        previous = sy;
+                    }
+                    dst.copy_from_slice(&wide_row);
+                }
+            };
+            if workers == 1 {
+                paint(target, 0);
+            } else {
+                let (first, remaining) = target.split_at_mut(rows * stride);
+                std::thread::scope(|scope| {
+                    for (index, stripe) in remaining.chunks_mut(rows * stride).enumerate() {
+                        let paint = &paint;
+                        scope.spawn(move || paint(stripe, (index + 1) * rows));
+                    }
+                    paint(first, 0);
+                });
+            }
+            return Ok(());
+        }
+        let cell = i32::try_from(cell).unwrap_or(i32::MAX);
+        let (right, bottom) = r.edges().ok_or(Error::InvalidInput)?;
+        let mut y = r.y;
+        while y < bottom {
+            let y1 = y.saturating_add(cell).min(bottom);
+            let mut x = r.x;
+            while x < right {
+                let x1 = x.saturating_add(cell).min(right);
+                let pixel = average(self.view(), x, y, x1, y1);
+                self.fill(
+                    Rect {
+                        x,
+                        y,
+                        width: x1 - x,
+                        height: y1 - y,
+                    },
+                    pixel,
+                );
+                x = x1;
+            }
+            y = y1;
+        }
+        Ok(())
+    }
+}
+
+fn workers_for(bytes: usize, rows: usize, stripe_bytes: usize, max_workers: usize) -> usize {
+    use std::sync::OnceLock;
+    static AVAILABLE: OnceLock<usize> = OnceLock::new();
+    let available =
+        *AVAILABLE.get_or_init(|| std::thread::available_parallelism().map_or(1, usize::from));
+    (bytes / stripe_bytes)
+        .clamp(1, available.min(max_workers))
+        .min(rows)
+}
+
+fn average(view: View<'_>, x: i32, y: i32, right: i32, bottom: i32) -> [u8; 4] {
+    let mut sum = [0u64; 3];
+    for yy in y..bottom {
+        for pixel in view.row(yy as usize)[x as usize * 4..right as usize * 4].chunks_exact(4) {
+            for c in 0..3 {
+                sum[c] += u64::from(pixel[c]);
+            }
+        }
+    }
+    let n = (right - x) as u64 * (bottom - y) as u64;
+    [
+        (sum[0] / n) as u8,
+        (sum[1] / n) as u8,
+        (sum[2] / n) as u8,
+        255,
+    ]
+}
+
+fn blur_line(
+    length: usize,
+    radius: usize,
+    read: impl Fn(usize) -> [u8; 4],
+    mut write: impl FnMut(usize, [u8; 4]),
+) {
+    let mut left = 0;
+    let mut right = 0;
+    let mut sum = [0u32; 4];
+    for pos in 0..length {
+        let end = pos.saturating_add(radius).min(length - 1);
+        while right <= end {
+            let pixel = read(right);
+            for c in 0..4 {
+                sum[c] += u32::from(pixel[c]);
+            }
+            right += 1;
+        }
+        while left < pos.saturating_sub(radius) {
+            let pixel = read(left);
+            for c in 0..4 {
+                sum[c] -= u32::from(pixel[c]);
+            }
+            left += 1;
+        }
+        write(pos, mean(sum, right - left));
+    }
+}
+
+fn mean(sum: [u32; 4], length: usize) -> [u8; 4] {
+    let n = length as u32;
+    if n <= 256 {
+        let scale = (1u32 << 24).div_ceil(n);
+        sum.map(|v| ((v * scale) >> 24) as u8)
+    } else {
+        sum.map(|v| (v / n) as u8)
+    }
+}
+
+pub fn encode_png(view: View<'_>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    write_png(view, &mut bytes)?;
+    Ok(bytes)
+}
+
+pub(crate) fn write_png(view: View<'_>, output: &mut dyn std::io::Write) -> Result<()> {
+    let mut rows = (0..view.height).map(|y| view.row(y));
+    winshot_kernels::write_png(view.width, view.height, &mut rows, output)
+        .map_err(|_| Error::InvalidData)
+}
+
+pub fn decode_png(bytes: &[u8]) -> Result<Image> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().map_err(|_| Error::InvalidData)?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    image_len(width, height)?;
+    let mut data = vec![0; reader.output_buffer_size().ok_or(Error::Limit)?];
+    let info = reader
+        .next_frame(&mut data)
+        .map_err(|_| Error::InvalidData)?;
+    if (info.width, info.height) != (width, height) {
+        return Err(Error::Unsupported);
+    }
+    if info.color_type == png::ColorType::Rgba {
+        data.truncate(info.buffer_size());
+        swap_red_blue_in_place(&mut data);
+        return Image::from_bgra(width, height, data);
+    }
+    let mut output = Image::new(width, height)?;
+    for (from, to) in data[..info.buffer_size()]
+        .chunks_exact(info.color_type.samples())
+        .zip(output.data.chunks_exact_mut(4))
+    {
+        let pixel = match from {
+            [r, g, b] => [*b, *g, *r, 255],
+            [v, a] => [*v, *v, *v, *a],
+            [v] => [*v, *v, *v, 255],
+            _ => return Err(Error::InvalidData),
+        };
+        to.copy_from_slice(&pixel);
+    }
+    Ok(output)
+}
+
+fn swap_red_blue_in_place(data: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    let data = {
+        let (blocks, tail) = data.as_chunks_mut::<16>();
+        for block in blocks {
+            *block = swap_four_pixels(*block);
+        }
+        tail
+    };
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn swap_four_pixels(block: [u8; 16]) -> [u8; 16] {
+    use safe_arch::{bitand_m128i, bitor_m128i, m128i, shl_imm_u32_m128i, shr_imm_u32_m128i};
+    let pixel = m128i::from(block);
+    let low = bitand_m128i(shr_imm_u32_m128i::<16>(pixel), m128i::from([0xffu32; 4]));
+    let high = bitand_m128i(
+        shl_imm_u32_m128i::<16>(pixel),
+        m128i::from([0xff0000u32; 4]),
+    );
+    let unchanged = bitand_m128i(pixel, m128i::from([0xff00ff00u32; 4]));
+    bitor_m128i(unchanged, bitor_m128i(low, high)).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_mosaic_matches_per_pixel_reference_on_clipped_strided_regions() {
+        let bytes: Vec<_> = (0..53 * 41 * 4)
+            .map(|i| ((i * 8191 + i / 13) & 255) as u8)
+            .collect();
+        let source = Image::from_bgra(53, 41, bytes).unwrap();
+        let requested = Rect {
+            x: 9,
+            y: -3,
+            width: 58,
+            height: 37,
+        };
+        let rect = source.view().bounds().intersect(requested).unwrap();
+        for cell in [1, 2, 7, 14, 30] {
+            let (w, h) = (rect.width as usize, rect.height as usize);
+            let dimension =
+                |n: usize| (n as f64 / f64::from(cell)).round_ties_even().max(1.0) as u32;
+            let (sw, sh) = (dimension(w), dimension(h));
+            let crop = source.view().crop(rect).unwrap();
+            let mut small = crop.view().resize(sw, sh).unwrap();
+            let mut rng = random::SeededRandom::new(-47);
+            for pixel in small.as_bytes_mut().chunks_exact_mut(4) {
+                let shift = rng.next(-26, 27);
+                for channel in [2, 1, 0] {
+                    pixel[channel] =
+                        (i32::from(pixel[channel]) + shift + rng.next(-12, 13)).clamp(0, 255) as u8;
+                }
+            }
+            let mut expected = source.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    let sx = (2 * x + 1) * sw as usize / (2 * w);
+                    let sy = (2 * y + 1) * sh as usize / (2 * h);
+                    expected.set(
+                        x + rect.x as usize,
+                        y + rect.y as usize,
+                        small.view().pixel(sx, sy),
+                    );
+                }
+            }
+            let mut actual = source.clone();
+            actual.pixelate(requested, cell, Some(-47)).unwrap();
+            assert_eq!(actual, expected, "mosaic cell {cell}");
+        }
+    }
+}

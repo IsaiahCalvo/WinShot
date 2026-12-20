@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "version": "WinShot X macOS M4 Kernel Lab Round 4",
+  "environment": "Mac mini M4 | Apple M4 | OS build unspecified",
+  "comparison_track": "macos-m4-kernels",
+  "reported_shottr_ratios": {
+    "fresh_full_1080p_median": "1.70",
+    "direct_region_800x600_pooled": "2.0",
+    "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+  },
+  "limitations": [
+    "The handoff supplies the Shottr ratios. The checked-in Shottr baseline has no matching capture timings.",
+    "Apple Screenshot's checked-in timings include PNG output. The kernel timings measure capture."
+  ],
+  "observations": {
+    "fresh_full_1080p_median": {
+      "value": 9.99,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-m4-fresh-full-display-1080p-capture",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "fresh_full_1080p_p95": {
+      "value": 12.69,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-m4-fresh-full-display-1080p-capture",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "direct_region_800x600_best_batch": {
+      "value": 8.5,
+      "unit": "ms",
+      "statistic": "fastest batch",
+      "profile": "macos-m4-direct-800x600-region-capture",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "direct_region_800x600_pooled": {
+      "value": 8.8,
+      "unit": "ms",
+      "statistic": "pooled",
+      "profile": "macos-m4-direct-800x600-region-capture-350-trials",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "direct_region_800x600_trials": {
+      "value": 350,
+      "unit": "trials",
+      "statistic": "count",
+      "profile": "macos-m4-direct-800x600-region-capture",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "metal_crop_400x400": {
+      "value": 0.23,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-m4-metal-400x400-crop-existing-iosurface",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "metal_crop_400x400_p95": {
+      "value": 0.47,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-m4-metal-400x400-crop-existing-iosurface",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "ocr_qr_1080p": {
+      "value": 16.72,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-m4-1080p-ocr-and-qr",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "ocr_qr_1080p_p95": {
+      "value": 17.54,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-m4-1080p-ocr-and-qr",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "ocr_exact_lines": {
+      "value": 12,
+      "unit": "lines",
+      "statistic": "count",
+      "profile": "macos-m4-1080p-ocr-and-qr-12-line-fixture",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "qr_rotations_passed": {
+      "value": 4,
+      "unit": "rotations",
+      "statistic": "count",
+      "profile": "macos-m4-1080p-ocr-and-qr-four-rotations",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "h264_encoder_footprint": {
+      "value": 17.14,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "macos-m4-4k60-h264-direct-encoder-only",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "h264_compositor_footprint": {
+      "value": 92.81,
+      "unit": "MiB",
+      "statistic": "reported",
+      "profile": "macos-m4-4k60-h264-metal-webcam-cursor-click",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "h264_compositor_frames": {
+      "value": 300,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-m4-4k60-h264-metal-webcam-cursor-click",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    },
+    "h264_compositor_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "macos-m4-4k60-h264-metal-webcam-cursor-click",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Hill-Climb Round 2 macOS M4 Kernel Lab Round 4 live handoff"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import WinShotCoreBridge
 
 struct CaptureRegion: Codable, Equatable {
     let displayID: CGDirectDisplayID
@@ -13,9 +14,9 @@ struct CaptureRegion: Codable, Equatable {
     }
 
     static func pixels(from rect: CGRect, view: CGSize, image: CGSize) -> CGRect {
-        CGRect(x: rect.minX * image.width / view.width, y: rect.minY * image.height / view.height,
-               width: rect.width * image.width / view.width, height: rect.height * image.height / view.height)
-            .integral.intersection(CGRect(origin: .zero, size: image))
+        let scaled = CGRect(x: rect.minX * image.width / view.width, y: rect.minY * image.height / view.height,
+                            width: rect.width * image.width / view.width, height: rect.height * image.height / view.height)
+        return RustCore.intersect(scaled, CGRect(origin: .zero, size: image))
     }
 }
 
@@ -56,17 +57,32 @@ enum ScreenCapture {
         return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
     }
 
+    @MainActor
+    struct PreparedSnapshot {
+        private let filter: SCContentFilter
+        private let configuration: SCStreamConfiguration
+
+        init(_ filter: SCContentFilter, rect: CGRect? = nil) {
+            self.filter = filter
+            let config = SCStreamConfiguration()
+            let scale = CGFloat(filter.pointPixelScale)
+            let size = rect?.size ?? filter.contentRect.size
+            config.width = max(1, Int((size.width * scale).rounded()))
+            config.height = max(1, Int((size.height * scale).rounded()))
+            if let rect { config.sourceRect = rect }
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            config.captureResolution = .best
+            configuration = config
+        }
+
+        func image() async throws -> CGImage {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        }
+    }
+
     static func snapshot(_ filter: SCContentFilter, rect: CGRect? = nil) async throws -> CGImage {
-        let config = SCStreamConfiguration()
-        let scale = CGFloat(filter.pointPixelScale)
-        let size = rect?.size ?? filter.contentRect.size
-        config.width = max(1, Int((size.width * scale).rounded()))
-        config.height = max(1, Int((size.height * scale).rounded()))
-        if let rect { config.sourceRect = rect }
-        config.showsCursor = false
-        config.ignoreShadowsSingleWindow = true
-        config.captureResolution = .best
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try await PreparedSnapshot(filter, rect: rect).image()
     }
 
     static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil) async throws -> [FrozenDisplay] {

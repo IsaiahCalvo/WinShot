@@ -2,7 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 app="$PWD/dist/WinShot X.app"
-build_flags=(-c release -Xcc -flto=thin)
+repo="$(cd ../.. && pwd)"
+cargo build --locked --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target" --release -p winshot-ffi >&2
+build_flags=(-c release)
 swift build "${build_flags[@]}" >&2
 bin="$(swift build "${build_flags[@]}" --show-bin-path)"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"

@@ -1,0 +1,431 @@
+{
+  "schema_version": 1,
+  "source": "artifacts/evals/windows-competitors/baseline.json",
+  "methodology": {
+    "launch": "Fresh process each trial. One warm-up per app excluded. App order alternates. Windows disk cache is left in its normal state.",
+    "processRegistration": "Elapsed wall clock from the launcher call to native process creation, job assignment, and initial thread resume. This includes harness overhead and is not app readiness.",
+    "ourReady": "Native host signals its isolated ready event after its settings, window, pipe and hotkey setup. Tray presentation and managed capture-worker startup are outside this endpoint.",
+    "sharexReady": "First observation of a newly appended Startup time line, after hotkey host initialization and command routing becomes ready. Log writes and polling contribute to time.",
+    "idle": "Disposable profiles, tray mode, settled before sampling. Each Windows job owns the root and descendants. CPU is wall-time job CPU divided by logical CPUs. RAM is a point-in-time sum, with shared working-set pages possibly double-counted.",
+    "overlay": "CLI helper launch to first new app-owned top-level window marked visible by Win32 and at least 800 by 600 pixels. The desktop itself remains hidden. The hidden desktop denied screen reads in both apps. WinShot still opened its selector; ShareX stopped before opening one. The numbers cover WinShot selector fallback only.",
+    "activeGpu": "Median of valid PID-matched PDH samples inside each overlay trial, then median of trials. Engine percentages sum per engine and can exceed 100%. Blank counters mean unavailable for that process, not zero activity.",
+    "assets": "Pinned x64 assets, release SHA-256 checked. Expanded bytes sum release payload file lengths measured from ZIP entries and checked against extracted file lengths, excluding generated settings and shared OS components. Disk allocated bytes and installer overhead are not included.",
+    "p95": "Nearest rank, ceiling(0.95 * n). With 12 trials p95 is the maximum. Medians interpolate the two middle values for even counts."
+  },
+  "sampling": {
+    "settle_seconds": 6,
+    "sample_seconds": 2
+  },
+  "reports": [
+    {
+      "schema_version": 1,
+      "product": "winshot-x",
+      "platform": "windows",
+      "version": "v1.6.2",
+      "environment": "Dell XPS 14 DA14260 | Windows 11 Pro 26300 | WinShotHiddenTests",
+      "observations": {
+        "portable_zip": {
+          "value": 69895298,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-portable-zip",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/our-winshot/portable/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "setup_download": {
+          "value": 51921444,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-setup-exe",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/our-winshot/installer/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "expanded_size": {
+          "value": 159143609,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/our-winshot/expanded/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "ready": {
+          "value": 87.338250000000009,
+          "unit": "ms",
+          "statistic": "median",
+          "profile": "windows-hidden-our-winshot-ready",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/readyMs/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "ready_p95": {
+          "value": 193.4703,
+          "unit": "ms",
+          "statistic": "p95",
+          "profile": "windows-hidden-our-winshot-ready",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/readyMs/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "process_registration": {
+          "value": 7.11495000000000035,
+          "unit": "ms",
+          "statistic": "median",
+          "profile": "windows-hidden-launcher-to-process-registration",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/processRegisteredMs/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "process_registration_p95": {
+          "value": 42.7832,
+          "unit": "ms",
+          "statistic": "p95",
+          "profile": "windows-hidden-launcher-to-process-registration",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/processRegisteredMs/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_private": {
+          "value": 6000640,
+          "unit": "bytes",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-private-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idlePrivateBytes/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_private_p95": {
+          "value": 6012928,
+          "unit": "bytes",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-private-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idlePrivateBytes/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_working_set": {
+          "value": 16629760,
+          "unit": "bytes",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-working-set-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idleWorkingSetBytes/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_working_set_p95": {
+          "value": 16650240,
+          "unit": "bytes",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-working-set-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idleWorkingSetBytes/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_cpu": {
+          "value": 0,
+          "unit": "machine_percent",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-cpu-6s-then-2s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idleCpuPct/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_cpu_p95": {
+          "value": 0,
+          "unit": "machine_percent",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-cpu-6s-then-2s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/our-winshot/idleCpuPct/p95",
+          "direction": "lower",
+          "valid": true
+        }
+      },
+      "metrics": {
+        "size": {
+          "value": 159143609,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/our-winshot/expanded/bytes",
+          "valid": true
+        }
+      },
+      "release_page": "https://github.com/IsaiahCalvo/WinShot/releases/tag/v1.6.2",
+      "measured_at_utc": "2026-12-20T01:33:11.3310615Z",
+      "machine": {
+        "manufacturer": "Dell Inc.",
+        "model": "XPS 14 DA14260",
+        "cpu": "Intel(R) Core(TM) Ultra X7 358H",
+        "ramBytes": 33898549248,
+        "logicalProcessors": 16,
+        "os": {
+          "Caption": "Microsoft Windows 11 Pro",
+          "Version": "10.0.26300",
+          "BuildNumber": "26300"
+        },
+        "gpu": [
+          {
+            "Name": "Intel(R) Arc(TM) B390 GPU",
+            "DriverVersion": "32.0.101.8860",
+            "CurrentHorizontalResolution": 1920,
+            "CurrentVerticalResolution": 1200
+          }
+        ],
+        "gpuCounterSetsPresent": true,
+        "desktop": "WinShotHiddenTests"
+      },
+      "runtime_status": {
+        "startup": "measured",
+        "idle": "measured",
+        "overlay": "hidden-desktop fallback only",
+        "usableScreenPixels": "screen read denied"
+      },
+      "architecture": "x64"
+    },
+    {
+      "schema_version": 1,
+      "product": "sharex",
+      "platform": "windows",
+      "version": "v22.5.0",
+      "environment": "Dell XPS 14 DA14260 | Windows 11 Pro 26300 | WinShotHiddenTests",
+      "observations": {
+        "portable_zip": {
+          "value": 232582994,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-portable-zip",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/sharex/portable/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "setup_download": {
+          "value": 168213936,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-setup-exe",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/sharex/installer/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "expanded_size": {
+          "value": 541772399,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/sharex/expanded/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "ready": {
+          "value": 2526.7150000000001,
+          "unit": "ms",
+          "statistic": "median",
+          "profile": "windows-hidden-sharex-ready",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/readyMs/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "ready_p95": {
+          "value": 4544.7552000000005,
+          "unit": "ms",
+          "statistic": "p95",
+          "profile": "windows-hidden-sharex-ready",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/readyMs/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "process_registration": {
+          "value": 8.4637,
+          "unit": "ms",
+          "statistic": "median",
+          "profile": "windows-hidden-launcher-to-process-registration",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/processRegisteredMs/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "process_registration_p95": {
+          "value": 10.3391,
+          "unit": "ms",
+          "statistic": "p95",
+          "profile": "windows-hidden-launcher-to-process-registration",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/processRegisteredMs/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_private": {
+          "value": 112785408,
+          "unit": "bytes",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-private-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idlePrivateBytes/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_private_p95": {
+          "value": 118362112,
+          "unit": "bytes",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-private-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idlePrivateBytes/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_working_set": {
+          "value": 234907648,
+          "unit": "bytes",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-working-set-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idleWorkingSetBytes/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_working_set_p95": {
+          "value": 239460352,
+          "unit": "bytes",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-working-set-6s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idleWorkingSetBytes/p95",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_cpu": {
+          "value": 0,
+          "unit": "machine_percent",
+          "statistic": "median",
+          "profile": "windows-hidden-tray-job-cpu-6s-then-2s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idleCpuPct/median",
+          "direction": "lower",
+          "valid": true
+        },
+        "idle_cpu_p95": {
+          "value": 0.09752358866234262,
+          "unit": "machine_percent",
+          "statistic": "p95",
+          "profile": "windows-hidden-tray-job-cpu-6s-then-2s",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/idleCpuPct/p95",
+          "direction": "lower",
+          "valid": true
+        }
+      },
+      "metrics": {
+        "size": {
+          "value": 541772399,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/sharex/expanded/bytes",
+          "valid": true
+        }
+      },
+      "release_page": "https://github.com/ShareX/ShareX/releases/tag/v22.5.0",
+      "measured_at_utc": "2026-12-20T01:33:11.3310615Z",
+      "machine": {
+        "manufacturer": "Dell Inc.",
+        "model": "XPS 14 DA14260",
+        "cpu": "Intel(R) Core(TM) Ultra X7 358H",
+        "ramBytes": 33898549248,
+        "logicalProcessors": 16,
+        "os": {
+          "Caption": "Microsoft Windows 11 Pro",
+          "Version": "10.0.26300",
+          "BuildNumber": "26300"
+        },
+        "gpu": [
+          {
+            "Name": "Intel(R) Arc(TM) B390 GPU",
+            "DriverVersion": "32.0.101.8860",
+            "CurrentHorizontalResolution": 1920,
+            "CurrentVerticalResolution": 1200
+          }
+        ],
+        "gpuCounterSetsPresent": true,
+        "desktop": "WinShotHiddenTests"
+      },
+      "runtime_status": {
+        "startup": "measured",
+        "idle": "measured",
+        "overlay": "screen read denied before selector opened"
+      },
+      "architecture": "x64"
+    },
+    {
+      "schema_version": 1,
+      "product": "winshotx.com",
+      "platform": "windows",
+      "version": "v0.6.4",
+      "environment": "Dell XPS 14 DA14260 | Windows 11 Pro 26300 | WinShotHiddenTests",
+      "observations": {
+        "portable_zip": {
+          "value": 3817484,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-portable-zip",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/winshotx-rival/portable/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "setup_download": {
+          "value": 3069738,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-setup-exe",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/winshotx-rival/installer/bytes",
+          "direction": "lower",
+          "valid": true
+        },
+        "expanded_size": {
+          "value": 7995392,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/winshotx-rival/expanded/bytes",
+          "direction": "lower",
+          "valid": true
+        }
+      },
+      "metrics": {
+        "size": {
+          "value": 7995392,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-x64-expanded-portable",
+          "evidence": "artifacts/evals/windows-competitors/baseline.json#packages/winshotx-rival/expanded/bytes",
+          "valid": true
+        }
+      },
+      "release_page": "https://github.com/Mun1to/winshotx/releases/tag/v0.6.4",
+      "measured_at_utc": "2026-12-20T01:33:11.3310615Z",
+      "machine": {
+        "manufacturer": "Dell Inc.",
+        "model": "XPS 14 DA14260",
+        "cpu": "Intel(R) Core(TM) Ultra X7 358H",
+        "ramBytes": 33898549248,
+        "logicalProcessors": 16,
+        "os": {
+          "Caption": "Microsoft Windows 11 Pro",
+          "Version": "10.0.26300",
+          "BuildNumber": "26300"
+        },
+        "gpu": [
+          {
+            "Name": "Intel(R) Arc(TM) B390 GPU",
+            "DriverVersion": "32.0.101.8860",
+            "CurrentHorizontalResolution": 1920,
+            "CurrentVerticalResolution": 1200
+          }
+        ],
+        "gpuCounterSetsPresent": true,
+        "desktop": "WinShotHiddenTests"
+      },
+      "runtime_status": {
+        "startup": "blocked",
+        "idle": "blocked",
+        "overlay": "blocked",
+        "reason": "The v0.6.4 portable program resolves its configuration through the Windows known-folder API and can create/write settings during startup. The Windows profile path is outside the benchmark folder. The rival has size and feature results only."
+      },
+      "architecture": "Tauri/WebView2"
+    }
+  ]
+}

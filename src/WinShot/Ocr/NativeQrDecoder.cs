@@ -14,23 +14,33 @@ internal readonly record struct QrDetection(string Text, SD.Rectangle Bounds);
 /// <summary>Model 2 QR codes in packed, top-down BGRA screenshots.</summary>
 internal static class NativeQrDecoder
 {
-    internal static QrDetection? DecodeFast(BgraSnapshot image)
+    internal static QrDetection? DecodeFast(BgraSnapshot image) => DecodeFast(image, out _);
+
+    internal static QrDetection? DecodeFast(BgraSnapshot image, out bool scannedAllRows)
     {
+        scannedAllRows = false;
         if (!Valid(image)) return null;
         var source = new Raster(image);
         int stride = Math.Max(1, Math.Min(image.Width, image.Height) / 300);
         // The center stripe lasts six rows even on a two-pixel module.
         // Probe at twice the stride first, filling in gaps on partial hits.
-        if (stride < 2) return Scan(source, stride, out _);
+        if (stride == 1)
+        {
+            var fullScan = Scan(source, 1, out _);
+            scannedAllRows = true;
+            return fullScan;
+        }
         var result = Scan(source, Math.Min(stride * 2, 6), out int hits);
         return result ?? (hits > 0 ? Scan(source, Math.Min(stride, 3), out _) : null);
     }
 
-    internal static QrDetection? DecodeDeep(BgraSnapshot image)
+    internal static QrDetection? DecodeDeep(BgraSnapshot image) => DecodeDeep(image, skipGlobalScan: false);
+
+    internal static QrDetection? DecodeDeep(BgraSnapshot image, bool skipGlobalScan)
     {
         if (!Valid(image)) return null;
         var source = new Raster(image);
-        if (Scan(source, 1, out _) is { } hit) return hit;
+        if (!skipGlobalScan && Scan(source, 1, out _) is { } hit) return hit;
 
         int columns = (image.Width + 7) / 8, rows = (image.Height + 7) / 8;
         int area = columns * rows;
@@ -44,14 +54,7 @@ internal static class NativeQrDecoder
             for (int row = 0; row < rows; row++)
             for (int col = 0; col < columns; col++)
             {
-                int low = 255, high = 0;
-                for (int y = row * 8; y < Math.Min(image.Height, row * 8 + 8); y++)
-                for (int x = col * 8; x < Math.Min(image.Width, col * 8 + 8); x++)
-                {
-                    int value = source.Luma(x, y);
-                    low = Math.Min(low, value);
-                    high = Math.Max(high, value);
-                }
+                var (low, high) = BlockRange(source, col * 8, row * 8);
                 minima[row * columns + col] = (byte)low;
                 maxima[row * columns + col] = (byte)high;
                 darkest = Math.Min(darkest, low);
@@ -85,7 +88,7 @@ internal static class NativeQrDecoder
     {
         public readonly int Width = image.Width, Height = image.Height;
         public readonly byte[] Pixels = image.Pixels;
-        public readonly bool Global = thresholds == null;
+        public readonly byte[]? Thresholds = thresholds;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Luma(int x, int y)
@@ -96,7 +99,7 @@ internal static class NativeQrDecoder
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool Dark(int x, int y) => Luma(x, y) <
-            (thresholds == null ? 128 : thresholds[(y >> 3) * ((Width + 7) >> 3) + (x >> 3)]);
+            (Thresholds == null ? 128 : Thresholds[(y >> 3) * ((Width + 7) >> 3) + (x >> 3)]);
 
         public bool Inside(int x, int y) => (uint)x < Width && (uint)y < Height;
     }
@@ -105,11 +108,48 @@ internal static class NativeQrDecoder
 
     // Sum BG and RA pairs separately, then combine to one signed comparison per pixel.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static unsafe uint DarkMask(byte* p)
+    private static unsafe Vector256<int> WeightedLuma(byte* p)
     {
         var pairs = Avx2.MultiplyAddAdjacent(Avx.LoadVector256(p), Vector256.Create(0x00264B0F).AsSByte());
-        var luma = Avx2.MultiplyAddAdjacent(pairs, Vector256.Create((short)1));
-        return (uint)Avx.MoveMask(Avx2.CompareGreaterThan(Vector256.Create(128 << 7), luma).AsSingle());
+        return Avx2.MultiplyAddAdjacent(pairs, Vector256.Create((short)1));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe uint DarkMask(byte* p, Vector256<int> cutoff) =>
+        (uint)Avx.MoveMask(Avx2.CompareGreaterThan(cutoff, WeightedLuma(p)).AsSingle());
+
+    private static unsafe (int Low, int High) BlockRange(Raster image, int left, int top)
+    {
+        int right = Math.Min(left + 8, image.Width), bottom = Math.Min(top + 8, image.Height);
+        if (Avx2.IsSupported && right - left == 8)
+        {
+            var minima = Vector256.Create(255 << 7);
+            var maxima = Vector256<int>.Zero;
+            fixed (byte* pixels = image.Pixels)
+            for (int y = top; y < bottom; y++)
+            {
+                var luma = WeightedLuma(pixels + (y * image.Width + left) * 4);
+                minima = Avx2.Min(minima, luma);
+                maxima = Avx2.Max(maxima, luma);
+            }
+            // The fixed-point luma shift is monotonic, so reduce before rounding.
+            var low = Sse41.Min(minima.GetLower(), minima.GetUpper());
+            var high = Sse41.Max(maxima.GetLower(), maxima.GetUpper());
+            low = Sse41.Min(low, Sse2.Shuffle(low, 0x4e));
+            high = Sse41.Max(high, Sse2.Shuffle(high, 0x4e));
+            return (Math.Min(low.ToScalar(), low.GetElement(1)) >> 7,
+                Math.Max(high.ToScalar(), high.GetElement(1)) >> 7);
+        }
+
+        int darkest = 255, brightest = 0;
+        for (int y = top; y < bottom; y++)
+        for (int x = left; x < right; x++)
+        {
+            int luma = image.Luma(x, y);
+            darkest = Math.Min(darkest, luma);
+            brightest = Math.Max(brightest, luma);
+        }
+        return (darkest, brightest);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -117,22 +157,36 @@ internal static class NativeQrDecoder
     {
         count = 0;
         Span<Finder> found = stackalloc Finder[64];
+        var cutoff = Vector256.Create(128 << 7);
         fixed (byte* pixels = image.Pixels)
         for (int y = stride / 2; y < image.Height; y += stride)
         {
             byte* row = pixels + y * image.Width * 4;
             int a = 0, b = 0, c = 0, d = 0, e = 0;
             uint last = 0;
+            int localRow = (y >> 3) * ((image.Width + 7) >> 3);
             // A transition completes a five-run window of either polarity.
             // Bits arrive in image order, with a final sentinel for cropped symbols.
             for (int x = 0; x <= image.Width;)
             {
                 uint changes;
-                if (Avx2.IsSupported && image.Global && x <= image.Width - 32)
+                if (Avx2.IsSupported && x <= image.Width - 32)
                 {
                     byte* p = row + 4 * x;
-                    uint bits = DarkMask(p) | DarkMask(p + 32) << 8 |
-                                DarkMask(p + 64) << 16 | DarkMask(p + 96) << 24;
+                    uint bits;
+                    if (image.Thresholds is { } local)
+                    {
+                        int i = localRow + (x >> 3);
+                        bits = DarkMask(p, Vector256.Create(local[i] << 7)) |
+                            DarkMask(p + 32, Vector256.Create(local[i + 1] << 7)) << 8 |
+                            DarkMask(p + 64, Vector256.Create(local[i + 2] << 7)) << 16 |
+                            DarkMask(p + 96, Vector256.Create(local[i + 3] << 7)) << 24;
+                    }
+                    else
+                    {
+                        bits = DarkMask(p, cutoff) | DarkMask(p + 32, cutoff) << 8 |
+                            DarkMask(p + 64, cutoff) << 16 | DarkMask(p + 96, cutoff) << 24;
+                    }
                     changes = bits ^ (bits << 1 | last);
                     last = bits >> 31;
                 }

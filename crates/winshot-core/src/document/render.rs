@@ -1,0 +1,578 @@
+use super::{
+    Annotation, Project, array,
+    paths::{cloud_arc, polyline_spline},
+};
+use crate::{Error, Result, color::Rgba, geometry::Rect, pixels::Image};
+
+pub type Point = [f64; 2];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cubic {
+    pub start: Point,
+    pub first: Point,
+    pub second: Point,
+    pub end: Point,
+}
+
+fn interpolate(a: Point, b: Point, t: f64) -> Point {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+fn distance(a: Point, b: Point) -> f64 {
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+impl Cubic {
+    pub fn at(self, t: f64) -> Point {
+        let a = interpolate(self.start, self.first, t);
+        let b = interpolate(self.first, self.second, t);
+        let c = interpolate(self.second, self.end, t);
+        interpolate(interpolate(a, b, t), interpolate(b, c, t), t)
+    }
+}
+
+pub fn bezier(points: &[Point]) -> Vec<Cubic> {
+    points
+        .windows(2)
+        .enumerate()
+        .map(|(i, pair)| {
+            let [start, end] = [pair[0], pair[1]];
+            let prior = points[i.saturating_sub(1)];
+            let next = points[(i + 2).min(points.len() - 1)];
+            Cubic {
+                start,
+                end,
+                first: [
+                    start[0] + (end[0] - prior[0]) / 6.0,
+                    start[1] + (end[1] - prior[1]) / 6.0,
+                ],
+                second: [
+                    end[0] - (next[0] - start[0]) / 6.0,
+                    end[1] - (next[1] - start[1]) / 6.0,
+                ],
+            }
+        })
+        .collect()
+}
+
+pub fn arrow_curve(start: Point, mid: Point, end: Point) -> Cubic {
+    let control = [
+        mid[0] * 2.0 - (start[0] + end[0]) / 2.0,
+        mid[1] * 2.0 - (start[1] + end[1]) / 2.0,
+    ];
+    quadratic(start, control, end)
+}
+fn quadratic(start: Point, control: Point, end: Point) -> Cubic {
+    Cubic {
+        start,
+        end,
+        first: interpolate(start, control, 2.0 / 3.0),
+        second: interpolate(end, control, 2.0 / 3.0),
+    }
+}
+
+pub fn revision_cloud(vertices: &[Point], intensity: f64) -> Vec<Cubic> {
+    if vertices.len() < 3 || !vertices.iter().flatten().all(|x| x.is_finite()) {
+        return Vec::new();
+    }
+    let spacing = 8.0 + intensity.clamp(1.0, 20.0) * 2.0;
+    let twice_area: f64 = edges(vertices)
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
+    let outward = twice_area.signum();
+    let mut result = Vec::new();
+    for (a, b) in edges(vertices) {
+        let length = distance(a, b);
+        if length <= f64::EPSILON {
+            continue;
+        }
+        let count = ((length / spacing).round() as usize).clamp(1, 4096);
+        if result.len() + count * 2 > 100_000 {
+            return Vec::new();
+        }
+        let depth = length / count as f64 * 0.30;
+        for i in 0..count {
+            let start = interpolate(a, b, i as f64 / count as f64);
+            let end = interpolate(a, b, (i + 1) as f64 / count as f64);
+            let [first, second, _] = cloud_arc(start, end, depth, outward as i32);
+            result.extend([first, second]);
+        }
+    }
+    result
+}
+
+fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> {
+    points
+        .iter()
+        .copied()
+        .zip(points.iter().copied().cycle().skip(1))
+}
+
+fn points(mark: &Annotation) -> Result<Vec<Point>> {
+    let Some(raw) = mark.field("points").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let raw = raw.as_array().ok_or(Error::InvalidData)?;
+    if raw.len() > 100_000 {
+        return Err(Error::Limit);
+    }
+    raw.iter()
+        .map(|value| array(value).ok_or(Error::InvalidData))
+        .collect()
+}
+
+fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
+    let stored = points(mark)?;
+    let rect = mark.array::<4>("rect");
+    let shape = mark.string("type");
+    let mut closed = false;
+    let mut path = match (shape, rect) {
+        ("ellipse", Some([x, y, w, h])) => {
+            closed = true;
+            (0..64)
+                .map(|i| {
+                    let phase = f64::from(i) * std::f64::consts::TAU / 64.0;
+                    [
+                        x + w * (1.0 + phase.cos()) / 2.0,
+                        y + h * (1.0 + phase.sin()) / 2.0,
+                    ]
+                })
+                .collect()
+        }
+        ("polygon", _) => {
+            closed = true;
+            stored
+        }
+        ("curvedArrow", _) if stored.len() >= 3 => {
+            sample(&[quadratic(stored[0], stored[1], stored[2])])
+        }
+        ("arrow" | "line", _) if stored.len() >= 2 && mark.array::<2>("mid").is_some() => {
+            sample(&[arrow_curve(
+                stored[0],
+                mark.array("mid").unwrap(),
+                stored[1],
+            )])
+        }
+        ("freehand" | "highlighter", _) => stored,
+        ("polyline", _)
+            if mark
+                .field("polylineCurved")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true) =>
+        {
+            sample(&polyline_spline(
+                &stored,
+                mark.field("polylineCurveControls"),
+            ))
+        }
+        (_, Some([x, y, w, h])) => {
+            closed = true;
+            vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+        }
+        _ => stored,
+    };
+    if path.len() > 200_000 {
+        return Err(Error::Limit);
+    }
+    if closed && mark.string("lineStyle") == "cloud" {
+        let clouds = revision_cloud(&path, mark.number("cloudIntensity", 2.0));
+        if clouds.is_empty() {
+            return Err(Error::Limit);
+        }
+        path = sample(&clouds);
+    }
+    if path
+        .iter()
+        .flatten()
+        .any(|v| !v.is_finite() || v.abs() > f64::from(i32::MAX) / 2.0)
+    {
+        return Err(Error::Limit);
+    }
+    Ok((path, closed))
+}
+
+fn sample(curves: &[Cubic]) -> Vec<Point> {
+    let mut result = Vec::new();
+    for curve in curves {
+        let len = distance(curve.start, curve.first)
+            + distance(curve.first, curve.second)
+            + distance(curve.second, curve.end);
+        let steps = ((len / 2.0).ceil() as usize).clamp(1, 32);
+        if result.len() + steps > 200_000 {
+            // Let the caller reject the entire outline instead of drawing a truncated one.
+            result.resize(200_001, [0.0; 2]);
+            return result;
+        }
+        result.extend((0..steps).map(|i| curve.at(i as f64 / steps as f64)));
+    }
+    if let Some(curve) = curves.last() {
+        result.push(curve.end);
+    }
+    result
+}
+
+fn extents(path: &[Point]) -> Option<[f64; 4]> {
+    let [x, y] = *path.first()?;
+    Some(
+        path.iter()
+            .fold([x, y, x, y], |[left, top, right, bottom], &[px, py]| {
+                [left.min(px), top.min(py), right.max(px), bottom.max(py)]
+            }),
+    )
+}
+
+fn placement(
+    mark: &Annotation,
+    path: &[Point],
+    origin: Point,
+) -> Result<impl Fn(Point) -> Point + use<>> {
+    let [left, top, right, bottom] = extents(path).unwrap_or([0.0; 4]);
+    let [cx, cy] = [(left + right) / 2.0, (top + bottom) / 2.0];
+    let angle = mark.number("angle", 0.0).to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let tx = mark.number("tx", 0.0) - origin[0];
+    let ty = mark.number("ty", 0.0) - origin[1];
+    if [tx, ty, angle]
+        .into_iter()
+        .any(|v| !v.is_finite() || v.abs() > f64::from(i32::MAX) / 2.0)
+    {
+        return Err(Error::Limit);
+    }
+    Ok(move |[x, y]: Point| {
+        [
+            cx + tx + (x - cx) * cos - (y - cy) * sin,
+            cy + ty + (x - cx) * sin + (y - cy) * cos,
+        ]
+    })
+}
+
+pub(super) fn bounds(mark: &Annotation) -> Result<Option<[f64; 4]>> {
+    let (path, _) = outline(mark)?;
+    let place = placement(mark, &path, [0.0; 2])?;
+    let path: Vec<_> = path.into_iter().map(place).collect();
+    Ok(extents(&path).map(|[x, y, r, b]| {
+        let padding = if matches!(mark.string("type"), "redact" | "image") {
+            0.0
+        } else {
+            mark.number("thickness", 2.0).clamp(0.0, 512.0)
+        };
+        [
+            x - padding,
+            y - padding,
+            r - x + padding * 2.0,
+            b - y + padding * 2.0,
+        ]
+    }))
+}
+
+pub(super) fn draw(
+    image: &mut Image,
+    mark: &Annotation,
+    origin: Rect,
+    project: &Project,
+) -> Result<()> {
+    let kind = mark.string("type");
+    let (path, closed) = outline(mark)?;
+    let origin = [f64::from(origin.x), f64::from(origin.y)];
+    let place = placement(mark, &path, origin)?;
+    let path: Vec<_> = path.into_iter().map(place).collect();
+    let color = |key| Rgba::parse(mark.string(key)).map(Rgba::bgra);
+    let stroke = color("color").unwrap_or([0, 0, 255, 255]);
+    let width = mark.number("thickness", 2.0).clamp(0.0, 512.0);
+    match kind {
+        "redact" => {
+            let [_x, _y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
+            if w <= 0.0 || h <= 0.0 {
+                return Err(Error::InvalidData);
+            }
+            let [x, y, r, b] = extents(&path).ok_or(Error::InvalidData)?;
+            let area = integer_bounds(image, [x, y, r, b]);
+            let Some(area) = area else {
+                return Ok(());
+            };
+            let strength = mark.number("strength", 45.0).clamp(1.0, 100.0);
+            let cell = 2 + (strength * 0.28).round_ties_even() as u32;
+            let radius = 1 + (strength * 0.24).round_ties_even() as u32;
+            let seed = mark.number("seed", 0.0) as i32;
+            match mark.string("style") {
+                "BlackOut" => {
+                    if mark.number("angle", 0.0) == 0.0 {
+                        image.fill(area, [0, 0, 0, 255]);
+                    } else {
+                        polygon(image, &path, [0, 0, 0, 255]);
+                    }
+                }
+                style => {
+                    if mark.number("angle", 0.0) != 0.0 {
+                        return Err(Error::Unsupported);
+                    }
+                    match style {
+                        "BlurSecure" => {
+                            image.pixelate(area, cell.max(3), Some(seed))?;
+                            image.gaussian_blur(area, (radius / 2).max(2))?;
+                        }
+                        "BlurSmooth" => image.gaussian_blur(area, radius)?,
+                        "Pixelate" | "" => image.pixelate(area, cell, Some(seed))?,
+                        _ => return Err(Error::Unsupported),
+                    }
+                    for yy in area.y..area.y + area.height {
+                        for rgba in image.row_mut(yy as usize)
+                            [area.x as usize * 4..(area.x + area.width) as usize * 4]
+                            .chunks_exact_mut(4)
+                        {
+                            rgba[3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+        "image" => {
+            if mark.number("angle", 0.0) != 0.0 {
+                return Err(Error::Unsupported);
+            }
+            let index = mark
+                .field("image")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(Error::InvalidData)?;
+            let source = project
+                .images
+                .get(usize::try_from(index).map_err(|_| Error::InvalidData)?)
+                .ok_or(Error::InvalidData)?
+                .view();
+            let [x, y, r, b] = extents(&path).ok_or(Error::InvalidData)?;
+            let Some(area) = integer_bounds(image, [x, y, r, b]) else {
+                return Ok(());
+            };
+            if r <= x || b <= y {
+                return Err(Error::InvalidData);
+            }
+            let alpha = mark.number("alpha", 1.0).clamp(0.0, 1.0);
+            for yy in area.y..area.y + area.height {
+                for xx in area.x..area.x + area.width {
+                    let sx =
+                        (((f64::from(xx) + 0.5 - x) / (r - x)) * source.width() as f64) as usize;
+                    let sy =
+                        (((f64::from(yy) + 0.5 - y) / (b - y)) * source.height() as f64) as usize;
+                    let mut pixel =
+                        source.pixel(sx.min(source.width() - 1), sy.min(source.height() - 1));
+                    pixel[3] = (f64::from(pixel[3]) * alpha).round() as u8;
+                    blend(image, xx, yy, pixel);
+                }
+            }
+        }
+        "spotlight" => {
+            let [x, y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
+            let [x, y] = [
+                x + mark.number("tx", 0.0) - origin[0],
+                y + mark.number("ty", 0.0) - origin[1],
+            ];
+            let bounds = image.view().bounds();
+            for py in 0..bounds.height {
+                for px in 0..bounds.width {
+                    if f64::from(px) < x
+                        || f64::from(px) >= x + w
+                        || f64::from(py) < y
+                        || f64::from(py) >= y + h
+                    {
+                        blend(image, px, py, [0, 0, 0, 153]);
+                    }
+                }
+            }
+        }
+        "arrow" | "curvedArrow" | "line" | "rectangle" | "ellipse" | "polygon" | "polyline"
+        | "freehand" | "highlighter" => {
+            if path.is_empty() {
+                return Err(Error::InvalidData);
+            }
+            if mark.field("inkCuts").is_some_and(|v| !v.is_null())
+                || (mark.number("penAspect", 1.0) - 1.0).abs() > f64::EPSILON
+            {
+                return Err(Error::Unsupported);
+            }
+            if closed {
+                let fill = color("fillColor").or_else(|| match mark.string("fill") {
+                    "Solid" => Some(stroke),
+                    "Quarter" => Some([stroke[0], stroke[1], stroke[2], stroke[3] / 4]),
+                    _ => None,
+                });
+                if let Some(fill) = fill {
+                    polygon(image, &path, fill);
+                }
+            }
+            if width > 0.0 {
+                stroke_path(
+                    image,
+                    &path,
+                    closed,
+                    width,
+                    stroke,
+                    mark.string("lineStyle"),
+                );
+                if path.len() >= 2 {
+                    let last = path.len() - 1;
+                    let end = mark.string("head");
+                    let end = if end.is_empty() && matches!(kind, "arrow" | "curvedArrow") {
+                        "solidTriangle"
+                    } else {
+                        end
+                    };
+                    head(image, path[last - 1], path[last], width, stroke, end);
+                    head(
+                        image,
+                        path[1],
+                        path[0],
+                        width,
+                        stroke,
+                        mark.string("startHead"),
+                    );
+                }
+            }
+        }
+        _ => return Err(Error::Unsupported),
+    }
+    Ok(())
+}
+
+fn integer_bounds(image: &Image, [x, y, r, b]: [f64; 4]) -> Option<Rect> {
+    let bounds = image.view().bounds();
+    let x = (x.floor() as i32).clamp(0, bounds.width);
+    let y = (y.floor() as i32).clamp(0, bounds.height);
+    let r = (r.ceil() as i32).clamp(x, bounds.width);
+    let b = (b.ceil() as i32).clamp(y, bounds.height);
+    (r > x && b > y).then_some(Rect {
+        x,
+        y,
+        width: r - x,
+        height: b - y,
+    })
+}
+
+fn blend(image: &mut Image, x: i32, y: i32, p: [u8; 4]) {
+    if p[3] == 255 {
+        image.set(x as usize, y as usize, p);
+        return;
+    }
+    let dst = image.view().pixel(x as usize, y as usize);
+    let a = u32::from(p[3]);
+    let d = u32::from(dst[3]) * (255 - a);
+    let sum = a * 255 + d;
+    if sum == 0 {
+        return;
+    }
+    let mut out = [0; 4];
+    for c in 0..3 {
+        out[c] = ((u32::from(p[c]) * a * 255 + u32::from(dst[c]) * d + sum / 2) / sum) as u8;
+    }
+    out[3] = ((sum + 127) / 255) as u8;
+    image.set(x as usize, y as usize, out);
+}
+
+fn polygon(image: &mut Image, points: &[Point], color: [u8; 4]) {
+    let Some(area) = extents(points).and_then(|b| integer_bounds(image, b)) else {
+        return;
+    };
+    let mut hits = Vec::new();
+    for y in area.y..area.y + area.height {
+        let py = f64::from(y) + 0.5;
+        hits.clear();
+        hits.extend(edges(points).filter_map(|(a, b)| {
+            ((a[1] > py) != (b[1] > py)).then(|| a[0] + (py - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
+        }));
+        hits.sort_by(f64::total_cmp);
+        for pair in hits.chunks_exact(2) {
+            let start = ((pair[0] - 0.5).ceil() as i32).max(area.x);
+            let end = ((pair[1] - 0.5).ceil() as i32).min(area.x + area.width);
+            for x in start..end {
+                blend(image, x, y, color);
+            }
+        }
+    }
+}
+
+fn stroke_path(
+    image: &mut Image,
+    path: &[Point],
+    closed: bool,
+    width: f64,
+    color: [u8; 4],
+    style: &str,
+) {
+    let radius = width / 2.0;
+    let mut prior = 0.0;
+    let n = if closed || path.len() == 1 {
+        path.len()
+    } else {
+        path.len() - 1
+    };
+    for (a, b) in edges(path).take(n) {
+        let length = distance(a, b);
+        let left = a[0].min(b[0]) - radius;
+        let top = a[1].min(b[1]) - radius;
+        let area = integer_bounds(
+            image,
+            [left, top, a[0].max(b[0]) + radius, a[1].max(b[1]) + radius],
+        );
+        if let Some(area) = area {
+            for y in area.y..area.y + area.height {
+                for x in area.x..area.x + area.width {
+                    let p = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                    let t = if length == 0.0 {
+                        0.0
+                    } else {
+                        (((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1]))
+                            / (length * length))
+                            .clamp(0.0, 1.0)
+                    };
+                    let phase = (prior + length * t) / width;
+                    let visible = match style {
+                        "dashed" => phase % 6.0 < 4.0,
+                        "dotted" => phase % 3.0 < 1.0,
+                        _ => true,
+                    };
+                    if visible && distance(p, interpolate(a, b, t)) <= radius {
+                        blend(image, x, y, color);
+                    }
+                }
+            }
+        }
+        prior += length;
+    }
+}
+
+fn head(image: &mut Image, a: Point, tip: Point, width: f64, color: [u8; 4], style: &str) {
+    let len = distance(a, tip);
+    if len == 0.0 {
+        return;
+    }
+    let (dx, dy) = ((tip[0] - a[0]) / len, (tip[1] - a[1]) / len);
+    let span = (width * 3.0).max(5.0);
+    let at = |back: f64, side: f64| {
+        [
+            tip[0] - dx * back - dy * side,
+            tip[1] - dy * back + dx * side,
+        ]
+    };
+    let (left, right) = (at(span, span / 2.0), at(span, -span / 2.0));
+    match style {
+        "solidTriangle" => polygon(image, &[tip, left, right], color),
+        "vShape" => stroke_path(image, &[left, tip, right], false, width, color, ""),
+        "openTriangle" => stroke_path(image, &[left, tip, right], true, width, color, ""),
+        "horizontalLine" => stroke_path(
+            image,
+            &[at(0.0, span / 2.0), at(0.0, -span / 2.0)],
+            false,
+            width,
+            color,
+            "",
+        ),
+        "openCircle" => {
+            let circle: Vec<_> = (0..24)
+                .map(|i| {
+                    let phase = f64::from(i) * std::f64::consts::TAU / 24.0;
+                    at(span / 2.0 * (1.0 + phase.cos()), span / 2.0 * phase.sin())
+                })
+                .collect();
+            stroke_path(image, &circle, true, width, color, "");
+        }
+        _ => (),
+    }
+}

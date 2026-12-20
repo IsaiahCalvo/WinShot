@@ -1,0 +1,137 @@
+#ifndef WINSHOT_CORE_H
+#define WINSHOT_CORE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(_WIN32) && defined(WINSHOT_USE_DLL)
+#define WINSHOT_API __declspec(dllimport)
+#else
+#define WINSHOT_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Input spans must be valid, aligned, and readable for the duration of the call.
+   Output pointers must be aligned, writable, and disjoint from all other arguments.
+   On failure outputs remain untouched. On success the caller owns new buffers or
+   handles. Free owned buffers exactly once using the original pointer and length.
+   Handle calls must be serialized by the caller. Free functions accept NULL. */
+typedef enum winshot_status {
+    WINSHOT_OK = 0,
+    WINSHOT_INVALID_INPUT = 1,
+    WINSHOT_INVALID_DATA = 2,
+    WINSHOT_UNSUPPORTED = 3,
+    WINSHOT_LIMIT = 4,
+    WINSHOT_AMBIGUOUS = 5,
+    WINSHOT_NOT_FOUND = 6
+} winshot_status;
+
+typedef struct winshot_buffer { uint8_t *data; size_t len; } winshot_buffer;
+typedef struct winshot_rect { int32_t x, y, width, height; } winshot_rect;
+typedef struct winshot_rect_f64 { double x, y, width, height; } winshot_rect_f64;
+typedef struct winshot_rgba { uint8_t r, g, b, a; } winshot_rgba;
+typedef struct winshot_bgra {
+    const uint8_t *data;
+    size_t len;
+    uint32_t width, height;
+    size_t stride;
+} winshot_bgra;
+typedef struct winshot_raster {
+    uint32_t width, height;
+    size_t stride;
+    winshot_buffer buffer;
+} winshot_raster;
+
+typedef struct winshot_project_handle winshot_project_handle;
+typedef struct winshot_scroll_handle winshot_scroll_handle;
+typedef struct winshot_gif_config {
+    uint32_t fps, speed_num, speed_den, ping_pong;
+} winshot_gif_config;
+
+typedef struct winshot_canvas {
+    uint8_t *data;
+    size_t len;
+    uint32_t width, height;
+    size_t stride;
+} winshot_canvas;
+typedef int32_t (*winshot_render_annotation)(void *context, const uint8_t *json, size_t len,
+                                             winshot_rect viewport, winshot_canvas canvas);
+
+typedef enum winshot_color_operation {
+    WINSHOT_RGB_TO_HSL, WINSHOT_HSL_TO_RGB, WINSHOT_RGB_TO_CMYK,
+    WINSHOT_CMYK_TO_RGB, WINSHOT_SRGB_TO_P3, WINSHOT_P3_TO_SRGB,
+    WINSHOT_LUMINANCE
+} winshot_color_operation;
+
+typedef enum winshot_pixel_effect {
+    WINSHOT_BOX_BLUR, WINSHOT_GAUSSIAN_BLUR, WINSHOT_PIXELATE,
+    WINSHOT_MOSAIC, WINSHOT_OPAQUE_FILL
+} winshot_pixel_effect;
+
+typedef enum winshot_image_format { WINSHOT_PNG, WINSHOT_LOSSLESS_WEBP } winshot_image_format;
+typedef enum winshot_scroll_axis { WINSHOT_VERTICAL, WINSHOT_HORIZONTAL } winshot_scroll_axis;
+
+WINSHOT_API uint32_t winshot_core_abi_version(void);
+/* NUL-terminated static string. Do not free. */
+WINSHOT_API const char *winshot_core_abi_version_string(void);
+WINSHOT_API void winshot_buffer_free(winshot_buffer value);
+
+WINSHOT_API int32_t winshot_geometry_intersect(winshot_rect a, winshot_rect b, winshot_rect *out);
+WINSHOT_API int32_t winshot_geometry_recording_aspect(winshot_rect region, winshot_rect bounds,
+                                                     uint32_t index, winshot_rect *out);
+/* Center the largest rectangle with the requested ratio inside region. */
+WINSHOT_API int32_t winshot_geometry_crop_aspect(winshot_rect_f64 region, double ratio, winshot_rect_f64 *out);
+/* HEX uses RGB, shorthand RGB, or project ARGB. */
+WINSHOT_API int32_t winshot_color_parse(const uint8_t *text, size_t len, winshot_rgba *out);
+/* Input and output each span four doubles. RGB, S, L, and CMYK are normalized; H is degrees. */
+WINSHOT_API int32_t winshot_color_convert(uint32_t op, const double values[4], double out[4]);
+
+WINSHOT_API int32_t winshot_project_new(winshot_bgra image, winshot_project_handle **out);
+WINSHOT_API int32_t winshot_project_load(const uint8_t *data, size_t len, winshot_project_handle **out);
+WINSHOT_API void winshot_project_free(winshot_project_handle *project);
+WINSHOT_API int32_t winshot_project_save(const winshot_project_handle *project, winshot_buffer *out);
+WINSHOT_API int32_t winshot_project_schema(const winshot_project_handle *project, winshot_buffer *out);
+WINSHOT_API int32_t winshot_project_set_schema(winshot_project_handle *project, const uint8_t *json, size_t len);
+WINSHOT_API int32_t winshot_project_add_image(winshot_project_handle *project, winshot_bgra image, uint32_t *index);
+/* Returns a flattened PNG. Unsupported annotations fail the complete export. */
+WINSHOT_API int32_t winshot_project_flatten(const winshot_project_handle *project, uint32_t expand, winshot_buffer *out);
+
+/* Use -1 for source pixels or a zero-based index for an embedded image. */
+WINSHOT_API int32_t winshot_project_image(const winshot_project_handle *project, int32_t index, winshot_raster *out);
+/* The renderer is called synchronously for unsupported non-redaction annotations.
+   The JSON and canvas spans are valid only during the callback. The callback may write
+   pixels but must not retain the spans, reenter the project, or unwind across the ABI. */
+WINSHOT_API int32_t winshot_project_flatten_with(const winshot_project_handle *project, uint32_t expand,
+                                                winshot_render_annotation renderer, void *context, winshot_buffer *out);
+/* Crop, optionally resize (both dimensions zero to skip), then rotate and flip.
+   Turns are clockwise quarter-turns. Flip bit 0 mirrors X and bit 1 mirrors Y. */
+WINSHOT_API int32_t winshot_pixels_transform(winshot_bgra image, winshot_rect area, uint32_t width, uint32_t height,
+                                           uint32_t turns, uint32_t flips, winshot_raster *out);
+
+/* BGRA8 data is top-down and straight alpha. Parameter is radius, cell size, or packed BGR (blue in bits 16–23). */
+WINSHOT_API int32_t winshot_pixels_effect(winshot_bgra image, winshot_rect area, uint32_t effect,
+                                         uint32_t parameter, int32_t seed, winshot_raster *out);
+WINSHOT_API int32_t winshot_pixels_encode(winshot_bgra image, uint32_t format, winshot_buffer *out);
+WINSHOT_API int32_t winshot_pixels_decode(const uint8_t *data, size_t len, uint32_t format, winshot_raster *out);
+
+WINSHOT_API int32_t winshot_scroll_begin(winshot_bgra first, uint32_t axis, size_t budget, winshot_scroll_handle **out);
+WINSHOT_API int32_t winshot_scroll_feed(winshot_scroll_handle *session, winshot_bgra next, int32_t *offset);
+/* Consumes the session when session and out are valid pointers.
+   An unresolved ambiguous match or size limit returns an error and leaves out untouched. */
+WINSHOT_API int32_t winshot_scroll_finish(winshot_scroll_handle *session, winshot_raster *out);
+WINSHOT_API void winshot_scroll_free(winshot_scroll_handle *session);
+
+/* Text is UTF-8 with a byte length and no terminating NUL. */
+WINSHOT_API int32_t winshot_qr_decode(winshot_bgra image, uint32_t deep, winshot_buffer *text, winshot_rect *bounds);
+/* Each returned record is a little-endian u32 input index followed by a little-endian u16 delay in centiseconds. */
+WINSHOT_API int32_t winshot_gif_timeline(const uint16_t *delays, size_t len, uint32_t first, uint32_t last,
+                                        winshot_gif_config options, winshot_buffer *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

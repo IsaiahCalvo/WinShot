@@ -1,0 +1,341 @@
+#include "native.hpp"
+#include "rust_core.hpp"
+#include <d2d1_1.h>
+#include <d3d11_4.h>
+#include <wincodec.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <cwchar>
+#include <string_view>
+
+namespace ws {
+ComPtr<ID3D11Texture2D> Texture(ID3D11Device* device, UINT width, UINT height,
+    DXGI_FORMAT format, UINT bind, D3D11_USAGE usage, UINT cpu) {
+    D3D11_TEXTURE2D_DESC desc{width, height, 1, 1, format, {1, 0}, usage, bind, cpu, 0};
+    ComPtr<ID3D11Texture2D> result;
+    Check(device->CreateTexture2D(&desc, nullptr, &result));
+    return result;
+}
+
+void Desktop::Initialize() {
+    Desktop next;
+    ComPtr<IDXGIFactory1> factory;
+    Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+    for (UINT a = 0; ; ++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        HRESULT hr = factory->EnumAdapters1(a, &adapter);
+        if (hr == DXGI_ERROR_NOT_FOUND) break;
+        Check(hr);
+        ComPtr<ID3D11Device> device;
+        ComPtr<ID3D11DeviceContext> context;
+        for (UINT o = 0; ; ++o) {
+            ComPtr<IDXGIOutput> output;
+            hr = adapter->EnumOutputs(o, &output);
+            if (hr == DXGI_ERROR_NOT_FOUND) break;
+            Check(hr);
+            DXGI_OUTPUT_DESC desc{};
+            Check(output->GetDesc(&desc));
+            if (!desc.AttachedToDesktop) continue;
+            if (!device) {
+                Check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                    nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context));
+                ComPtr<ID3D11Multithread> multithread;
+                Check(context.As(&multithread));
+                multithread->SetMultithreadProtected(TRUE);
+            }
+            Display display;
+            display.bounds = desc.DesktopCoordinates;
+            display.monitor = desc.Monitor;
+            display.rotation = desc.Rotation;
+            display.device = device;
+            display.context = context;
+            Check(output.As(&display.output));
+            display.output->DuplicateOutput(device.Get(), &display.duplication);
+            RECT merged{};
+            UnionRect(&merged, &next.bounds, &display.bounds);
+            next.bounds = merged;
+            next.displays.push_back(std::move(display));
+        }
+    }
+    if (next.displays.empty()) Check(DXGI_ERROR_NOT_FOUND);
+    *this = std::move(next);
+}
+
+namespace {
+void Rotate(Display& display, ID3D11Texture2D* source) {
+    ComPtr<ID2D1Factory1> factory;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<ID2D1Device> device;
+    ComPtr<ID2D1DeviceContext> context;
+    Check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, IID_PPV_ARGS(&factory)));
+    Check(display.device.As(&dxgi));
+    Check(factory->CreateDevice(dxgi.Get(), &device));
+    Check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &context));
+
+    ComPtr<IDXGISurface> sourceSurface, targetSurface;
+    Check(source->QueryInterface(IID_PPV_ARGS(&sourceSurface)));
+    Check(display.snapshot.As(&targetSurface));
+    auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96, 96);
+    ComPtr<ID2D1Bitmap1> bitmap, target;
+    Check(context->CreateBitmapFromDxgiSurface(sourceSurface.Get(), &props, &bitmap));
+    props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+    Check(context->CreateBitmapFromDxgiSurface(targetSurface.Get(), &props, &target));
+    context->SetTarget(target.Get());
+
+    const auto w = static_cast<float>(Width(display.bounds));
+    const auto h = static_cast<float>(Height(display.bounds));
+    D2D1_MATRIX_3X2_F transform = D2D1::Matrix3x2F::Identity();
+    switch (display.rotation) {
+    case DXGI_MODE_ROTATION_ROTATE90: transform = {0, 1, -1, 0, w, 0}; break;
+    case DXGI_MODE_ROTATION_ROTATE180: transform = {-1, 0, 0, -1, w, h}; break;
+    case DXGI_MODE_ROTATION_ROTATE270: transform = {0, -1, 1, 0, 0, h}; break;
+    }
+    context->BeginDraw();
+    context->SetTransform(transform);
+    context->DrawBitmap(bitmap.Get(), nullptr, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    Check(context->EndDraw());
+}
+
+void CacheFrame(Display& display, ID3D11Texture2D* acquired) {
+    constexpr UINT bind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    if (!display.snapshot || !display.backend || std::string_view(display.backend) != "dxgi") {
+        display.snapshot = Texture(display.device.Get(), Width(display.bounds),
+            Height(display.bounds), DXGI_FORMAT_B8G8R8A8_UNORM, bind);
+    }
+    if (display.rotation <= DXGI_MODE_ROTATION_IDENTITY) {
+        display.context->CopyResource(display.snapshot.Get(), acquired);
+        return;
+    }
+    D3D11_TEXTURE2D_DESC desc{};
+    acquired->GetDesc(&desc);
+    auto source = Texture(display.device.Get(), desc.Width, desc.Height, desc.Format, bind);
+    display.context->CopyResource(source.Get(), acquired);
+    Rotate(display, source.Get());
+}
+
+struct GlobalBlock {
+    HGLOBAL value{};
+    explicit GlobalBlock(size_t bytes) : value(GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (!value) Check(E_OUTOFMEMORY);
+    }
+    ~GlobalBlock() { if (value) GlobalFree(value); }
+    void Fill(const void* head, size_t headSize, const void* data = nullptr, size_t dataSize = 0) {
+        auto memory = static_cast<unsigned char*>(GlobalLock(value));
+        if (!memory) Check(HRESULT_FROM_WIN32(GetLastError()));
+        memcpy(memory, head, headSize);
+        if (dataSize) memcpy(memory + headSize, data, dataSize);
+        GlobalUnlock(value);
+    }
+    void Transfer(UINT format) {
+        if (!SetClipboardData(format, value)) Check(HRESULT_FROM_WIN32(GetLastError()));
+        value = nullptr;
+    }
+};
+struct Clipboard {
+    explicit Clipboard(HWND owner) {
+        if (!OpenClipboard(owner)) Check(HRESULT_FROM_WIN32(GetLastError()));
+        if (!EmptyClipboard()) {
+            const auto error = GetLastError();
+            CloseClipboard();
+            Check(HRESULT_FROM_WIN32(error));
+        }
+    }
+    ~Clipboard() { CloseClipboard(); }
+};
+}
+
+std::vector<std::uint8_t> EncodePng(const Image& image) {
+#ifdef WINSHOT_USE_RUST_CORE
+    winshot_buffer png{};
+    if (winshot_pixels_encode(CoreImage(image), WINSHOT_PNG, &png) != WINSHOT_OK) Check(E_FAIL);
+    struct OwnedPng { winshot_buffer buffer; ~OwnedPng() { winshot_buffer_free(buffer); } } owned{png};
+    return {png.data, png.data + png.len};
+#else
+    ComPtr<IWICImagingFactory> factory;
+    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+    ComPtr<IStream> stream;
+    Check(CreateStreamOnHGlobal(nullptr, TRUE, &stream));
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    Check(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    Check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    Check(encoder->CreateNewFrame(&frame, nullptr));
+    Check(frame->Initialize(nullptr));
+    Check(frame->SetSize(image.width, image.height));
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    Check(frame->SetPixelFormat(&format));
+    if (format != GUID_WICPixelFormat32bppBGRA) Check(WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT);
+    Check(frame->WritePixels(image.height, image.width * 4, static_cast<UINT>(image.pixels.size()),
+        const_cast<BYTE*>(image.pixels.data())));
+    Check(frame->Commit());
+    Check(encoder->Commit());
+    STATSTG stat{};
+    Check(stream->Stat(&stat, STATFLAG_NONAME));
+    if (stat.cbSize.HighPart) Check(E_OUTOFMEMORY);
+    std::vector<std::uint8_t> result(stat.cbSize.LowPart);
+    Check(stream->Seek({}, STREAM_SEEK_SET, nullptr));
+    ULONG read{};
+    Check(stream->Read(result.data(), stat.cbSize.LowPart, &read));
+    if (read != result.size()) Check(E_FAIL);
+    return result;
+#endif
+}
+
+void TestRotation(ID3D11Device* device, ID3D11DeviceContext* context) {
+    const std::uint32_t pixels[]{1, 2, 3, 4, 5, 6};
+    auto source = Texture(device, 3, 2, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
+    context->UpdateSubresource(source.Get(), 0, nullptr, pixels, 12, 0);
+    const std::uint8_t clockwise[]{4, 1, 5, 2, 6, 3};
+    const std::uint8_t counterclockwise[]{3, 6, 2, 5, 1, 4};
+    for (auto rotation : {DXGI_MODE_ROTATION_ROTATE90, DXGI_MODE_ROTATION_ROTATE270}) {
+        Desktop portrait;
+        portrait.bounds = {-2, -3, 0, 0};
+        Display monitor;
+        monitor.bounds = portrait.bounds;
+        monitor.rotation = rotation;
+        monitor.device = device;
+        monitor.context = context;
+        CacheFrame(monitor, source.Get());
+        portrait.displays.push_back(std::move(monitor));
+        const auto result = portrait.Crop(portrait.bounds);
+        const auto* expected = rotation == DXGI_MODE_ROTATION_ROTATE90 ? clockwise : counterclockwise;
+        for (size_t i = 0; i < std::size(clockwise); ++i)
+            if (result.pixels[i * 4] != expected[i]) Check(E_FAIL);
+    }
+}
+
+bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
+    HRESULT hr = DXGI_ERROR_UNSUPPORTED;
+    if (display.duplication) {
+        DXGI_OUTDUPL_FRAME_INFO info{};
+        ComPtr<IDXGIResource> resource;
+        hr = display.duplication->AcquireNextFrame(timeout, &info, &resource);
+        if (SUCCEEDED(hr)) {
+            struct HeldFrame {
+                IDXGIOutputDuplication* value;
+                ~HeldFrame() { value->ReleaseFrame(); }
+            } frame{display.duplication.Get()};
+            ComPtr<ID3D11Texture2D> acquired;
+            Check(resource.As(&acquired));
+            CacheFrame(display, acquired.Get());
+            display.backend = "dxgi";
+            return true;
+        }
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT && display.snapshot && !timeout) return false;
+        if (hr == DXGI_ERROR_ACCESS_LOST) Check(hr);
+    }
+    if (!allowWgc) Check(hr);
+    display.snapshot = CaptureWgc(display, timeout ? (std::max)(timeout, 500u) : 500u);
+    display.backend = "wgc";
+    return true;
+}
+
+bool Desktop::Freeze(UINT timeout, bool allowWgc) {
+    bool fresh = true;
+    for (auto& display : displays) fresh &= Refresh(display, timeout, allowWgc);
+    return fresh;
+}
+
+void Desktop::ReopenDuplication() {
+    for (auto& display : displays) {
+        display.duplication.Reset();
+        Check(display.output->DuplicateOutput(display.device.Get(), &display.duplication));
+    }
+}
+
+Image Desktop::Crop(RECT area) const {
+    RECT clipped{};
+    if (!IntersectRect(&clipped, &bounds, &area)) Check(E_INVALIDARG);
+    const auto w = static_cast<UINT>(Width(clipped)), h = static_cast<UINT>(Height(clipped));
+    if (w > 32768 || h > 32768 || static_cast<uint64_t>(w) * h > 128ull * 1024 * 1024) Check(E_OUTOFMEMORY);
+    Image result{w, h, std::vector<std::uint8_t>(static_cast<size_t>(w) * h * 4)};
+    for (const auto& display : displays) {
+        RECT part{};
+        if (!IntersectRect(&part, &clipped, &display.bounds)) continue;
+        if (!display.snapshot) Check(E_UNEXPECTED);
+        const auto x = static_cast<UINT>(part.left - display.bounds.left);
+        const auto y = static_cast<UINT>(part.top - display.bounds.top);
+        const auto pw = static_cast<UINT>(Width(part)), ph = static_cast<UINT>(Height(part));
+        auto stage = Texture(display.device.Get(), pw, ph, DXGI_FORMAT_B8G8R8A8_UNORM,
+            0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+        const D3D11_BOX box{x, y, 0, x + pw, y + ph, 1};
+        display.context->CopySubresourceRegion(stage.Get(), 0, 0, 0, 0, display.snapshot.Get(), 0, &box);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        Check(display.context->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+        auto source = static_cast<const std::uint8_t*>(mapped.pData);
+        auto target = result.pixels.data() +
+            (static_cast<size_t>(part.top - clipped.top) * w + (part.left - clipped.left)) * 4;
+        for (UINT row = 0; row < ph; ++row, source += mapped.RowPitch, target += w * 4) {
+            memcpy(target, source, pw * 4);
+            for (UINT col = 0; col < pw; ++col) target[col * 4 + 3] = 255;
+        }
+        display.context->Unmap(stage.Get(), 0);
+    }
+    return result;
+}
+
+void CopyImage(HWND owner, const Image& image) {
+    auto png = EncodePng(image);
+    GlobalBlock encoded(png.size());
+    encoded.Fill(png.data(), png.size());
+    BITMAPV5HEADER header{};
+    header.bV5Size = sizeof(header);
+    header.bV5Width = static_cast<LONG>(image.width);
+    header.bV5Height = -static_cast<LONG>(image.height);
+    header.bV5Planes = 1;
+    header.bV5BitCount = 32;
+    header.bV5Compression = BI_BITFIELDS;
+    header.bV5SizeImage = static_cast<DWORD>(image.pixels.size());
+    header.bV5RedMask = 0x00ff0000;
+    header.bV5GreenMask = 0x0000ff00;
+    header.bV5BlueMask = 0x000000ff;
+    header.bV5AlphaMask = 0xff000000;
+    header.bV5CSType = LCS_sRGB;
+    const auto format = RegisterClipboardFormatW(L"PNG");
+    if (!format) Check(HRESULT_FROM_WIN32(GetLastError()));
+    GlobalBlock dib(sizeof(header) + image.pixels.size());
+    dib.Fill(&header, sizeof(header), image.pixels.data(), image.pixels.size());
+    Clipboard clipboard(owner);
+    dib.Transfer(CF_DIBV5);
+    encoded.Transfer(format);
+}
+void CopyText(HWND owner, const std::wstring& text) {
+    const auto size = (text.size() + 1) * sizeof(wchar_t);
+    GlobalBlock block(size);
+    block.Fill(text.c_str(), size);
+    Clipboard clipboard(owner);
+    block.Transfer(CF_UNICODETEXT);
+}
+
+std::wstring ColorAt(const Image& image) {
+    if (image.pixels.size() < 4) Check(E_INVALIDARG);
+    const auto b = image.pixels[0], g = image.pixels[1], r = image.pixels[2];
+    const double rgb[]{r / 255.0, g / 255.0, b / 255.0, 1};
+    double hsl[4]{}, cmyk[4]{};
+#ifdef WINSHOT_USE_RUST_CORE
+    if (winshot_color_convert(WINSHOT_RGB_TO_HSL, rgb, hsl) != WINSHOT_OK ||
+        winshot_color_convert(WINSHOT_RGB_TO_CMYK, rgb, cmyk) != WINSHOT_OK) Check(E_FAIL);
+#else
+    const auto hi = std::max({rgb[0], rgb[1], rgb[2]});
+    const auto lo = std::min({rgb[0], rgb[1], rgb[2]});
+    const auto delta = hi - lo;
+    hsl[2] = (hi + lo) / 2;
+    if (delta) {
+        const double sector = hi == rgb[0] ? (rgb[1] - rgb[2]) / delta :
+            hi == rgb[1] ? 2 + (rgb[2] - rgb[0]) / delta : 4 + (rgb[0] - rgb[1]) / delta;
+        hsl[0] = std::fmod(sector * 60 + 360, 360);
+        hsl[1] = delta / (1 - std::abs(2 * hsl[2] - 1));
+    }
+    cmyk[3] = 1 - hi;
+    if (hi) for (unsigned i = 0; i < 3; ++i) cmyk[i] = (hi - rgb[i]) / hi;
+#endif
+    wchar_t text[160];
+    swprintf_s(text, L"#%02X%02X%02X\nRGB(%u, %u, %u)\nHSL(%.1f, %.1f%%, %.1f%%)\nCMYK(%.1f%%, %.1f%%, %.1f%%, %.1f%%)",
+        unsigned(r), unsigned(g), unsigned(b), unsigned(r), unsigned(g), unsigned(b),
+        hsl[0], hsl[1] * 100, hsl[2] * 100, cmyk[0] * 100, cmyk[1] * 100, cmyk[2] * 100, cmyk[3] * 100);
+    return text;
+}
+}

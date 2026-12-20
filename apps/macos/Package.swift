@@ -2,10 +2,9 @@
 import Foundation
 import PackageDescription
 
-let rustArchive = Context.environment["WINSHOT_FFI_ARCHIVE"]
-let rustInclude = rustArchive.map {
-    URL(fileURLWithPath: $0).deletingLastPathComponent().path
-}
+let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+let rustArchive = repository.appendingPathComponent("target/release/libwinshot_ffi.a").path
 let startup: Target.Dependency = .product(name: "WinShotStartup", package: "Startup")
 let package = Package(
     name: "WinShotX",
@@ -16,20 +15,22 @@ let package = Package(
     ],
     dependencies: [.package(path: "Startup")],
     targets: [
+        .systemLibrary(name: "WinShotCore"),
         .target(
             name: "WinShotCoreBridge",
-            cSettings: rustInclude.map { [.define("WINSHOT_LINK_RUST"), .unsafeFlags(["-I", $0, "-Werror=incompatible-function-pointer-types"])] } ?? [],
-            linkerSettings: [.linkedLibrary("archive")] + (rustArchive.map { [.unsafeFlags(["-Xlinker", $0])] } ?? [])
+            dependencies: ["WinShotCore"],
+            linkerSettings: [.unsafeFlags(["-Xlinker", rustArchive])]
         ),
+        .target(name: "WinShotLegacyArchive", linkerSettings: [.linkedLibrary("archive")]),
         .executableTarget(name: "WinShotShell", dependencies: [startup],
                           swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         .target(
             name: "WinShotX",
-            dependencies: ["WinShotCoreBridge", startup],
+            dependencies: ["WinShotCoreBridge", "WinShotLegacyArchive", startup],
             swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]
         ),
-        .testTarget(name: "WinShotXTests", dependencies: ["WinShotX", startup])
+        .testTarget(name: "WinShotXTests", dependencies: ["WinShotX", "WinShotCoreBridge", startup])
     ]
 )

@@ -155,7 +155,7 @@ final class WinShotTests: XCTestCase {
         let full = try XCTUnwrap(context.makeImage())
         let first = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: 120, height: 160)))
         let next = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 85, width: 120, height: 160)))
-        var stitcher = ScrollStitcher(first, direction: .down)
+        let stitcher = ScrollStitcher(first, direction: .down)
         XCTAssertFalse(stitcher.add(first))
         XCTAssertTrue(stitcher.add(next))
         let result = try XCTUnwrap(stitcher.output())

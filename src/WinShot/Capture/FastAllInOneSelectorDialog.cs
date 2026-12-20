@@ -21,7 +21,7 @@ namespace WinShot.Capture;
 /// Screen-freeze: when enabled, the selector snapshots the whole desktop and each surface paints
 /// its frozen slice. When disabled, native translucent surfaces leave the live desktop visible.
 /// </summary>
-public sealed class FastAllInOneSelectorDialog : WF.Form
+public sealed partial class FastAllInOneSelectorDialog : WF.Form
 {
     private const int DragThresholdPx = 4;
     private static readonly SD.Color Accent = ThemePalette.Accent;
@@ -207,17 +207,23 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         _sessionEnded = false;
         TaskCompletionSource<WF.DialogResult> session = _completion;
 
-        _vs = CaptureService.VirtualScreen;
-        _monitorBounds = ActiveBounds();
+        _vs = MonitorsForRender?.Aggregate(SD.Rectangle.Union) ?? CaptureService.VirtualScreen;
+        _monitorBounds = MonitorsForRender?[0] ?? ActiveBounds();
         Bounds = _monitorBounds;
         _options = SelectorOptions.ForAllInOne(_settings?.Current);
         // Grab the freeze BEFORE any surface is shown so the overlay opens already frozen —
         // see SelectorFreeze for the root cause of the entry flicker this replaces.
         DisposeFrozen();
-        _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
-        SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, _frozen is not null);
+        _gpu = SelectorFreeze.TryGpuGrab(_options.FreezeScreen);
+        if (_gpu is null)
+            _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
+        SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, HasFullSurfaceBackground);
         CreatePanes();
-        if (entry == SelectorEntry.FrozenReady)
+        if (UsesGpu)
+            SetPaneBuffering(false);
+        else
+            ReleasePresenters();
+        if (_frozen is not null)
             PrewarmDimmedSlices();
         SelectorFreeze.Unpark(this, _panes);
 
@@ -257,7 +263,8 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             _ = FreezeWhileShownAsync(_completion);
         else
             _freezeFade = SelectorFreeze.FadeIn(this, _panes,
-                entry == SelectorEntry.FrozenReady ? SelectorFreeze.FrozenAlpha : SelectorChrome.LiveAlpha);
+                HasFullSurfaceBackground ? SelectorFreeze.FrozenAlpha : SelectorChrome.LiveAlpha,
+                UsesGpu ? RetryOccluded : null);
         return await _completion.Task;
     }
 
@@ -395,18 +402,16 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     // ----------------------------------------------------------- per-monitor panes
 
+    internal IReadOnlyList<SD.Rectangle>? MonitorsForRender { get; set; }
+
     private void CreatePanes()
     {
-        var targets = new List<SD.Rectangle>();
-        foreach (var screen in WF.Screen.AllScreens)
-        {
-            if (screen.Bounds != _monitorBounds)
-                targets.Add(screen.Bounds);
-        }
+        var monitors = MonitorsForRender ?? WF.Screen.AllScreens.Select(screen => screen.Bounds).ToArray();
+        var targets = monitors.Where(bounds => bounds != _monitorBounds).Distinct().ToArray();
 
         // Reuse the existing (hidden) panes when the monitor layout is unchanged — their
         // window handles are warm, so re-showing them is near-instant.
-        if (_panes.Count == targets.Count &&
+        if (_panes.Count == targets.Length &&
             _panes.All(p => !p.IsDisposed) &&
             targets.All(b => _panes.Any(p => p.MonitorBounds == b)))
         {
@@ -429,6 +434,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     private void DisposePanes()
     {
+        ReleasePresenters();
         foreach (var pane in _panes)
         {
             try { pane.Close(); pane.Dispose(); }
@@ -533,12 +539,18 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     protected override void OnPaint(WF.PaintEventArgs e)
     {
+        if (PresentGpu(this, _monitorBounds)) return;
         // No Clear once a frozen slice covers the whole surface: a redundant full-monitor
         // fill is expensive enough at 4K to show up in the freeze swap.
         if (!HasFullSurfaceBackground)
             e.Graphics.Clear(SD.Color.Black);
         PaintSurface(e.Graphics, _monitorBounds);
         base.OnPaint(e);
+    }
+
+    protected override void OnPaintBackground(WF.PaintEventArgs e)
+    {
+        if (!UsesGpu) base.OnPaintBackground(e);
     }
 
     protected override void Dispose(bool disposing)
@@ -1118,29 +1130,22 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         double s = WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds);
 
         // Frozen desktop slice + uniform dim, baked once and blitted as one opaque copy.
-        SelectorChrome.PaintGround(g, clientSize, GetDimmedBackground(monitorBounds));
+        if (!UsesGpu)
+            SelectorChrome.PaintGround(g, clientSize, GetDimmedBackground(monitorBounds));
 
         // The active selection (or hovered window) shows the frozen pixels at full brightness.
-        SD.Rectangle? brightScreen = null;
-        if (_dragging && _dragMoved)
-            brightScreen = MakeDragRect(_currentScreen);
-        else if (DisplayScreen is SD.Rectangle pending)
-            brightScreen = pending;
-        else if (_hoverWindow is not null)
-            brightScreen = _hoverWindow.Bounds;
-
-        if (brightScreen is { Width: > 0, Height: > 0 } bright && bright.IntersectsWith(monitorBounds))
+        if (BrightSelection() is { Width: > 0, Height: > 0 } bright && bright.IntersectsWith(monitorBounds))
         {
             var local = ToLocal(bright, monitorBounds);
-            BrightenRegion(g, monitorBounds, local);
+            if (!UsesGpu) BrightenRegion(g, monitorBounds, local);
             // DrawRectangle includes both endpoints. Keep the full frame across panes
             // so a spanning selection has no internal border at the monitor seam.
-            if (local.Width == 1 || local.Height == 1)
+            if (!UsesGpu && (local.Width == 1 || local.Height == 1))
             {
                 using var strip = new SD.SolidBrush(Accent);
                 g.FillRectangle(strip, local);
             }
-            else
+            else if (!UsesGpu)
             {
                 using var pen = new SD.Pen(Accent, SelectorChrome.SelectionBorderWidth);
                 g.DrawRectangle(pen, local.X, local.Y, local.Width - 1, local.Height - 1);
@@ -1159,18 +1164,23 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
             : SD.Size.Empty;
         if (cursorOnThisSurface && _magnifierOn)
         {
+            if (_gpu is { } snapshot) UpdateLoupeTile(snapshot);
             FastSelectorLoupeRenderer.Draw(
-                g, clientSize, _vs, ToLocal(_currentScreen, monitorBounds), _currentScreen, _frozen, dragSize,
-                WinShot.Recording.RecordingMonitorDpi.ScaleFor(monitorBounds));
+                g, clientSize, UsesGpu ? _loupeBounds : _vs, ToLocal(_currentScreen, monitorBounds),
+                _currentScreen, UsesGpu ? _loupeTile : _frozen, dragSize, s);
         }
     }
+
+    private SD.Rectangle? BrightSelection() => _dragging && _dragMoved
+        ? MakeDragRect(_currentScreen)
+        : DisplayScreen ?? _hoverWindow?.Bounds;
 
     /// <summary>
     /// True when PaintSurface's own background covers every pixel, so the surface does not
     /// need clearing first. Without a frozen snapshot it paints a SEMI-transparent dim that
     /// relies on the black underneath, so the Clear is still required there.
     /// </summary>
-    internal bool HasFullSurfaceBackground => _frozen is not null;
+    internal bool HasFullSurfaceBackground => UsesGpu || _frozen is not null;
 
     /// <summary>
     /// This monitor's frozen slice with the selection dim baked in, built and cached on
@@ -1220,6 +1230,7 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     private void DisposeFrozen()
     {
+        ReleaseGpuSnapshot();
         _frozen?.Dispose();
         _frozen = null;
         foreach (var bmp in _dimmedCache.Values)
@@ -1229,6 +1240,17 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
     private SD.Bitmap? CropFrozen(SD.Rectangle virtualRect)
     {
+        if (_gpu is { } snapshot)
+        {
+            var physical = virtualRect;
+            physical.Offset(_vs.Location);
+            try { return snapshot.ReadBackCrop(physical); }
+            catch (Exception ex)
+            {
+                Log.Error("All-in-one frozen GPU crop unavailable", ex);
+                return null;
+            }
+        }
         if (_frozen is null) return null;
         var src = SD.Rectangle.Intersect(virtualRect, new SD.Rectangle(0, 0, _frozen.Width, _frozen.Height));
         if (src.Width < 1 || src.Height < 1) return null;
@@ -1339,7 +1361,9 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         // selected. (The all-in-one flow re-captures live for Record/Scroll; the crop is available
         // via TakeCapturedRegion for parity with the region selector.)
         _capturedRegion?.Dispose();
-        _capturedRegion = CropFrozen(virtualRect);
+        _capturedRegion = SelectedAction is AllInOneAction.Capture or AllInOneAction.Ocr
+            ? CropFrozen(virtualRect)
+            : null;
         if (_settings is not null)
             _settings.Current.LastCaptureRegion = PreviousRegion.Format(
                 new SD.Rectangle(virtualRect.X + _vs.X, virtualRect.Y + _vs.Y, virtualRect.Width, virtualRect.Height));
@@ -1471,6 +1495,8 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
         /// <summary>The physical monitor bounds this pane covers (pane-reuse matching).</summary>
         public SD.Rectangle MonitorBounds => _bounds;
 
+        internal void SetBuffering(bool enabled) => DoubleBuffered = enabled;
+
         protected override bool ShowWithoutActivation => true;
 
         protected override void OnMouseDown(WF.MouseEventArgs e)
@@ -1508,10 +1534,16 @@ public sealed class FastAllInOneSelectorDialog : WF.Form
 
         protected override void OnPaint(WF.PaintEventArgs e)
         {
+            if (_owner.PresentGpu(this, _bounds)) return;
             if (!_owner.HasFullSurfaceBackground)
                 e.Graphics.Clear(SD.Color.Black);
             _owner.PaintSurface(e.Graphics, _bounds);
             base.OnPaint(e);
+        }
+
+        protected override void OnPaintBackground(WF.PaintEventArgs e)
+        {
+            if (!_owner.UsesGpu) base.OnPaintBackground(e);
         }
     }
 

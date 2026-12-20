@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "archive": {
+    "path": "project-v1-sample/annotation-suite.winshot",
+    "sha256": "90239305e8bf058c75067284e4d32359b72734e39e9cee63aa12f64f953d47ca",
+    "entries": [
+      "source.png",
+      "annotations.json",
+      "images/0.png"
+    ]
+  },
+  "annotations": "project-v1-sample/annotations.json",
+  "source": {
+    "path": "project-v1-sample/source.png",
+    "size": [
+      192,
+      128
+    ],
+    "png_sha256": "5d900cf343be0e44dd0f280e8f3ccb8de390101a5a6ea0f7ccaf0d45d25b2fa4",
+    "rgb_sha256": "d8be314d12133218ef85a89c2744bbb012f4aeda1ed05139dfc2019c6f153ed1"
+  },
+  "embedded": [
+    {
+      "path": "project-v1-sample/images/0.png",
+      "size": [
+        18,
+        12
+      ],
+      "png_sha256": "80ae1bca386c4ecfeb3319757247db5e8123cc622199dc47546a5009efe7b9bd",
+      "rgb_sha256": "7e57a5d07fb846e13999b09c5c2d9a932f5ee2ab94130b21afb165615b556014"
+    }
+  ],
+  "image_comparison": "Compare dimensions and decoded row-major RGB hashes. PNG hashes verify the distributed bytes.",
+  "cases": [
+    {
+      "id": "project-load-roundtrip",
+      "operation": "load-save-reload",
+      "expect_annotation_types": [
+        "freehand",
+        "highlighter",
+        "rectangle",
+        "ellipse",
+        "polygon",
+        "polyline",
+        "arrow",
+        "rectangle",
+        "callout",
+        "step",
+        "redact",
+        "image"
+      ],
+      "expect_z_order": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "expect_image_indices": [
+        0
+      ],
+      "expect_json_semantics": "exact",
+      "expect_editable_redact_source_sample": {
+        "xy": [
+          132,
+          84
+        ],
+        "rgb": [
+          78,
+          87,
+          13
+        ]
+      }
+    },
+    {
+      "id": "grow-then-shrink",
+      "operation": "open-delete-last-undo-redo",
+      "expect_canvas_sequence_xywh": [
+        [
+          -43,
+          -31,
+          235,
+          159
+        ],
+        [
+          0,
+          0,
+          192,
+          128
+        ],
+        [
+          -43,
+          -31,
+          235,
+          159
+        ],
+        [
+          0,
+          0,
+          192,
+          128
+        ]
+      ],
+      "expect_origin_unchanged": [
+        0,
+        0
+      ],
+      "annotation_margin_px": 16
+    },
+    {
+      "id": "irreversible-blackout",
+      "operation": "flatten-source-with-only-redact-mark",
+      "redact_z": 11,
+      "expect_blackout_xywh": [
+        132,
+        84,
+        38,
+        22
+      ],
+      "expect_image": {
+        "path": "project-v1-sample/blackout-expected.png",
+        "size": [
+          192,
+          128
+        ],
+        "png_sha256": "7d859697514ce7b3584fde51f2a204a6c17f5de5e3cb4b0a0d37791d115a6b94",
+        "rgb_sha256": "7c1e6e7ff685ddceae6122883028de0ad08637ba08a11485837ec3974536bcfb"
+      },
+      "expect_alpha": 255,
+      "expect_no_extra_payload": [
+        "layers",
+        "source bitmap",
+        "thumbnails",
+        "unmasked alternative encodings"
+      ]
+    }
+  ]
+}

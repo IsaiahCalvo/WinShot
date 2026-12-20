@@ -98,7 +98,7 @@ public class ScrollingSidebarNccRegressionTests
     /// never byte-identical across frames, so tier-1 exact matching always fails. The
     /// sidebar and the floating arrow stay byte-static.
     /// </summary>
-    private static SD.Bitmap MakeJitteredFrame(int top, int seed)
+    internal static SD.Bitmap MakeJitteredFrame(int top, int seed)
     {
         var bitmap = new SD.Bitmap(Width, Height, PixelFormat.Format32bppArgb);
         var data = bitmap.LockBits(new SD.Rectangle(0, 0, Width, Height),

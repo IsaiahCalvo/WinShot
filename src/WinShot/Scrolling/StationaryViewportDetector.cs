@@ -28,7 +28,7 @@ internal static class StationaryViewportDetector
     private const double StableRatio = 0.86;
     private const double ShiftAdvantage = 0.04;
 
-    public static StationaryViewportRegions Detect(SD.Bitmap previous, SD.Bitmap current, int scrollOffset = 0)
+    public static unsafe StationaryViewportRegions Detect(SD.Bitmap previous, SD.Bitmap current, int scrollOffset = 0)
     {
         if (previous.Width != current.Width || previous.Height != current.Height ||
             previous.Width < 64 || previous.Height < 64)
@@ -39,42 +39,42 @@ internal static class StationaryViewportDetector
         int tileColumns = (width + TileWidth - 1) / TileWidth;
         int tileRows = (height + TileHeight - 1) / TileHeight;
         var side = new Evidence[sideCount];
-        var tiles = new Evidence[tileColumns * tileRows];
         var priorLuma = new int[(width + Step - 1) / Step];
         Array.Fill(priorLuma, -1);
 
         var prevData = previous.LockBits(new SD.Rectangle(0, 0, width, height),
             ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        var currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        BitmapData? currData = null;
+        Evidence[]? rented = null;
         try
         {
-            var p = new byte[width * 4];
-            var c = new byte[width * 4];
-            var shifted = new byte[width * 4];
+            currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
+                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            rented = ArrayPool<Evidence>.Shared.Rent(tileColumns * tileRows);
+            var tiles = rented.AsSpan(0, tileColumns * tileRows);
+            tiles.Clear();
+            int firstOverlayRow = (int)(tileRows * 0.60) * TileHeight;
             for (int y = 0; y < height; y += Step)
             {
-                Marshal.Copy(prevData.Scan0 + y * prevData.Stride, p, 0, p.Length);
-                Marshal.Copy(currData.Scan0 + y * currData.Stride, c, 0, c.Length);
+                byte* p = (byte*)prevData.Scan0 + (nint)y * prevData.Stride;
+                byte* c = (byte*)currData.Scan0 + (nint)y * currData.Stride;
                 bool forwardShift = scrollOffset > 0 && y + scrollOffset < height;
                 bool backwardShift = !forwardShift && scrollOffset > 0 && y - scrollOffset >= 0;
                 bool hasShift = forwardShift || backwardShift;
-                if (forwardShift)
-                    Marshal.Copy(prevData.Scan0 + (y + scrollOffset) * prevData.Stride,
-                        shifted, 0, shifted.Length);
-                else if (backwardShift)
-                    Marshal.Copy(currData.Scan0 + (y - scrollOffset) * currData.Stride,
-                        shifted, 0, shifted.Length);
+                byte* shifted = forwardShift ? p + (nint)scrollOffset * prevData.Stride
+                    : backwardShift ? c - (nint)scrollOffset * currData.Stride : null;
+                var tileRow = y < firstOverlayRow ? Span<Evidence>.Empty :
+                    tiles.Slice(y / TileHeight * tileColumns, tileColumns);
 
                 int previousHorizontalLuma = -1;
                 for (int x = 0; x < width; x += Step)
                 {
                     int i = x * 4;
-                    bool same = Similar(p, c, i);
+                    bool same = Similar(p + i, c + i);
                     bool shiftSame = forwardShift
-                        ? Similar(shifted, c, i)
-                        : backwardShift && Similar(p, shifted, i);
-                    int luma = Luma(c, i);
+                        ? Similar(shifted + i, c + i)
+                        : backwardShift && Similar(p + i, shifted + i);
+                    int luma = (c[i + 2] * 77 + c[i + 1] * 151 + c[i] * 28) >> 8;
                     int sampleX = x / Step;
                     bool structured = (previousHorizontalLuma >= 0 && Math.Abs(luma - previousHorizontalLuma) >= 14) ||
                         (priorLuma[sampleX] >= 0 && Math.Abs(luma - priorLuma[sampleX]) >= 14);
@@ -83,24 +83,24 @@ internal static class StationaryViewportDetector
 
                     int sideIndex = x / SideBlockWidth;
                     side[sideIndex].Add(same, shiftSame, hasShift, structured);
-                    int tileIndex = (y / TileHeight) * tileColumns + x / TileWidth;
-                    tiles[tileIndex].Add(same, shiftSame, hasShift, structured);
+                    if (!tileRow.IsEmpty) tileRow[x / TileWidth].Add(same, shiftSame, hasShift, structured);
                 }
             }
+
+            bool confirmed = scrollOffset > 0;
+            SideRegion left = FindSide(side, width, fromLeft: true, confirmed);
+            SideRegion right = FindSide(side, width, fromLeft: false, confirmed);
+            int bottom = FindBottomOverlay(tiles, tileColumns, tileRows, width, height,
+                left.Exact, right.Exact, confirmed);
+            return new StationaryViewportRegions(left.Exact, right.Exact, bottom,
+                left.MatchInset, right.MatchInset);
         }
         finally
         {
-            current.UnlockBits(currData);
+            if (rented is not null) ArrayPool<Evidence>.Shared.Return(rented);
             previous.UnlockBits(prevData);
+            if (currData is not null) current.UnlockBits(currData);
         }
-
-        bool confirmed = scrollOffset > 0;
-        SideRegion left = FindSide(side, width, fromLeft: true, confirmed);
-        SideRegion right = FindSide(side, width, fromLeft: false, confirmed);
-        int bottom = FindBottomOverlay(tiles, tileColumns, tileRows, width, height,
-            left.Exact, right.Exact, confirmed);
-        return new StationaryViewportRegions(left.Exact, right.Exact, bottom,
-            left.MatchInset, right.MatchInset);
     }
 
     private static SideRegion FindSide(Evidence[] evidence, int width, bool fromLeft, bool confirmed)
@@ -167,7 +167,7 @@ internal static class StationaryViewportDetector
         return new SideRegion(exact, matchInset);
     }
 
-    private static int FindBottomOverlay(Evidence[] evidence, int columns, int rows,
+    private static int FindBottomOverlay(ReadOnlySpan<Evidence> evidence, int columns, int rows,
         int width, int height, int leftSide, int rightSide, bool confirmed)
     {
         int startRow = (int)(rows * 0.60);
@@ -246,13 +246,11 @@ internal static class StationaryViewportDetector
         return !confirmed || shifted >= 0 && same - shifted >= requiredShiftAdvantage;
     }
 
-    private static bool Similar(byte[] a, byte[] b, int i) =>
-        Math.Abs(a[i] - b[i]) <= Tolerance &&
-        Math.Abs(a[i + 1] - b[i + 1]) <= Tolerance &&
-        Math.Abs(a[i + 2] - b[i + 2]) <= Tolerance;
-
-    private static int Luma(byte[] bytes, int i) =>
-        (bytes[i + 2] * 77 + bytes[i + 1] * 151 + bytes[i] * 28) >> 8;
+    private static unsafe bool Similar(byte* a, byte* b) =>
+        *(uint*)a == *(uint*)b ||
+        (Math.Abs(a[0] - b[0]) <= Tolerance &&
+         Math.Abs(a[1] - b[1]) <= Tolerance &&
+         Math.Abs(a[2] - b[2]) <= Tolerance);
 
     private struct Evidence
     {

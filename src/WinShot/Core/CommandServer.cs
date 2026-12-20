@@ -24,8 +24,9 @@ public sealed record CaptureCommandOptions(PostCaptureSet? Then, int DelaySecond
 public sealed class CommandServer : IDisposable
 {
     public const string PipeName = "WinShot.Commands";
+    internal static string TrayPipeName => PipeName + PackageIdentity.InstanceSuffix;
     internal static string WorkerPipeName =>
-        Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME") ?? PipeName + ".Worker";
+        Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME") ?? PipeName + ".Worker" + PackageIdentity.InstanceSuffix;
 
     internal static IEnumerable<string> WorkerArguments(string[] args)
     {
@@ -108,7 +109,7 @@ public sealed class CommandServer : IDisposable
     /// Tries to hand a command to an already-running WinShot instance.
     /// Returns false when no instance is listening (2.5 s connect timeout).
     /// </summary>
-    public static bool TrySendToRunningInstance(string command) => TrySendToRunningInstance(command, PipeName);
+    public static bool TrySendToRunningInstance(string command) => TrySendToRunningInstance(command, TrayPipeName);
 
     internal static bool TrySendToRunningInstance(string command, string pipeName)
     {

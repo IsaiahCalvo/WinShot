@@ -1,0 +1,592 @@
+use crate::{
+    Error, Result,
+    geometry::Rect,
+    pixels::{IMAGE_BUDGET, Image, View},
+};
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::Arc,
+};
+
+const MIN_OVERLAP: usize = 24;
+const PRIME: u64 = 1_099_511_628_211;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Axis {
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Match {
+    /// Positive displacement means pixels in the new frame move up or left.
+    pub offset: i32,
+    pub votes: u32,
+    pub candidates: u32,
+    pub ambiguous: bool,
+}
+
+impl Axis {
+    fn dimensions(self, view: View<'_>) -> (usize, usize) {
+        match self {
+            Self::Vertical => (view.height(), view.width()),
+            Self::Horizontal => (view.width(), view.height()),
+        }
+    }
+    fn pixel(self, view: View<'_>, line: usize, cross: usize) -> [u8; 4] {
+        match self {
+            Self::Vertical => view.pixel(cross, line),
+            Self::Horizontal => view.pixel(line, cross),
+        }
+    }
+    fn rect(self, view: View<'_>, start: usize, count: usize) -> Rect {
+        match self {
+            Self::Vertical => Rect {
+                y: start as i32,
+                height: count as i32,
+                ..view.bounds()
+            },
+            Self::Horizontal => Rect {
+                x: start as i32,
+                width: count as i32,
+                ..view.bounds()
+            },
+        }
+    }
+}
+
+pub fn measure(
+    before: View<'_>,
+    after: View<'_>,
+    axis: Axis,
+    leading: usize,
+    trailing: usize,
+) -> Match {
+    if before.bounds() != after.bounds() {
+        return Match::default();
+    }
+    let (length, cross) = axis.dimensions(before);
+    let start = leading.min(length);
+    let end = length - trailing.min(length - start);
+    if end - start <= MIN_OVERLAP || cross < 3 {
+        return Match::default();
+    }
+    let lanes = (cross / 64).clamp(3, 24);
+    let mut first = vec![0u64; length];
+    let mut second = first.clone();
+    let mut anchors =
+        HashMap::with_capacity_and_hasher(end - start, foldhash::fast::RandomState::default());
+    let mut counts = vec![0u32; 2 * (end - start) + 1];
+    let center = (end - start) as i32;
+    let mut votes = BTreeMap::new();
+    let mut candidates = 0;
+    let mut changed = false;
+    for lane in 0..lanes {
+        let x0 = cross * lane / lanes;
+        let x1 = cross * (lane + 1) / lanes;
+        let step = ((x1 - x0) / 20).max(1);
+        for (view, rows) in [(before, &mut first), (after, &mut second)] {
+            for (line, output) in rows.iter_mut().enumerate().take(end).skip(start) {
+                let fold = |hash: u64, pixel: [u8; 4]| {
+                    (hash ^ u64::from(u32::from_le_bytes(pixel))).wrapping_mul(PRIME)
+                };
+                let seed = 14_695_981_039_346_656_037;
+                *output = match axis {
+                    Axis::Vertical => view.row(line)[4 * x0..4 * x1]
+                        .chunks_exact(4)
+                        .step_by(step)
+                        .fold(seed, |hash, p| fold(hash, p.try_into().unwrap())),
+                    Axis::Horizontal => (x0..x1)
+                        .step_by(step)
+                        .fold(seed, |hash, x| fold(hash, view.pixel(line, x))),
+                };
+            }
+        }
+        if first[start..end] == second[start..end] {
+            continue;
+        }
+        changed = true;
+        let patch = |rows: &[u64], i: usize| {
+            (rows[i].wrapping_mul(PRIME) ^ rows[i - 2]).wrapping_mul(PRIME) ^ rows[i - 4]
+        };
+        anchors.clear();
+        for y in start + 4..end {
+            anchors
+                .entry(patch(&second, y))
+                .and_modify(|at| *at = usize::MAX)
+                .or_insert(y);
+        }
+        counts.fill(0);
+        let mut best = center as usize;
+        let mut total = 0;
+        for y in start + 4..end {
+            let key = patch(&first, y);
+            // A patch that also matches at rest belongs to fixed content.
+            if key == patch(&second, y) {
+                continue;
+            }
+            let Some(&at) = anchors.get(&key) else {
+                continue;
+            };
+            if at == usize::MAX || y.abs_diff(at) > end - start - MIN_OVERLAP {
+                continue;
+            }
+            let index = (center + y as i32 - at as i32) as usize;
+            counts[index] += 1;
+            total += 1;
+            if counts[index] > counts[best] {
+                best = index;
+            }
+        }
+        if counts[best] < 6 {
+            continue;
+        }
+        let offset = best as i32 - center;
+        let shift = offset.unsigned_abs() as usize;
+        let (mut run, mut longest, mut matched) = (0, 0, 0);
+        for y in start..end - shift {
+            if first[y + offset.max(0) as usize] == second[y + (-offset).max(0) as usize] {
+                run += 1;
+                matched += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        if longest < MIN_OVERLAP || matched * 2 < end - start - shift {
+            continue;
+        }
+        candidates += 1;
+        if counts[best] > 2 * (total - counts[best]) {
+            *votes.entry(offset).or_insert(0u32) += 1;
+        }
+    }
+    let best = votes
+        .iter()
+        .max_by_key(|&(&d, &n)| (n, std::cmp::Reverse(d.unsigned_abs())));
+    if let Some((&offset, &count)) = best {
+        let support = count
+            + votes.get(&(offset - 1)).copied().unwrap_or(0)
+            + votes.get(&(offset + 1)).copied().unwrap_or(0);
+        if support >= 2 && support * 2 > candidates {
+            return Match {
+                offset,
+                votes: support,
+                candidates,
+                ambiguous: false,
+            };
+        }
+    }
+    Match {
+        offset: 0,
+        votes: 0,
+        candidates,
+        ambiguous: changed,
+    }
+}
+
+fn fixed_bands(before: View<'_>, after: View<'_>, axis: Axis, offset: usize) -> (usize, usize) {
+    let (length, cross) = axis.dimensions(before);
+    let maximum = length / 3;
+    let samples = cross.div_ceil(4);
+    let find = |trailing: bool| {
+        let mut last = 0;
+        let mut evidence = 0;
+        let mut gap = 0;
+        let mut prior = 0;
+        let mut needs_border = false;
+        let similar = |a: [u8; 4], b: [u8; 4]| {
+            (a[0].abs_diff(b[0]) <= 12) & (a[1].abs_diff(b[1]) <= 12) & (a[2].abs_diff(b[2]) <= 12)
+        };
+        fn read_line(view: View<'_>, axis: Axis, index: usize) -> Option<&[[u8; 4]]> {
+            match axis {
+                Axis::Vertical => Some(view.row(index).as_chunks::<4>().0),
+                Axis::Horizontal => None,
+            }
+        }
+        for distance in 0..=maximum {
+            let index = if trailing {
+                length - 1 - distance
+            } else {
+                distance
+            };
+            let shifted = if offset == 0 {
+                None
+            } else if trailing {
+                index.checked_sub(offset)
+            } else {
+                (index + offset < length).then_some(index + offset)
+            };
+            let (mut same, mut edges, mut sum) = (0, 0, 0i32);
+            let mut luma_before: Option<i32> = None;
+            let before_row = read_line(before, axis, index);
+            let after_row = read_line(after, axis, index);
+            let current = |x| before_row.map_or_else(|| axis.pixel(before, index, x), |row| row[x]);
+            let next = |x| after_row.map_or_else(|| axis.pixel(after, index, x), |row| row[x]);
+            for x in (0..cross).step_by(4) {
+                let b = next(x);
+                same += usize::from(similar(current(x), b));
+                let luma =
+                    (i32::from(b[2]) * 77 + i32::from(b[1]) * 151 + i32::from(b[0]) * 28) >> 8;
+                sum += luma;
+                edges += usize::from(luma_before.is_some_and(|value| (value - luma).abs() >= 16));
+                luma_before = Some(luma);
+            }
+            let mut moved = 0;
+            if let Some(line) = shifted.filter(|_| same * 100 >= 75 * samples) {
+                let shifted_view = if trailing { after } else { before };
+                let shifted_row = read_line(shifted_view, axis, line);
+                for x in (0..cross).step_by(4) {
+                    let moved_pixel =
+                        shifted_row.map_or_else(|| axis.pixel(shifted_view, line, x), |row| row[x]);
+                    let fixed_pixel = if trailing { current(x) } else { next(x) };
+                    moved += usize::from(similar(moved_pixel, fixed_pixel));
+                }
+            }
+            let border = distance > 0 && (sum - prior).unsigned_abs() as usize >= 4 * samples;
+            if needs_border && border {
+                evidence += 1;
+            }
+            if distance == maximum {
+                break;
+            }
+            prior = sum;
+            needs_border = false;
+            let advantage = same.saturating_sub(moved) * 100;
+            if (same * 100 >= 88 * samples && (shifted.is_none() || advantage >= 8 * samples))
+                || (shifted.is_some() && same * 100 >= 75 * samples && advantage >= 60 * samples)
+            {
+                gap = 0;
+                last = distance + 1;
+                if offset == 0 || shifted.is_some() {
+                    if edges >= (samples / 100).max(1) || border {
+                        evidence += 1;
+                    } else {
+                        needs_border = true;
+                    }
+                }
+            } else {
+                gap += 1;
+                if gap > (maximum / 20).clamp(2, 8) {
+                    break;
+                }
+            }
+        }
+        if last >= 4 && evidence >= 2 { last } else { 0 }
+    };
+    (find(false), find(true))
+}
+
+struct Tile {
+    frame: Arc<Image>,
+    rect: Rect,
+}
+
+impl Tile {
+    fn view(&self) -> View<'_> {
+        // Tile ranges are checked against their own frame at construction.
+        self.frame
+            .view()
+            .subview(self.rect)
+            .expect("scroll tile within its frame")
+    }
+}
+
+pub struct Session {
+    axis: Axis,
+    budget: usize,
+    previous: Arc<Image>,
+    tiles: VecDeque<Tile>,
+    bands: (usize, usize),
+    offset: i32,
+    limit: i32,
+    extent: usize,
+    direction: i32,
+    incomplete: Option<Error>,
+}
+
+impl Session {
+    pub fn begin(axis: Axis, first: View<'_>, budget: usize) -> Result<Self> {
+        let (extent, cross) = axis.dimensions(first);
+        let budget = budget.min(IMAGE_BUDGET);
+        if extent * cross * 4 > budget {
+            return Err(Error::Limit);
+        }
+        let previous = if axis == Axis::Vertical {
+            let bytes = extent * cross * 4;
+            // Reserve space for one more frame up front. A vertical stitch can
+            // append its strips to the first frame's storage at finish.
+            let mut data = Vec::with_capacity(bytes.saturating_mul(2).min(budget));
+            if let Some(packed) = first.packed_bytes() {
+                data.extend_from_slice(packed);
+            } else {
+                for y in 0..extent {
+                    data.extend_from_slice(first.row(y));
+                }
+            }
+            Image::from_bgra(cross as u32, extent as u32, data)?
+        } else {
+            first.crop(first.bounds())?
+        };
+        Ok(Self {
+            axis,
+            budget,
+            previous: Arc::new(previous),
+            tiles: VecDeque::new(),
+            bands: (0, 0),
+            offset: 0,
+            limit: 0,
+            extent,
+            direction: 0,
+            incomplete: None,
+        })
+    }
+
+    pub fn feed(&mut self, frame: View<'_>) -> Result<Match> {
+        let result = self.feed_frame(frame);
+        match result {
+            Err(error @ (Error::Ambiguous | Error::Limit)) => self.incomplete = Some(error),
+            Ok(matched) if matched.offset != 0 => self.incomplete = None,
+            _ => {}
+        }
+        result
+    }
+
+    fn feed_frame(&mut self, frame: View<'_>) -> Result<Match> {
+        let previous = self.previous.view();
+        if frame.bounds() != previous.bounds() {
+            return Err(Error::InvalidInput);
+        }
+        if (0..frame.height()).all(|y| frame.row(y) == previous.row(y)) {
+            if repeated_view(frame, self.axis, self.bands) {
+                return Err(Error::Ambiguous);
+            }
+            return Ok(Match::default());
+        }
+        let (length, cross) = self.axis.dimensions(frame);
+        let mut bands = self.bands;
+        let provisional = if self.tiles.is_empty() {
+            fixed_bands(previous, frame, self.axis, 0)
+        } else {
+            bands
+        };
+        let mut measurement = measure(previous, frame, self.axis, provisional.0, provisional.1);
+        if measurement.offset == 0 && provisional != bands {
+            measurement = measure(previous, frame, self.axis, bands.0, bands.1);
+        }
+        if measurement.offset == 0 {
+            return Err(Error::Ambiguous);
+        }
+        let shift = measurement.offset.unsigned_abs() as usize;
+        if self.tiles.is_empty() {
+            bands = if measurement.offset > 0 {
+                fixed_bands(previous, frame, self.axis, shift)
+            } else {
+                fixed_bands(frame, previous, self.axis, shift)
+            };
+            if length.saturating_sub(bands.0 + bands.1 + shift) < MIN_OVERLAP {
+                return Err(Error::Ambiguous);
+            }
+            if bands != provisional && bands != (0, 0) {
+                let verified = measure(previous, frame, self.axis, bands.0, bands.1);
+                if verified.offset != measurement.offset {
+                    return Err(Error::Ambiguous);
+                }
+                measurement = verified;
+            }
+        }
+        let position = self
+            .offset
+            .checked_add(measurement.offset)
+            .ok_or(Error::Limit)?;
+        let direction = if self.direction == 0 {
+            measurement.offset.signum()
+        } else {
+            self.direction
+        };
+        let beyond_start = position * direction < 0;
+        // Retain a single edge frame for chrome. Refuse a change of growth direction.
+        if beyond_start {
+            return Err(Error::Ambiguous);
+        }
+        let growth = if direction > 0 {
+            position.saturating_sub(self.limit)
+        } else {
+            self.limit.saturating_sub(position)
+        }
+        .max(0) as usize;
+        let extent = self.extent.checked_add(growth).ok_or(Error::Limit)?;
+        if extent.checked_mul(cross * 4).ok_or(Error::Limit)? > self.budget {
+            return Err(Error::Limit);
+        }
+        let next = Arc::new(frame.crop(frame.bounds())?);
+        let edge = if self.direction > 0 {
+            self.tiles.back_mut()
+        } else {
+            self.tiles.front_mut()
+        };
+        if let Some(tile) = edge.filter(|tile| Arc::ptr_eq(&tile.frame, &self.previous)) {
+            let view = tile.view();
+            if tile.rect != self.previous.view().bounds() {
+                let image = view.crop(view.bounds())?;
+                tile.rect = image.view().bounds();
+                tile.frame = Arc::new(image);
+            }
+        }
+        if self.tiles.is_empty() {
+            let start = if direction > 0 { 0 } else { bands.0 };
+            let count = length - if direction > 0 { bands.1 } else { bands.0 };
+            self.tiles.push_back(Tile {
+                frame: Arc::clone(&self.previous),
+                rect: self.axis.rect(previous, start, count),
+            });
+        }
+        if growth > 0 {
+            let start = if direction > 0 {
+                length - bands.1 - growth
+            } else {
+                bands.0
+            };
+            let tile = Tile {
+                frame: Arc::clone(&next),
+                rect: self.axis.rect(frame, start, growth),
+            };
+            if direction > 0 {
+                self.tiles.push_back(tile);
+            } else {
+                self.tiles.push_front(tile);
+            }
+            self.limit = position;
+            self.extent = extent;
+        }
+        self.previous = next;
+        self.bands = bands;
+        self.offset = position;
+        self.direction = direction;
+        Ok(measurement)
+    }
+
+    /// Finish a complete capture. An unresolved ambiguity or size limit refuses the export.
+    pub fn finish_complete(self) -> Result<Image> {
+        if let Some(error) = self.incomplete {
+            return Err(error);
+        }
+        self.finish()
+    }
+
+    /// Return the best image captured so far, including after a refused feed.
+    pub fn finish(mut self) -> Result<Image> {
+        if self.tiles.is_empty() {
+            return Ok(Arc::unwrap_or_clone(self.previous));
+        }
+        let view = self.previous.view();
+        let (length, cross) = self.axis.dimensions(view);
+        let (w, h) = match self.axis {
+            Axis::Vertical => (cross, self.extent),
+            Axis::Horizontal => (self.extent, cross),
+        };
+        if self.axis == Axis::Vertical {
+            let count = if self.direction > 0 {
+                self.bands.1
+            } else {
+                self.bands.0
+            };
+            let mut bytes = Vec::new();
+            if self.direction > 0
+                && self.tiles.front().is_some_and(|tile| {
+                    tile.rect == tile.frame.view().bounds() && Arc::strong_count(&tile.frame) == 1
+                })
+            {
+                let first = self.tiles.pop_front().unwrap();
+                bytes = Arc::unwrap_or_clone(first.frame).into_bytes();
+            }
+            bytes.reserve_exact(w * h * 4 - bytes.len());
+            let append_band = |bytes: &mut Vec<u8>| {
+                let start = if self.direction > 0 {
+                    length - count
+                } else {
+                    0
+                };
+                for row in start..start + count {
+                    bytes.extend_from_slice(view.row(row));
+                }
+            };
+            if self.direction < 0 {
+                append_band(&mut bytes);
+            }
+            for tile in self.tiles {
+                let tile = tile.view();
+                bytes.extend_from_slice(
+                    tile.packed_bytes()
+                        .expect("vertical tiles contain complete rows"),
+                );
+            }
+            if self.direction > 0 {
+                append_band(&mut bytes);
+            }
+            return Image::from_bgra(w as u32, h as u32, bytes);
+        }
+        let mut output = Image::new(w as u32, h as u32)?;
+        let mut offset = if self.direction < 0 { self.bands.0 } else { 0 };
+        let mut place = |tile: View<'_>, offset| {
+            let (x, y) = match self.axis {
+                Axis::Vertical => (0, offset),
+                Axis::Horizontal => (offset, 0),
+            };
+            output.blit(tile, x as i32, y as i32);
+        };
+        for tile in &self.tiles {
+            place(tile.view(), offset);
+            offset += self.axis.dimensions(tile.view()).0;
+        }
+        let count = if self.direction > 0 {
+            self.bands.1
+        } else {
+            self.bands.0
+        };
+        if count > 0 {
+            let start = if self.direction > 0 {
+                length - count
+            } else {
+                0
+            };
+            let band = view.subview(self.axis.rect(view, start, count))?;
+            place(band, if self.direction > 0 { offset } else { 0 });
+        }
+        Ok(output)
+    }
+}
+
+/// An unchanged view can also be a jump across repeated content. Require two
+/// exact nonzero overlaps before treating it as ambiguous instead of a pause.
+fn repeated_view(view: View<'_>, axis: Axis, (leading, trailing): (usize, usize)) -> bool {
+    let (length, cross) = axis.dimensions(view);
+    let end = length - trailing;
+    let count = end - leading;
+    if count <= MIN_OVERLAP + 1 {
+        return false;
+    }
+    let step = (cross / 16).max(1);
+    let fingerprints: Vec<_> = (leading..end)
+        .map(|line| {
+            (0..cross)
+                .step_by(step)
+                .fold(14_695_981_039_346_656_037u64, |hash, x| {
+                    (hash ^ u64::from(u32::from_le_bytes(axis.pixel(view, line, x))))
+                        .wrapping_mul(PRIME)
+                })
+        })
+        .collect();
+    (1..=count - MIN_OVERLAP)
+        .filter(|&shift| fingerprints[..count - shift] == fingerprints[shift..])
+        .filter(|&shift| match axis {
+            Axis::Vertical => (leading..end - shift).all(|y| view.row(y) == view.row(y + shift)),
+            Axis::Horizontal => (0..cross).all(|y| {
+                let row = view.row(y);
+                row[4 * leading..4 * (end - shift)] == row[4 * (leading + shift)..4 * end]
+            }),
+        })
+        .take(2)
+        .count()
+        == 2
+}

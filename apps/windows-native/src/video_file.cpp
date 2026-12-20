@@ -1,0 +1,291 @@
+#include "media_files.hpp"
+#include <mfapi.h>
+#include <mferror.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <algorithm>
+#include <cstring>
+
+namespace ws {
+namespace {
+struct Platform {
+    Platform() { Check(MFStartup(MF_VERSION, MFSTARTUP_LITE)); }
+    ~Platform() { MFShutdown(); }
+};
+struct Reader {
+    Platform platform;
+    ComPtr<IMFSourceReader> source;
+    VideoInfo info;
+    DWORD video{MAXDWORD}, audio{MAXDWORD};
+    LONG stride{};
+
+    explicit Reader(const wchar_t* path) {
+        ComPtr<IMFAttributes> attributes;
+        Check(MFCreateAttributes(&attributes, 1));
+        Check(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE));
+        Check(MFCreateSourceReaderFromURL(path, attributes.Get(), &source));
+        Check(source->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE));
+        for (DWORD i = 0;; ++i) {
+            ComPtr<IMFMediaType> type;
+            const auto hr = source->GetNativeMediaType(i, 0, &type);
+            if (hr == MF_E_INVALIDSTREAMNUMBER) break;
+            Check(hr);
+            GUID kind{};
+            Check(type->GetGUID(MF_MT_MAJOR_TYPE, &kind));
+            if (kind == MFMediaType_Video && video == MAXDWORD) {
+                video = i;
+                Check(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &info.width, &info.height));
+                Check(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &info.fps, &info.denominator));
+            } else if (kind == MFMediaType_Audio && audio == MAXDWORD) audio = i;
+        }
+        PROPVARIANT duration{};
+        Check(source->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &duration));
+        if (duration.vt == VT_UI8 && duration.uhVal.QuadPart <= INT64_MAX)
+            info.duration = static_cast<LONGLONG>(duration.uhVal.QuadPart);
+        PropVariantClear(&duration);
+        info.audio = audio != MAXDWORD;
+        if (video == MAXDWORD || !info.duration || !info.width || !info.height || !info.denominator ||
+            !info.fps || uint64_t(info.width) * info.height > 67108864) Check(E_INVALIDARG);
+    }
+    void EnableVideo() {
+        ComPtr<IMFMediaType> rgb;
+        Check(MFCreateMediaType(&rgb));
+        Check(rgb->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+        Check(rgb->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32));
+        Check(source->SetCurrentMediaType(video, nullptr, rgb.Get()));
+        Check(source->GetCurrentMediaType(video, rgb.ReleaseAndGetAddressOf()));
+        UINT32 pitch{};
+        if (SUCCEEDED(rgb->GetUINT32(MF_MT_DEFAULT_STRIDE, &pitch))) stride = static_cast<LONG>(pitch);
+        else Check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, info.width, &stride));
+        Check(source->SetStreamSelection(video, TRUE));
+    }
+    void Seek(LONGLONG time) {
+        PROPVARIANT position{};
+        position.vt = VT_I8;
+        position.hVal.QuadPart = time;
+        Check(source->SetCurrentPosition(GUID_NULL, position));
+    }
+    template<class Copy> void ReadPixels(IMFSample* sample, Copy&& copy) {
+        ComPtr<IMFMediaBuffer> buffer;
+        Check(sample->ConvertToContiguousBuffer(&buffer));
+        ComPtr<IMF2DBuffer> surface;
+        BYTE* data{};
+        LONG pitch = stride;
+        if (SUCCEEDED(buffer.As(&surface))) {
+            Check(surface->Lock2D(&data, &pitch));
+            struct Lock { IMF2DBuffer* value; ~Lock() { value->Unlock2D(); } } lock{surface.Get()};
+            if (std::abs(int64_t(pitch)) < int64_t(info.width) * 4) Check(E_FAIL);
+            copy(data, pitch);
+        } else {
+            DWORD length{};
+            Check(buffer->Lock(&data, nullptr, &length));
+            struct Lock { IMFMediaBuffer* value; ~Lock() { value->Unlock(); } } lock{buffer.Get()};
+            const auto row = std::abs(int64_t(pitch));
+            if (row < int64_t(info.width) * 4 || row * info.height > length) Check(E_FAIL);
+            if (pitch < 0) data += row * (info.height - 1);
+            copy(data, pitch);
+        }
+    }
+};
+
+ComPtr<IMFMediaType> VideoType(const GUID& subtype, UINT w, UINT h, UINT fps) {
+    ComPtr<IMFMediaType> type;
+    Check(MFCreateMediaType(&type));
+    Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+    Check(type->SetGUID(MF_MT_SUBTYPE, subtype));
+    Check(MFSetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, w, h));
+    Check(MFSetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, fps, 1));
+    Check(MFSetAttributeRatio(type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
+    Check(type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+    return type;
+}
+struct Output {
+    std::wstring path;
+    explicit Output(const wchar_t* destination) {
+        GUID id{};
+        Check(CoCreateGuid(&id));
+        wchar_t suffix[39]{};
+        if (!StringFromGUID2(id, suffix, static_cast<int>(std::size(suffix)))) Check(E_FAIL);
+        path = std::wstring(destination) + suffix + L".partial.mp4";
+    }
+    ~Output() { if (!path.empty()) DeleteFileW(path.c_str()); }
+    void Commit(const wchar_t* destination) {
+        if (!MoveFileExW(path.c_str(), destination, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            Check(HRESULT_FROM_WIN32(GetLastError()));
+        path.clear();
+    }
+};
+ComPtr<IMFSample> SampleWithBytes(const BYTE* source, DWORD bytes) {
+    ComPtr<IMFSample> sample;
+    ComPtr<IMFMediaBuffer> buffer;
+    Check(MFCreateSample(&sample));
+    Check(MFCreateMemoryBuffer(bytes, &buffer));
+    BYTE* data{};
+    Check(buffer->Lock(&data, nullptr, nullptr));
+    memcpy(data, source, bytes);
+    Check(buffer->Unlock());
+    Check(buffer->SetCurrentLength(bytes));
+    Check(sample->AddBuffer(buffer.Get()));
+    return sample;
+}
+}
+
+VideoInfo InspectVideo(const wchar_t* path) { return Reader(path).info; }
+
+Image VideoFrame(const wchar_t* path, LONGLONG time) {
+    Reader reader(path);
+    reader.EnableVideo();
+    time = std::clamp(time, 0LL, reader.info.duration - 1);
+    reader.Seek(time);
+    ComPtr<IMFSample> current;
+    for (;;) {
+        DWORD flags{};
+        LONGLONG timestamp{};
+        ComPtr<IMFSample> sample;
+        Check(reader.source->ReadSample(reader.video, 0, nullptr, &flags, &timestamp, &sample));
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
+        if (sample && (timestamp <= time || !current)) current = std::move(sample);
+        if ((current && timestamp >= time) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
+    }
+    if (!current) Check(E_FAIL);
+    Image frame{reader.info.width, reader.info.height, std::vector<BYTE>(size_t(reader.info.width) * reader.info.height * 4)};
+    reader.ReadPixels(current.Get(), [&](const BYTE* pixels, LONG stride) {
+        for (UINT y = 0; y < frame.height; ++y) {
+            auto row = frame.pixels.data() + size_t(y) * frame.width * 4;
+            memcpy(row, pixels + ptrdiff_t(y) * stride, size_t(frame.width) * 4);
+            for (UINT x = 0; x < frame.width; ++x) row[x * 4 + 3] = 255;
+        }
+    });
+    return frame;
+}
+
+void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, LONGLONG last,
+    UINT w, UINT h, UINT fps, bool keepAudio) {
+    Reader reader(path);
+    if (first < 0 || last <= first || last > reader.info.duration || w < 16 || h < 16 ||
+        w > 3840 || h > 2160 || (w & 1) || (h & 1) || !fps || fps > 60) Check(E_INVALIDARG);
+    reader.EnableVideo();
+    Output output(destination);
+    ComPtr<IMFAttributes> attributes;
+    Check(MFCreateAttributes(&attributes, 2));
+    Check(attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE));
+    Check(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE));
+    ComPtr<IMFSinkWriter> writer;
+    Check(MFCreateSinkWriterFromURL(output.path.c_str(), nullptr, attributes.Get(), &writer));
+    DWORD video{}, audio{};
+    auto h264 = VideoType(MFVideoFormat_H264, w, h, fps);
+    Check(h264->SetUINT32(MF_MT_AVG_BITRATE, std::max(100000u, w * h * fps / 12)));
+    Check(writer->AddStream(h264.Get(), &video));
+    auto rgb = VideoType(MFVideoFormat_RGB32, w, h, fps);
+    Check(rgb->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 4));
+    Check(writer->SetInputMediaType(video, rgb.Get(), nullptr));
+    UINT32 sampleRate{}, channels{};
+    if (keepAudio && reader.info.audio) {
+        ComPtr<IMFMediaType> pcm;
+        Check(reader.source->GetNativeMediaType(reader.audio, 0, &pcm));
+        Check(pcm->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channels));
+        Check(pcm->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &sampleRate));
+        if (!channels || channels > 2 || (sampleRate != 44100 && sampleRate != 48000)) Check(E_INVALIDARG);
+        Check(MFCreateMediaType(pcm.ReleaseAndGetAddressOf()));
+        Check(pcm->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+        Check(pcm->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channels));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampleRate));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, sampleRate * channels * 2));
+        Check(reader.source->SetCurrentMediaType(reader.audio, nullptr, pcm.Get()));
+        Check(reader.source->SetStreamSelection(reader.audio, TRUE));
+        ComPtr<IMFMediaType> aac;
+        Check(MFCreateMediaType(&aac));
+        Check(pcm->CopyAllItems(aac.Get()));
+        Check(aac->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC));
+        Check(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000));
+        Check(aac->DeleteItem(MF_MT_AUDIO_BLOCK_ALIGNMENT));
+        Check(writer->AddStream(aac.Get(), &audio));
+        Check(writer->SetInputMediaType(audio, pcm.Get(), nullptr));
+    }
+    Check(writer->BeginWriting());
+    reader.Seek(first);
+    std::vector<BYTE> scaled(size_t(w) * h * 4);
+    uint64_t frames{};
+    bool gotVideo{}, videoDone{}, audioDone = !sampleRate;
+    const auto videoTime = [&] { return static_cast<LONGLONG>(frames * MediaSecond / fps); };
+    auto drainVideo = [&](LONGLONG through) {
+        while (gotVideo && first + videoTime() < std::min(last, through)) {
+            const auto time = videoTime();
+            ++frames;
+            auto converted = SampleWithBytes(scaled.data(), static_cast<DWORD>(scaled.size()));
+            Check(converted->SetSampleTime(time));
+            Check(converted->SetSampleDuration(std::min(last - first, videoTime()) - time));
+            Check(writer->WriteSample(video, converted.Get()));
+        }
+    };
+    while (!videoDone || !audioDone) {
+        DWORD stream{}, flags{};
+        LONGLONG time{};
+        ComPtr<IMFSample> sample;
+        const auto next = videoDone ? reader.audio : audioDone ? reader.video : MF_SOURCE_READER_ANY_STREAM;
+        Check(reader.source->ReadSample(next, 0, &stream, &flags, &time, &sample));
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
+        const auto done = (flags & MF_SOURCE_READERF_ENDOFSTREAM) || (sample && time >= last);
+        if (stream == reader.video) {
+            drainVideo(done ? last : time);
+            if (done) videoDone = true;
+            else if (sample) {
+                reader.ReadPixels(sample.Get(), [&](const BYTE* pixels, LONG stride) {
+                    for (UINT y = 0; y < h; ++y) {
+                        const auto row = pixels + ptrdiff_t(y * reader.info.height / h) * stride;
+                        auto target = scaled.data() + size_t(y) * w * 4;
+                        for (UINT x = 0; x < w; ++x) memcpy(target + x * 4, row + (x * reader.info.width / w) * 4, 4);
+                    }
+                });
+                gotVideo = true;
+            }
+        } else if (stream == reader.audio && sampleRate) {
+            if (done) audioDone = true;
+            else if (sample) {
+                ComPtr<IMFMediaBuffer> buffer;
+                Check(sample->ConvertToContiguousBuffer(&buffer));
+                BYTE* data{};
+                DWORD length{};
+                Check(buffer->Lock(&data, nullptr, &length));
+                struct Lock { IMFMediaBuffer* value; ~Lock() { value->Unlock(); } } lock{buffer.Get()};
+                const DWORD block = channels * 2, count = length / block;
+                const auto clip = [&](LONGLONG boundary) {
+                    const auto delta = std::clamp(boundary - time, 0LL, (LONGLONG(count) + 1) * MediaSecond / sampleRate);
+                    return std::min<LONGLONG>(count, (delta * sampleRate + MediaSecond - 1) / MediaSecond);
+                };
+                const auto begin = clip(first), end = clip(last);
+                if (end > begin) {
+                    auto trimmed = SampleWithBytes(data + begin * block, static_cast<DWORD>((end - begin) * block));
+                    const auto pts = std::max(0LL, time + begin * MediaSecond / sampleRate - first);
+                    Check(trimmed->SetSampleTime(pts));
+                    Check(trimmed->SetSampleDuration((end - begin) * MediaSecond / sampleRate));
+                    Check(writer->WriteSample(audio, trimmed.Get()));
+                }
+            }
+        } else if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            drainVideo(last);
+            break;
+        }
+    }
+    if (!frames) Check(E_FAIL);
+    Check(writer->Finalize());
+    writer.Reset();
+    output.Commit(destination);
+}
+
+void TestVideoEdit(const wchar_t* source) {
+    const auto original = InspectVideo(source);
+    if (original.width != 3840 || original.height != 2160 || !original.audio) Check(E_FAIL);
+    const auto preview = VideoFrame(source, MediaSecond / 4);
+    if (preview.width != 3840 || preview.height != 2160 || preview.pixels[3] != 255) Check(E_FAIL);
+    const auto path = std::wstring(source) + L".trim.mp4";
+    struct Cleanup { const wchar_t* path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    SaveVideo(source, path.c_str(), MediaSecond / 4, 3 * MediaSecond / 4, 320, 180, 24, true);
+    const auto edited = InspectVideo(path.c_str());
+    if (edited.width != 320 || edited.height != 180 || edited.fps != 24 * edited.denominator ||
+        !edited.audio || std::abs(edited.duration - MediaSecond / 2) > MediaSecond / 10) Check(E_FAIL);
+}
+}

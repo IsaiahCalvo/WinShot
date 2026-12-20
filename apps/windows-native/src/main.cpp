@@ -1,0 +1,45 @@
+#include "native.hpp"
+#include "recorder_camera.hpp"
+#include <roapi.h>
+#include <cwchar>
+#include <cstdlib>
+
+namespace ws {
+double Milliseconds(Clock start) {
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    return (Now().QuadPart - start.QuadPart) * 1000.0 / frequency.QuadPart;
+}
+void Check(HRESULT hr) { if (FAILED(hr)) throw hr; }
+}
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    const auto entry = ws::Now();
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+    const int argc = __argc;
+    const auto argv = __wargv;
+    int code = 1;
+    try {
+        const bool test = argc == 4 && wcscmp(argv[1], L"--self-test") == 0;
+        const bool webcam = argc == 2 && wcscmp(argv[1], L"--probe-webcam") == 0;
+        const bool edit = argc == 3 && wcscmp(argv[1], L"--edit") == 0;
+        const auto editUri = argc == 2 ? ws::ParseEditUri(argv[1]) : std::wstring{};
+        if (test || webcam || edit || !editUri.empty()) {
+            if (SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {
+                struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+                if (test) code = ws::SelfTest(argv[2], argv[3]);
+                else if (webcam) code = ws::ProbeCamera();
+                else code = ws::RunFileEditor(edit ? argv[2] : editUri.c_str());
+            }
+        } else if (argc == 3 && wcscmp(argv[1], L"--probe-start") == 0) {
+            code = ws::RunTray(ws::Action::None, argv[2], true, entry);
+        } else if (argc == 4 && wcscmp(argv[1], L"--probe-forward") == 0) {
+            code = ws::RunTray(ws::ParseAction(argv[3]), argv[2], true);
+        } else {
+            auto action = ws::ParseAction(argc < 2 ? L"" :
+                (argc == 3 && wcscmp(argv[1], L"--action") == 0 ? argv[2] : argv[1]));
+            code = ws::RunTray(action, nullptr, false);
+        }
+    } catch (...) {}
+    return code;
+}

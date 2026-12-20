@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using WinShot.Core;
 using WF = System.Windows.Forms;
 
@@ -13,13 +15,14 @@ internal static class EntryPoint
     {
         long start = Stopwatch.GetTimestamp();
         bool worker = args.FirstOrDefault() == "--worker";
-        string pipe = worker ? CommandServer.WorkerPipeName : CommandServer.PipeName;
+        string pipe = worker ? CommandServer.WorkerPipeName : CommandServer.TrayPipeName;
         // Benchmark the normal shell without touching the signed-in user's instance.
         bool isolated = Environment.GetEnvironmentVariable("WINSHOT_TEST_MODE") == "1" &&
             Environment.GetEnvironmentVariable("WINSHOT_PIPE_NAME") is { Length: > 0 };
-        if (!worker && !PackageIdentity.IsPackaged && Environment.ProcessPath is { } exe)
+        if (!worker && Environment.GetEnvironmentVariable("WINSHOT_HOST_FALLBACK") != "1" &&
+            Environment.ProcessPath is { } exe)
         {
-            if (!isolated && args is (["--register-shell"] or ["--install-desktop"]))
+            if (!isolated && !PackageIdentity.IsPackaged && args is (["--register-shell"] or ["--install-desktop"]))
             {
                 ProtocolRegistrar.EnsureRegistered();
                 ProtocolRegistrar.EnsureOpenWithRegistered();
@@ -41,7 +44,8 @@ internal static class EntryPoint
             SettingsService.DirOverride = Path.GetDirectoryName(Path.GetFullPath(path));
             Log.DirOverride = Path.Combine(SettingsService.Dir, "Logs");
         }
-        using var mutex = new Mutex(true, worker || isolated ? pipe + ".Instance" : "WinShot-SingleInstance", out bool ownsMutex);
+        using var mutex = new Mutex(true, worker || isolated ? pipe + ".Instance" :
+            "WinShot-SingleInstance" + PackageIdentity.InstanceSuffix, out bool ownsMutex);
         try
         {
             if ((worker || isolated) && !ownsMutex)
@@ -62,18 +66,50 @@ internal static class EntryPoint
     // Keep the caller's working directory and argument boundaries for relative files.
     internal static bool LaunchHost(string host, string[] args)
     {
-        var start = new ProcessStartInfo(host) { UseShellExecute = false };
-        foreach (var arg in args) start.ArgumentList.Add(arg);
         try
         {
+            if (PackageIdentity.TrayApplicationId(host) is { } appId)
+            {
+                ActivatePackagedHost(appId, args);
+                return true;
+            }
+            var start = new ProcessStartInfo(host) { UseShellExecute = false };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
             using var process = Process.Start(start);
             return process is not null;
         }
-        catch (System.ComponentModel.Win32Exception ex)
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or COMException)
         {
             Log.Error("Native host unavailable, starting managed tray", ex);
             return false;
         }
+    }
+
+    [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IApplicationActivationManager
+    {
+        void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appId,
+            [MarshalAs(UnmanagedType.LPWStr)] string arguments, uint options, out uint processId);
+    }
+
+    private static void ActivatePackagedHost(string appId, string[] args)
+    {
+        var type = Type.GetTypeFromCLSID(new Guid("45ba127d-10a8-46ea-8ab7-56ea9078943c"), throwOnError: true)!;
+        var manager = (IApplicationActivationManager)Activator.CreateInstance(type)!;
+        try { manager.ActivateApplication(appId, PackagedArguments(args), 0, out _); }
+        finally { Marshal.ReleaseComObject(manager); }
+    }
+
+    internal static string PackagedArguments(string[] args)
+    {
+        // Shell activation chooses a new working directory. Resolve file names
+        // before leaving the caller, then keep each path in its own argv element.
+        var commands = CommandServer.ParseArguments(args).ToArray();
+        if (commands.Length > 0 && commands.All(c => c.StartsWith("edit:", StringComparison.Ordinal)))
+            args = ["--open", .. commands.Select(c => c[5..])];
+        return string.Join(' ', args.Select(arg => "\"" + Regex.Replace(arg, "(\\\\*)(\"|$)",
+            match => match.Groups[1].Value + match.Groups[1].Value +
+                (match.Groups[2].Value == "\"" ? "\\\"" : "")) + "\""));
     }
 
     private static void Start(string[] args, bool ownsMutex, long start, string pipe, bool worker, bool isolated)

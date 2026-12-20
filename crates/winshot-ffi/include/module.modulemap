@@ -1,0 +1,4 @@
+module WinShotCore {
+    header "winshot_core.h"
+    export *
+}

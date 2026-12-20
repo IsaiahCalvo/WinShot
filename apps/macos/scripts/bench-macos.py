@@ -159,6 +159,14 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
         "shottr": competitor_snapshot(shottr_app, "Shottr"),
         "cleanshot": competitor_snapshot(cleanshot_app, "CleanShot X"),
     }
+    screenshot = Path("/System/Applications/Utilities/Screenshot.app")
+    if screenshot.is_dir():
+        logical, disk = bundle_size(screenshot)
+        competitors["apple_screenshot"] = ({
+            "logical_bytes": logical,
+            "allocated_bytes": disk,
+            "source": "Installed Screenshot.app bundle only. Capture and editor workloads were not timed.",
+        }, None)
     binary = app / "Contents/MacOS/WinShotX"
     launches = []
     with tempfile.TemporaryDirectory(prefix="winshot-bench-") as scratch:
@@ -247,6 +255,7 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
         "media": media,
         "targets_passed": {
             "allocated_bundle_under_0_95_mib": allocated < 0.95 * MIB,
+            "signed_bundle_under_2_mib": max(size, allocated) < 2 * MIB,
             "menu_ready_under_100_ms": statistics.median(launch_times) < 100 and not no_hotkeys
                                        and all(t["registered_hotkeys"] and not t["hotkey_conflicts"] for t in launches),
             "idle_footprint_at_most_12_1_mib": max(memory, settled_memory["phys_footprint"]) <= 12.1 * MIB,

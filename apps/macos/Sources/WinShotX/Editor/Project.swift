@@ -1,5 +1,6 @@
 import AppKit
 import WinShotCoreBridge
+import WinShotLegacyArchive
 
 struct Mark {
     var fields: [String: Any]
@@ -76,42 +77,73 @@ struct Project {
 
     private static let badFile = WinShotError.message("The WinShot project is incomplete, invalid or too large.")
 
-    func write(to url: URL) throws {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).winshot")
-        guard let zip = winshot_zip_open(temp.path, 1) else { throw Self.badFile }
-        defer { try? FileManager.default.removeItem(at: temp) }
-        var closed = false
-        defer { if !closed { _ = winshot_zip_close(zip) } }
-        func add(_ name: String, _ data: Data) throws {
-            guard data.withUnsafeBytes({ winshot_zip_add(zip, name, $0.baseAddress, $0.count) }) == 1 else {
-                throw Self.badFile
-            }
+    func makeRustProject() throws -> RustProject {
+        let rust = try RustProject(image: source)
+        let indices = images.keys.sorted()
+        let packed = Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($0.element, $0.offset) })
+        for index in indices {
+            if let image = images[index] { _ = try rust.addImage(image) }
         }
         var root = documentFields
         root["version"] = 1
-        root["annotations"] = marks.enumerated().map { index, mark -> [String: Any] in
+        root["annotations"] = try marks.enumerated().map { index, mark -> [String: Any] in
             var fields = mark.fields
             fields["z"] = index
+            if let id = fields["image"] as? Int {
+                guard let packedIndex = packed[id] else { throw Self.badFile }
+                fields["image"] = packedIndex
+            }
             return fields
         }
         root["macBackdrop"] = backdrop
-        try add("source.png", Images.png(source))
-        try add("annotations.json", JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
-        for (index, image) in images.sorted(by: { $0.key < $1.key }) {
-            try add("images/\(index).png", Images.png(image))
-        }
-        let result = winshot_zip_close(zip)
-        closed = true
-        guard result == 1 else { throw Self.badFile }
-        // Both paths are on the same volume; rename replaces the old file atomically.
-        guard rename(temp.path, url.path) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
+        if indices != Array(indices.indices) { root["macImageIndices"] = indices }
+        try rust.setSchema(JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
+        return rust
+    }
+
+    func write(to url: URL) throws {
+        try makeRustProject().save().write(to: url, options: .atomic)
     }
 
     static func read(_ url: URL, trace: ((String) -> Void)? = nil) throws -> Project {
         trace?("zip_begin")
-        guard let zip = winshot_zip_open(url.path, 0) else { throw badFile }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= 512 << 20 else { throw badFile }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let rust: RustProject
+        do {
+            rust = try RustProject(data: data)
+        } catch let error as RustFailure where error.status == 2 || error.status == 3 {
+            return try readLegacy(url, trace: trace)
+        }
+        trace?("zip_end")
+        guard let source = try rust.image() else { throw badFile }
+        var images: [Int: CGImage] = [:]
+        for index in 0..<1024 {
+            guard let image = try rust.image(at: Int32(index)) else { break }
+            images[index] = image
+        }
+        guard try rust.image(at: 1024) == nil else { throw badFile }
+        trace?("image_end")
+        guard var root = try JSONSerialization.jsonObject(with: rust.schema()) as? [String: Any] else { throw badFile }
+        if let indices = root.removeValue(forKey: "macImageIndices") as? [Int] {
+            guard indices.count == images.count, Set(indices).count == indices.count,
+                  indices.allSatisfy({ (0..<1024).contains($0) }) else { throw badFile }
+            images = Dictionary(uniqueKeysWithValues: images.map { (indices[$0.key], $0.value) })
+            if var marks = root["annotations"] as? [[String: Any]] {
+                for index in marks.indices {
+                    guard let packed = marks[index]["image"] as? Int else { continue }
+                    guard indices.indices.contains(packed) else { throw badFile }
+                    marks[index]["image"] = indices[packed]
+                }
+                root["annotations"] = marks
+            }
+        }
+        return try assemble(source: source, images: images, root: root, trace: trace)
+    }
+
+    private static func readLegacy(_ url: URL, trace: ((String) -> Void)?) throws -> Project {
+        guard let zip = winshot_zip_open(url.path) else { throw badFile }
         defer { _ = winshot_zip_close(zip) }
         var names = Set<String>()
         var sourceData: Data?
@@ -152,8 +184,14 @@ struct Project {
             decoded[index] = image
         }
         trace?("image_end")
-        guard let json,
-              var root = try JSONSerialization.jsonObject(with: json) as? [String: Any], root["version"] as? Int == 1,
+        guard let json, let root = try JSONSerialization.jsonObject(with: json) as? [String: Any] else { throw badFile }
+        return try assemble(source: source, images: decoded, root: root, trace: trace)
+    }
+
+    private static func assemble(source: CGImage, images: [Int: CGImage], root: [String: Any],
+                                 trace: ((String) -> Void)?) throws -> Project {
+        var root = root
+        guard root["version"] as? Int == 1,
               let annotations = root.removeValue(forKey: "annotations") as? [[String: Any]] else { throw badFile }
         let marks = annotations.enumerated().sorted {
             let a = $0.element["z"] as? Int ?? $0.offset
@@ -161,10 +199,10 @@ struct Project {
             return a == b ? $0.offset < $1.offset : a < b
         }.map { Mark(fields: $0.element) }
         for mark in marks {
-            if let index = mark.fields["image"] as? Int, decoded[index] == nil { throw badFile }
+            if let index = mark.fields["image"] as? Int, images[index] == nil { throw badFile }
         }
         trace?("project_end")
-        return Project(source: source, marks: marks, images: decoded,
+        return Project(source: source, marks: marks, images: images,
                        backdrop: root.removeValue(forKey: "macBackdrop") as? [String: Any], documentFields: root)
     }
 

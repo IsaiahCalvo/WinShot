@@ -4,6 +4,7 @@ import AVKit
 import ImageIO
 import UniformTypeIdentifiers
 import VideoToolbox
+import WinShotCoreBridge
 
 struct AspectPreset {
     let title: String
@@ -14,22 +15,27 @@ struct AspectPreset {
 
     static func crop(_ rect: CGRect, ratio: Double?) -> CGRect {
         guard let ratio, ratio.isFinite, ratio > 0, !rect.isEmpty else { return rect }
-        if rect.width / rect.height > ratio {
-            return rect.insetBy(dx: (rect.width - rect.height * ratio) / 2, dy: 0)
-        }
-        return rect.insetBy(dx: 0, dy: (rect.height - rect.width / ratio) / 2)
+        return RustCore.cropAspect(rect, ratio: ratio) ?? rect
     }
 }
 
 enum GIFTiming {
     static func indices(_ count: Int, pingPong: Bool) -> [Int] {
-        guard count > 0 else { return [] }
-        return Array(0..<count) + (pingPong && count > 2 ? Array((1..<(count - 1)).reversed()) : [])
+        guard (1...1_000_000).contains(count) else { return [] }
+        return (try? RustCore.gifPlan(delays: Array(repeating: 10, count: count), pingPong: pingPong))?
+            .map(\.index) ?? []
+    }
+
+    static func plan(_ frames: Int, fps: Double, pingPong: Bool) throws -> [RustCore.GIFFrame] {
+        guard (1...1_000_000).contains(frames), fps.isFinite, fps > 0 else { return [] }
+        // Pass 100 cs per frame and divide by the fractional FPS as a rational speed.
+        guard let numerator = UInt32(exactly: (fps * 1_000_000).rounded()), numerator > 0 else { return [] }
+        return try RustCore.gifPlan(delays: Array(repeating: 100, count: frames), speedNumerator: numerator,
+                                    speedDenominator: 1_000_000, pingPong: pingPong)
     }
 
     static func centiseconds(_ frames: Int, fps: Double) -> [Int] {
-        guard frames > 0, fps.isFinite, fps > 0 else { return [] }
-        return centiseconds(Array(repeating: 100 / fps, count: frames))
+        (try? plan(frames, fps: fps, pingPong: false))?.map(\.delay) ?? []
     }
 
     static func centiseconds(_ delays: [Double]) -> [Int] {
@@ -53,9 +59,8 @@ enum MediaTools {
               speed.isFinite, (0.1...8).contains(speed), width >= 16, width <= 1920,
               duration * fps / speed <= 3600 else { throw WinShotError.message("Choose a shorter GIF range or lower frame rate.") }
         let count = max(1, Int(ceil(duration * fps / speed)))
-        let indices = GIFTiming.indices(count, pingPong: pingPong)
-        let delays = GIFTiming.centiseconds(indices.count, fps: fps)
-        guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, indices.count, nil) else {
+        let timeline = try GIFTiming.plan(count, fps: fps, pingPong: pingPong)
+        guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, timeline.count, nil) else {
             throw WinShotError.message("Could not create a GIF.")
         }
         if let loops {
@@ -68,8 +73,8 @@ enum MediaTools {
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 15)
         generator.maximumSize = CGSize(width: min(3840, width * 2), height: min(3840, width * 2))
-        for (position, index) in indices.enumerated() {
-            let seconds = Double(index) * speed / fps
+        for entry in timeline {
+            let seconds = Double(entry.index) * speed / fps
             let time = CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 600))
             let frame = try await generator.image(at: time).image
             let rect = AspectPreset.crop(CGRect(x: 0, y: 0, width: frame.width, height: frame.height), ratio: ratio).integral
@@ -80,7 +85,7 @@ enum MediaTools {
             context.interpolationQuality = .high
             context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
             guard let image = context.makeImage() else { throw WinShotError.message("Could not render a GIF frame.") }
-            let delay = Double(delays[position]) / 100
+            let delay = Double(entry.delay) / 100
             CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [
                 kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
             ]] as CFDictionary)

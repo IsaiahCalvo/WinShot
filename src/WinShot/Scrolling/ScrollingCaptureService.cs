@@ -203,12 +203,6 @@ public static class ScrollingCaptureService
         /// content (observed live 2026-08-05: left=64/right=568 claimed inside a clean
         /// 1440px chat pane, gray-filling the right side).</summary>
         private readonly bool _paneScoped;
-        /// <summary>Per-column "did this column ever change between consecutive accepted
-        /// frames" over the WHOLE capture. Whole-run evidence is what the old two-frame
-        /// sidebar detector lacked: a column that never changed across every scroll step
-        /// is a static rail (or blank margin) beyond doubt, so de-duplicating it at finish
-        /// cannot eat content the way per-pair guesses did.</summary>
-        private int[]? _columnChangeCounts;
         /// <summary>Per column: pairs in which its pixels MATCHED at the accepted scroll
         /// offset. Content scrolls (matches at d); a contextual side rail that re-renders as
         /// the view moves changes WITHOUT moving — zero moved-evidence forever. This is the
@@ -219,7 +213,8 @@ public static class ScrollingCaptureService
         /// columns count in neither array.</summary>
         private int[]? _columnUnmovedStructured;
         private int _columnPairs;
-        private ulong[]? _prevColumnHashes;
+        private int _columnPairWidth;
+        private int _previousAppendWidth;
 
         private ScrollDirection? _direction;
         private readonly StitchBuffer _stitch;
@@ -234,6 +229,7 @@ public static class ScrollingCaptureService
 
         private FrameSignature? _prevSig;
         private FrameSignature? _prevMatchSig;
+        private ScrollConsensus.Workspace? _consensus;
         private SD.Bitmap? _lastFrame;      // most recent frame, kept for the final footer strip
 
         private enum Track { Tracking, Reviewing, Lost }
@@ -514,7 +510,7 @@ public static class ScrollingCaptureService
 
             bool identical = ScrollMatcher.Identical(_prevSig, sig);
             if (!identical)
-                _match = ScrollConsensus.Measure(_lastFrame!, frame, false, _runningHeader, _runningFooter);
+                _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
             if (identical ||
                 (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
                  ViewportContent.LocalChange(_lastFrame!, frame)))
@@ -627,13 +623,19 @@ public static class ScrollingCaptureService
                     : canLockSidebars ? refinedRegions.RightMatchInset : 0;
                 FrameSignature refinedPrevious = _prevSig;
                 FrameSignature refinedCurrent = sig;
-                if (candidateLeftMatch > FrameSignature.SideMargin(sig.Width) ||
-                    candidateRightMatch > FrameSignature.SideMargin(sig.Width))
+                bool insetsChanged = _verticalLeftMatchInset != candidateLeftMatch ||
+                    _verticalRightMatchInset != candidateRightMatch;
+                int margin = FrameSignature.SideMargin(sig.Width);
+                if (candidateLeftMatch > margin || candidateRightMatch > margin)
                 {
-                    refinedPrevious = FrameSignature.Build(_lastFrame,
+                    bool sameAsProvisional = _match.Offset == 0 &&
+                        Math.Max(candidateLeftMatch, margin) == Math.Max(provisionalLeft, margin) &&
+                        Math.Max(candidateRightMatch, margin) == Math.Max(provisionalRight, margin);
+                    refinedCurrent = sameAsProvisional ? currentMatch : FrameSignature.Build(frame,
                         candidateLeftMatch, candidateRightMatch);
-                    refinedCurrent = FrameSignature.Build(frame,
-                        candidateLeftMatch, candidateRightMatch);
+                    if (_match.Offset == 0 || (_stitchedFrames == 1 && insetsChanged))
+                        refinedPrevious = sameAsProvisional ? previousMatch : FrameSignature.Build(_lastFrame,
+                            candidateLeftMatch, candidateRightMatch);
                 }
                 int verifiedOffset = _match.Offset > 0 ? _match.Offset :
                     ScrollMatcher.FindOffset(refinedPrevious, refinedCurrent,
@@ -643,9 +645,6 @@ public static class ScrollingCaptureService
                     matchedOffset = verifiedOffset;
                     header = candidateHeader;
                     footer = candidateFooter;
-                    bool insetsChanged =
-                        _verticalLeftMatchInset != candidateLeftMatch ||
-                        _verticalRightMatchInset != candidateRightMatch;
                     if (_stitchedFrames == 1 && insetsChanged)
                     {
                         // Rebuild the one-frame canvas profile with the inset signature so
@@ -781,8 +780,7 @@ public static class ScrollingCaptureService
         {
             keepGoing = true;
             FixedBands bands = FixedRegionDetector.DetectHorizontal(_lastFrame!, frame);
-            int dh = ImageStitcher.FindScrollOffsetHorizontal(_lastFrame!, frame,
-                bands.Leading, bands.Trailing);
+            int dh = MeasureSeam(frame, true, bands.Leading, bands.Trailing).Offset;
             if (dh <= 0)
                 return false;
             _direction = ScrollDirection.Horizontal;
@@ -835,7 +833,7 @@ public static class ScrollingCaptureService
         /// that re-renders as the view moves changes WITHOUT matching. Blank columns match
         /// trivially and accumulate evidence — correct, blank margins must never be cropped.
         /// </summary>
-        private void AccumulateMovedEvidence(SD.Bitmap previous, SD.Bitmap current, int offset, int header, int footer)
+        private unsafe void AccumulateMovedEvidence(SD.Bitmap previous, SD.Bitmap current, int offset, int header, int footer)
         {
             int width = current.Width, height = current.Height;
             int yStart = header + 4;
@@ -846,24 +844,24 @@ public static class ScrollingCaptureService
             var prevData = previous.LockBits(new SD.Rectangle(0, 0, width, height),
                 System.Drawing.Imaging.ImageLockMode.ReadOnly,
                 System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
-                System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Drawing.Imaging.BitmapData? currData = null;
             try
             {
-                var rowC = new byte[width * 4];
-                var rowP = new byte[width * 4];
-                var prevSampled = new int[width]; // luma of the previous SAMPLED row
-                var matchInf = new int[width];
-                var informative = new int[width];
+                currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
+                    System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                int samples = (width + 3) / 4;
+                var prevSampled = new int[samples]; // luma of the previous sampled row
+                var matchInf = new int[samples];
+                var informative = new int[samples];
                 bool havePrevSampled = false;
                 for (int y = yStart; y < yEnd; y += 4)
                 {
-                    Marshal.Copy(currData.Scan0 + y * currData.Stride, rowC, 0, rowC.Length);
-                    Marshal.Copy(prevData.Scan0 + (y + offset) * prevData.Stride, rowP, 0, rowP.Length);
-                    for (int x = 0; x < width; x += 4)
+                    byte* rowC = (byte*)currData.Scan0 + (nint)y * currData.Stride;
+                    byte* rowP = (byte*)prevData.Scan0 + (nint)(y + offset) * prevData.Stride;
+                    for (int x = 0; x < samples; x++)
                     {
-                        int i = x * 4;
+                        int i = x * 16;
                         int luma = (rowC[i + 2] * 77 + rowC[i + 1] * 151 + rowC[i] * 28) >> 8;
                         // Only STRUCTURED samples vote: a flat rail background matches itself
                         // at any offset exactly like blank content margins do — neither may
@@ -881,12 +879,12 @@ public static class ScrollingCaptureService
                     havePrevSampled = true;
                 }
                 _columnUnmovedStructured ??= new int[width];
-                for (int x = 0; x < width; x += 4)
+                for (int x = 0; x < samples; x++)
                 {
                     if (informative[x] < 5)
                         continue; // flat column — neutral, votes for nothing
                     bool moved = matchInf[x] >= informative[x] * 85 / 100;
-                    for (int k = x; k < Math.Min(width, x + 4); k++)
+                    for (int k = x * 4; k < Math.Min(width, (x + 1) * 4); k++)
                     {
                         if (moved)
                             _columnMovedEvidence[k]++;
@@ -898,16 +896,15 @@ public static class ScrollingCaptureService
             finally
             {
                 previous.UnlockBits(prevData);
-                current.UnlockBits(currData);
+                if (currData is not null) current.UnlockBits(currData);
             }
         }
 
         private SD.Bitmap DeduplicateStaticRails(SD.Bitmap vertical)
         {
-            if (_paneScoped || _columnChangeCounts is null || _stitchedFrames < 3 ||
-                _columnPairs < 3 || vertical.Height <= _region.Height)
+            if (_paneScoped || _stitchedFrames < 3 || _columnPairs < 3 || vertical.Height <= _region.Height)
                 return vertical;
-            int width = _columnChangeCounts.Length;
+            int width = _columnPairWidth;
             if (width != vertical.Width)
                 return vertical;
 
@@ -1110,34 +1107,25 @@ public static class ScrollingCaptureService
                     agreeRun++;
                 }
             }
+            _stitch.Append(frame, srcStart, newRows, heal);
             if (heal > 0)
-            {
-                _stitch.Overwrite(frame, srcStart - heal, heal, _stitch.Height - heal);
-                _canvas.Overwrite(sig, srcStart - heal, heal, _stitch.Height - heal);
-            }
-
-            _stitch.Append(frame, srcStart, newRows);
+                _canvas.Overwrite(sig, srcStart - heal, heal, _stitch.Height - newRows - heal);
             _canvas.Append(sig, srcStart, newRows);
             _strip?.Append(frame, srcStart, newRows);
             if (!_paneScoped)
             {
-                ulong[] cols = ImageStitcher.ComputeColumnHashes(frame);
-                if (_prevColumnHashes is not null && _prevColumnHashes.Length == cols.Length)
+                int width = frame.Width;
+                if (_previousAppendWidth == width)
                 {
-                    _columnChangeCounts ??= new int[cols.Length];
+                    if (_columnPairs == 0) _columnPairWidth = width;
                     _columnPairs++;
-                    for (int x = 0; x < cols.Length; x++)
-                    {
-                        if (cols[x] != _prevColumnHashes[x])
-                            _columnChangeCounts[x]++;
-                    }
                 }
                 if (_lastFrame is not null && _lastFrame.Width == frame.Width &&
                     _lastFrame.Height == frame.Height)
                 {
                     AccumulateMovedEvidence(_lastFrame, frame, offset, header, footer);
                 }
-                _prevColumnHashes = cols;
+                _previousAppendWidth = width;
             }
             _stitchedFrames++;
             _runningFooter = footer;
@@ -1393,7 +1381,7 @@ public static class ScrollingCaptureService
             }
             _identicalStreak = 0;
 
-            _match = ScrollConsensus.Measure(_lastFrame!, frame, true, _runningLeftBand, _runningRightBand);
+            _match = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand);
             int offset = _match.Offset;
             if (_match.Ambiguous && _state == Track.Tracking)
                 return UncertainJoin();
@@ -1402,7 +1390,7 @@ public static class ScrollingCaptureService
                 FixedBands provisional = FixedRegionDetector.DetectHorizontal(_lastFrame!, frame);
                 int provisionalLeft = Math.Min(Math.Max(_runningLeftBand, provisional.Leading), frame.Width / 3);
                 int provisionalRight = Math.Min(Math.Max(_runningRightBand, provisional.Trailing), frame.Width / 3);
-                _match = ScrollConsensus.Measure(_lastFrame!, frame, true, provisionalLeft, provisionalRight);
+                _match = MeasureSeam(frame, true, provisionalLeft, provisionalRight);
                 offset = _match.Offset;
             }
             int left = _runningLeftBand;
@@ -1414,7 +1402,7 @@ public static class ScrollingCaptureService
                 right = Math.Min(Math.Max(_runningRightBand, refined.Trailing), frame.Width / 3);
                 if (left != _runningLeftBand || right != _runningRightBand)
                 {
-                    _match = ScrollConsensus.Measure(_lastFrame!, frame, true, left, right);
+                    _match = MeasureSeam(frame, true, left, right);
                     offset = _match.Offset;
                     if (_match.Ambiguous) return UncertainJoin();
                 }
@@ -1523,7 +1511,7 @@ public static class ScrollingCaptureService
 
         private void ProcessHorizontalReviewing(SD.Bitmap frame, ulong[] columns, int left, int right, bool auto)
         {
-            int offset = ImageStitcher.FindScrollOffsetHorizontal(_lastFrame!, frame, left, right);
+            int offset = MeasureSeam(frame, true, left, right).Offset;
             if (offset > 0 && _horizontalReviewPos >= 0)
             {
                 _horizontalReviewPos += offset;
@@ -1550,6 +1538,14 @@ public static class ScrollingCaptureService
             AppendHorizontal(frame, columns, Math.Min(overhang, bodyColumns), left, right);
             _horizontalReviewPos = -1;
             return true;
+        }
+
+        private SeamMatch MeasureSeam(SD.Bitmap frame, bool horizontal, int leading, int trailing)
+        {
+            int length = horizontal ? frame.Width : frame.Height;
+            if (_consensus is null || _consensus.First.Length < length)
+                _consensus = new ScrollConsensus.Workspace(length);
+            return ScrollConsensus.Measure(_lastFrame!, frame, horizontal, leading, trailing, _consensus);
         }
 
         private void RecalibrateHorizontal(int measuredOffset)
@@ -1838,11 +1834,12 @@ public static class ScrollingCaptureService
             _maxHeight = maxHeight;
         }
 
-        public void Append(SD.Bitmap frame, int srcY, int rows)
+        public void Append(SD.Bitmap frame, int srcY, int rows, int heal = 0)
         {
             if (rows <= 0) return;
             EnsureCapacity(Height + rows);
-            ImageStitcher.CopyRowsInto(frame, srcY, rows, _buffer!, Height);
+            // The overlap repair and new rows form one contiguous blit.
+            ImageStitcher.CopyRowsInto(frame, srcY - heal, rows + heal, _buffer!, Height - heal);
             Height += rows;
         }
 
@@ -2028,8 +2025,8 @@ public static class ScrollingCaptureService
         private void EnsureCapacity(int columns)
         {
             if (_buffer is not null && columns <= _buffer.Width) return;
-            int current = _buffer?.Width ?? Math.Min(2048, _maxWidth);
-            int capacity = Math.Min(_maxWidth, Math.Max(columns, checked(current * 2)));
+            int growth = _buffer is null ? 2048 : checked(_buffer.Width * 2);
+            int capacity = Math.Min(_maxWidth, Math.Max(columns, growth));
             var grown = CreateBuffer(capacity, _height, grown =>
             {
                 if (_buffer is not null)

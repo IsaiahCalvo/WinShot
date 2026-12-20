@@ -125,10 +125,11 @@ public static partial class OcrService
             using var snapshot = SnapshotAtScale(bmp, fit);
             long snapshotMs = total.ElapsedMilliseconds;
 
-            // Run the fast check on this same worker. A hit must be masked before
-            // finding text blocks, but a miss needs no extra thread-pool round trip.
             var step = Stopwatch.StartNew();
-            var code = DecodeQr(snapshot, deep: false);
+            bool scannedAllRows = false;
+            QrDetection? code = null;
+            try { code = NativeQrDecoder.DecodeFast(snapshot, out scannedAllRows); }
+            catch (Exception ex) { Log.Error("QR decode failed", ex); }
             long barcodeMs = step.ElapsedMilliseconds;
             step.Restart();
             List<Reading> detected = engine is null ? [] :
@@ -141,7 +142,8 @@ public static partial class OcrService
             if (code is null && string.IsNullOrWhiteSpace(text))
             {
                 step.Restart();
-                code = DecodeQr(snapshot, deep: true);
+                try { code = NativeQrDecoder.DecodeDeep(snapshot, skipGlobalScan: scannedAllRows); }
+                catch (Exception ex) { Log.Error("QR decode failed", ex); }
                 deepBarcodeMs = step.ElapsedMilliseconds;
                 barcodeMs += deepBarcodeMs;
             }
@@ -296,19 +298,6 @@ public static partial class OcrService
             $"total={totalMs} ms size={snapshot.Width}x{snapshot.Height}");
     }
 
-    private static QrDetection? DecodeQr(BgraSnapshot snapshot, bool deep)
-    {
-        try
-        {
-            return deep ? NativeQrDecoder.DecodeDeep(snapshot) : NativeQrDecoder.DecodeFast(snapshot);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("QR decode failed", ex);
-            return null;
-        }
-    }
-
     /// <summary>
     /// Whether an OCR engine can be created at all. Callers that tolerate a missing language
     /// pack (word boxes come back empty) need this to tell "nothing to read here" apart from
@@ -358,13 +347,14 @@ public static partial class OcrService
             int h = Math.Max(1, (int)Math.Round(rect.Height * scale));
             var format = bmp.PixelFormat switch
             {
+                SDI.PixelFormat.Format24bppRgb when scale < 1 => SDI.PixelFormat.Format24bppRgb,
                 SDI.PixelFormat.Format32bppRgb => SDI.PixelFormat.Format32bppRgb,
                 SDI.PixelFormat.Format32bppPArgb => SDI.PixelFormat.Format32bppPArgb,
                 _ => SDI.PixelFormat.Format32bppArgb // LockBits converts indexed and 24-bit inputs.
             };
             var kind = format switch
             {
-                SDI.PixelFormat.Format32bppRgb => AlphaKind.Ignored,
+                SDI.PixelFormat.Format24bppRgb or SDI.PixelFormat.Format32bppRgb => AlphaKind.Ignored,
                 SDI.PixelFormat.Format32bppPArgb => AlphaKind.Premultiplied,
                 _ => AlphaKind.Straight,
             };
@@ -375,7 +365,7 @@ public static partial class OcrService
                 try
                 {
                     if (scale < 1)
-                        Downsample(data, result, kind);
+                        Downsample(data, result, kind, format == SDI.PixelFormat.Format24bppRgb ? 3 : 4);
                     else if (data.Stride == w * 4)
                         Marshal.Copy(data.Scan0, result.Pixels, 0, result.Bytes.Length);
                     else
@@ -396,7 +386,7 @@ public static partial class OcrService
 
     // Integrate each destination pixel's source area. Unlike point sampling,
     // even a one-pixel stroke contributes when the reduction exceeds 2:1.
-    private static unsafe void Downsample(SDI.BitmapData data, BgraSnapshot target, AlphaKind kind)
+    private static unsafe void Downsample(SDI.BitmapData data, BgraSnapshot target, AlphaKind kind, int pixelBytes)
     {
         int width = target.Width, height = target.Height;
         double dx = data.Width / (double)width, dy = data.Height / (double)height;
@@ -420,9 +410,9 @@ public static partial class OcrService
                 {
                     byte* p = (byte*)data.Scan0 + (long)row * data.Stride;
                     Vector4 line = default;
-                    for (int i = left; i <= right; i++)
+                    byte* pixel = p + left * pixelBytes;
+                    for (int i = left; i <= right; i++, pixel += pixelBytes)
                     {
-                        byte* pixel = p + i * 4;
                         var rgb = new Vector4(pixel[0], pixel[1], pixel[2], 0);
                         if (kind != AlphaKind.Ignored && pixel[3] != 255)
                         {

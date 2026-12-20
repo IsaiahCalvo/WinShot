@@ -1,8 +1,10 @@
 import AppKit
 import WinShotStartup
+import WinShotCoreBridge
 
 @_cdecl("winshot_open_features")
 public func openFeatures(_ context: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
+    RustCore.checkABI()
     let address = UInt(bitPattern: context)
     let result = MainActor.assumeIsolated {
         let startup = Unmanaged<StartupContext>.fromOpaque(UnsafeMutableRawPointer(bitPattern: address)!).takeUnretainedValue()
@@ -13,6 +15,7 @@ public func openFeatures(_ context: UnsafeMutableRawPointer) -> UnsafeMutableRaw
 
 @_cdecl("winshot_run_benchmark")
 public func runBenchmark(_ path: UnsafePointer<CChar>?) -> Int32 {
+    RustCore.checkABI()
     do {
         if let path {
             let project = Project(source: TextRecognition.fixture(), marks: [

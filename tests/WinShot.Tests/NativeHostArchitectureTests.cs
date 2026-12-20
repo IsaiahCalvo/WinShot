@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -32,6 +33,20 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     private void Build()
     {
         Directory.CreateDirectory(Folder);
+        if (Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is { } path)
+        {
+            using var archive = ZipFile.OpenRead(path);
+            archive.GetEntry("WinShot.Host.exe")!.ExtractToFile(Native);
+        }
+        else BuildNativeHost();
+        var host = FileVersionInfo.GetVersionInfo(Native);
+        Assert.Equal("Kal Voe", host.CompanyName);
+        Assert.Equal("Copyright \u00a9 2026 Kal Voe", host.LegalCopyright);
+        Assert.True(File.Exists(Managed), Managed);
+    }
+
+    private void BuildNativeHost()
+    {
         var start = new ProcessStartInfo("powershell.exe")
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -44,10 +59,6 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         var stderr = build.StandardError.ReadToEndAsync();
         if (!build.WaitForExit(120000)) build.Kill(true);
         Assert.True(build.ExitCode == 0, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
-        var host = FileVersionInfo.GetVersionInfo(Native);
-        Assert.Equal("Kal Voe", host.CompanyName);
-        Assert.Equal("Copyright © 2026 Kal Voe", host.LegalCopyright);
-        Assert.True(File.Exists(Managed), Managed);
     }
 
     private void Configure(string gesture)
@@ -243,6 +254,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Unlock();
         var worker = Worker();
         Assert.True(handled.WaitOne(10000), "Worker did not execute the startup hotkey");
+        Sample(worker, "Managed worker after first action");
         var latency = new List<double>();
         for (int i = 0; i < 11; i++)
         {
@@ -271,13 +283,13 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Assert.Equal("Ctrl+Shift+Alt+F22", JsonSerializer.Deserialize(File.ReadAllText(SettingsPath),
             SettingsJsonContext.Default.Settings)!.HotkeyHistory);
 
-        CleanExit(Launch(StartInfo(Native, file)));
+        CleanExit(Launch(StartInfo(Native, Path.GetFileName(file))));
         var rawEditor = Worker();
         Assert.True(SpinWait.SpinUntil(() => { rawEditor.Refresh(); return rawEditor.MainWindowHandle != 0; }, 10000));
         Assert.True(rawEditor.CloseMainWindow());
         CleanExit(rawEditor);
 
-        CleanExit(Launch(StartInfo(Native, "--action", "history")));
+        CleanExit(Launch(StartInfo(Native, "winshot://history")));
         var history = Worker();
         Assert.True(SpinWait.SpinUntil(() => { history.Refresh(); return history.MainWindowHandle != 0; }, 10000));
         StopHost(host, removed, cli: true);

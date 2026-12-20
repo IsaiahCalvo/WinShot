@@ -11,3 +11,19 @@ browser-extension/test-results/
 browser-extension/playwright-report/
 # Render-harness output (screenshots for UI reviews) — regenerable, not source.
 artifacts/
+
+# Rust and native app build output.
+target/
+/apps/windows-native/out/
+/apps/windows-native/build/
+/apps/macos/.build/
+/apps/macos/dist/
+*.exe
+*.dll
+*.lib
+*.obj
+*.pdb
+*.msix
+*.trx
+*.mp4
+*.log

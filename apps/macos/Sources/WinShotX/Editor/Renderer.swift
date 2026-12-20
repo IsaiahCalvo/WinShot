@@ -1,5 +1,5 @@
 import AppKit
-import CoreImage
+import WinShotCoreBridge
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -64,15 +64,15 @@ enum Renderer {
         let rect = frame ?? canvasBounds(project)
         let masks = sanitized ? project.marks.filter { $0.kind == "redact" && $0.rect != nil }.map { $0.bounds.integral } : []
         if !masks.isEmpty {
-            guard let source = Images.context(project.source.width, project.source.height) else {
+            let blackouts = masks.compactMap { mask -> Mark? in
+                let area = mask.intersection(project.sourceBounds)
+                guard !area.isEmpty else { return nil }
+                return Mark(fields: ["type": "redact", "style": "BlackOut", "rect": Mark.rectangle(area)])
+            }
+            let source = try Project(source: project.source, marks: blackouts).makeRustProject()
+            guard let image = Images.decode(try source.flatten()) else {
                 throw WinShotError.message("Could not sanitize the source.")
             }
-            source.draw(project.source, in: project.sourceBounds)
-            source.setFillColor(gray: 0, alpha: 1)
-            for mask in masks {
-                source.fill(CGRect(x: mask.minX, y: project.sourceBounds.height - mask.maxY, width: mask.width, height: mask.height))
-            }
-            guard let image = source.makeImage() else { throw WinShotError.message("Could not sanitize the source.") }
             project.source = image
             project.marks.removeAll { $0.kind == "redact" }
         }
@@ -122,10 +122,9 @@ enum Renderer {
     }
 
     static func color(_ raw: String?, fallback: NSColor = .systemRed) -> NSColor {
-        guard let raw, let value = UInt32(raw.dropFirst(), radix: 16), raw.count == 7 || raw.count == 9 else { return fallback }
-        let alpha = raw.count == 9 ? Double(value >> 24) / 255 : 1
-        return NSColor(srgbRed: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255,
-                       blue: Double(value & 255) / 255, alpha: alpha)
+        guard let raw, let rgba = RustCore.parseColor(raw) else { return fallback }
+        return NSColor(srgbRed: Double(rgba.r) / 255, green: Double(rgba.g) / 255,
+                       blue: Double(rgba.b) / 255, alpha: Double(rgba.a) / 255)
     }
 
     static func hex(_ color: NSColor) -> String {
@@ -344,26 +343,26 @@ enum Renderer {
         path.close()
     }
 
-    private static let ci = CIContext(options: [.cacheIntermediates: false])
-
     private static func redaction(_ source: CGImage, rect: CGRect, style: String?, strength: CGFloat) -> CGImage? {
         let style = style?.lowercased() ?? ""
-        guard style.contains("blur") || style.contains("pixel"),
-              let crop = source.cropping(to: rect) else { return nil }
-        let image = CIImage(cgImage: crop)
+        guard let crop = source.cropping(to: rect) else { return nil }
+        let area = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
         let level = min(100, max(1, strength))
-        let output: CIImage
-        if style.contains("secure") {
-            output = image.clampedToExtent().applyingFilter("CIPixellate", parameters: [
-                kCIInputScaleKey: max(8, level / 2), kCIInputCenterKey: CIVector(x: 0, y: 0)
-            ]).applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(3, level / 4)])
-        } else if style.contains("blur") {
-            output = image.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(3, level / 3)])
-        } else {
-            output = image.clampedToExtent().applyingFilter("CIPixellate", parameters: [
-                kCIInputScaleKey: max(4, level / 2), kCIInputCenterKey: CIVector(x: 0, y: 0)
-            ])
+        do {
+            if style.contains("secure") {
+                let mosaic = try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(max(8, level / 2)), seed: 0))
+                return try RustCore.effect(mosaic, area: area, .blur(radius: UInt32(max(3, level / 4))))
+            }
+            if style.contains("blur") {
+                return try RustCore.effect(crop, area: area, .blur(radius: UInt32(max(3, level / 3))))
+            }
+            if style.contains("pixel") {
+                return try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(max(4, level / 2)), seed: 0))
+            }
+            return try RustCore.effect(crop, area: area, .blackout)
+        } catch {
+            // The caller uses opaque black if it cannot render a redaction.
+            return nil
         }
-        return ci.createCGImage(output, from: image.extent)
     }
 }

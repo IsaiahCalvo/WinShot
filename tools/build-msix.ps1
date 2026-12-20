@@ -48,7 +48,12 @@ try {
     $manifest.Package.Identity.Version = $Version
     $manifest.Package.Properties.PublisherDisplayName = $PublisherDisplayName
     $manifest.Package.Properties.DisplayName = $DisplayName
-    $manifest.Package.Applications.Application.VisualElements.DisplayName = $DisplayName
+    $app = $manifest.Package.Applications.Application
+    $app.VisualElements.DisplayName = $DisplayName
+    # Start and sign-in launch the lightweight tray. The worker ships alongside it.
+    $hostExecutable = 'WinShot.Host.exe'
+    $app.SetAttribute('Executable', $hostExecutable)
+    $app.SelectSingleNode("*[local-name()='Extensions']/*[@Category='windows.startupTask']").SetAttribute('Executable', $hostExecutable)
     $manifest.Save("$stage\AppxManifest.xml")
 
     Add-Type -AssemblyName System.Drawing
@@ -83,6 +88,7 @@ try {
 
     & dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -p:PublishSingleFile=false "-p:Version=$($v.ToString(3))" -o $stage
     if ($LASTEXITCODE) { throw 'WinShot publish failed.' }
+    & "$PSScriptRoot\build-host.ps1" -OutputDir $stage -Version $v
     Get-ChildItem -LiteralPath $stage -File -Recurse -Filter '*.pdb' | Remove-Item
     # SatelliteResourceLanguages already limits managed translations to English.
     Get-ChildItem -LiteralPath $stage -Directory | Where-Object {
@@ -105,7 +111,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead("$work\$package")
     try {
-        $required = @('WinShot.exe','WinShot.ShellExt.dll','AppxManifest.xml','resources.pri','coreclr.dll')
+        $required = @($hostExecutable,'WinShot.exe','WinShot.ShellExt.dll','AppxManifest.xml','resources.pri','coreclr.dll')
         foreach ($png in Get-ChildItem -LiteralPath $assets -Filter '*.png') { $required += "Assets/$($png.Name)" }
         foreach ($file in $required) {
             if (!$zip.GetEntry($file).Length) { throw "Missing or empty package file $file" }

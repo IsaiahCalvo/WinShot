@@ -1,0 +1,731 @@
+{
+  "schema_version": 1,
+  "policy": "Do not feed expect_* values to the matcher. The content rectangle names the controlled viewport; it excludes animated chrome. Keep the leading sticky header once. Refusal never emits a complete image.",
+  "comparison": "Compare decoded row-major RGB SHA-256 and dimensions. PNG hashes identify fixture bytes.",
+  "cases": [
+    {
+      "id": "vertical",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/vertical/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/vertical/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "d6533d49dd00df4d53cc72e7fb7f626085afd3e0a92d5e3e2570d1e57708d9f2",
+          "rgb_sha256": "85cca96d5a083e78ced320fdaf31660c0be3bc3e211b40d147c2fcf4fd1ca003",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/vertical/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "0b9f2e2504eb19b1add3a8b652f490c43b52de13b2d346f3c6b341f94acaa258",
+          "rgb_sha256": "5909aa8051064381e42abd8f140dd27a2e43b575e947a9c2453d377837a5e1ef",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/vertical/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "f077c5aa068b79805e9b03213f8a902c196388107964f226bdb7cb48571e2fb9",
+          "rgb_sha256": "3ef86dffc79d826fe3d9fd15be81e874de7c7c3273a2f8c3d1dd8d9a74f6aa48",
+          "timestamp_ms": 600
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        29,
+        58,
+        84
+      ],
+      "expect_relative_displacements": [
+        29,
+        29,
+        26
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/vertical/stitched.png",
+        "size": [
+          96,
+          156
+        ],
+        "png_sha256": "b01bc9399f6386cc172496d5b02497c41401b4f5dbe3a1069c5770ec31ac1de7",
+        "rgb_sha256": "32690245b536b67a98c2c3314278cfa5d6db39d4386e1832fd86c4af9cbccb8d"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "upward",
+      "axis": "vertical",
+      "initial_direction": "reverse",
+      "frames": [
+        {
+          "path": "scroll-vectors/upward/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "f077c5aa068b79805e9b03213f8a902c196388107964f226bdb7cb48571e2fb9",
+          "rgb_sha256": "3ef86dffc79d826fe3d9fd15be81e874de7c7c3273a2f8c3d1dd8d9a74f6aa48",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/upward/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "cd3f61a54a06873882a505d97ebfc7a4e79898b6a5c6ad2ec724a6a0b9d5800b",
+          "rgb_sha256": "621bb64e428d89dcca7ec472812eb4bfcb9ec7bd2c8e15154a81d77d71b0e5c2",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/upward/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "5f203f873b378ce5fc8eb9aaec55e34078acc85da21a91d8ab61f9ebe233baa5",
+          "rgb_sha256": "618bb4bcf76d617e890a5946b11f6ef30e53a1043f4119d985cdd7bccde9d4b6",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/upward/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 600
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        84,
+        57,
+        27,
+        0
+      ],
+      "expect_relative_displacements": [
+        -27,
+        -30,
+        -27
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/upward/stitched.png",
+        "size": [
+          96,
+          156
+        ],
+        "png_sha256": "b01bc9399f6386cc172496d5b02497c41401b4f5dbe3a1069c5770ec31ac1de7",
+        "rgb_sha256": "32690245b536b67a98c2c3314278cfa5d6db39d4386e1832fd86c4af9cbccb8d"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "horizontal",
+      "axis": "horizontal",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/horizontal/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/horizontal/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "3159094fa762f948af05b136e534d3997aab5988aa217cdf1089e311fea5a784",
+          "rgb_sha256": "50f90de935a2e9190b572ea8b787351d823a8e672fb42169a089f66f6801519e",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/horizontal/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "0d6c0274d90f8a2441b4fc40721b6f7c3a2bd18145b2b0d781cd0b98c4ff52c6",
+          "rgb_sha256": "7ffd60b7b89790313a8c22a8172569b415a07ac7e9985c49e056401409a8434c",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/horizontal/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "60d7941f0a68895d7b4bc4d2fc9eabe7d7712524e92fef4fcc04617bb42d8045",
+          "rgb_sha256": "7bfd75a026e68b98c3dd068661cac046a5487b683feecb487ed6bc2e53438355",
+          "timestamp_ms": 600
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        32,
+        67,
+        95
+      ],
+      "expect_relative_displacements": [
+        32,
+        35,
+        28
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/horizontal/stitched.png",
+        "size": [
+          191,
+          72
+        ],
+        "png_sha256": "fa9dfb3c41b94f7fbb190797947674522bfc87dab693fcb7f3e6eb8348f39d7e",
+        "rgb_sha256": "e9142a5eb1d71b64a1bed75010ebfbdc81fac922af298e54db05864df950ba3c"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "sticky-header",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/sticky-header/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "e5ebed02bc4cb8eb385b8d9f4052ef3b7175e448779abfa8f2dc868ae21157a1",
+          "rgb_sha256": "80016a8d8e0fb2aa4616a971d27978153978248cb3f5275f7c5b92dc63a1be00",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/sticky-header/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "e9eed993b4fece451cb215f1906c5686fe358eeab3a75feefef77e94c7ffaa9d",
+          "rgb_sha256": "e574d2e3c24ad5495cce9b674c5275cea7f534b78275159a7d1dd732ca69cb55",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/sticky-header/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "111385ea9f35c32b3cff777ecc060c7f0efee3928720e20158020a4dc9ca243f",
+          "rgb_sha256": "c161b40a3ba399a242909f396d463c8a70d8583b467978fec4772b6a926abe8f",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/sticky-header/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "d42d65592873c155c121dc3a2595359ce09bc76310939ed904bfe4beeafd9138",
+          "rgb_sha256": "f4651e916d20694207413f31c86ae1792fc6f294f639c5f9ae2da81f29eaf666",
+          "timestamp_ms": 600
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        9,
+        96,
+        63
+      ],
+      "expect_offsets": [
+        0,
+        27,
+        53,
+        80
+      ],
+      "expect_relative_displacements": [
+        27,
+        26,
+        27
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/sticky-header/stitched.png",
+        "size": [
+          96,
+          152
+        ],
+        "png_sha256": "89dfb39f5612cff43636f46eb1778b35cc0f3629d7056c53be1b72282579596c",
+        "rgb_sha256": "10c19f29e846c825948d2395d69d5a76081bc0bf9510b0d5a9485bc9c811b423"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "animated-sidebar",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/animated-sidebar/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "ffded433d2c9d20bf8ab0af27a8817c9ea59da3ec8b7071fb2f54fe003715edd",
+          "rgb_sha256": "982d12df9106406e7a1ea1fa4a39f8baae17e48533b1355c0298de6ea0a66fed",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/animated-sidebar/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "4d3f8b6a6a3c9519b3c0fd5cd5a5714fe46284dc8d6866ec06851c580e3e18e5",
+          "rgb_sha256": "d88671979477052dea47a6832aa2f145bb35621c6bb0cb2c6c821c89b5502064",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/animated-sidebar/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "48efc46accac3c24817355e19515bd9fe8006567963392eaad478baba254ae6b",
+          "rgb_sha256": "37775b89fdc174186a49dc946099048e38955d5b02be48f6df56a0097092bf6a",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/animated-sidebar/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "b9925cb97b8fc2e0e0c13e7cd966faa72f927f683d839f75dd36c06ae81d0f51",
+          "rgb_sha256": "470d2608e8a2b5a9c3179c0201eccff47bbafd09838dd2adafed0f8539abdd7d",
+          "timestamp_ms": 600
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        84,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        31,
+        60,
+        86
+      ],
+      "expect_relative_displacements": [
+        31,
+        29,
+        26
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/animated-sidebar/stitched.png",
+        "size": [
+          84,
+          158
+        ],
+        "png_sha256": "b402aa5c8a4ac565fddcd5d3c28cfb02c2b1292bf776749db8417b61c5c5faa2",
+        "rgb_sha256": "6dd17293a7e43d6daff3029e26ec1297b9cdf75b025ef2aec6c4beec9ea6015e"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "lazy-load",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/lazy-load/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/lazy-load/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "7cfc94501e0f064b42a015f3085639b53b5073b640eea9955e626e735e26b8eb",
+          "rgb_sha256": "ace3017a82ae6cc3d83bacbb918e1375876706ebb0542e2dfd3162ba9d7dc9ee",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/lazy-load/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "7cfc94501e0f064b42a015f3085639b53b5073b640eea9955e626e735e26b8eb",
+          "rgb_sha256": "ace3017a82ae6cc3d83bacbb918e1375876706ebb0542e2dfd3162ba9d7dc9ee",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/lazy-load/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "7cfc94501e0f064b42a015f3085639b53b5073b640eea9955e626e735e26b8eb",
+          "rgb_sha256": "ace3017a82ae6cc3d83bacbb918e1375876706ebb0542e2dfd3162ba9d7dc9ee",
+          "timestamp_ms": 600
+        },
+        {
+          "path": "scroll-vectors/lazy-load/frame-04.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "4c3e29f4f53f942280ff2c8b0013fecd4d99a3b2d4b5a40341c571c9d6cd4280",
+          "rgb_sha256": "c06208be0a3294ee934ac60cf04997722f446657a5b4a49ea28c179cef43c22f",
+          "timestamp_ms": 800
+        },
+        {
+          "path": "scroll-vectors/lazy-load/frame-05.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "2ac97ff1c8041daeac4ed9010c5aba8e1424607ab22455d22ff8c462a9ce6df4",
+          "rgb_sha256": "b4917a63157ecd7b6c1aaa7201224fa8021bb3e27c135d0b5ddab1a9e9e685b5",
+          "timestamp_ms": 1000
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        30,
+        30,
+        30,
+        56,
+        82
+      ],
+      "expect_relative_displacements": [
+        30,
+        0,
+        0,
+        26,
+        26
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/lazy-load/stitched.png",
+        "size": [
+          96,
+          154
+        ],
+        "png_sha256": "11e84de9d2336c55d95481203b277a7f343b5e288d831f87027af2a278d22783",
+        "rgb_sha256": "47df74f59dd31ca3c84517b4e2e4e92a5d57be2685be8db87cb2d500d67a98eb"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "reversal",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/reversal/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/reversal/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "9d2a786d3f1f7b098110b5d11b54cdeea888f7c03a33e09f8b35fbe1356f7e52",
+          "rgb_sha256": "2d3106ce561faebdb551fbc789d2767a1d9d75985070c92020cda2cee84afeef",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/reversal/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "4c3e29f4f53f942280ff2c8b0013fecd4d99a3b2d4b5a40341c571c9d6cd4280",
+          "rgb_sha256": "c06208be0a3294ee934ac60cf04997722f446657a5b4a49ea28c179cef43c22f",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/reversal/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "9d2a786d3f1f7b098110b5d11b54cdeea888f7c03a33e09f8b35fbe1356f7e52",
+          "rgb_sha256": "2d3106ce561faebdb551fbc789d2767a1d9d75985070c92020cda2cee84afeef",
+          "timestamp_ms": 600
+        },
+        {
+          "path": "scroll-vectors/reversal/frame-04.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "4c3e29f4f53f942280ff2c8b0013fecd4d99a3b2d4b5a40341c571c9d6cd4280",
+          "rgb_sha256": "c06208be0a3294ee934ac60cf04997722f446657a5b4a49ea28c179cef43c22f",
+          "timestamp_ms": 800
+        },
+        {
+          "path": "scroll-vectors/reversal/frame-05.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "f077c5aa068b79805e9b03213f8a902c196388107964f226bdb7cb48571e2fb9",
+          "rgb_sha256": "3ef86dffc79d826fe3d9fd15be81e874de7c7c3273a2f8c3d1dd8d9a74f6aa48",
+          "timestamp_ms": 1000
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        28,
+        56,
+        28,
+        56,
+        84
+      ],
+      "expect_relative_displacements": [
+        28,
+        28,
+        -28,
+        28,
+        28
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/reversal/stitched.png",
+        "size": [
+          96,
+          156
+        ],
+        "png_sha256": "b01bc9399f6386cc172496d5b02497c41401b4f5dbe3a1069c5770ec31ac1de7",
+        "rgb_sha256": "32690245b536b67a98c2c3314278cfa5d6db39d4386e1832fd86c4af9cbccb8d"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "horizontal-reversal",
+      "axis": "horizontal",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "449ceeb94ae42d900014ffdf43f72601b297882c2f8649ad5ca5da6d0dfb7b1e",
+          "rgb_sha256": "7c9d65e5b7663dff1231f14c9235e264d791bccac43c91a9ca52c814a2bfb83d",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "3159094fa762f948af05b136e534d3997aab5988aa217cdf1089e311fea5a784",
+          "rgb_sha256": "50f90de935a2e9190b572ea8b787351d823a8e672fb42169a089f66f6801519e",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "722ac17476ed6b628df5025f9617924eff44bd76d928f73f57657d3e4a32cd91",
+          "rgb_sha256": "8295b609b944d5ec12970bbd6eee5a3d98ba3ca33fa130019631b22fed85ba9c",
+          "timestamp_ms": 400
+        },
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-03.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "3159094fa762f948af05b136e534d3997aab5988aa217cdf1089e311fea5a784",
+          "rgb_sha256": "50f90de935a2e9190b572ea8b787351d823a8e672fb42169a089f66f6801519e",
+          "timestamp_ms": 600
+        },
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-04.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "722ac17476ed6b628df5025f9617924eff44bd76d928f73f57657d3e4a32cd91",
+          "rgb_sha256": "8295b609b944d5ec12970bbd6eee5a3d98ba3ca33fa130019631b22fed85ba9c",
+          "timestamp_ms": 800
+        },
+        {
+          "path": "scroll-vectors/horizontal-reversal/frame-05.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "16a76543f8a4ef20492d6a5d3fb3e2e090bf0100a8f351897bd294eaa0e7ef0c",
+          "rgb_sha256": "613eb917d60297388c1ac5b070d943733f5767c03914124a84de2ddfde4f6ea3",
+          "timestamp_ms": 1000
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": [
+        0,
+        32,
+        64,
+        32,
+        64,
+        96
+      ],
+      "expect_relative_displacements": [
+        32,
+        32,
+        -32,
+        32,
+        32
+      ],
+      "expect_outcome": "complete",
+      "expect_stitched": {
+        "path": "scroll-vectors/horizontal-reversal/stitched.png",
+        "size": [
+          192,
+          72
+        ],
+        "png_sha256": "cb6089601a73eefe596082c6eba6a12a5dde59c56d271f69e68d9f42a3a04d2a",
+        "rgb_sha256": "cbc2192009767bc83e17fea9bc6c88f304b792b0998d502e77a298d17610fa6f"
+      },
+      "candidate_displacements": null
+    },
+    {
+      "id": "ambiguous-refusal",
+      "axis": "vertical",
+      "initial_direction": "forward",
+      "frames": [
+        {
+          "path": "scroll-vectors/ambiguous-refusal/frame-00.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "457b19106b90bef3beed5ccf3e717887cb1cfb3717c6b92dd773ffcdd69c1c88",
+          "rgb_sha256": "130b42e56663da063a8b3a01bdbe2a00d4d35ab399e1107385e3dcd6b72274fd",
+          "timestamp_ms": 0
+        },
+        {
+          "path": "scroll-vectors/ambiguous-refusal/frame-01.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "457b19106b90bef3beed5ccf3e717887cb1cfb3717c6b92dd773ffcdd69c1c88",
+          "rgb_sha256": "130b42e56663da063a8b3a01bdbe2a00d4d35ab399e1107385e3dcd6b72274fd",
+          "timestamp_ms": 200
+        },
+        {
+          "path": "scroll-vectors/ambiguous-refusal/frame-02.png",
+          "size": [
+            96,
+            72
+          ],
+          "png_sha256": "457b19106b90bef3beed5ccf3e717887cb1cfb3717c6b92dd773ffcdd69c1c88",
+          "rgb_sha256": "130b42e56663da063a8b3a01bdbe2a00d4d35ab399e1107385e3dcd6b72274fd",
+          "timestamp_ms": 400
+        }
+      ],
+      "moving_content_rect_xywh": [
+        0,
+        0,
+        96,
+        72
+      ],
+      "expect_offsets": null,
+      "expect_relative_displacements": null,
+      "expect_outcome": "refused-ambiguous",
+      "expect_stitched": null,
+      "candidate_displacements": [
+        14,
+        21,
+        28
+      ]
+    }
+  ]
+}

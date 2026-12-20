@@ -1,0 +1,402 @@
+use crate::{
+    Error, Result,
+    geometry::Rect,
+    pixels::{self, IMAGE_BUDGET, Image, View},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::sync::Arc;
+
+mod cloud;
+mod paths;
+mod project_zip;
+mod render;
+pub use cloud::{ellipse_cloud, rectangle_cloud};
+pub use paths::{cloud_arc, smooth_freehand};
+pub use render::{Cubic, Point, arrow_curve, bezier, revision_cloud};
+
+const JSON_LIMIT: usize = 16 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 10_000;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Annotation(pub Map<String, Value>);
+
+impl Annotation {
+    pub fn new(kind: &str) -> Self {
+        Self(Map::from_iter([(
+            "type".into(),
+            Value::String(kind.into()),
+        )]))
+    }
+
+    pub fn field(&self, key: &str) -> Option<&Value> {
+        self.0.get(key).or_else(|| {
+            self.0
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v)
+        })
+    }
+
+    fn number(&self, key: &str, default: f64) -> f64 {
+        self.field(key).and_then(Value::as_f64).unwrap_or(default)
+    }
+    fn string(&self, key: &str) -> &str {
+        self.field(key).and_then(Value::as_str).unwrap_or_default()
+    }
+
+    fn array<const N: usize>(&self, key: &str) -> Option<[f64; N]> {
+        array(self.field(key)?)
+    }
+}
+
+fn array<const N: usize>(value: &Value) -> Option<[f64; N]> {
+    let values = value.as_array()?;
+    let mut out = [0.0; N];
+    if values.len() != N {
+        return None;
+    }
+    for (slot, value) in out.iter_mut().zip(values) {
+        *slot = value.as_f64()?;
+    }
+    Some(out)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Schema {
+    #[serde(default = "version", alias = "Version")]
+    pub version: u32,
+    #[serde(default, alias = "Annotations")]
+    pub annotations: Vec<Annotation>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+fn version() -> u32 {
+    1
+}
+
+impl Default for Schema {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            annotations: Vec::new(),
+            extra: Map::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Project {
+    pub source: Arc<Image>,
+    pub schema: Schema,
+    pub images: Vec<Arc<Image>>,
+}
+
+impl Project {
+    pub fn new(source: Image) -> Self {
+        Self {
+            source: Arc::new(source),
+            schema: Schema::default(),
+            images: Vec::new(),
+        }
+    }
+
+    pub fn load(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > IMAGE_BUDGET {
+            return Err(Error::Limit);
+        }
+        let archive = project_zip::Archive::open(bytes, ENTRY_LIMIT)?;
+        let mut remaining = IMAGE_BUDGET;
+        let mut entry = |name: &str, cap: usize| archive.read(name.as_bytes(), cap, &mut remaining);
+        let mut schema: Schema = serde_json::from_slice(&entry("annotations.json", JSON_LIMIT)?)
+            .map_err(|_| Error::InvalidData)?;
+        for mark in &mut schema.annotations {
+            let old = mark
+                .0
+                .keys()
+                .find(|key| key.eq_ignore_ascii_case("dash"))
+                .cloned();
+            if let Some(old) = old {
+                let dash = mark.0.remove(&old);
+                let line = match dash.as_ref().and_then(Value::as_str) {
+                    Some("Dashed") => Some("dashed"),
+                    Some("Dotted") => Some("dotted"),
+                    _ => None,
+                };
+                if let Some(line) =
+                    line.filter(|_| mark.field("lineStyle").is_none_or(Value::is_null))
+                {
+                    mark.0.insert("lineStyle".into(), Value::from(line));
+                }
+            }
+            if mark.string("type") == "text" {
+                if mark.string("style") == "Bold" {
+                    mark.0.insert("bold".into(), Value::Bool(true));
+                }
+                if matches!(mark.string("style"), "Bold" | "Huge") {
+                    mark.0.insert("style".into(), Value::from("Plain"));
+                }
+            }
+        }
+        let count = image_count(&schema)?.max(archive.image_count());
+        if count > ENTRY_LIMIT - 2 {
+            return Err(Error::Limit);
+        }
+        let mut decoded_budget = IMAGE_BUDGET;
+        let mut read_image = |name: &str| -> Result<Arc<Image>> {
+            let bytes = entry(name, IMAGE_BUDGET)?;
+            let shape = bytes.get(16..24).ok_or(Error::InvalidData)?;
+            let w = u32::from_be_bytes(shape[..4].try_into().unwrap());
+            let h = u32::from_be_bytes(shape[4..].try_into().unwrap());
+            let size = u64::from(w)
+                .checked_mul(u64::from(h))
+                .and_then(|n| n.checked_mul(4))
+                .ok_or(Error::Limit)?;
+            if size > decoded_budget as u64 {
+                return Err(Error::Limit);
+            }
+            let image = pixels::decode_png(&bytes)?;
+            decoded_budget -= image.view().width() * image.view().height() * 4;
+            Ok(Arc::new(image))
+        };
+        let source = read_image("source.png")?;
+        let mut images = Vec::with_capacity(count);
+        for index in 0..count {
+            images.push(read_image(&format!("images/{index}.png"))?);
+        }
+        Ok(Self {
+            source,
+            schema,
+            images,
+        })
+    }
+
+    pub fn save(&self) -> Result<Vec<u8>> {
+        if image_count(&self.schema)? > self.images.len() {
+            return Err(Error::InvalidData);
+        }
+        if self.images.len() >= ENTRY_LIMIT - 2 {
+            return Err(Error::Limit);
+        }
+        let mut size = 0usize;
+        for image in std::iter::once(&self.source).chain(&self.images) {
+            let view = image.view();
+            size = size
+                .checked_add(view.width() * view.height() * 4)
+                .ok_or(Error::Limit)?;
+            if size > IMAGE_BUDGET {
+                return Err(Error::Limit);
+            }
+        }
+        let json = serde_json::to_vec_pretty(&self.schema).map_err(|_| Error::InvalidData)?;
+        if json.len() > JSON_LIMIT {
+            return Err(Error::Limit);
+        }
+        let mut archive = project_zip::ProjectZip::default();
+        archive.entry("source.png", |output| {
+            pixels::write_png(self.source.view(), output)
+        })?;
+        archive.entry("annotations.json", |output| {
+            output.write_all(&json).map_err(|_| Error::InvalidData)
+        })?;
+        for (i, image) in self.images.iter().enumerate() {
+            archive.entry(&format!("images/{i}.png"), |output| {
+                pixels::write_png(image.view(), output)
+            })?;
+        }
+        archive.finish()
+    }
+
+    pub fn set_schema(&mut self, schema: Schema) -> Result<()> {
+        if image_count(&schema)? > self.images.len() {
+            return Err(Error::InvalidData);
+        }
+        self.schema = schema;
+        Ok(())
+    }
+
+    pub fn add_image(&mut self, image: Image) -> Result<usize> {
+        if self.images.len() >= ENTRY_LIMIT - 2 {
+            return Err(Error::Limit);
+        }
+        let bytes = |img: &Image| img.view().width() * img.view().height() * 4;
+        let mut total = bytes(&image) + bytes(&self.source);
+        for existing in &self.images {
+            total = total.checked_add(bytes(existing)).ok_or(Error::Limit)?;
+            if total > IMAGE_BUDGET {
+                return Err(Error::Limit);
+            }
+        }
+        if total > IMAGE_BUDGET {
+            return Err(Error::Limit);
+        }
+        let index = self.images.len();
+        self.images.push(Arc::new(image));
+        Ok(index)
+    }
+
+    pub fn append_below(&mut self, capture: View<'_>) -> Result<()> {
+        let original = self.source.view();
+        let width = original.width().max(capture.width());
+        let height = original
+            .height()
+            .checked_add(capture.height())
+            .ok_or(Error::Limit)?;
+        let mut next = Image::new(
+            width.try_into().map_err(|_| Error::Limit)?,
+            height.try_into().map_err(|_| Error::Limit)?,
+        )?;
+        next.blit(original, 0, 0);
+        next.blit(capture, 0, original.height() as i32);
+        self.source = Arc::new(next);
+        Ok(())
+    }
+
+    pub fn canvas_bounds(&self) -> Result<Rect> {
+        const MARGIN: f64 = 16.0;
+        let source = self.source.view().bounds();
+        let (width, height) = (f64::from(source.width), f64::from(source.height));
+        let mut bounds = [0.0, 0.0, width, height];
+        for mark in &self.schema.annotations {
+            if let Some([x, y, w, h]) = render::bounds(mark)? {
+                if x < 0.0 {
+                    bounds[0] = bounds[0].min((x - MARGIN).floor());
+                }
+                if y < 0.0 {
+                    bounds[1] = bounds[1].min((y - MARGIN).floor());
+                }
+                if x + w > width {
+                    bounds[2] = bounds[2].max((x + w + MARGIN).ceil());
+                }
+                if y + h > height {
+                    bounds[3] = bounds[3].max((y + h + MARGIN).ceil());
+                }
+            }
+        }
+        let [x, y, right, bottom] = bounds;
+        if x < f64::from(i32::MIN)
+            || y < f64::from(i32::MIN)
+            || right > f64::from(i32::MAX)
+            || bottom > f64::from(i32::MAX)
+            || (right - x) * (bottom - y) * 4.0 > IMAGE_BUDGET as f64
+        {
+            return Err(Error::Limit);
+        }
+        Ok(Rect {
+            x: x as i32,
+            y: y as i32,
+            width: (right - x) as i32,
+            height: (bottom - y) as i32,
+        })
+    }
+
+    /// Rasterize onto an independent image. Unsupported marks fail the entire export.
+    pub fn flatten(&self, expand: bool) -> Result<Image> {
+        self.flatten_with(expand, |_, _, _| Err(Error::Unsupported))
+    }
+
+    /// A platform renderer may supply shaped text and native visual effects. Redactions
+    /// are always handled by the core, and the callback receives only the rendered image.
+    pub fn flatten_with(
+        &self,
+        expand: bool,
+        mut native: impl FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
+    ) -> Result<Image> {
+        let area = if expand {
+            self.canvas_bounds()?
+        } else {
+            self.source.view().bounds()
+        };
+        let mut output = Image::new(area.width as u32, area.height as u32)?;
+        output.blit(self.source.view(), -area.x, -area.y);
+        let mut marks: Vec<_> = self.schema.annotations.iter().collect();
+        marks.sort_by(|a, b| a.number("z", 0.0).total_cmp(&b.number("z", 0.0)));
+        for mark in marks {
+            match render::draw(&mut output, mark, area, self) {
+                Err(Error::Unsupported) if mark.string("type") != "redact" => {
+                    native(&mut output, mark, area)?
+                }
+                result => result?,
+            }
+        }
+        Ok(output)
+    }
+}
+
+fn image_count(schema: &Schema) -> Result<usize> {
+    if schema.version != 1 {
+        return Err(Error::Unsupported);
+    }
+    let mut count = 0;
+    for mark in &schema.annotations {
+        if let Some(index) = mark.field("image").filter(|v| !v.is_null()) {
+            let index = index.as_u64().ok_or(Error::InvalidData)?;
+            if index >= (ENTRY_LIMIT - 2) as u64 {
+                return Err(Error::Limit);
+            }
+            count = count.max(index as usize + 1);
+        }
+    }
+    Ok(count)
+}
+
+/// Snapshots share unchanged source and embedded images, including across undo/redo.
+pub struct History {
+    current: Project,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    capacity: usize,
+}
+
+impl History {
+    pub fn new(project: Project, capacity: usize) -> Self {
+        Self {
+            current: project,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            capacity,
+        }
+    }
+    pub fn current(&self) -> &Project {
+        &self.current
+    }
+    pub fn apply(&mut self, edit: impl FnOnce(&mut Project) -> Result<()>) -> Result<()> {
+        let mut next = self.current.clone();
+        edit(&mut next)?;
+        if image_count(&next.schema)? > next.images.len() {
+            return Err(Error::InvalidData);
+        }
+        self.undo.push(std::mem::replace(&mut self.current, next));
+        if self.undo.len() > self.capacity {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        Ok(())
+    }
+    pub fn undo(&mut self) -> bool {
+        let Some(project) = self.undo.pop() else {
+            return false;
+        };
+        self.redo
+            .push(std::mem::replace(&mut self.current, project));
+        true
+    }
+    pub fn redo(&mut self) -> bool {
+        let Some(project) = self.redo.pop() else {
+            return false;
+        };
+        self.undo
+            .push(std::mem::replace(&mut self.current, project));
+        true
+    }
+
+    /// Permanently replaces the editable project and drops its undo history.
+    pub fn flatten_destructively(&mut self, expand: bool) -> Result<()> {
+        let flattened = self.current.flatten(expand)?;
+        self.current = Project::new(flattened);
+        self.undo.clear();
+        self.redo.clear();
+        Ok(())
+    }
+}

@@ -1645,7 +1645,8 @@ public partial class App : Application
                 return;
 
             long startingResults = Stopwatch.GetTimestamp();
-            var copy = CaptureService.CopyColorTextAsync(ScreenColorFormats.Hex(color));
+            string copyText = pick.CopyCmyk ? ScreenColorFormats.Cmyk(color) : ScreenColorFormats.Hex(color);
+            var copy = CaptureService.CopyColorTextAsync(copyText);
             var recentColors = _screenColorHistory.Remember(color, save: false);
 
             long startingDisplay = Stopwatch.GetTimestamp();
@@ -1665,7 +1666,7 @@ public partial class App : Application
             {
                 _screenColorHistory.SavePending();
             }
-            await results.FinishHexCopyAsync(copy);
+            await results.FinishInitialCopyAsync(copyText, copy);
         });
 
     private ScreenColorResultsWindow ColorResultsWindow(MonitorPlacement target) =>

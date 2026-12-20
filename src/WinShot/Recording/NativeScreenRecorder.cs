@@ -387,6 +387,7 @@ internal sealed class GpuRecordingPipeline : IDisposable
     }
 
     internal bool Available => _surfaces.Exists(static s => !s.Busy);
+    internal bool DeviceLost => DeviceRemoved(_device);
 
     internal void Write(Mp4Writer writer, long time, long duration)
     {
@@ -675,6 +676,7 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
     // depending on the desktop's contents or the presence of a monitor.
     internal Action<Bitmap>? FrameSource { get; init; }
     internal Action<GpuRecordingPipeline>? GpuFrameSource { get; init; }
+    internal Func<Bitmap?>? WebcamFrameSource { get; init; }
     internal const int CpuQueueLimit = 4;
     internal bool UsedGpu { get; private set; }
 
@@ -727,7 +729,10 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
 
     private void Run(string path)
     {
-        try { Encode(path); }
+        try
+        {
+            if (!Encode(path, allowGpu: true)) Encode(path, allowGpu: false);
+        }
         catch (Exception ex)
         {
             Stop();
@@ -737,21 +742,23 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
         RecordingCompleted?.Invoke(this, path);
     }
 
-    private void Encode(string path)
+    private bool Encode(string path, bool allowGpu)
     {
         var composition = options.Composition;
         var crop = composition.SourceRect;
         int fps = Math.Clamp(options.Fps, 1, 120);
         long Pts(long frame) => frame * TimeSpan.TicksPerSecond / fps;
         using var media = new RecordingMedia();
-        using var camera = options.Webcam.HasValue ? new NativeWebcamCapture(options.Camera) : null;
+        using var camera = options.Webcam.HasValue && WebcamFrameSource == null ? new NativeWebcamCapture(options.Camera) : null;
         using var audio = new NativeAudioCapture(options);
         if (FrameSource == null) DesktopDuplicationCapture.ReleaseResources(2000);
-        using var desktop = OpenDesktop(path, fps, audio.Enabled, out var gpuWriter);
+        Mp4Writer? gpuWriter = null;
+        using var desktop = allowGpu ? OpenDesktop(path, fps, audio.Enabled, out gpuWriter) : null;
         using var cursor = new RecordingCursor();
         using var writer = gpuWriter ?? Mp4Writer.Open(path, options.Output, fps, options.Quality, audio.Enabled);
         var gpu = desktop?.Pipeline;
         UsedGpu = gpu != null;
+        GpuWebcamOverlay? webcam = null;
         Bitmap? canvas = null, scaled = null;
         var tiles = new List<RecordingTile>();
 
@@ -830,6 +837,7 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
                 lock (_gate)
                 {
                     if (_paused || _stopping) continue;
+                    Bitmap? cameraFrame = WebcamFrameSource != null ? WebcamFrameSource() : camera?.CurrentFrame();
                     if (canvas == null)
                     {
                         try
@@ -837,23 +845,36 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
                             if (GpuFrameSource != null) GpuFrameSource(gpu!);
                             else desktop!.Refresh();
                             if (CaptureCursor) cursor.Draw(gpu!, composition);
+                            if (cameraFrame != null && options.Webcam is { } layout)
+                            {
+                                webcam ??= new(gpu!);
+                                webcam.Draw(cameraFrame, crop.Size, layout);
+                            }
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (!gpu!.DeviceLost)
                         {
                             // Preserve the open MP4 and its timestamps if duplication is lost.
                             Log.Info($"Switching to CPU capture: {ex.Message}");
+                            webcam?.Restore();
+                            webcam?.Dispose();
+                            webcam = null;
+                            cursor.Restore(gpu!);
                             desktop!.ReleaseTiles();
                             StartCpuCapture();
                         }
                     }
-                    if (canvas != null) Capture(canvas, tiles, camera, cursor);
+                    if (canvas != null) Capture(canvas, tiles, cameraFrame, cursor);
                     if (gpu != null)
                     {
                         if (canvas != null) Upload(gpu, canvas);
                         next = index + 1;
                         lastEnd = Pts(next);
                         try { gpu.Write(writer, Pts(index), lastEnd - Pts(index)); }
-                        finally { cursor.Restore(gpu); }
+                        finally
+                        {
+                            webcam?.Restore();
+                            cursor.Restore(gpu);
+                        }
                         Interlocked.Increment(ref _frames);
                         continue;
                     }
@@ -875,9 +896,29 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
             audio.Pump(writer, Math.Max(lastEnd, _active.Elapsed.Ticks), flush: true);
             audio.SetRunning(false);
             writer.Finish();
+            return true;
+        }
+        catch (Exception ex) when (gpu?.DeviceLost == true)
+        {
+            if (_frames == 0)
+            {
+                Log.Info($"Recording device lost before the first sample. Retrying with CPU capture: {ex.Message}");
+                lock (_gate)
+                {
+                    _ready = false;
+                    _active.Reset();
+                }
+                return false;
+            }
+            // The open encoder owns NV12 samples from the removed device.
+            // Give the sink a chance to finalize submitted frames for recovery.
+            try { writer.Finish(); }
+            catch (Exception finishError) { Log.Error("Could not finalize the recording after device loss", finishError); }
+            throw;
         }
         finally
         {
+            webcam?.Dispose();
             foreach (var tile in tiles) tile.Dispose();
             scaled?.Dispose();
             canvas?.Dispose();
@@ -887,7 +928,7 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
     private GpuDesktop? OpenDesktop(string path, int fps, bool audio, out Mp4Writer? writer)
     {
         writer = null;
-        if ((FrameSource != null && GpuFrameSource == null) || options.Webcam.HasValue) return null;
+        if (FrameSource != null && GpuFrameSource == null) return null;
         GpuDesktop? desktop = null;
         try
         {
@@ -911,7 +952,7 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
         finally { canvas.UnlockBits(data); }
     }
 
-    private void Capture(Bitmap canvas, List<RecordingTile> tiles, NativeWebcamCapture? camera, RecordingCursor cursor)
+    private void Capture(Bitmap canvas, List<RecordingTile> tiles, Bitmap? cameraFrame, RecordingCursor cursor)
     {
         if (FrameSource != null) FrameSource(canvas);
         else
@@ -920,10 +961,10 @@ internal sealed class NativeScreenRecorder(NativeRecordingOptions options) : IDi
             foreach (var tile in tiles) tile.Draw(g);
         }
         if (CaptureCursor) cursor.Draw(canvas, options.Composition);
-        if (camera != null && options.Webcam is { } layout)
+        if (cameraFrame != null && options.Webcam is { } layout)
         {
             using var g = Graphics.FromImage(canvas);
-            camera.Draw(g, canvas.Size, layout);
+            NativeWebcamCapture.Composite(g, canvas.Size, layout, cameraFrame);
         }
     }
 }

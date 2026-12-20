@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "quiet_zone_modules": 4,
+  "pixels_per_module": 6,
+  "cases": [
+    {
+      "id": "rotation-0",
+      "clockwise_degrees": 0,
+      "expect_text": "WINSHOT-X-QR-01",
+      "image": {
+        "path": "qr-vectors/qr-000.png",
+        "size": [
+          174,
+          174
+        ],
+        "png_sha256": "80793c76a48cffd2a219693bd4b4544ed9e38b7a2a918019a9d52bc4a678b85b",
+        "rgb_sha256": "41cd2e841f5e532027a696036eafc5ace3adf622802ea9ec447063f2a89c496b"
+      }
+    },
+    {
+      "id": "rotation-90",
+      "clockwise_degrees": 90,
+      "expect_text": "WINSHOT-X-QR-01",
+      "image": {
+        "path": "qr-vectors/qr-090.png",
+        "size": [
+          174,
+          174
+        ],
+        "png_sha256": "504fe0036762051cf7bb3f01e335e6f36c36b78ca4b5d5be832727d953c9876c",
+        "rgb_sha256": "466ae1ca3f86f622647410237ce3836a4f80ce6229eebdbb630067b480991169"
+      }
+    },
+    {
+      "id": "rotation-180",
+      "clockwise_degrees": 180,
+      "expect_text": "WINSHOT-X-QR-01",
+      "image": {
+        "path": "qr-vectors/qr-180.png",
+        "size": [
+          174,
+          174
+        ],
+        "png_sha256": "7608cc8120b2a8187c01b42383cf477f3f5a75a9c3b0ac068649d657e072c7eb",
+        "rgb_sha256": "c16d00072849e1370b7bc2d27417919be67df5adf6e75a6865ed494bf9ef5b78"
+      }
+    },
+    {
+      "id": "rotation-270",
+      "clockwise_degrees": 270,
+      "expect_text": "WINSHOT-X-QR-01",
+      "image": {
+        "path": "qr-vectors/qr-270.png",
+        "size": [
+          174,
+          174
+        ],
+        "png_sha256": "a21da62e6ab2d64be747d73e2f39011b375fc35a7843a78ee7adb6996bb69368",
+        "rgb_sha256": "4ccc1252d422fc5ba1636d5f1621e657ca5aa00829f1366a1037bcc06775bb27"
+      }
+    },
+    {
+      "id": "blank",
+      "expect_text": null,
+      "image": {
+        "path": "qr-vectors/blank.png",
+        "size": [
+          174,
+          174
+        ],
+        "png_sha256": "42b1543b4e3e0e32420f08b9451beec62195524d6030e2148804beb66c2621ed",
+        "rgb_sha256": "1786ccfa2dba93436dafa5eea895f80b21788d01adbbab6d475b57db87c7112f"
+      }
+    }
+  ]
+}
