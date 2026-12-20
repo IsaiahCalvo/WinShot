@@ -22,8 +22,12 @@ scripts/build-dmg.sh
 ```
 
 The command writes `dist/WinShot-X-macOS-arm64.dmg` and its `.sha256` file. Local
-builds use ad hoc signing by default. Set `WINSHOT_SIGN_IDENTITY` to use an installed
-Apple Development identity. To prepare a public build, set `DEVELOPER_ID_APP` to
+builds use the sole valid Apple Development identity when available. If several
+exist, set `WINSHOT_SIGN_IDENTITY` to choose one. With none, builds use ad hoc
+signing. Automatic signing checks the existing app in Applications and dist
+before replacing the build. Use `WINSHOT_SIGN_IDENTITY=-` for an explicit ad hoc
+build. Ad hoc builds can lose Screen Recording access on each update.
+To prepare a public build, set `DEVELOPER_ID_APP` to
 your Developer ID Application identity and `NOTARY_PROFILE` to an existing
 `notarytool` keychain profile. The build signs the app and disk image, then
 submits and staples the disk image when a profile is supplied.
@@ -68,6 +72,15 @@ access, and macOS must allow the installed app to record the screen.
 
 For idle measurements on the installed bundle, run
 `scripts/bench-macos.py --app "$HOME/Applications/WinShot X.app" --idle-only --output dist/idle-release.json`.
+
+## When Screen Recording is on but capture is blocked
+
+macOS can keep an entry for an older signature, especially after an ad hoc
+build. Save your work and quit WinShot X. Under System Settings → Privacy &
+Security → Screen & System Audio Recording, remove only the old WinShot X
+entry with −. Click +, press ⇧⌘G, and enter the exact path shown in the
+WinShot X alert. Allow access and reopen that copy. Keep using the same
+signing identity for updates. Changing a shortcut does not change access.
 
 ## Capture and edit
 

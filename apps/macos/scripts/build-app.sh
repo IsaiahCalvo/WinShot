@@ -6,7 +6,7 @@ app="$PWD/dist/WinShot X.app"
 stage="$(mktemp -d "$PWD/dist/.app-build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/WinShot X.app"
-identity="${DEVELOPER_ID_APP:-${WINSHOT_SIGN_IDENTITY:--}}"
+identity="$(scripts/signing-identity.sh)"
 sign_flags=(--timestamp=none)
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     sign_flags=(--options runtime --timestamp)
@@ -36,6 +36,18 @@ for library in "$bundle/Contents/Frameworks/"*.dylib; do
 done
 codesign --force --sign "$identity" "${sign_flags[@]}" --entitlements Entitlements.plist "$bundle" >&2
 codesign --verify --deep --strict --verbose=2 "$bundle" >&2
+# Do not silently replace a certificate-signed app with a different identity.
+if [[ -z "${DEVELOPER_ID_APP:-${WINSHOT_SIGN_IDENTITY:-}}" ]]; then
+    for previous in "$HOME/Applications/WinShot X.app" "/Applications/WinShot X.app" "$app"; do
+        [[ -d "$previous" ]] || continue
+        requirement="$(codesign -dr - "$previous" 2>&1 | sed -n 's/^designated => //p')"
+        [[ -n "$requirement" && "$requirement" != cdhash* ]] || continue
+        if ! codesign --verify -R "=$requirement" "$bundle" 2>/dev/null; then
+            echo "Signing identity differs from $previous. Set WINSHOT_SIGN_IDENTITY explicitly to change it." >&2
+            exit 1
+        fi
+    done
+fi
 if [[ -e "$app" ]]; then mv "$app" "$stage/previous.app"; fi
 if ! mv "$bundle" "$app"; then
     if [[ -e "$stage/previous.app" ]]; then mv "$stage/previous.app" "$app"; fi

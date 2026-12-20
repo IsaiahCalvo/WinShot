@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import ScreenCaptureKit
 
 @MainActor
 enum CapturePermissions {
@@ -48,12 +49,59 @@ enum CapturePermissions {
         }
     }
 
+    // Preflight can be stale. Let ScreenCaptureKit decide on the first capture.
+    // After a denial, avoid triggering another system request until access changes.
+    @MainActor
+    final class ScreenAccess {
+        private var denied = false
+
+        func load<T>(preflight: () -> Bool, discover: () async throws -> T,
+                     recover: () -> Void) async throws -> T {
+            if denied && !preflight() {
+                recover()
+                throw CancellationError()
+            }
+            do {
+                let content = try await discover()
+                denied = false
+                return content
+            } catch let error as NSError where error.domain == SCStreamError.errorDomain
+                    && error.code == SCStreamError.Code.userDeclined.rawValue {
+                denied = true
+                recover()
+                throw CancellationError()
+            }
+        }
+    }
+
+    static func screenRecoveryMessage(appURL: URL) -> String {
+        let path = (appURL.path as NSString).abbreviatingWithTildeInPath
+        return """
+        In System Settings → Privacy & Security → Screen & System Audio Recording, allow WinShot X and reopen it.
+
+        If it’s already on, save your work and quit WinShot X. Remove the old WinShot X entry with −, then use + and press ⇧⌘G to add this copy. Reopen it after you allow access.
+
+        \(path)
+        """
+    }
+
+    static func showScreenRecovery() {
+        let card = NSAlert()
+        card.messageText = "macOS blocked screen capture"
+        card.informativeText = screenRecoveryMessage(appURL: Bundle.main.bundleURL)
+        card.addButton(withTitle: "Open System Settings")
+        card.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if card.runModal() == .alertFirstButtonReturn { Kind.screen.openSettings() }
+    }
+
     static func ensure(_ kind: Kind) async -> Bool {
         if !kind.granted { await offer(kind) }
         return kind.granted
     }
 
     static func offer(_ kind: Kind) async {
+        guard kind != .screen else { showScreenRecovery(); return }
         let card = NSAlert()
         card.messageText = "Allow \(kind.title)"
         card.informativeText = "\(kind.purpose) You can manage access in System Settings."
@@ -64,7 +112,7 @@ enum CapturePermissions {
         switch card.runModal() {
         case .alertFirstButtonReturn:
             switch kind {
-            case .screen: _ = CGRequestScreenCaptureAccess()
+            case .screen: break
             case .accessibility:
                 _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
             case .camera: if !(await awaitAccess(.video)) { kind.openSettings() }

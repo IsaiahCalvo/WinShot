@@ -42,7 +42,7 @@ hdiutil convert "$writable" -format UDZO -imagekey zlib-level=9 -o "$dmg" >&2
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     codesign --sign "$DEVELOPER_ID_APP" --timestamp "$dmg"
 else
-    codesign --sign "${WINSHOT_SIGN_IDENTITY:--}" --timestamp=none "$dmg"
+    codesign --sign "$(scripts/signing-identity.sh)" --timestamp=none "$dmg"
 fi
 codesign --verify --verbose=2 "$dmg"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then

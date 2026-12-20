@@ -45,12 +45,12 @@ struct DesktopLayout {
 
 @MainActor
 enum ScreenCapture {
+    private static let screenAccess = CapturePermissions.ScreenAccess()
+
     static func shareable() async throws -> SCShareableContent {
-        if !CGPreflightScreenCaptureAccess() {
-            await CapturePermissions.offer(.screen)
-            guard CGPreflightScreenCaptureAccess() else { throw CancellationError() }
-        }
-        return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        try await screenAccess.load(preflight: CGPreflightScreenCaptureAccess, discover: {
+            try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        }, recover: CapturePermissions.showScreenRecovery)
     }
 
     static func filter(_ display: SCDisplay, content: SCShareableContent, hideIcons: Bool = false) -> SCContentFilter {
