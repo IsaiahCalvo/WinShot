@@ -262,7 +262,8 @@ final class MediaEditor: NSWindowController {
     private var exportTask: Task<Void, Never>?
     private var timeObserver: Any?
 
-    init(url: URL, gif: Bool, proofImage: CGImage? = nil, report: @escaping (Error) -> Void) {
+    init(url: URL, gif: Bool, proofImage: CGImage? = nil, saveFolder: URL? = nil, report: @escaping (Error) -> Void) {
+        self.saveFolder = saveFolder
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         self.report = report

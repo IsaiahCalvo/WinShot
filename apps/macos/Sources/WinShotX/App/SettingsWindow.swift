@@ -740,27 +740,30 @@ private final class SettingsPage: NSScrollView {
     init(_ stack: NSStackView, size: CGSize) {
         self.stack = stack
         super.init(frame: CGRect(origin: .zero, size: size))
-        stack.frame.size.width = size.width
         drawsBackground = false
         hasVerticalScroller = true
         autohidesScrollers = true
-        let document = TopDown()
-        document.addSubview(stack)
+        let document = TopDown(frame: bounds)
         documentView = document
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor)
+        ])
     }
 
     required init?(coder: NSCoder) { nil }
+
     override func layout() {
         super.layout()
+        guard let document = documentView, contentView.bounds.width > 0 else { return }
+        // The tab view temporarily gives its page a zero frame when switching tabs.
+        // Keep the scroll document sized independently of that intermediate frame.
         let width = contentView.bounds.width
-        guard width > 0 else { return }
-        var frame = stack.frame
-        frame.size.width = width
-        if stack.frame != frame { stack.frame = frame }
-        let height = stack.fittingSize.height
-        let documentFrame = CGRect(x: 0, y: 0, width: width, height: max(height, contentView.bounds.height))
-        if documentView?.frame != documentFrame { documentView?.frame = documentFrame }
-        frame.size.height = height
-        if stack.frame != frame { stack.frame = frame }
+        if document.frame.width != width { document.setFrameSize(CGSize(width: width, height: document.frame.height)) }
+        let height = max(stack.fittingSize.height, contentView.bounds.height)
+        if document.frame.height != height { document.setFrameSize(CGSize(width: width, height: height)) }
     }
 }

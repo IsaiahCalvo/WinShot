@@ -25,6 +25,9 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let processStart: UInt64
     private var status: NSStatusItem?
     private var features: FeatureDelegate?
+    private var launchStart: UInt64?
+    private var menuReady: UInt64?
+    private var hotkeysReady: UInt64?
 
     init(benchmark: Bool, readyPath: String?, editorTrace: String?, processStart: UInt64) {
         startup = StartupContext(enabled: !benchmark)
@@ -34,7 +37,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let launchStart = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+        launchStart = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
         autoreleasepool {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.button?.image = Self.statusIcon()
@@ -48,21 +51,24 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
             NSApp.servicesProvider = self
         }
-        let menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+        menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
         autoreleasepool {
             startup.startHotkeys { [weak self] in self?.loadFeatures()?.runCommand($0.rawValue) }
         }
-        if let readyPath {
-            let stamp = DispatchTime.now().uptimeNanoseconds
-            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp)"
-                .write(toFile: readyPath, atomically: true, encoding: .utf8)
-        }
+        hotkeysReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.async { _ = malloc_zone_pressure_relief(nil, 0) }
+        _ = malloc_zone_pressure_relief(nil, 0)
         if startup.checkForUpdates {
             Task { await Self.checkForUpdate() }
+        }
+        if let readyPath {
+            let stamp = DispatchTime.now().uptimeNanoseconds
+            let icon = status?.button?.image
+            let hasMenuIcon = icon?.isValid == true && icon?.isTemplate == true && icon?.size == NSSize(width: 18, height: 18)
+            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp) \(hotkeysReady ?? stamp) \(hasMenuIcon ? 1 : 0)"
+                .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
     }
 

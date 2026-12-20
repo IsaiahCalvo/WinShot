@@ -187,12 +187,14 @@ final class RustCoreTests: XCTestCase {
             }
             let source = try XCTUnwrap(context.makeImage())
             var session: RustScroll?
+            var frames: [(offset: Int, image: CGImage)] = []
             for offset in [0, 180, 360, 540, 720] {
                 let part = try XCTUnwrap(source.cropping(to: CGRect(x: 0, y: offset, width: 800, height: 600)))
                 view.image = NSImage(cgImage: part, size: frame.size)
                 window.display()
                 try await Task.sleep(for: .milliseconds(180))
                 let captured = try await snapshot.image()
+                frames.append((offset, captured))
                 if let session {
                     XCTAssertEqual(try session.feed(captured), 180)
                 } else {
@@ -202,6 +204,11 @@ final class RustCoreTests: XCTestCase {
             let stitched = try XCTUnwrap(session).finish()
             XCTAssertEqual(stitched.width, 800)
             XCTAssertEqual(stitched.height, 1320)
+            for frame in frames {
+                let crop = try XCTUnwrap(stitched.cropping(to: CGRect(x: 0, y: frame.offset, width: 800, height: 600)))
+                XCTAssertEqual(try RustCore.encodeWebP(crop), try RustCore.encodeWebP(frame.image),
+                               "Stitched pixels differ at scroll offset \(frame.offset)")
+            }
         }
     }
 

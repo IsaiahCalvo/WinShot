@@ -213,7 +213,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
             })
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
-            show(HistoryWindow(store: store, pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
+            show(HistoryWindow(store: store, exportFolder: settings.saveFolder,
+                               pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
         case .open:
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
@@ -465,7 +466,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         menuNeedsItems = true
         let actions = settings.recordingAfter ?? Settings.defaultRecordingActions
         if actions.contains(.copy) { copyRecording(url) }
-        if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, report: report)) }
+        if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, report: report)) }
         if actions.contains(.thumbnail), !quitPending {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
@@ -478,7 +479,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                        save: { [weak self] in self?.saveRecording(url) },
                        edit: { [weak self] in
                            guard let self else { return }
-                           show(MediaEditor(url: url, gif: gif, report: report))
+                           show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, report: report))
                        }, pin: { [weak self] in self?.pin(frame) }, text: { [weak self] in self?.recognize(frame) })
         }
     }
@@ -650,7 +651,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 let (project, timings) = loaded.withLockUnchecked { $0! }
                 for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
                 showEditor(try project.get(), url: url, window: window, profile: profile)
-            case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, report: report))
+            case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, saveFolder: settings.saveFolder, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
                     throw WinShotError.message("Could not read this image.")
@@ -680,7 +681,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let window = window ?? takeEditorWindow(url: url, profile: profile)
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
-                                      inverseArrow: settings.inverseArrow ?? false,
+                                      inverseArrow: settings.inverseArrow ?? false, saveFolder: settings.saveFolder,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         windows.removeAll { $0.window?.isVisible != true }
         windows.append(editor)

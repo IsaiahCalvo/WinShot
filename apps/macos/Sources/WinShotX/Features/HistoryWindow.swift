@@ -5,6 +5,7 @@ import ImageIO
 @MainActor
 final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate {
     private let store: LocalStore
+    private let exportFolder: URL?
     private let open: (URL) -> Void
     private let pin: (CGImage) -> Void
     private var items: [HistoryItem] = []
@@ -23,8 +24,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private var selectionActions: NSStackView?
     private var more: ChromeButton?
 
-    init(store: LocalStore, pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
+    init(store: LocalStore, exportFolder: URL? = nil, pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
         self.store = store
+        self.exportFolder = exportFolder
         self.open = open
         self.pin = pin
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
@@ -300,6 +302,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
+        panel.directoryURL = exportFolder
         panel.prompt = "Export"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let folder = panel.url else { return }

@@ -27,11 +27,16 @@ def command(*args, timeout=45):
     return run.stdout.strip()
 
 
-def resources(pid):
+def resource_snapshot(pid):
     # These fields follow the UUID in macOS RUSAGE_INFO_V0.
     data = (ctypes.c_uint64 * 64)()
     if LIBPROC.proc_pid_rusage(pid, 0, data):
         raise OSError(ctypes.get_errno(), "proc_pid_rusage")
+    return data
+
+
+def resources(pid):
+    data = resource_snapshot(pid)
     return {
         "cpu_ns": data[2] + data[3],
         "package_idle_wakeups": data[4],
@@ -65,11 +70,15 @@ def launch(app, ready, profile, no_hotkeys):
             trial = {"elapsed_ms": (timestamp - started) / 1e6, "registered_hotkeys": registered,
                      "hotkey_conflicts": conflicts}
             if phases:
-                process_start, will_finish, menu_ready = phases
+                process_start, will_finish, menu_ready, *remaining = phases
+                hotkeys_ready = remaining[0] if remaining else timestamp
                 trial.update({"request_to_swift_entry_ms": (process_start - started) / 1e6,
                               "swift_entry_to_appkit_delegate_ms": (will_finish - process_start) / 1e6,
                               "status_item_menu_and_services_ms": (menu_ready - will_finish) / 1e6,
-                              "hotkey_registration_ms": (timestamp - menu_ready) / 1e6})
+                              "hotkey_registration_ms": (hotkeys_ready - menu_ready) / 1e6,
+                              "after_hotkey_registration_ms": (timestamp - hotkeys_ready) / 1e6})
+                if len(remaining) > 1:
+                    trial["menu_icon_assigned"] = bool(remaining[1])
             return pid, trial
         time.sleep(0.01)
     raise RuntimeError("App did not report menu-bar readiness within 10 seconds.")
@@ -150,6 +159,38 @@ def idle_window(pid, samples, duration):
         result[name] = {"window_seconds": elapsed / 1e9, **delta,
                         "cpu_percent_one_core": 100 * delta["cpu_ns"] / elapsed}
     return result
+
+
+def measure_idle(app, duration):
+    """Launch a fresh app and sample peak footprint and CPU in back-to-back windows."""
+    executable = app / "Contents/MacOS/WinShotX"
+    if subprocess.run(["/usr/bin/pgrep", "-f", "^" + re.escape(str(executable))],
+                      stdout=subprocess.DEVNULL).returncode == 0:
+        raise RuntimeError("Quit the running WinShot app before measuring a fresh launch.")
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        pid, ready = launch(app, work / "ready", work / "editor", False)
+        try:
+            windows = []
+            for label in ("initial", "settled"):
+                start = time.monotonic_ns()
+                before = resource_snapshot(pid)
+                peak = before[9]
+                while True:
+                    remaining = (duration * 1e9 - (time.monotonic_ns() - start)) / 1e9
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(1, remaining))
+                    peak = max(peak, resource_snapshot(pid)[9])
+                end = resource_snapshot(pid)
+                elapsed = time.monotonic_ns() - start
+                cpu = 100 * (end[2] + end[3] - before[2] - before[3]) / elapsed
+                windows.append({"window": label, "seconds": elapsed / 1e9, "cpu_percent_one_core": cpu,
+                                "footprint_peak_sample_mib": max(peak, end[9]) / MIB,
+                                "footprint_end_mib": end[9] / MIB})
+            return {"app": str(app), "launch": ready, "idle": windows}
+        finally:
+            quit_benchmark(pid)
 
 
 def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleanshot_app):
@@ -242,7 +283,7 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
         },
         "launch": {
             "method": "Fresh processes via Launch Services, with the OS file cache left in place",
-            "ready_marker": "Status item and initial menu assigned; global hotkey registrations attempted.",
+            "ready_marker": "Status item assigned, hotkeys attempted, and the launch callback reached readiness.",
             "times_ms": launch_times, "first_ms": launch_times[0], "median_ms": statistics.median(launch_times),
             "trials": launches,
         },
@@ -293,6 +334,7 @@ def main():
     parser.add_argument("--app", type=Path, default=Path(__file__).resolve().parents[1] / "dist/WinShot X.app")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--idle-seconds", type=float, default=60)
+    parser.add_argument("--idle-only", action="store_true", help="Measure two idle windows with real hotkeys and quit.")
     parser.add_argument("--launch-trials", type=int, default=5)
     parser.add_argument("--no-hotkeys", action="store_true", help="Skip hotkey registration and settings for diagnostic runs.")
     parser.add_argument("--editor-fixture", type=Path, help="Use the same v1 fixture as a prior measurement.")
@@ -302,7 +344,12 @@ def main():
     if args.idle_seconds <= 0 or args.launch_trials < 1:
         parser.error("Use a positive idle interval and at least one launch trial.")
     fixture = args.editor_fixture.resolve() if args.editor_fixture else None
-    data = measure(args.app.resolve(), args.idle_seconds, args.launch_trials, args.no_hotkeys, fixture, args.shottr_app, args.cleanshot_app)
+    if args.idle_only:
+        if args.no_hotkeys:
+            parser.error("--idle-only measures the app with real hotkeys.")
+        data = measure_idle(args.app.resolve(), args.idle_seconds)
+    else:
+        data = measure(args.app.resolve(), args.idle_seconds, args.launch_trials, args.no_hotkeys, fixture, args.shottr_app, args.cleanshot_app)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(data, indent=2) + "\n"
     args.output.write_text(encoded)

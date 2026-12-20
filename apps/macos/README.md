@@ -61,6 +61,14 @@ use, on a second open in the same process, and on a cold Launch Services open.
 The benchmark samples Shottr and CleanShot X during the same idle windows when
 they are already running.
 
+Run `scripts/verify-release.sh` from the desktop session to test the installed
+bundle and DMG. Quit WinShot X first. The runner uses a temporary profile for
+settings and capture history. The runner needs Accessibility and Screen Recording
+access, and macOS must allow the installed app to record the screen.
+
+For idle measurements on the installed bundle, run
+`scripts/bench-macos.py --app "$HOME/Applications/WinShot X.app" --idle-only --output dist/idle-release.json`.
+
 ## Capture and edit
 
 Open the menu bar icon or use a default Control+Shift+number shortcut. Region
