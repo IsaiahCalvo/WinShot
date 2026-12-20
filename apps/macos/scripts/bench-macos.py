@@ -5,6 +5,7 @@ import argparse
 import ctypes
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -62,9 +63,10 @@ def launch(app, ready, profile, no_hotkeys):
     arguments = ["/usr/bin/open", "-g", "-n", str(app), "--args", "--ready-file", str(ready), "--editor-profile", str(profile)]
     if no_hotkeys:
         arguments.append("--benchmark-no-hotkeys")
-    started = time.monotonic_ns()
+    # DispatchTime in the app uses uptime, which excludes system sleep.
+    started = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
     command(*arguments)
-    while time.monotonic_ns() - started < 10_000_000_000:
+    while time.clock_gettime_ns(time.CLOCK_UPTIME_RAW) - started < 10_000_000_000:
         if ready.exists():
             pid, timestamp, registered, conflicts, *phases = map(int, ready.read_text().split())
             trial = {"elapsed_ms": (timestamp - started) / 1e6, "registered_hotkeys": registered,
@@ -161,7 +163,7 @@ def idle_window(pid, samples, duration):
     return result
 
 
-def measure_idle(app, duration):
+def measure_idle(app, duration, no_hotkeys=False):
     """Launch a fresh app and sample peak footprint and CPU in back-to-back windows."""
     executable = app / "Contents/MacOS/WinShotX"
     if subprocess.run(["/usr/bin/pgrep", "-f", "^" + re.escape(str(executable))],
@@ -169,7 +171,7 @@ def measure_idle(app, duration):
         raise RuntimeError("Quit the running WinShot app before measuring a fresh launch.")
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        pid, ready = launch(app, work / "ready", work / "editor", False)
+        pid, ready = launch(app, work / "ready", work / "editor", no_hotkeys)
         try:
             windows = []
             for label in ("initial", "settled"):
@@ -191,6 +193,51 @@ def measure_idle(app, duration):
             return {"app": str(app), "launch": ready, "idle": windows}
         finally:
             quit_benchmark(pid)
+
+
+def measure_matched_capture(app, trials, output):
+    """Run the release capture path and Apple's CLI against the same live desktop."""
+    command("/usr/bin/codesign", "--verify", "--deep", "--strict", str(app))
+    with tempfile.TemporaryDirectory(prefix="winshot-png-", dir=output.parent) as directory:
+        filesystem = command("/bin/df", "-T", "apfs", directory)
+        if len(filesystem.splitlines()) < 2:
+            raise RuntimeError("Matched capture trials must write to APFS.")
+        macos = Path(__file__).resolve().parents[1]
+        env = {**os.environ, "WINSHOT_MATCHED_CAPTURE_DIR": directory,
+               "WINSHOT_MATCHED_CAPTURE_TRIALS": str(trials)}
+        subprocess.run(["/usr/bin/swift", "test", "--package-path", str(macos), "-c", "release",
+                        "--filter", "FastCapturePNGTests/testMatchedLiveCapturePNG"],
+                       env=env, check=True, timeout=300)
+        rows = json.loads((Path(directory) / "trials.json").read_text())
+    capture = {}
+    for width in (1920, 800):
+        capture[str(width)] = {}
+        for tool in ("winshot", "apple"):
+            group = [row for row in rows if row["width"] == width and row["tool"] == tool]
+            if [row["trial"] for row in group] != list(range(1, trials + 1)):
+                raise RuntimeError(f"Incomplete {width}-pixel {tool} sample.")
+            keys = ["elapsed_ms", "bytes"]
+            if tool == "winshot":
+                keys += ["acquire_ms", "encode_ms", "atomic_write_ms"]
+            capture[str(width)][tool] = {
+                key: summarize_trials([row[key] for row in group]) for key in keys
+            }
+    idle = measure_idle(app, 30, no_hotkeys=True)
+    logical, allocated = bundle_size(app)
+    return {
+        "commit": command("/usr/bin/git", "-C", str(macos), "rev-parse", "HEAD"),
+        "chip": command("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"),
+        "os_build": command("/usr/bin/sw_vers", "-buildVersion"),
+        "capture": capture,
+        "trials": rows,
+        "bundle": {"logical_bytes": logical, "allocated_bytes": allocated,
+                   "executable_bytes": (app / "Contents/MacOS/WinShotX").stat().st_size},
+        "idle": idle,
+    }
+
+
+def summarize_trials(values):
+    return {"median": statistics.median(values), "p95": sorted(values)[math.ceil(len(values) * .95) - 1]}
 
 
 def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleanshot_app):
@@ -335,6 +382,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--idle-seconds", type=float, default=60)
     parser.add_argument("--idle-only", action="store_true", help="Measure two idle windows with real hotkeys and quit.")
+    parser.add_argument("--matched-capture-trials", type=int,
+                        help="Run paired live capture trials per size and two 30-second idle windows.")
     parser.add_argument("--launch-trials", type=int, default=5)
     parser.add_argument("--no-hotkeys", action="store_true", help="Skip hotkey registration and settings for diagnostic runs.")
     parser.add_argument("--editor-fixture", type=Path, help="Use the same v1 fixture as a prior measurement.")
@@ -344,13 +393,17 @@ def main():
     if args.idle_seconds <= 0 or args.launch_trials < 1:
         parser.error("Use a positive idle interval and at least one launch trial.")
     fixture = args.editor_fixture.resolve() if args.editor_fixture else None
-    if args.idle_only:
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.matched_capture_trials is not None:
+        if args.idle_only or args.matched_capture_trials < 1:
+            parser.error("Use a positive capture trial count without --idle-only.")
+        data = measure_matched_capture(args.app.resolve(), args.matched_capture_trials, args.output.resolve())
+    elif args.idle_only:
         if args.no_hotkeys:
             parser.error("--idle-only measures the app with real hotkeys.")
         data = measure_idle(args.app.resolve(), args.idle_seconds)
     else:
         data = measure(args.app.resolve(), args.idle_seconds, args.launch_trials, args.no_hotkeys, fixture, args.shottr_app, args.cleanshot_app)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(data, indent=2) + "\n"
     args.output.write_text(encoded)
     print(encoded, end="")

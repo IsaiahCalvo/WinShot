@@ -6,6 +6,85 @@ import zlib
 @testable import WinShotX
 
 final class FastCapturePNGTests: XCTestCase {
+    @MainActor
+    func testMatchedLiveCapturePNG() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let directory = environment["WINSHOT_MATCHED_CAPTURE_DIR"] else {
+            throw XCTSkip("Run this benchmark through bench-macos.py.")
+        }
+        let trials = try XCTUnwrap(environment["WINSHOT_MATCHED_CAPTURE_TRIALS"].flatMap(Int.init))
+        guard CGPreflightScreenCaptureAccess() else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let display = CGMainDisplayID()
+        let bounds = CGDisplayBounds(display)
+        XCTAssertEqual(bounds, CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        let work = URL(fileURLWithPath: directory, isDirectory: true)
+        var results = [LiveTrial]()
+        for (width, height, region) in [(1920, 1080, nil as CGRect?),
+                                        (800, 600, CGRect(x: 100, y: 100, width: 800, height: 600))] {
+            let output = work.appendingPathComponent("trial.png")
+            for index in -4..<trials {
+                for apple in (index.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                    let start = DispatchTime.now().uptimeNanoseconds
+                    let image: CGImage?
+                    let captured: UInt64
+                    let encoded: UInt64
+                    if apple {
+                        let process = Process()
+                        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                        process.arguments = ["-x", "-D", "1", "-t", "png"]
+                            + (region == nil ? [] : ["-R", "100,100,800,600"]) + [output.path]
+                        try process.run()
+                        process.waitUntilExit()
+                        guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+                        image = nil
+                        captured = start
+                        encoded = start
+                    } else {
+                        let capture = await ScreenCapture.directSnapshot(displayID: display, pixels: region)
+                        captured = DispatchTime.now().uptimeNanoseconds
+                        guard let capture else { throw CocoaError(.fileReadUnknown) }
+                        image = capture
+                        let png = try FastPNGEncoder.capturePNG(capture)
+                        encoded = DispatchTime.now().uptimeNanoseconds
+                        try png.write(to: output, options: .atomic)
+                    }
+                    let end = DispatchTime.now().uptimeNanoseconds
+
+                    let png = try Data(contentsOf: output)
+                    try FileManager.default.removeItem(at: output)
+                    let decoded = try decode(png)
+                    guard decoded.width == width, decoded.height == height else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    if let image {
+                        let space = try XCTUnwrap(image.colorSpace)
+                        guard try pixels(decoded, space: space) == pixels(image, space: space) else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                    }
+                    if index >= 0 {
+                        results.append(LiveTrial(tool: apple ? "apple" : "winshot", trial: index + 1,
+                                                 width: width, height: height, bytes: png.count,
+                                                 elapsed_ms: Double(end - start) / 1e6,
+                                                 acquire_ms: apple ? nil : Double(captured - start) / 1e6,
+                                                 encode_ms: apple ? nil : Double(encoded - captured) / 1e6,
+                                                 atomic_write_ms: apple ? nil : Double(end - encoded) / 1e6))
+                    }
+                }
+            }
+        }
+        try JSONEncoder().encode(results).write(to: work.appendingPathComponent("trials.json"), options: .atomic)
+    }
+
+    private struct LiveTrial: Encodable {
+        let tool: String
+        let trial, width, height, bytes: Int
+        let elapsed_ms: Double
+        let acquire_ms, encode_ms, atomic_write_ms: Double?
+    }
+
     func testPaddedOpaqueRowsRoundTripThroughImageIO() throws {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let image = try fixture(space: space, alpha: .premultipliedFirst)
