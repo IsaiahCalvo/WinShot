@@ -14,23 +14,37 @@ fi
 app="$(scripts/build-app.sh)"
 [[ -d "$app" ]] || { echo "The app build did not produce a bundle." >&2; exit 1; }
 stage="$(mktemp -d "$PWD/dist/.dmg-build.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+mount="$stage/mounted"
+mounted=false
+cleanup() {
+    if $mounted; then hdiutil detach "$mount" >&2 || return; fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 mkdir "$stage/volume"
 ditto "$app" "$stage/volume/WinShot X.app"
 ln -s /Applications "$stage/volume/Applications"
+cp "$app/Contents/Resources/AppIcon.icns" "$stage/volume/.VolumeIcon.icns"
 
 name=WinShot-X-macOS-arm64.dmg
 dmg="$stage/$name"
-hdiutil create -srcfolder "$stage/volume" -volname "WinShot X" -fs HFS+ -format UDZO \
-    -imagekey zlib-level=9 -ov "$dmg" >&2
+writable="$stage/writable.dmg"
+hdiutil create -srcfolder "$stage/volume" -volname "WinShot X" -fs HFS+ -format UDRW "$writable" >&2
+mkdir "$mount"
+hdiutil attach -nobrowse -mountpoint "$mount" "$writable" >&2
+mounted=true
+SetFile -a C "$mount"
+[[ "$(GetFileInfo -a "$mount")" == *C* ]]
+hdiutil detach "$mount" >&2
+mounted=false
+hdiutil convert "$writable" -format UDZO -imagekey zlib-level=9 -o "$dmg" >&2
 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     codesign --sign "$DEVELOPER_ID_APP" --timestamp "$dmg"
-    codesign --verify --verbose=2 "$dmg"
-elif [[ -n "${WINSHOT_SIGN_IDENTITY:-}" ]]; then
-    codesign --sign "$WINSHOT_SIGN_IDENTITY" --timestamp=none "$dmg"
-    codesign --verify --verbose=2 "$dmg"
+else
+    codesign --sign "${WINSHOT_SIGN_IDENTITY:--}" --timestamp=none "$dmg"
 fi
+codesign --verify --verbose=2 "$dmg"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     profile=(--keychain-profile "$NOTARY_PROFILE")
     if [[ -n "${NOTARY_KEYCHAIN:-}" ]]; then profile+=(--keychain "$NOTARY_KEYCHAIN"); fi

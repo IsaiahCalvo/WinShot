@@ -25,6 +25,9 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let processStart: UInt64
     private var status: NSStatusItem?
     private var features: FeatureDelegate?
+    private var launchStart: UInt64?
+    private var menuReady: UInt64?
+    private var hotkeysReady: UInt64?
 
     init(benchmark: Bool, readyPath: String?, editorTrace: String?, processStart: UInt64) {
         startup = StartupContext(enabled: !benchmark)
@@ -34,7 +37,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        let launchStart = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+        launchStart = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
         autoreleasepool {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.button?.image = Self.statusIcon()
@@ -48,43 +51,37 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
             NSApp.servicesProvider = self
         }
-        let menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+        menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
         autoreleasepool {
             startup.startHotkeys { [weak self] in self?.loadFeatures()?.runCommand($0.rawValue) }
         }
+        hotkeysReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = malloc_zone_pressure_relief(nil, 0)
+        if startup.checkForUpdates {
+            Task { await Self.checkForUpdate() }
+        }
         if let readyPath {
             let stamp = DispatchTime.now().uptimeNanoseconds
-            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp)"
+            let icon = status?.button?.image
+            let hasMenuIcon = icon?.isValid == true && icon?.isTemplate == true && icon?.size == NSSize(width: 18, height: 18)
+            try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp) \(hotkeysReady ?? stamp) \(hasMenuIcon ? 1 : 0)"
                 .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        DispatchQueue.main.async { _ = malloc_zone_pressure_relief(nil, 0) }
-        if startup.checkForUpdates {
-            Task { await Self.checkForUpdate() }
-        }
-    }
-
     private static func checkForUpdate() async {
-        struct Release: Decodable { let tag_name: String; let draft: Bool; let prerelease: Bool }
-        let endpoint = URL(string: "https://api.github.com/repos/IsaiahCalvo/WinShot/releases?per_page=100")!
-        guard let (bytes, _) = try? await URLSession.shared.data(from: endpoint),
-              let releases = try? JSONDecoder().decode([Release].self, from: bytes),
-              let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
-        let prefix = "macos-v"
-        let newer = releases.lazy.filter { !$0.draft && !$0.prerelease && $0.tag_name.hasPrefix(prefix) }
-            .map { String($0.tag_name.dropFirst(prefix.count)) }
-            .filter { $0.compare(current, options: .numeric) == .orderedDescending }
-        guard let version = newer.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else { return }
+        guard let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+              let version = try? await ReleaseCheck.newest(after: current) else { return }
         let alert = NSAlert()
         alert.messageText = "WinShot X \(version) is available"
         alert.addButton(withTitle: "View release")
         alert.addButton(withTitle: "Later")
         NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn {
-            let releases = URL(string: "https://github.com/IsaiahCalvo/WinShot/releases/tag/")!
-            NSWorkspace.shared.open(releases.appendingPathComponent(prefix + version))
+            NSWorkspace.shared.open(ReleaseCheck.url(for: version))
         }
     }
 
@@ -135,18 +132,13 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func statusIcon() -> NSImage {
         let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
-            let brackets = NSBezierPath()
-            brackets.lineWidth = 1.5
-            brackets.lineCapStyle = .round
-            for (x, y, dx, dy) in [(2.5, 2.5, 4.0, 4.0), (15.5, 2.5, -4.0, 4.0),
-                                   (2.5, 15.5, 4.0, -4.0), (15.5, 15.5, -4.0, -4.0)] {
-                brackets.move(to: CGPoint(x: x + dx, y: y))
-                brackets.line(to: CGPoint(x: x, y: y))
-                brackets.line(to: CGPoint(x: x, y: y + dy))
-            }
-            NSColor.black.set()
-            brackets.stroke()
-            NSBezierPath(ovalIn: CGRect(x: 7.5, y: 7.5, width: 3, height: 3)).fill()
+            // The region bracket and thumbnail from the Windows mark, without
+            // the blue plate so macOS can tint the template for the menu bar.
+            NSColor.black.setFill()
+            NSBezierPath.fill(CGRect(x: 2, y: 13, width: 7, height: 2))
+            NSBezierPath.fill(CGRect(x: 2, y: 8, width: 2, height: 7))
+            NSBezierPath(roundedRect: CGRect(x: 7, y: 4, width: 9, height: 7),
+                         xRadius: 1.5, yRadius: 1.5).fill()
             return true
         }
         icon.isTemplate = true

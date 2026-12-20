@@ -213,7 +213,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
             })
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
-            show(HistoryWindow(store: store, pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
+            show(HistoryWindow(store: store, exportFolder: settings.saveFolder,
+                               pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
         case .open:
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
@@ -465,7 +466,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         menuNeedsItems = true
         let actions = settings.recordingAfter ?? Settings.defaultRecordingActions
         if actions.contains(.copy) { copyRecording(url) }
-        if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, report: report)) }
+        if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, report: report)) }
         if actions.contains(.thumbnail), !quitPending {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
@@ -478,7 +479,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                        save: { [weak self] in self?.saveRecording(url) },
                        edit: { [weak self] in
                            guard let self else { return }
-                           show(MediaEditor(url: url, gif: gif, report: report))
+                           show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, report: report))
                        }, pin: { [weak self] in self?.pin(frame) }, text: { [weak self] in self?.recognize(frame) })
         }
     }
@@ -533,17 +534,17 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     catch { report(error) }
                 }
                 if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
-                if savePNG { try saveImageData(png) }
+                if savePNG { try saveImageData(png, kind: kind) }
             }
             catch { report(error) }
         }
-        if actions.contains(.save), !savePNG { save(image) }
+        if actions.contains(.save), !savePNG { save(image, kind: kind) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
-            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
+            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image, kind: kind) },
                        edit: { [weak self] in self?.showEditor(Project(source: image)) }, pin: { [weak self] in self?.pin(image) },
                        text: { [weak self] in self?.recognize(image) })
         }
@@ -553,12 +554,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
     }
 
-    private func save(_ image: CGImage) {
-        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image)) } catch { report(error) }
+    private func save(_ image: CGImage, kind: String? = nil) {
+        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind) } catch { report(error) }
     }
 
-    private func saveImageData(_ data: Data) throws {
-        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
+    private func saveImageData(_ data: Data, kind: String?) throws {
+        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename(kind: kind ?? "screenshot"))
         try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }
@@ -650,7 +651,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 let (project, timings) = loaded.withLockUnchecked { $0! }
                 for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
                 showEditor(try project.get(), url: url, window: window, profile: profile)
-            case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, report: report))
+            case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, saveFolder: settings.saveFolder, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
                     throw WinShotError.message("Could not read this image.")
@@ -680,7 +681,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let window = window ?? takeEditorWindow(url: url, profile: profile)
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
-                                      inverseArrow: settings.inverseArrow ?? false,
+                                      inverseArrow: settings.inverseArrow ?? false, saveFolder: settings.saveFolder,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         windows.removeAll { $0.window?.isVisible != true }
         windows.append(editor)

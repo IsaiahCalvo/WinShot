@@ -33,12 +33,14 @@ struct Settings: Codable {
 
     static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
-    func captureFilename(date: Date = .now, id: UUID = UUID()) -> String {
+    func captureFilename(date: Date = .now, id: UUID = UUID(), kind: String = "screenshot") -> String {
         let stamp = date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
         let shortID = String(id.uuidString.prefix(8))
         let template = (filenameTemplate ?? "WinShot {date}-{id}").trimmingCharacters(in: .whitespacesAndNewlines)
         let invalid = CharacterSet(charactersIn: "/:").union(.controlCharacters)
         let filled = template.replacingOccurrences(of: "{date}", with: stamp)
+            .replacingOccurrences(of: "{time}", with: String(stamp.dropFirst(11).prefix(8)))
+            .replacingOccurrences(of: "{kind}", with: kind)
             .replacingOccurrences(of: "{id}", with: shortID)
             .components(separatedBy: invalid).joined(separator: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
@@ -71,10 +73,27 @@ enum ShutterSound: String, Codable, CaseIterable {
     }
 }
 
+enum ScreenCorner: String, Codable, CaseIterable {
+    case topLeft, topRight, bottomLeft, bottomRight
+
+    var isLeft: Bool { self == .topLeft || self == .bottomLeft }
+    var isTop: Bool { self == .topLeft || self == .topRight }
+    var title: String { "\(isTop ? "Top" : "Bottom") \(isLeft ? "left" : "right")" }
+
+    func origin(in bounds: CGRect, size: CGSize, inset: CGFloat, verticalInset: CGFloat? = nil) -> CGPoint {
+        let y = verticalInset ?? inset
+        return CGPoint(x: isLeft ? bounds.minX + inset : bounds.maxX - size.width - inset,
+                       y: isTop ? bounds.maxY - size.height - y : bounds.minY + y)
+    }
+}
+
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
     var timeout = 15
     var sizePercent: Int?
+    var corner: ScreenCorner?
+
+    var placement: ScreenCorner { corner ?? (onLeft ? .bottomLeft : .bottomRight) }
 
     static let standard = Self()
 }

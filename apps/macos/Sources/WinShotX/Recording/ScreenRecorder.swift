@@ -5,6 +5,12 @@ import ScreenCaptureKit
 import VideoToolbox
 import Metal
 
+enum RecordingQuality: String, CaseIterable, Codable {
+    case compact = "Up to 1080p", full = "Up to 4K"
+
+    var maximumPixels: CGFloat { self == .compact ? 1920 : 3840 }
+}
+
 struct RecordingOptions: Codable {
     var fps: Int32
     var ratio: Double?
@@ -14,6 +20,8 @@ struct RecordingOptions: Codable {
     var cursor: Bool
     var clicks: Bool
     var shortcutOverlay: Bool = false
+    var quality: RecordingQuality?
+    var cameraCorner: ScreenCorner?
 
     static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
@@ -47,15 +55,17 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var failure: Error?
     private let interval: CMTime
     private let renderBounds: CGRect
+    private let cameraCorner: ScreenCorner
     private let interrupted: (Error) -> Void
     let url: URL
 
     init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL, interrupted: @escaping (Error) -> Void) throws {
         self.url = url
+        cameraCorner = options.cameraCorner ?? .bottomRight
         self.interrupted = interrupted
         let scale = CGFloat(filter.pointPixelScale)
         let crop = AspectPreset.crop(rect, ratio: options.ratio)
-        let shrink = min(1, 3840 / (max(crop.width, crop.height) * scale))
+        let shrink = min(1, (options.quality ?? .full).maximumPixels / (max(crop.width, crop.height) * scale))
         let width = max(2, Int(crop.width * scale * shrink) / 2 * 2)
         let height = max(2, Int(crop.height * scale * shrink) / 2 * 2)
         interval = CMTime(value: 1, timescale: options.fps)
@@ -230,8 +240,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                     let width = renderBounds.width / 5
                     let scale = width / camera.extent.width
                     let inset = width * 0.08
+                    let size = CGSize(width: width, height: camera.extent.height * scale)
+                    let origin = cameraCorner.origin(in: renderBounds, size: size, inset: inset)
                     frame = camera.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                        .transformed(by: CGAffineTransform(translationX: renderBounds.width - width - inset, y: inset))
+                        .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
                         .composited(over: frame)
                 }
                 if let shortcut {

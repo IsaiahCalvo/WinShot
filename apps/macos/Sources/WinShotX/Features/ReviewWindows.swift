@@ -43,7 +43,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
     private struct Card {
         let panel: NSPanel
         let screen: NSRect
-        let onLeft: Bool
+        let corner: ScreenCorner
         var timeout: Task<Void, Never>?
     }
 
@@ -119,7 +119,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         panel.contentView = card
         let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
         let frame = screen?.visibleFrame ?? .zero
-        cards.insert(Card(panel: panel, screen: frame, onLeft: preferences.onLeft), at: 0)
+        cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement), at: 0)
         if cards.count > 5 {
             let old = cards.removeLast()
             old.timeout?.cancel()
@@ -138,14 +138,14 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
     }
 
     private func positionCards() {
-        var heights: [String: [Bool: CGFloat]] = [:]
+        var heights: [String: [ScreenCorner: CGFloat]] = [:]
         for card in cards {
             let frame = card.screen
             let key = NSStringFromRect(frame)
-            let offset = heights[key]?[card.onLeft] ?? 16
-            card.panel.setFrameOrigin(CGPoint(x: card.onLeft ? frame.minX + 16 : frame.maxX - card.panel.frame.width - 16,
-                                              y: frame.minY + offset))
-            heights[key, default: [:]][card.onLeft] = offset + card.panel.frame.height + 12
+            let offset = heights[key]?[card.corner] ?? 16
+            card.panel.setFrameOrigin(card.corner.origin(in: frame, size: card.panel.frame.size, inset: 16,
+                                                        verticalInset: offset))
+            heights[key, default: [:]][card.corner] = offset + card.panel.frame.height + 12
         }
     }
 

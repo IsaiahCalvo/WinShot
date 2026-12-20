@@ -52,6 +52,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var composer: NSPopover?
     private weak var composerAnchor: NSView?
     private var projectURL: URL?
+    private let saveFolder: URL?
     private let report: (Error) -> Void
 
     final class EditorWindow: NSWindow {
@@ -96,11 +97,12 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     init(project: Project, url: URL? = nil, window: EditorWindow, profile: EditorProfile? = nil,
-         inverseArrow: Bool = false,
+         inverseArrow: Bool = false, saveFolder: URL? = nil,
          pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
         canvas = EditorCanvas(project: project, inverseArrow: inverseArrow)
         projectURL = url
+        self.saveFolder = saveFolder
         self.report = report
         super.init(window: window)
         self.pin = pin
@@ -191,9 +193,12 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                            spacing: 5, mask: [.minXMargin, .maxXMargin])
         center.frame.origin.x = (top.bounds.width - center.frame.width) / 2
         groupStrip.spacing = 3
-        groupStrip.frame.origin = CGPoint(x: center.frame.maxX + 10, y: 8)
-        groupStrip.autoresizingMask = [.minXMargin, .maxXMargin]
+        groupStrip.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(groupStrip)
+        NSLayoutConstraint.activate([
+            groupStrip.leadingAnchor.constraint(equalTo: center.trailingAnchor, constant: 10),
+            groupStrip.bottomAnchor.constraint(equalTo: center.bottomAnchor)
+        ])
 
         let commands = NSMenu()
         commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
@@ -347,7 +352,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 groupStrip.addArrangedSubview(button)
             }
         }
-        groupStrip.setFrameSize(groupStrip.fittingSize)
     }
 
     @objc private func changeZoom(_ sender: NSTextField) {
@@ -555,6 +559,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc private func saveProject() {
         let panel = NSSavePanel()
+        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? saveFolder
         panel.allowedContentTypes = [UTType(filenameExtension: "winshot") ?? .data]
         panel.nameFieldStringValue = projectURL?.lastPathComponent ?? "Capture.winshot"
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -564,6 +569,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc private func exportPNG() {
         let panel = NSSavePanel()
+        panel.directoryURL = saveFolder
         panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Capture.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -579,6 +585,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let panel = NSSavePanel()
+        panel.directoryURL = saveFolder
         panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Sanitized Capture.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -592,6 +599,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc private func exportGIF() {
         let panel = NSSavePanel()
+        panel.directoryURL = saveFolder
         panel.allowedContentTypes = [.gif]
         panel.nameFieldStringValue = "Before and After.gif"
         guard panel.runModal() == .OK, let url = panel.url else { return }

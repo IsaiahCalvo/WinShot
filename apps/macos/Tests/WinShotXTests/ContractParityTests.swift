@@ -680,14 +680,19 @@ extension ContractParityTests {
                 try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == name })
             }
             try button("Quick Access").performClick(nil)
-            try button("Show Quick Access on the left").performClick(nil)
+            let corner = left ? "Bottom left" : "Bottom right"
+            let placement = try XCTUnwrap(views(root, ChromeButton.self)
+                .first { $0.accessibilityLabel() == "Quick Access position: \(corner)" })
+            placement.performClick(nil)
             try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Card size percentage" }).integerValue = percent
             try button("Done").performClick(nil)
             XCTAssertNil(failure)
             let reopened = self.settingsPanel(store)
             let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
             try press("Quick Access", in: reopenedRoot)
-            XCTAssertEqual(try toggle("Show Quick Access on the left", in: reopenedRoot).state, left ? .on : .off)
+            let selected = try XCTUnwrap(views(reopenedRoot, ChromeButton.self)
+                .first { $0.accessibilityLabel() == "Quick Access position: \(corner)" })
+            XCTAssertTrue(selected.selected)
             XCTAssertEqual(views(reopenedRoot, NSTextField.self)
                 .first { $0.accessibilityLabel() == "Card size percentage" }?.integerValue, percent)
             let preferences = try XCTUnwrap(LocalStore(directory: store.directory)
@@ -1093,6 +1098,9 @@ extension ContractParityTests {
             })
         }
         view.image = images[0]
+        let motion = NSView(frame: CGRect(x: 55, y: 175, width: 12, height: 12))
+        motion.wantsLayer = true
+        view.addSubview(motion)
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         try await Task.sleep(for: .milliseconds(180))
@@ -1103,15 +1111,15 @@ extension ContractParityTests {
         let url = try scratch().appendingPathComponent("Synthetic.mp4")
         var recording = RecordingOptions.standard
         recording.cursor = false
-        recording.fps = 30
         var interruption: Error?
         let recorder = try ScreenRecorder(filter: filter, rect: region, options: recording, url: url) { _ in }
         try await recorder.start()
         do {
-            for index in 0..<32 {
-                view.image = images[index / 16]
+            for index in 0..<132 {
+                view.image = images[index / 66]
+                motion.layer?.backgroundColor = NSColor(white: CGFloat(index % 11) / 10, alpha: 1).cgColor
                 window.display()
-                try await Task.sleep(for: .milliseconds(33))
+                try await Task.sleep(for: .milliseconds(8))
             }
         } catch { interruption = error }
         try await recorder.stop(discard: interruption != nil)
@@ -1123,10 +1131,12 @@ extension ContractParityTests {
         let track = try XCTUnwrap(tracks.first)
         let size = try await track.load(.naturalSize)
         let format = try await track.load(.formatDescriptions)
+        let frameRate = try await track.load(.nominalFrameRate)
         let scale = CGFloat(filter.pointPixelScale)
         XCTAssertEqual(size, CGSize(width: Int(region.width * scale) / 2 * 2,
                                     height: Int(region.height * scale) / 2 * 2))
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(format.first)), kCMVideoCodecType_H264)
+        XCTAssertEqual(frameRate, 60, accuracy: 3)
         XCTAssertGreaterThan(duration.seconds, 0.4)
         XCTAssertLessThan(duration.seconds, 2)
         let generator = AVAssetImageGenerator(asset: asset)
