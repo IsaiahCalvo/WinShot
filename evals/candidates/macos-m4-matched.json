@@ -272,5 +272,252 @@
     "expanded_size": 2184925,
     "executable_size": 120064,
     "idle_footprint": 12108448
+  },
+  "round_7_verification": {
+    "tested_base": "7e9965de2a3bc6f9e4c12db289b05bb79e161f65",
+    "status": "trial_rejected",
+    "method": "Each run used the live M4 desktop with four warmup pairs and 50 timed pairs per size, reversing tool order on each pair. WinShot used fresh ScreenCaptureKit captures, in-process PNG encoding and atomic APFS writes. ImageIO decoded every output after timing and verified WinShot pixels against the source frame. Apple time includes CLI startup and exit. Signed app idle samples were taken at the end of two consecutive 30-second windows with hotkeys disabled.",
+    "trial_changes": "Raised the PNG strip worker cap from eight to ten and replaced Swift cross-module optimization with package-wide -Osize for the signed build.",
+    "decision": "The trial exceeded the Round 6 bundle and capture time limits. The live Apple region comparator also shifted between runs. The scored observations above retain the Round 6 evidence.",
+    "live_trials_per_tool_per_size": 50,
+    "pinned_baseline": {
+      "capture": {
+        "1920": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 31.3805835,
+              "p95": 34.113542
+            },
+            "bytes": {
+              "median": 756086.0,
+              "p95": 756138
+            },
+            "acquire_ms": {
+              "median": 20.747562000000002,
+              "p95": 24.126875
+            },
+            "encode_ms": {
+              "median": 9.8334795,
+              "p95": 11.07075
+            },
+            "atomic_write_ms": {
+              "median": 0.405396,
+              "p95": 0.772292
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 135.8251255,
+              "p95": 143.517041
+            },
+            "bytes": {
+              "median": 880853.0,
+              "p95": 880891
+            }
+          },
+          "apple_to_winshot_elapsed_ratio": {
+            "median": 4.328317397284853,
+            "p95": 4.207040154317602
+          }
+        },
+        "800": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 13.088542,
+              "p95": 14.256958
+            },
+            "bytes": {
+              "median": 159557.0,
+              "p95": 159557
+            },
+            "acquire_ms": {
+              "median": 11.284146,
+              "p95": 12.252041
+            },
+            "encode_ms": {
+              "median": 1.5899165,
+              "p95": 1.7095
+            },
+            "atomic_write_ms": {
+              "median": 0.2518955,
+              "p95": 0.301792
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 64.35718750000001,
+              "p95": 72.47675
+            },
+            "bytes": {
+              "median": 186668.0,
+              "p95": 186668
+            }
+          },
+          "apple_to_winshot_elapsed_ratio": {
+            "median": 4.917063145765205,
+            "p95": 5.083605492840759
+          }
+        }
+      },
+      "signed_bundle": {
+        "logical_bytes": 2217586,
+        "allocated_bytes": 2228224,
+        "executable_bytes": 90880
+      },
+      "idle_at_seconds": {
+        "30": {
+          "physical_footprint_bytes": 10961544,
+          "cpu_percent_one_core": 0.0014137987157295878
+        },
+        "60": {
+          "physical_footprint_bytes": 11027080,
+          "cpu_percent_one_core": 6.98723535045118e-05
+        }
+      },
+      "recorded_shottr_to_winshot_ratio": {
+        "expanded_size": 3.2768573575049627,
+        "executable_size": 65.44647887323944,
+        "idle_footprint_30s": 5.639510638282344
+      }
+    },
+    "rejected_trial": {
+      "capture": {
+        "1920": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 30.6864585,
+              "p95": 34.190833
+            },
+            "bytes": {
+              "median": 756089.0,
+              "p95": 756089
+            },
+            "acquire_ms": {
+              "median": 20.7462705,
+              "p95": 24.109625
+            },
+            "encode_ms": {
+              "median": 9.590771,
+              "p95": 11.089459
+            },
+            "atomic_write_ms": {
+              "median": 0.38985400000000003,
+              "p95": 0.59325
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 135.9617085,
+              "p95": 144.874208
+            },
+            "bytes": {
+              "median": 880862.0,
+              "p95": 880862
+            }
+          },
+          "apple_to_winshot_elapsed_ratio": {
+            "median": 4.430674478125261,
+            "p95": 4.23722370262228
+          }
+        },
+        "800": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 14.704479,
+              "p95": 18.75275
+            },
+            "bytes": {
+              "median": 159586.0,
+              "p95": 159586
+            },
+            "acquire_ms": {
+              "median": 13.3653125,
+              "p95": 17.238875
+            },
+            "encode_ms": {
+              "median": 1.227354,
+              "p95": 1.674875
+            },
+            "atomic_write_ms": {
+              "median": 0.2229165,
+              "p95": 0.48875
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 135.4275,
+              "p95": 143.322833
+            },
+            "bytes": {
+              "median": 186704.0,
+              "p95": 186704
+            }
+          },
+          "apple_to_winshot_elapsed_ratio": {
+            "median": 9.20994888700239,
+            "p95": 7.642763488021758
+          }
+        }
+      },
+      "signed_bundle": {
+        "logical_bytes": 2182418,
+        "allocated_bytes": 2191360,
+        "executable_bytes": 90672
+      },
+      "idle_at_seconds": {
+        "30": {
+          "physical_footprint_bytes": 10748552,
+          "cpu_percent_one_core": 0.0013816693400402205
+        },
+        "60": {
+          "physical_footprint_bytes": 10764936,
+          "cpu_percent_one_core": 0.00010048556860354356
+        }
+      },
+      "recorded_shottr_to_winshot_ratio": {
+        "expanded_size": 3.3296614122500823,
+        "executable_size": 65.59661196400212,
+        "idle_footprint_30s": 5.751262495636621
+      }
+    },
+    "acquisition_probe": {
+      "method": "Separate 50-trial probes in alternating order. The sample-buffer access measurement includes locking, reading the address and unlocking its BGRA buffer.",
+      "acquire_median_ms": {
+        "1920": {
+          "direct": 24.0292705,
+          "prepared_image": 43.0051455,
+          "prepared_sample_buffer": 43.356604
+        },
+        "800": {
+          "direct": 16.269208,
+          "prepared_image": 33.708667,
+          "prepared_sample_buffer": 37.3752705
+        }
+      },
+      "sample_buffer_access_median_ms": {
+        "1920": 0.02,
+        "800": 0.017959
+      }
+    },
+    "atomic_write_probe": {
+      "method": "50 standalone writes per method and byte count using reused data buffers. POSIX used a temporary file in the destination directory and rename.",
+      "756086_bytes": {
+        "foundation_ms": {
+          "median": 0.2937915,
+          "p95": 0.856417
+        },
+        "posix_ms": {
+          "median": 0.140292,
+          "p95": 0.9605
+        }
+      }
+    },
+    "verification": {
+      "swift_tests_passed": 166,
+      "swift_test_warnings": 0,
+      "rust_tests_passed": 117,
+      "fixtures_passed": 86,
+      "fixtures_total": 86
+    }
   }
 }
