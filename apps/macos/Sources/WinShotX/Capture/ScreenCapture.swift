@@ -53,9 +53,13 @@ enum ScreenCapture {
         return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
 
-    static func filter(_ display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+    static func filter(_ display: SCDisplay, content: SCShareableContent, hideIcons: Bool = false) -> SCContentFilter {
         let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-        return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+        let finderIcons = hideIcons ? content.windows.filter {
+            $0.owningApplication?.bundleIdentifier == "com.apple.finder" &&
+                $0.windowLayer == Int(CGWindowLevelForKey(.desktopIconWindow))
+        } : []
+        return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: finderIcons)
     }
 
     @MainActor
@@ -126,13 +130,13 @@ enum ScreenCapture {
         return image
     }
 
-    static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil) async throws -> [FrozenDisplay] {
+    static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil, hideIcons: Bool = false) async throws -> [FrozenDisplay] {
         var result: [FrozenDisplay] = []
         for screen in NSScreen.screens {
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
                   id == nil || number.uint32Value == id,
                   let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { continue }
-            let image = try await snapshot(filter(display, content: content))
+            let image = try await snapshot(filter(display, content: content, hideIcons: hideIcons))
             result.append(FrozenDisplay(screen: screen, id: display.displayID, image: image))
         }
         guard !result.isEmpty else { throw WinShotError.message("That display is unavailable.") }
@@ -183,7 +187,7 @@ enum ScreenCapture {
         }
     }
 
-    static func window(_ id: CGWindowID, content: SCShareableContent, withBackground: Bool) async throws -> CGImage {
+    static func window(_ id: CGWindowID, content: SCShareableContent, withBackground: Bool, hideIcons: Bool = false) async throws -> CGImage {
         guard let selected = content.windows.first(where: { $0.windowID == id }) else {
             throw WinShotError.message("The selected window is no longer available.")
         }
@@ -193,7 +197,7 @@ enum ScreenCapture {
         }) else { throw WinShotError.message("The window’s display is unavailable.") }
         let rect = selected.frame.insetBy(dx: -24, dy: -24).intersection(display.frame)
         guard !rect.isEmpty else { throw WinShotError.message("The window is off screen.") }
-        return try await snapshot(filter(display, content: content), rect: rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
+        return try await snapshot(filter(display, content: content, hideIcons: hideIcons), rect: rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
     }
 
     private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }

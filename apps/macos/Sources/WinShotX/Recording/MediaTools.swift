@@ -141,6 +141,68 @@ enum MediaTools {
         session.shouldOptimizeForNetworkUse = true
         try await session.export(to: output, as: .mp4)
     }
+
+    static func mono(_ asset: AVURLAsset, output: URL) async throws {
+        let audio = try await asset.loadTracks(withMediaType: .audio)
+        guard !audio.isEmpty else { try FileManager.default.moveItem(at: asset.url, to: output); return }
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+            throw WinShotError.message("This file has no video track.")
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
+        let videoReader = AVAssetReaderTrackOutput(track: video, outputSettings: nil)
+        let hint = try await video.load(.formatDescriptions).first
+        let videoWriter = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: hint)
+        let audioReader = AVAssetReaderAudioMixOutput(audioTracks: audio, audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false
+        ])
+        let audioWriter = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 96_000
+        ])
+        let streams: [(AVAssetReaderOutput, AVAssetWriterInput)] = [(videoReader, videoWriter), (audioReader, audioWriter)]
+        for (source, sink) in streams {
+            guard reader.canAdd(source), writer.canAdd(sink) else { throw WinShotError.message("Could not prepare mono audio.") }
+            reader.add(source)
+            writer.add(sink)
+        }
+        writer.shouldOptimizeForNetworkUse = true
+        guard writer.startWriting(), reader.startReading() else {
+            writer.cancelWriting()
+            throw writer.error ?? reader.error ?? WinShotError.message("Could not start mono export.")
+        }
+        writer.startSession(atSourceTime: .zero)
+        do {
+            var pending = Set(streams.indices)
+            while !pending.isEmpty {
+                try Task.checkCancellation()
+                for index in pending {
+                    let (source, sink) = streams[index]
+                    guard sink.isReadyForMoreMediaData else { continue }
+                    if let sample = source.copyNextSampleBuffer() {
+                        guard sink.append(sample) else { throw writer.error ?? WinShotError.message("Could not write mono export.") }
+                    } else {
+                        sink.markAsFinished()
+                        pending.remove(index)
+                    }
+                }
+                if writer.status == .failed || reader.status == .failed {
+                    throw writer.error ?? reader.error ?? WinShotError.message("Could not finish mono export.")
+                }
+                if !pending.isEmpty && pending.allSatisfy({ !streams[$0].1.isReadyForMoreMediaData }) {
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            await writer.finishWriting()
+            guard writer.status == .completed else { throw writer.error ?? WinShotError.message("Could not finish mono export.") }
+        } catch {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw error
+        }
+    }
+
 }
 
 @MainActor
@@ -155,6 +217,9 @@ final class MediaEditor: NSWindowController {
     private let speed = NSTextField(string: "1")
     private let loops = NSTextField(string: "0")
     private let ping = NSButton(checkboxWithTitle: "Ping-pong", target: nil, action: nil)
+    private let mono = NSButton(checkboxWithTitle: "Mono", target: nil, action: nil)
+    private let loopPolicy = NSPopUpButton()
+    private var saveFolder: URL?
     private let mute = NSButton(checkboxWithTitle: "Mute", target: nil, action: nil)
     private let quality = NSPopUpButton()
     private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
@@ -163,6 +228,7 @@ final class MediaEditor: NSWindowController {
 
     private let timeline = MediaTimeline()
     private let elapsed = ShippedChrome.label("00:00 / 00:00", size: 12, color: ShippedChrome.muted, mono: true)
+    private let exportStatus = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
     private let summary = ShippedChrome.label("", size: 12, color: ShippedChrome.muted)
     private var playButton: ChromeButton?
     private var exportButton: ChromeButton?
@@ -213,10 +279,13 @@ final class MediaEditor: NSWindowController {
         if !gif {
             transportViews.append(ChromeButton("Save frame", glyph: "Download", width: 100) { [weak self] in self?.framePNG() })
         }
-        transportViews += [elapsed, NSView(), ChromeButton("Fit zoom", glyph: "FitWidth", width: 82) { [weak self] in
-            guard let self else { return }
-            timeline.zoomBy(0, around: 0)
-        }]
+        transportViews += [elapsed, NSView()]
+        if !gif {
+            let fit = ChromeButton("Fit zoom", glyph: "FitWidth", width: 82) { [weak self] in self?.timeline.zoomBy(0, around: 0) }
+            fit.isHidden = true
+            timeline.zoomChanged = { [weak fit] zoomed in fit?.isHidden = !zoomed }
+            transportViews.append(fit)
+        }
         let transport = NSStackView(views: transportViews)
         transport.spacing = 8
         timeline.trim = { [weak self] in self?.setTrim($0, inPoint: $1) }
@@ -236,6 +305,8 @@ final class MediaEditor: NSWindowController {
         quality.setAccessibilityLabel("Quality")
         volume.setAccessibilityLabel("Volume")
         let controls = NSStackView()
+        let secondary = NSStackView()
+        secondary.spacing = 8
         controls.spacing = 8
         func field(_ name: String, _ input: NSTextField, width: CGFloat = 48) {
             controls.addArrangedSubview(ShippedChrome.label(name, size: 11))
@@ -252,18 +323,27 @@ final class MediaEditor: NSWindowController {
             field("FPS", fps, width: 34)
             field("Speed", speed, width: 34)
             controls.addArrangedSubview(ping)
-            field("Repeat", loops, width: 34)
-            loops.toolTip = "0 loops forever. Use -1 for no looping."
+            loopPolicy.addItems(withTitles: ["Loop forever", "Play once", "Repeat…"])
+            loopPolicy.setAccessibilityLabel("Loop behavior")
+            loopPolicy.target = self
+            loopPolicy.action = #selector(changeLoopPolicy)
+            loops.integerValue = 2
+            loops.setAccessibilityLabel("Repeat count")
+            loops.widthAnchor.constraint(equalToConstant: 42).isActive = true
+            loops.isHidden = true
+            secondary.addArrangedSubview(loopPolicy)
+            secondary.addArrangedSubview(loops)
         } else {
             field("Resolution", width, width: 52)
             controls.addArrangedSubview(ShippedChrome.label("Quality", size: 11))
             controls.addArrangedSubview(quality)
             field("FPS", fps, width: 34)
             controls.addArrangedSubview(mute)
-            controls.addArrangedSubview(ShippedChrome.label("Volume", size: 11))
+            controls.addArrangedSubview(mono)
+            secondary.addArrangedSubview(ShippedChrome.label("Volume", size: 11))
             volume.widthAnchor.constraint(equalToConstant: 64).isActive = true
-            controls.addArrangedSubview(volume)
-            controls.addArrangedSubview(ratio)
+            secondary.addArrangedSubview(volume)
+            secondary.addArrangedSubview(ChromeButton("Save to…", width: 84) { [weak self] in self?.chooseFolder() })
         }
         let cancel = ChromeButton("Cancel", width: 70) { [weak window] in window?.performClose(nil) }
         let cancelTask = ChromeButton("Cancel export", width: 98) { [weak self] in self?.exportTask?.cancel() }
@@ -274,7 +354,7 @@ final class MediaEditor: NSWindowController {
         }
         export.makePrimary()
         exportButton = export
-        var footerViews: [NSView] = [NSView(), cancel, cancelTask]
+        var footerViews: [NSView] = [exportStatus, NSView(), cancel, cancelTask]
         if !gif {
             let trim = ChromeButton("Trim only", width: 78) { [weak self] in self?.export(gif: false, passthrough: true) }
             trim.face = ShippedChrome.color(0xFF2A2A2A)
@@ -284,7 +364,7 @@ final class MediaEditor: NSWindowController {
         footerViews.append(export)
         let footer = NSStackView(views: footerViews)
         footer.spacing = 8
-        let stack = NSStackView(views: [stage, transport, timeline, times, controls, footer])
+        let stack = NSStackView(views: [stage, transport, timeline, times, controls, secondary, footer])
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.orientation = .vertical
         stack.alignment = .centerX
@@ -430,8 +510,26 @@ final class MediaEditor: NSWindowController {
                            end: CMTime(seconds: min(hi, duration), preferredTimescale: 600))
     }
 
+    @objc private func changeLoopPolicy() { loops.isHidden = loopPolicy.indexOfSelectedItem != 2 }
+
+    private func chooseFolder() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = saveFolder
+        panel.prompt = "Choose export folder"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK, let folder = panel.url else { return }
+            self?.saveFolder = folder
+            self?.exportStatus.stringValue = folder.lastPathComponent
+        }
+    }
+
     private func location(_ type: UTType, name: String) -> URL? {
         let panel = NSSavePanel()
+        panel.directoryURL = saveFolder
         panel.nameFieldStringValue = name
         panel.allowedContentTypes = [type]
         return panel.runModal() == .OK ? panel.url : nil
@@ -462,8 +560,11 @@ final class MediaEditor: NSWindowController {
             }
             guard let url = location(gif ? .gif : .mpeg4Movie, name: gif ? "Capture.gif" : "Capture.mp4") else { return }
             let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)").appendingPathExtension(gif ? "gif" : "mp4")
-            let playbackSpeed = speed.doubleValue, repeatCount = loops.integerValue
+            let playbackSpeed = speed.doubleValue
+            let repeatCount = [0, -1, min(65535, max(1, loops.integerValue))][max(0, loopPolicy.indexOfSelectedItem)]
             let pingPong = ping.state == .on, includeAudio = mute.state != .on
+            let useMono = !gif && !passthrough && includeAudio && mono.state == .on
+            let stereo = useMono ? temp.deletingPathExtension().appendingPathExtension("stereo.mp4") : temp
             let volume = volume.floatValue
             let presets = [AVAssetExportPresetHighestQuality, AVAssetExportPresetMediumQuality, AVAssetExportPresetLowQuality]
             let quality = presets[max(0, quality.indexOfSelectedItem)]
@@ -471,7 +572,7 @@ final class MediaEditor: NSWindowController {
             exportButton?.isEnabled = false
             trimButton?.isEnabled = false
             cancelExport?.isHidden = false
-            summary.stringValue = "Exporting…"
+            exportStatus.stringValue = "Exporting…"
             exportTask = Task {
                 defer {
                     exportTask = nil
@@ -480,6 +581,7 @@ final class MediaEditor: NSWindowController {
                     cancelExport?.isHidden = true
                     trimFieldsChanged()
                     try? FileManager.default.removeItem(at: temp)
+                    if useMono { try? FileManager.default.removeItem(at: stereo) }
                 }
                 do {
                     if gif {
@@ -494,12 +596,14 @@ final class MediaEditor: NSWindowController {
                         try await session.export(to: temp, as: .mp4)
                     } else {
                         try await MediaTools.video(asset, range: range, fps: Int32(frameRate), width: pixelWidth / 2 * 2,
-                                                   ratio: selectedRatio, audio: includeAudio, volume: volume, quality: quality, output: temp)
+                                                   ratio: selectedRatio, audio: includeAudio, volume: volume, quality: quality, output: stereo)
+                        if useMono { try await MediaTools.mono(AVURLAsset(url: stereo), output: temp) }
                     }
                     try Task.checkCancellation()
                     guard rename(temp.path, url.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-                } catch is CancellationError {}
-                catch { report(error) }
+                    exportStatus.stringValue = "Saved \(url.lastPathComponent)"
+                } catch is CancellationError { exportStatus.stringValue = "Export canceled" }
+                catch { exportStatus.stringValue = "Export failed"; report(error) }
             }
         } catch { report(error) }
     }

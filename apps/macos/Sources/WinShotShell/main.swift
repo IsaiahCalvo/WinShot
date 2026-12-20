@@ -45,6 +45,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.delegate = self
             item.menu = menu
             status = item
+            startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
             NSApp.servicesProvider = self
         }
         let menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }
@@ -60,6 +61,31 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DispatchQueue.main.async { _ = malloc_zone_pressure_relief(nil, 0) }
+        if startup.checkForUpdates {
+            Task { await Self.checkForUpdate() }
+        }
+    }
+
+    private static func checkForUpdate() async {
+        struct Release: Decodable { let tag_name: String; let draft: Bool; let prerelease: Bool }
+        let endpoint = URL(string: "https://api.github.com/repos/IsaiahCalvo/WinShot/releases?per_page=100")!
+        guard let (bytes, _) = try? await URLSession.shared.data(from: endpoint),
+              let releases = try? JSONDecoder().decode([Release].self, from: bytes),
+              let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        let prefix = "macos-v"
+        let newer = releases.lazy.filter { !$0.draft && !$0.prerelease && $0.tag_name.hasPrefix(prefix) }
+            .map { String($0.tag_name.dropFirst(prefix.count)) }
+            .filter { $0.compare(current, options: .numeric) == .orderedDescending }
+        guard let version = newer.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "WinShot X \(version) is available"
+        alert.addButton(withTitle: "View release")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            let releases = URL(string: "https://github.com/IsaiahCalvo/WinShot/releases/tag/")!
+            NSWorkspace.shared.open(releases.appendingPathComponent(prefix + version))
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { loadFeatures()?.menuNeedsUpdate?(menu) }

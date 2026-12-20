@@ -49,6 +49,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var groupButtons: [ChromeButton] = []
     private var openGroup: Int?
     private lazy var properties = NSStackView()
+    private var composer: NSPopover?
+    private weak var composerAnchor: NSView?
     private var projectURL: URL?
     private let report: (Error) -> Void
 
@@ -151,7 +153,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                   in: top, x: 12, y: 8)
 
         let groups = [("Draw", "DrawGroup"), ("Shapes", "Shapes"), ("Text", "TextGroup"),
-                      ("Effects", "Effects"), ("Image tools", "Photo")]
+                      ("Counter and effects", "Effects"), ("Image tools", "Photo")]
         groupButtons = groups.enumerated().map { index, entry in
             glyph(entry.0, entry.1) { [weak self] in
                 guard let self else { return }
@@ -159,15 +161,19 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 updateTools()
             }
         }
-        let center = place(groupButtons, in: top, x: 0, y: 8, spacing: 6, mask: [.minXMargin, .maxXMargin])
-        center.frame.origin.x = (top.bounds.width - center.frame.width) / 2
         let pan = glyph("Pan", "Pan") { [weak self] in self?.chooseTool(.pan) }
         let select = glyph("Select", "Cursor") { [weak self] in self?.chooseTool(.select) }
+        let redact = glyph("Redact", "Pixelate") { [weak self] in self?.chooseTool(.redact) }
+        let textSelect = glyph("Text select", "TextSelect") { [weak self] in self?.chooseTool(.textSelect) }
         toolButtons[.pan] = pan
         toolButtons[.select] = select
-        let leading = place([pan, select, divider()], in: top, x: 0, y: 8,
-                            spacing: 6, mask: [.minXMargin, .maxXMargin])
-        leading.frame.origin.x = center.frame.minX - leading.frame.width - 12
+        toolButtons[.redact] = redact
+        toolButtons[.textSelect] = textSelect
+        composerAnchor = groupButtons[4]
+        let center = place([pan, select, divider(), groupButtons[0], groupButtons[1], redact, groupButtons[2],
+                            groupButtons[4], textSelect, groupButtons[3]], in: top, x: 0, y: 8,
+                           spacing: 5, mask: [.minXMargin, .maxXMargin])
+        center.frame.origin.x = (top.bounds.width - center.frame.width) / 2
         groupStrip.spacing = 3
         groupStrip.frame.origin = CGPoint(x: center.frame.maxX + 10, y: 8)
         groupStrip.autoresizingMask = [.minXMargin, .maxXMargin]
@@ -276,7 +282,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         [(.rectangle, "Rect"), (.ellipse, "Ellipse"), (.polygon, "Polygon"), (.cloud, "ShapeCloud"),
          (.polyline, "Polyline"), (.line, "Line"), (.arrow, "Arrow"), (.step, "Counter")],
         [(.text, "TextBox"), (.callout, "Callout")],
-        [(.redact, "Pixelate"), (.spotlight, "Spotlight"), (.magnifier, "Magnifier")],
+        [(.step, "Counter"), (.redact, "Pixelate"), (.spotlight, "Spotlight"), (.magnifier, "Magnifier")],
         [],
         [(.select, "SelectBox"), (.lasso, "Lasso"), (.textSelect, "TextSelect")]
     ]
@@ -452,11 +458,19 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         if kind == "redact" {
             options("Redaction", key: "style", choices: [("Black Out", "BlackOut"), ("Blur", "BlurSmooth"), ("Mosaic", "Pixelate")])
-            numbers("Strength", key: "strength", default: 50, values: [10, 25, 50, 75, 100], suffix: "%")
+            let style = (fields["style"] as? String ?? "BlackOut").lowercased()
+            if style.contains("blur") || style.contains("pixel") {
+                let strength = min(100, max(1, (fields["strength"] as? NSNumber)?.intValue ?? 50))
+                let blur = style.contains("blur")
+                numbers(blur ? "Blur radius" : "Pixel size", key: "macRedactionRadius",
+                        default: blur ? max(3, strength / 3) : max(4, strength / 2), values: [4, 8, 12, 16, 25, 32, 48, 64], suffix: " px")
+            }
             return
         }
-        for (name, color) in [("Red", NSColor.systemRed), ("Orange", .systemOrange), ("Green", .systemGreen),
-                              ("Blue", .systemBlue), ("White", .white), ("Black", .black)] {
+        for (name, hex) in [("Red", "#FF453A"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"),
+                            ("Green", "#34C759"), ("Blue", "#0A84FF"), ("Purple", "#AF52DE"),
+                            ("Black", "#000000"), ("White", "#FFFFFF")] {
+            let color = Renderer.color(hex)
             let button = ActionButton("") { [weak self] in self?.applyColor(color) }
             button.image = NSImage(size: CGSize(width: 13, height: 13), flipped: false) { rect in
                 color.setFill()
@@ -482,10 +496,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.refreshProperties()
         }
         if ["arrow", "curvedArrow"].contains(kind) {
+            options("Line style", key: "lineStyle", choices: [("Solid", "solid"), ("Dash", "dashed"), ("Dot", "dotted"),
+                                                                ("Long dash", "longDash"), ("Dash-dot", "dashDot")])
             options("Arrowhead", key: "head", choices: [("Solid Triangle", "solidTriangle"), ("Open V", "vShape"),
                     ("Open Triangle", "openTriangle"), ("Circle", "openCircle"), ("Bar", "horizontalLine"), ("None", "none")])
         }
-        if kind == "step" || kind == "step counter" {
+        if ["step", "step counter", "counter"].contains(kind) {
+            properties.addArrangedSubview(ChromeButton("Series…", width: 72) { [weak self] in self?.counterSeries() })
             menu("Counter", items: CounterFormat.allCases.map { ($0.rawValue, $0) },
                  select: { ($0 as? CounterFormat) == self.canvas.counterSeries.format }) { [weak self] value in
                 if let format = value as? CounterFormat { self?.canvas.setCounterFormat(format) }
@@ -505,39 +522,18 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         } catch { report(error) }
     }
 
-    @objc private func background() {
-        let alert = NSAlert()
-        alert.messageText = "Background"
-        let padding = NSTextField(string: String(canvas.project.backdrop?["padding"] as? Int ?? 48))
-        let start = NSColorWell()
-        start.color = Renderer.color(canvas.project.backdrop?["start"] as? String, fallback: .systemIndigo)
-        let end = NSColorWell()
-        end.color = Renderer.color(canvas.project.backdrop?["end"] as? String, fallback: .systemBlue)
-        let corner = NSTextField(string: String(canvas.project.backdrop?["radius"] as? Int ?? 14))
-        let ratio = NSPopUpButton()
-        ratio.addItems(withTitles: ["Fit content"] + AspectPreset.all.map(\.title))
-        if let current = canvas.project.backdrop?["ratio"] as? Double,
-           let index = AspectPreset.all.firstIndex(where: { $0.ratio == current }) { ratio.selectItem(at: index + 1) }
-        let shadow = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
-        shadow.state = canvas.project.backdrop?["shadow"] as? Bool == false ? .off : .on
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Padding (pixels)"), padding, NSTextField(labelWithString: "Corner radius (pixels)"), corner, start, end, ratio, shadow])
-        stack.orientation = .vertical
-        stack.frame = CGRect(x: 0, y: 0, width: 220, height: 208)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Apply")
-        alert.addButton(withTitle: "Remove Background")
-        alert.addButton(withTitle: "Cancel")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            var fields: [String: Any] = ["padding": max(0, min(512, padding.integerValue)),
-                                           "start": Renderer.hex(start.color), "end": Renderer.hex(end.color)]
-            fields["shadow"] = shadow.state == .on
-            fields["radius"] = max(0, min(512, corner.integerValue))
-            if ratio.indexOfSelectedItem > 0 { fields["ratio"] = AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio }
-            canvas.setBackdrop(fields)
-        case .alertSecondButtonReturn: canvas.setBackdrop(nil)
-        default: break
-        }
+    @objc func background() {
+        installToolbar()
+        guard let anchor = composerAnchor else { return }
+        if let composer, composer.isShown { composer.performClose(nil); return }
+        let popover = NSPopover()
+        popover.behavior = .semitransient
+        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.contentViewController = BackgroundComposer(project: canvas.project, apply: { [weak self] fields in
+            self?.canvas.setBackdrop(fields)
+        }, close: { [weak popover] in popover?.performClose(nil) })
+        composer = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     @objc private func saveProject() {

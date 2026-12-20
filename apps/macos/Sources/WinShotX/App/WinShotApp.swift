@@ -200,6 +200,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 current.previousRegion = self.settings.previousRegion
                 current.recentColors = self.settings.recentColors
                 self.settings = current
+                self.startup.setMenuBarVisible?(current.showMenuBar ?? true)
                 self.menuNeedsItems = true
                 let conflicts = self.startup.install(value.shortcuts)
                 self.persist()
@@ -233,12 +234,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { await countdown(min(60, max(1, delay))) }
         let actions = request.actions ?? settings.after
-        if (command == .fullscreen || command == .timer), NSScreen.screens.count == 1,
+        let hideIcons = settings.hideDesktopIcons ?? false
+        if !hideIcons, (command == .fullscreen || command == .timer), NSScreen.screens.count == 1,
            let image = await ScreenCapture.directSnapshot(displayID: CGMainDisplayID()) {
             deliver(image, actions: actions)
             return
         }
-        if command == .previous, let region = settings.previousRegion,
+        if !hideIcons, command == .previous, let region = settings.previousRegion,
            let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
             deliver(image, actions: actions)
             return
@@ -246,20 +248,20 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let content = try await ScreenCapture.shareable()
         switch command {
         case .fullscreen, .timer:
-            deliver(try ScreenCapture.composite(await ScreenCapture.freeze(content)), actions: actions)
+            deliver(try ScreenCapture.composite(await ScreenCapture.freeze(content, hideIcons: hideIcons)), actions: actions)
         case .window, .windowBackground:
             let windows = ScreenCapture.windowTargets(content)
             guard !windows.isEmpty else { throw WinShotError.message("No windows are available to capture.") }
-            let picked = await FrozenOverlay().pick(try await ScreenCapture.freeze(content), windows: windows, windowOnly: true)
+            let picked = await FrozenOverlay().pick(try await ScreenCapture.freeze(content, hideIcons: hideIcons), windows: windows, windowOnly: true)
             if case .window(let id) = picked {
-                deliver(try await ScreenCapture.window(id, content: content, withBackground: command == .windowBackground), actions: actions)
+                deliver(try await ScreenCapture.window(id, content: content, withBackground: command == .windowBackground, hideIcons: hideIcons), actions: actions)
             }
         case .display, .recordDisplay:
             let display = try ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
                                                    title: command == .display ? "Capture Display" : "Record Display")
-            let filter = ScreenCapture.filter(display, content: content)
+            let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
             if command == .display {
-                if let image = await ScreenCapture.directSnapshot(displayID: display.displayID) {
+                if !hideIcons, let image = await ScreenCapture.directSnapshot(displayID: display.displayID) {
                     deliver(image, actions: actions)
                 } else {
                     deliver(try await ScreenCapture.snapshot(filter), actions: actions)
@@ -268,7 +270,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             else { try await record(filter: filter, rect: CGRect(origin: .zero, size: filter.contentRect.size), gif: false) }
         case .previous:
             guard let region = settings.previousRegion else { throw WinShotError.message("Select a region first.") }
-            let frames = try await ScreenCapture.freeze(content, only: region.displayID)
+            let frames = try await ScreenCapture.freeze(content, only: region.displayID, hideIcons: hideIcons)
             guard CGRect(origin: .zero, size: frames[0].size).contains(region.pixels),
                   let image = frames[0].image.cropping(to: region.pixels) else {
                 throw WinShotError.message("The previous region no longer fits this display.")
@@ -278,7 +280,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             if recorder != nil && [.record, .gif, .allInOne].contains(command) {
                 throw WinShotError.message("Stop the current recording before starting another.")
             }
-            let displays = try await ScreenCapture.freeze(content)
+            let displays = try await ScreenCapture.freeze(content, hideIcons: hideIcons)
             let overlay = FrozenOverlay()
             let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
             let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets, allInOne: command == .allInOne)
@@ -299,13 +301,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 persist()
                 guard let frame = displays.first(where: { $0.id == region.displayID }),
                       let display = content.displays.first(where: { $0.displayID == frame.id }) else { return }
-                let filter = ScreenCapture.filter(display, content: content)
+                let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
                 let rect = region.sourceRect(imageSize: frame.size, displaySize: filter.contentRect.size)
                 switch command {
                 case .ocr: recognize(image)
                 case .regionTimer:
                     await countdown(min(60, max(1, delay ?? settings.timer)))
-                    if let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+                    if !hideIcons, let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
                         deliver(image, actions: actions)
                         return
                     }
@@ -313,7 +315,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     guard let currentDisplay = live.displays.first(where: { $0.displayID == region.displayID }) else {
                         throw WinShotError.message("The selected display is no longer available.")
                     }
-                    deliver(try await ScreenCapture.snapshot(ScreenCapture.filter(currentDisplay, content: live), rect: rect), actions: actions)
+                    deliver(try await ScreenCapture.snapshot(ScreenCapture.filter(currentDisplay, content: live, hideIcons: hideIcons), rect: rect), actions: actions)
                 case .record, .gif:
                     let screen = frame.screen.frame
                     let region = CGRect(x: screen.minX + rect.minX, y: screen.maxY - rect.maxY,
@@ -450,7 +452,42 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 }
             } catch { report(error) }
         }
-        show(MediaEditor(url: recorder.url, gif: gif, report: report))
+        menuNeedsItems = true
+        let actions = settings.recordingAfter ?? Settings.defaultRecordingActions
+        let url = recorder.url
+        if actions.contains(.copy) { copyRecording(url) }
+        if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, report: report)) }
+        if actions.contains(.thumbnail), !quitPending {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 480, height: 270)
+            let frame = try await generator.image(at: .zero).image
+            let quick = quickAccess ?? QuickAccess()
+            quickAccess = quick
+            quick.show(frame, preferences: settings.quickAccess ?? .standard, mediaURL: url,
+                       copy: { [weak self] in self?.copyRecording(url) },
+                       save: { [weak self] in self?.saveRecording(url) },
+                       edit: { [weak self] in
+                           guard let self else { return }
+                           show(MediaEditor(url: url, gif: gif, report: report))
+                       }, pin: { [weak self] in self?.pin(frame) }, text: { [weak self] in self?.recognize(frame) })
+        }
+    }
+
+    private func copyRecording(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([url as NSURL])
+    }
+
+    private func saveRecording(_ url: URL) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.nameFieldStringValue = "WinShot Recording.mp4"
+        panel.directoryURL = settings.saveFolder
+        NSApp.activate()
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do { try FileManager.default.copyItem(at: url, to: destination) }
+        catch { report(error) }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -472,6 +509,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func deliver(_ image: CGImage, actions: Set<AfterCapture>, kind: String? = nil) {
         last = image
+        if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
         menuNeedsItems = true
         if settings.keepHistory || actions.contains(.copy) || actions.contains(.save) {
             do {

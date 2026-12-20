@@ -51,7 +51,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
     var panel: NSPanel? { cards.first?.panel }
 
     func show(_ image: CGImage, preferences: QuickAccessPreferences = .standard, present: Bool = true,
-              light: Bool = false, copy: @escaping () -> Void, save: @escaping () -> Void,
+              light: Bool = false, mediaURL: URL? = nil, copy: @escaping () -> Void, save: @escaping () -> Void,
               edit: @escaping () -> Void, pin: @escaping () -> Void, text: @escaping () -> Void) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
         let width = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
@@ -67,10 +67,10 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         panel.hasShadow = true
         panel.acceptsMouseMovedEvents = true
         let card = QuickAccessCard(frame: rect, light: light, showControls: !present)
-        let imageView = PromiseThumbnail(image: image, displaySize: rect.size, delegate: self)
+        let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL, delegate: self)
         imageView.frame = card.bounds
         imageView.autoresizingMask = [.width, .height]
-        imageView.setAccessibilityLabel("Capture preview. Drag to save a PNG.")
+        imageView.setAccessibilityLabel(mediaURL == nil ? "Capture preview. Drag to save a PNG." : "Recording preview. Drag to copy the video.")
         card.addSubview(imageView)
         let tint = QuickAccessTint()
         tint.wantsLayer = true
@@ -101,7 +101,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         action("Save", icon: "save", rect: CGRect(x: far, y: near, width: 28, height: 28), run: save)
         action("Copy", icon: "copy", rect: CGRect(x: rect.midX - 39, y: rect.midY - 13.5, width: 78, height: 27), run: copy)
         let menu = NSMenu()
-        menu.addItem(PropertyMenuItem(title: "Open Annotate tool", run: edit))
+        menu.addItem(PropertyMenuItem(title: mediaURL == nil ? "Open Annotate tool" : "Open recording editor", run: edit))
         menu.addItem(PropertyMenuItem(title: "Pin to the screen", run: pin))
         menu.addItem(PropertyMenuItem(title: "Extract text", run: text))
         menu.addItem(.separator())
@@ -222,12 +222,14 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     private let payload: PromiseImage
     private weak var promiseDelegate: NSFilePromiseProviderDelegate?
     private let previewSize: CGSize
+    private let mediaURL: URL?
     private var original: NSImage?
     private var frosted: NSImage?
 
-    init(image: CGImage, displaySize: CGSize, delegate: NSFilePromiseProviderDelegate) {
+    init(image: CGImage, displaySize: CGSize, mediaURL: URL?, delegate: NSFilePromiseProviderDelegate) {
         payload = PromiseImage(image)
         previewSize = displaySize
+        self.mediaURL = mediaURL
         promiseDelegate = delegate
         super.init(frame: .zero)
         original = Images.appKit(image)
@@ -259,9 +261,14 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
 
     override func mouseDragged(with event: NSEvent) {
         guard let promiseDelegate else { return }
-        let promise = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: promiseDelegate)
-        promise.userInfo = payload
-        let item = NSDraggingItem(pasteboardWriter: promise)
+        let writer: NSPasteboardWriting
+        if let mediaURL { writer = mediaURL as NSURL }
+        else {
+            let promise = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: promiseDelegate)
+            promise.userInfo = payload
+            writer = promise
+        }
+        let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
         beginDraggingSession(with: [item], event: event, source: self)
     }

@@ -9,6 +9,7 @@ final class MediaTimeline: NSView {
     var trim: ((Double, Bool) -> Void)?
     var seek: ((Double) -> Void)?
     private var handle: Bool?
+    var zoomChanged: ((Bool) -> Void)?
     private var zoom = 1.0
     private var origin = 0.0
 
@@ -19,6 +20,7 @@ final class MediaTimeline: NSView {
         let old = max(0.001, duration / zoom)
         let offset = (pivot - origin) / old
         zoom = min(32, max(1, zoom * multiplier))
+        zoomChanged?(zoom > 1)
         let span = duration / zoom
         origin = max(0, min(duration - span, pivot - offset * span))
         needsDisplay = true

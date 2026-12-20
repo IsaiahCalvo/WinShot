@@ -50,11 +50,13 @@ enum VisualProof {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let historyStore = LocalStore(directory: scratch)
-        for _ in 0..<3 {
-            try historyStore.addToHistory("png", limit: 10) { try Images.png(source).write(to: $0) }
+        for index in 0..<8 {
+            try historyStore.addToHistory("png", limit: 10, kind: index % 4 == 0 ? "scrolling" : nil) {
+                try Images.png(source).write(to: $0)
+            }
         }
         let samples = historyStore.load("history.json", fallback: [HistoryItem]()).enumerated().map { offset, item in
-            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext)
+            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext, kind: item.kind)
         }
         try historyStore.write(samples, as: "history.json")
         let history = HistoryWindow(store: historyStore, open: { _ in })
@@ -83,6 +85,27 @@ enum VisualProof {
             }
             try bitmap(view).write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
         }
+        let settingsFolder = folder.appendingPathComponent("Settings", isDirectory: true)
+        try FileManager.default.createDirectory(at: settingsFolder, withIntermediateDirectories: true)
+        if let view = settings.window?.contentView?.superview {
+            for index in 0..<settings.pageCount {
+                settings.changeTab(index)
+                view.layoutSubtreeIfNeeded()
+                let name = settings.selectedPage ?? String(index)
+                try bitmap(view).write(to: settingsFolder.appendingPathComponent("\(name).png"), options: .atomic)
+            }
+        }
+        history.toggleSelectMode()
+        history.selectAllCaptures()
+        if let view = history.window?.contentView?.superview {
+            view.layoutSubtreeIfNeeded()
+            try bitmap(view).write(to: folder.appendingPathComponent("HistorySelection.png"), options: .atomic)
+        }
+        let composer = BackgroundComposer(project: project, apply: { _ in }, close: {})
+        let composerView = composer.view
+        composerView.setFrameSize(composer.preferredContentSize)
+        composerView.layoutSubtreeIfNeeded()
+        try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)
         if let screen = NSScreen.main {
             let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
             let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 840, height: 530), display: display,
