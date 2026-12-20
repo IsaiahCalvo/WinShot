@@ -285,10 +285,16 @@ extension LiveQA {
         return windows.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == process?.processIdentifier }
     }
 
+    // Inspect the installed process. The QA runner has its own separate grant.
+    private var screenAccessBlocked: Bool {
+        element("macOS blocked screen capture", in: ax) != nil ||
+            element("Allow Screen & System Audio Recording", in: ax) != nil
+    }
+
     func overlay(_ command: String) throws {
         try self.command(command)
         let ready = try wait("capture overlay or permission prompt") {
-            if element("Allow Screen & System Audio Recording", in: ax) != nil { return false }
+            if screenAccessBlocked { return false }
             return quartzWindows().contains {
                 ($0[kCGWindowLayer as String] as? Int ?? 0) == Int(CGWindowLevelForKey(.screenSaverWindow))
             } ? true : nil
@@ -342,7 +348,7 @@ extension LiveQA {
         let rect = quartzRect(window)
         try command("capture-display?then=thumbnail")
         let permitted = try wait("display chooser or permission prompt") { () -> Bool? in
-            if element("Allow Screen & System Audio Recording", in: ax) != nil { return false }
+            if screenAccessBlocked { return false }
             return element("Capture Display", in: ax) != nil ? true : nil
         }
         if !permitted {
