@@ -71,13 +71,13 @@ measurement is emitted by the opt-in harness via `WINSHOT_SCROLL_BENCHMARK_PATH`
   treats the scroll bounds and scroll delta as separate facts, and says bounds should contain
   only content that tracks with scrolling. WinShot has no app-provided bounds, so the change
   mask estimates the equivalent inset from pixels.
-- [OpenCV template matching](https://docs.opencv.org/master/de/da9/tutorial_template_matching.html)
+- [OpenCV template matching](https://docs.opencv.org/4.9.0/de/da9/tutorial_template_matching.html)
   documents normalized cross-correlation. WinShot uses the same idea on compact 1-D gradient
   profiles instead of adding OpenCV or scanning full 2-D images.
 - [OpenCV phase correlation](https://docs.opencv.org/3.4.20/d7/df3/group__imgproc__motion.html)
   is a translation estimator based on the Fourier shift theorem. It is robust for photographs
   but unnecessary for axis-aligned scrolling and would require larger buffers and a dependency.
-- [OpenCV seam estimation](https://docs.opencv.org/3.4/d7/d09/classcv_1_1detail_1_1SeamFinder.html)
+- [OpenCV seam estimation](https://docs.opencv.org/3.4.14/d7/d09/classcv_1_1detail_1_1SeamFinder.html)
   lists dynamic-programming and graph-cut seam families. Those are useful for parallax and
   exposure differences, not normally for pixel-aligned UI rows.
 - [ShareX scrolling screenshot notes](https://getsharex.com/docs/scrolling-screenshot) confirm

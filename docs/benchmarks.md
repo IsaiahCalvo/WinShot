@@ -4,6 +4,30 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### WinShot X 2.0.0 integration
+
+The Windows and macOS apps both report version 2.0.0. The integration brings together the Windows native icon and Settings v2, the Mac icon and Settings v2, and the M4 adaptive lossless PNG encoder. [Settings v2 design](../contracts/settings-v2-design-spec.md)
+
+| Dell XPS verification | Result |
+| --- | --- |
+| Native Windows, standalone | 71/71 checks. The x64 EXE is 0.72 MiB. |
+| Native Windows, Rust-linked | 117/117 checks. The x64 EXE is 1.37 MiB. |
+| Shared Rust release workspace | 119/119 tests with zero compiler warnings. The shared fixture validator passes 86/86 cases. |
+
+Both native self-test runs check the embedded WinShot icon at 16, 32, 48, and 256 pixels and exercise all eight Settings v2 pages. The native tests run from the build output with isolated test data. [Dell and Mac integration results](../evals/candidates/winshot-x-2.0.0.json)
+
+### macOS integration handoffs
+
+These measurements come from the Mac handoffs for the source branches. The Dell integration repeats the Windows and shared Rust checks.
+
+| Mac and workload | Reported result |
+| --- | --- |
+| MacBook Pro, Settings v2 (`bbcbe9db`) | 11.13 MiB idle memory, 0.000020% idle CPU, and 152/152 Swift tests with zero AppKit or compiler warnings. |
+| Mac mini M4, post-editor memory | WinShot X uses 12.14 MiB and Shottr uses 243.00 MiB, a 20.02× difference. |
+| Mac mini M4, lossless PNG (`bf8369a0`) | WinShot X captures and saves 4.5–5.3× faster than Apple Screenshot. The handoff example measures 565 KB in 21.3 ms versus 733 KB in 96.9 ms, making the WinShot X file about 23% smaller. |
+
+### Round 6 and earlier baselines
+
 | Build | Package size | Idle memory | Timing | Tests |
 | --- | --- | --- | --- | --- |
 | Windows desktop v1.7.0 | 64.388 MiB portable ZIP, 151.529 MiB expanded. 63.333 MiB MSIX, 147.531 MiB expanded. | 5.758 MiB private memory, native tray | 152.21 ms median launch to native tray readiness | 4,029 passed, 0 failed, 2 skipped. All 8 MSIX handoff checks passed. |

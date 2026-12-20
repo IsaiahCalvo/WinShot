@@ -5,9 +5,9 @@ daily-driver: everything local, no cloud.
 
 ## Download
 
-[![Download WinShot X from the Microsoft Store](https://img.shields.io/badge/Download_WinShot_X-Microsoft_Store-0067B8?style=for-the-badge&logo=windows)](https://apps.microsoft.com/detail/9PK17F2DXD2F?hl=en-us&gl=US)
+[![Download WinShot X from the Microsoft Store](https://img.shields.io/badge/Download_WinShot_X-Microsoft_Store-0067B8?style=for-the-badge&logo=windows)](https://apps.microsoft.com/detail/9PK17F2DXD2F)
 
-Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK17F2DXD2F?hl=en-us&gl=US) for automatic updates and **Edit with WinShot** directly in the Windows 11 right-click menu. The Store signs and installs the app, so you skip the unsigned installer's SmartScreen warning.
+Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK17F2DXD2F) for automatic updates and **Edit with WinShot** directly in the Windows 11 right-click menu. The Store signs and installs the app, so you skip the unsigned installer's SmartScreen warning.
 
 ### Unsigned GitHub releases and source
 
@@ -19,6 +19,8 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Current build | Measured result |
 | --- | --- |
+| WinShot X 2.0.0, Dell XPS | 1.37 MiB Rust-linked EXE with the WinShot icon. The Dell passes 117/117 Rust-linked checks, 71/71 standalone checks, 119/119 Rust release tests, and 86/86 shared fixtures. |
+| WinShot X Settings v2, MacBook Pro | The Mac handoff reports 11.13 MiB idle memory, 0.000020% idle CPU, and 152/152 Swift tests. |
 | Windows desktop v1.7.0 | 64.388 MiB portable ZIP and 63.333 MiB MSIX. The native tray is ready in a median of 152.21 ms. The desktop suite passes 4,029 tests with 2 skipped. |
 | Native Windows v8 | 1.309 MiB Rust-linked EXE. From process launch, hotkeys and the command pipe are ready in a median of 103.18 ms. The native suite passes 106/106 Rust-linked and 61/61 standalone checks. Windows passes 72/380 contract checks. |
 | macOS Round 6, M3 | Signed bundle is 2,039,469 bytes logical and 2,052,096 bytes allocated. Warm 12-line OCR takes a median of 33.77 ms. The build passes 149/149 Swift XCTests and 105/380 macOS contract checks. |
@@ -29,6 +31,8 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Reference | Measured result |
 | --- | --- |
+| Shottr, M4 post-editor memory | The M4 handoff reports 12.14 MiB for WinShot X and 243.00 MiB for Shottr, a 20.02× difference. |
+| Apple Screenshot, M4 lossless PNG | The M4 handoff reports 4.5–5.3× faster capture and save. One sample is 565 KB in 21.3 ms versus Apple's 733 KB in 96.9 ms, a 23% smaller file. |
 | CleanShot X 5.0.4, M3 | CleanShot X uses 37.72× the logical and 37.69× the allocated bundle space. Its settled physical footprint is 18.03× the WinShot X result using the saved baseline. |
 | Shottr 1.10.0, M4 | Shottr uses 3.47× the logical bundle space, 54.12× the logical main executable size, and 5.15× the 30-second idle physical footprint. |
 | Apple Screenshot, M4 | WinShot X captures and saves a PNG 7.45× faster at 1080p and 6.31× faster for an 800 × 600 region, using the live Apple command medians. |

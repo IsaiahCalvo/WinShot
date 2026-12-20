@@ -948,7 +948,10 @@
       "windows-desktop-v1.7.0": "WinShot X Windows desktop v1.7.0",
       "windows-native-v7": "WinShot X Native Windows v7",
       "windows-native-v8": "WinShot X Native Windows v8 (Round 7)",
-      "windows": "WinShot X Native Windows Wave 4"
+      "windows": "WinShot X Native Windows Wave 4",
+      "windows-native-2.0.0": "WinShot X 2.0.0 Dell verification",
+      "macos-settings-v2": "WinShot X macOS Settings v2 handoff",
+      "macos-m4-fast-small-png": "WinShot X M4 benchmark handoff"
     },
     "reference": {
       "sharex": "v22.5.0",
@@ -973,7 +976,7 @@
       "remaining_factor": 2.9375,
       "release": "v1.6.2",
       "reference_release": "v22.5.0",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
+      "evidence": "artifacts/evals/windows-competitors/baseline.json"
     },
     "winshotx.com": {
       "status": "fail",
@@ -987,7 +990,7 @@
       "remaining_factor": 199.0442,
       "release": "v1.6.2",
       "reference_release": "v0.6.4",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
+      "evidence": "artifacts/evals/windows-competitors/baseline.json"
     }
   },
   "live_baselines": {
@@ -1249,7 +1252,7 @@
         "trials_per_workflow": 50
       },
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-apple-screenshot.json"
+        "C:/Users/icalvo/winshot/evals/competitors/macos-apple-screenshot.json"
       ]
     },
     "cleanshot-x": {
@@ -1316,7 +1319,7 @@
         }
       },
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-cleanshot.json"
+        "C:/Users/icalvo/winshot/evals/competitors/macos-cleanshot.json"
       ]
     },
     "shottr": {
@@ -1440,7 +1443,7 @@
         "No video or GIF editor"
       ],
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-shottr.json"
+        "C:/Users/icalvo/winshot/evals/competitors/macos-shottr.json"
       ]
     },
     "winshot-x": {
@@ -1610,7 +1613,7 @@
       },
       "architecture": "x64",
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
       ]
     },
     "sharex": {
@@ -1779,7 +1782,7 @@
       },
       "architecture": "x64",
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
       ]
     },
     "winshotx.com": {
@@ -1859,7 +1862,7 @@
       },
       "architecture": "Tauri/WebView2",
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
       ]
     },
     "windows-snipping-tool": {
@@ -1983,7 +1986,7 @@
         "Expanded logical file lengths. NTFS allocation, compression and package staging overhead are excluded."
       ],
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-snipping-tool.json"
+        "C:/Users/icalvo/winshot/evals/competitors/windows-snipping-tool.json"
       ]
     },
     "winshot-x-probe": {
@@ -2136,7 +2139,7 @@
         "h264_submitted_frames": 300
       },
       "sources": [
-        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/macos-native-probe.json"
+        "C:/Users/icalvo/winshot/evals/macos-native-probe.json"
       ]
     }
   },
@@ -2845,6 +2848,107 @@
             "reference_evidence": "artifacts/evals/windows-competitors/baseline.json#summaries/sharex/readyMs/median"
           }
         }
+      },
+      "WinShot X 2.0.0 Dell verification": {
+        "version": "WinShot X 2.0.0 Dell verification",
+        "metrics": {
+          "executable_size_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_private": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_private_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_working_set": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_working_set_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "portable_zip": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "process_registration": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "process_registration_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ready": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ready_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_check_warnings": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "setup_download": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
       }
     },
     "winshotx.com": {
@@ -3318,6 +3422,67 @@
             "reason": "Rust-linked EXE versus expanded portable package",
             "candidate_evidence": "evals/candidates/windows-native-wave4.json#/builds/rust-linked/build/bytes",
             "reference_evidence": "artifacts/evals/windows-competitors/baseline.json#packages/winshotx-rival/expanded/bytes"
+          }
+        }
+      },
+      "WinShot X 2.0.0 Dell verification": {
+        "version": "WinShot X 2.0.0 Dell verification",
+        "metrics": {
+          "executable_size_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "portable_zip": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_check_warnings": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "setup_download": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
           }
         }
       }
@@ -3937,6 +4102,95 @@
             "reference_evidence": "artifacts/evals/windows-snipping-tool/baseline.json#/snipping_tool/app/ready_ms/median"
           }
         }
+      },
+      "WinShot X 2.0.0 Dell verification": {
+        "version": "WinShot X 2.0.0 Dell verification",
+        "metrics": {
+          "executable_size_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "home_private": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "home_shared_gpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "home_working_set": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "main_package_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ready": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ready_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rectangle_overlay_ready": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rectangle_overlay_ready_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "resource_split_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_check_warnings": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_passed_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_rust_linked": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "self_test_total_standalone": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_fixtures_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shared_framework_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
       }
     },
     "shottr": {
@@ -4471,6 +4725,136 @@
             "reason": "one or both observations absent or unvalidated"
           }
         }
+      },
+      "WinShot X macOS Settings v2 handoff": {
+        "version": "WinShot X macOS Settings v2 handoff",
+        "metrics": {
+          "dmg_download": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "editor_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "candidate_exact": "1/50000",
+            "reference_exact": "9/50000",
+            "unit": "percent",
+            "reference_unit": "core_percent",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_ram": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launch_to_pid": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launchservices_checkin": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
+      "WinShot X M4 benchmark handoff": {
+        "version": "WinShot X M4 benchmark handoff",
+        "metrics": {
+          "apple_lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "apple_lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "dmg_download": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "editor_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launch_to_pid": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launchservices_checkin": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size_reduction": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_high": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_low": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory_ratio": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
       }
     },
     "cleanshot-x": {
@@ -4923,6 +5307,112 @@
             "reason": "one or both observations absent or unvalidated"
           },
           "xctests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
+      "WinShot X macOS Settings v2 handoff": {
+        "version": "WinShot X macOS Settings v2 handoff",
+        "metrics": {
+          "allocated_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "candidate_exact": "1/50000",
+            "reference_exact": "33/1000",
+            "unit": "percent",
+            "reference_unit": "core_percent",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_ram": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lifetime_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
+      "WinShot X M4 benchmark handoff": {
+        "version": "WinShot X M4 benchmark handoff",
+        "metrics": {
+          "allocated_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "apple_lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "apple_lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lifetime_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size_reduction": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_high": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_low": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory_ratio": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           }
@@ -5739,6 +6229,240 @@
             "reason": "one or both observations absent or unvalidated"
           }
         }
+      },
+      "WinShot X macOS Settings v2 handoff": {
+        "version": "WinShot X macOS Settings v2 handoff",
+        "metrics": {
+          "clipboard_capture_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "clipboard_capture_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_cpu_time": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_first_run": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_ram": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "preview_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screencapture_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screencaptureui_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_first_process": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "xctests_total": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
+      "WinShot X M4 benchmark handoff": {
+        "version": "WinShot X M4 benchmark handoff",
+        "metrics": {
+          "apple_lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "apple_lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "clipboard_capture_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "clipboard_capture_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_cpu_time": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_first_run": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_capture_and_save": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_size_reduction": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_high": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lossless_png_speedup_low": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "preview_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screencapture_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screencaptureui_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_first_process": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "shottr_post_editor_memory_ratio": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
       }
     }
   },
@@ -5772,6 +6496,15 @@
     ],
     "windows": [
       "evals/candidates/windows-native-wave4.json"
+    ],
+    "windows-native-2.0.0": [
+      "evals/candidates/winshot-x-2.0.0.json"
+    ],
+    "macos-settings-v2": [
+      "evals/candidates/winshot-x-2.0.0.json"
+    ],
+    "macos-m4-fast-small-png": [
+      "evals/candidates/winshot-x-2.0.0.json"
     ]
   },
   "candidate_environments": {
@@ -5784,7 +6517,10 @@
     "windows-desktop-v1.7.0": "Windows x64 | local package verification | isolated hidden desktop",
     "windows-native-v7": "Dell XPS 14 DA14260 | Windows 26H2 build 26300.10253 | Intel Arc B390 | hidden native tray",
     "windows-native-v8": "Dell XPS 14 DA14260 | Windows 26H2 build 26300.10253 | Intel Arc B390 | hidden native tray",
-    "windows": "Dell XPS 14 DA14260 | hidden native tray | see per-build OS and GPU"
+    "windows": "Dell XPS 14 DA14260 | hidden native tray | see per-build OS and GPU",
+    "windows-native-2.0.0": "Dell XPS 14 DA14260 | Windows x64 MSVC | Intel Arc B390",
+    "macos-settings-v2": "MacBook Pro | Settings v2 source branch",
+    "macos-m4-fast-small-png": "Mac mini M4 | macOS source-branch measurements"
   },
   "candidate_observations": {
     "rust-m4": {
@@ -7461,6 +8197,237 @@
         "valid": true,
         "direction": "lower",
         "value_exact": "26973/5000"
+      }
+    },
+    "windows-native-2.0.0": {
+      "executable_size_standalone": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "windows-native-2.0.0-standalone-x64",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "758784"
+      },
+      "self_test_passed_standalone": {
+        "unit": "checks",
+        "statistic": "count",
+        "profile": "windows-native-2.0.0-standalone-self-test",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "71"
+      },
+      "self_test_total_standalone": {
+        "unit": "checks",
+        "statistic": "count",
+        "profile": "windows-native-2.0.0-standalone-self-test",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "71"
+      },
+      "executable_size_rust_linked": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "windows-native-2.0.0-rust_linked-x64",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "1441280"
+      },
+      "self_test_passed_rust_linked": {
+        "unit": "checks",
+        "statistic": "count",
+        "profile": "windows-native-2.0.0-rust_linked-self-test",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "117"
+      },
+      "self_test_total_rust_linked": {
+        "unit": "checks",
+        "statistic": "count",
+        "profile": "windows-native-2.0.0-rust_linked-self-test",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "117"
+      },
+      "rust_release_tests_passed": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "dell-2.0.0-rc-rust-validation",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "119"
+      },
+      "rust_release_tests_total": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "dell-2.0.0-rc-rust-validation",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "119"
+      },
+      "rust_check_warnings": {
+        "unit": "warnings",
+        "statistic": "count",
+        "profile": "dell-2.0.0-rc-rust-validation",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "0"
+      },
+      "shared_fixtures_passed": {
+        "unit": "fixtures",
+        "statistic": "count",
+        "profile": "dell-2.0.0-rc-rust-validation",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "86"
+      },
+      "shared_fixtures_total": {
+        "unit": "fixtures",
+        "statistic": "count",
+        "profile": "dell-2.0.0-rc-rust-validation",
+        "evidence": "docs/benchmarks.md#winshot-x-200-integration",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "86"
+      }
+    },
+    "macos-settings-v2": {
+      "idle_ram": {
+        "unit": "MiB",
+        "statistic": "reported",
+        "profile": "macbook-settings-v2-idle-memory-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "1113/100"
+      },
+      "idle_cpu": {
+        "unit": "percent",
+        "statistic": "reported",
+        "profile": "macbook-settings-v2-idle-cpu-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "1/50000"
+      },
+      "xctests_passed": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macbook-settings-v2-swift-tests-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "152"
+      },
+      "xctests_total": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macbook-settings-v2-swift-tests-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "152"
+      }
+    },
+    "macos-m4-fast-small-png": {
+      "post_editor_memory": {
+        "unit": "MiB",
+        "statistic": "reported",
+        "profile": "m4-post-editor-memory-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "607/50"
+      },
+      "shottr_post_editor_memory": {
+        "unit": "MiB",
+        "statistic": "reported",
+        "profile": "m4-post-editor-memory-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "243"
+      },
+      "shottr_post_editor_memory_ratio": {
+        "unit": "?",
+        "statistic": "reported",
+        "profile": "m4-post-editor-memory-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "1001/50"
+      },
+      "lossless_png_size": {
+        "unit": "KB",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-size-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "565"
+      },
+      "apple_lossless_png_size": {
+        "unit": "KB",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-size-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "733"
+      },
+      "lossless_png_size_reduction": {
+        "unit": "percent",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-size-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "23"
+      },
+      "lossless_png_capture_and_save": {
+        "unit": "ms",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-capture-and-save-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "213/10"
+      },
+      "apple_lossless_png_capture_and_save": {
+        "unit": "ms",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-capture-and-save-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "969/10"
+      },
+      "lossless_png_speedup_low": {
+        "unit": "?",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-speedup-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "9/2"
+      },
+      "lossless_png_speedup_high": {
+        "unit": "?",
+        "statistic": "reported",
+        "profile": "m4-lossless-png-speedup-handoff",
+        "evidence": "docs/benchmarks.md#macos-integration-handoffs",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "53/10"
       }
     }
   },

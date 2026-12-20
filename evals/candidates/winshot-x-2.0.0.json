@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "reports": [
+    {
+      "schema_version": 1,
+      "platform": "windows",
+      "comparison_track": "windows-native-2.0.0",
+      "version": "WinShot X 2.0.0 Dell verification",
+      "environment": "Dell XPS 14 DA14260 | Windows x64 MSVC | Intel Arc B390",
+      "builds": {
+        "standalone": {
+          "sha256": "3bfe0276e25c8e48e158d9319078ca9c79899c32424409dc065c587c320e3531",
+          "embedded_winshot_icon_images": 7
+        },
+        "rust_linked": {
+          "sha256": "b74cec430a1057e78d41c791b4ecbbcad9ec16e3c7e1554c3af78eb55f96f733",
+          "embedded_winshot_icon_images": 7
+        }
+      },
+      "limitations": [
+        "The native suite uses isolated test settings and GPU fixture workloads."
+      ],
+      "observations": {
+        "executable_size_standalone": {
+          "value": 758784,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-native-2.0.0-standalone-x64",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "self_test_passed_standalone": {
+          "value": 71,
+          "unit": "checks",
+          "statistic": "count",
+          "profile": "windows-native-2.0.0-standalone-self-test",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "self_test_total_standalone": {
+          "value": 71,
+          "unit": "checks",
+          "statistic": "count",
+          "profile": "windows-native-2.0.0-standalone-self-test",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "executable_size_rust_linked": {
+          "value": 1441280,
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "windows-native-2.0.0-rust_linked-x64",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "self_test_passed_rust_linked": {
+          "value": 117,
+          "unit": "checks",
+          "statistic": "count",
+          "profile": "windows-native-2.0.0-rust_linked-self-test",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "self_test_total_rust_linked": {
+          "value": 117,
+          "unit": "checks",
+          "statistic": "count",
+          "profile": "windows-native-2.0.0-rust_linked-self-test",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "rust_release_tests_passed": {
+          "value": 119,
+          "unit": "tests",
+          "statistic": "count",
+          "profile": "dell-2.0.0-rc-rust-validation",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "rust_release_tests_total": {
+          "value": 119,
+          "unit": "tests",
+          "statistic": "count",
+          "profile": "dell-2.0.0-rc-rust-validation",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "rust_check_warnings": {
+          "value": 0,
+          "unit": "warnings",
+          "statistic": "count",
+          "profile": "dell-2.0.0-rc-rust-validation",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "shared_fixtures_passed": {
+          "value": 86,
+          "unit": "fixtures",
+          "statistic": "count",
+          "profile": "dell-2.0.0-rc-rust-validation",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        },
+        "shared_fixtures_total": {
+          "value": 86,
+          "unit": "fixtures",
+          "statistic": "count",
+          "profile": "dell-2.0.0-rc-rust-validation",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#winshot-x-200-integration"
+        }
+      }
+    },
+    {
+      "schema_version": 1,
+      "platform": "macos",
+      "comparison_track": "macos-settings-v2",
+      "version": "WinShot X macOS Settings v2 handoff",
+      "environment": "MacBook Pro | Settings v2 source branch",
+      "commit": "bbcbe9db",
+      "limitations": [
+        "Source-branch handoff. The Dell did not rerun the Swift suite."
+      ],
+      "observations": {
+        "idle_ram": {
+          "value": 11.13,
+          "unit": "MiB",
+          "statistic": "reported",
+          "profile": "macbook-settings-v2-idle-memory-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "idle_cpu": {
+          "value": 2e-05,
+          "unit": "percent",
+          "statistic": "reported",
+          "profile": "macbook-settings-v2-idle-cpu-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "xctests_passed": {
+          "value": 152,
+          "unit": "tests",
+          "statistic": "count",
+          "profile": "macbook-settings-v2-swift-tests-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "xctests_total": {
+          "value": 152,
+          "unit": "tests",
+          "statistic": "count",
+          "profile": "macbook-settings-v2-swift-tests-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        }
+      }
+    },
+    {
+      "schema_version": 1,
+      "platform": "macos",
+      "comparison_track": "macos-m4-fast-small-png",
+      "version": "WinShot X M4 benchmark handoff",
+      "environment": "Mac mini M4 | macOS source-branch measurements",
+      "png_commit": "bf8369a0",
+      "limitations": [
+        "Reported peer figures. The Dell did not rerun the Mac workloads."
+      ],
+      "observations": {
+        "post_editor_memory": {
+          "value": 12.14,
+          "unit": "MiB",
+          "statistic": "reported",
+          "profile": "m4-post-editor-memory-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "shottr_post_editor_memory": {
+          "value": 243.0,
+          "unit": "MiB",
+          "statistic": "reported",
+          "profile": "m4-post-editor-memory-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "shottr_post_editor_memory_ratio": {
+          "value": 20.02,
+          "unit": "?",
+          "statistic": "reported",
+          "profile": "m4-post-editor-memory-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "lossless_png_size": {
+          "value": 565,
+          "unit": "KB",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-size-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "apple_lossless_png_size": {
+          "value": 733,
+          "unit": "KB",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-size-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "lossless_png_size_reduction": {
+          "value": 23,
+          "unit": "percent",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-size-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "lossless_png_capture_and_save": {
+          "value": 21.3,
+          "unit": "ms",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-capture-and-save-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "apple_lossless_png_capture_and_save": {
+          "value": 96.9,
+          "unit": "ms",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-capture-and-save-handoff",
+          "direction": "lower",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "lossless_png_speedup_low": {
+          "value": 4.5,
+          "unit": "?",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-speedup-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        },
+        "lossless_png_speedup_high": {
+          "value": 5.3,
+          "unit": "?",
+          "statistic": "reported",
+          "profile": "m4-lossless-png-speedup-handoff",
+          "direction": "higher",
+          "valid": true,
+          "evidence": "docs/benchmarks.md#macos-integration-handoffs"
+        }
+      }
+    }
+  ]
+}

@@ -179,147 +179,160 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 
 ## Candidate measurements
 
-| Measurement | Windows | macOS | Rust | WinShot X shared Rust core Round 6 on Apple M4 | WinShot X macOS M4 Kernel Lab Round 4 | WinShot X macOS M4 matched endpoints | WinShot X macOS RC5 | WinShot X Windows desktop v1.7.0 | WinShot X Native Windows v7 | WinShot X Native Windows v8 (Round 7) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Version | WinShot X Native Windows Wave 4 | WinShot X macOS Round 6 on Apple M3 | 0.1.0-rust-core-round-6 | WinShot X shared Rust core Round 6 on Apple M4 | WinShot X macOS M4 Kernel Lab Round 4 | WinShot X macOS M4 matched endpoints | WinShot X macOS RC5 | WinShot X Windows desktop v1.7.0 | WinShot X Native Windows v7 | WinShot X Native Windows v8 (Round 7) |
-| Machine | Dell XPS 14 DA14260 | MacBook Pro | Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1 | Mac mini M4 | Mac mini M4 | Mac mini M4 | macOS | Windows x64 | Dell XPS 14 DA14260 | Dell XPS 14 DA14260 |
-| Expanded ZIP / logical app bundle | - | 1.945 MiB | - | - | - | 1.995 MiB | - | 151.529 MiB | - | - |
-| Allocated app bundle | - | 1.957 MiB | - | - | - | - | - | - | - | - |
-| Executable | 0.427 MiB | - | - | - | - | 0.105 MiB | - | - | - | - |
-| Idle private RAM | 6.301 MiB | - | - | - | - | - | - | - | - | - |
-| Idle working set | 17.906 MiB | - | - | - | - | - | - | - | - | - |
-| Idle physical footprint | - | 11.251 MiB | - | - | - | 11.454 MiB | - | - | - | - |
-| Idle CPU | - | 0.003523% of one core | - | - | - | 0% of one core | - | - | - | - |
-| Reported readiness | 86.32 ms | - | - | - | - | - | - | - | - | - |
-| Offline 1080p OCR median | - | - | - | - | - | 43.66 ms | - | - | - | - |
-| Offline 1080p OCR p95 | - | - | - | - | - | 46.98 ms | - | - | - | - |
-| OCR lines recognized | - | - | - | - | - | 12 lines | - | - | - | - |
-| 4K60 H.264 hardware encode frames | - | 240 frames | - | - | - | 240 frames | - | - | - | - |
-| 4K60 H.264 dropped frames | - | - | - | - | - | 0 frames | - | - | - | - |
-| 4K60 H.264 burst throughput | - | - | - | - | - | 60.93 fps | - | - | - | - |
-| 4K60 H.264 burst CPU | - | - | - | - | - | 1.28% of one core | - | - | - | - |
-| 4K60 H.264 paced throughput | - | - | - | - | - | 59.25 fps | - | - | - | - |
-| 4K60 H.264 paced CPU | - | - | - | - | - | 1.44% of one core | - | - | - | - |
-| 1080p full-display PNG median | - | - | - | - | - | 21.17 ms | - | - | - | - |
-| 1080p full-display PNG p95 | - | - | - | - | - | 22.11 ms | - | - | - | - |
-| 800×600 region PNG median | - | - | - | - | - | 13.12 ms | - | - | - | - |
-| 800×600 region PNG p95 | - | - | - | - | - | 14.02 ms | - | - | - | - |
-| Warm .winshot editor on screen | - | 93.43 ms | - | - | - | - | - | - | - | - |
-| 12-line OCR latency | - | 33.77 ms | - | - | - | - | - | - | - | - |
-| 4K H.264 encode throughput | - | 56.6635 fps | - | - | - | - | - | - | - | - |
-| 4K H.264 encode CPU | - | 1.522855% of one core | - | - | - | - | - | - | - | - |
-| 4K H.264 encode dropped frames | - | 0 frames | - | - | - | - | - | - | - | - |
-| XCTests passed | - | 149 tests | - | 121 tests | - | - | 80 tests | - | - | - |
-| XCTests total | - | 149 tests | - | 121 tests | - | - | 80 tests | - | - | - |
-| Rust-linked executable | 0.986 MiB | - | - | - | - | - | - | - | 1.319 MiB | 1.309 MiB |
-| Rust-linked readiness | 115.10 ms | - | - | - | - | - | - | - | - | - |
-| Rust-linked readiness p95 | 138.74 ms | - | - | - | - | - | - | - | - | - |
-| 4K60 H.264 and AAC throughput including finalize | 82.309 fps | - | - | - | - | - | - | - | - | 65.968 fps |
-| Rust-linked 4K60 H.264 and AAC throughput including finalize | 53.601 fps | - | - | - | - | - | - | - | - | - |
-| Fresh 1080p full-display capture | - | - | - | - | 9.99 ms | - | - | - | - | - |
-| Direct 800×600 region capture, pooled | - | - | - | - | 8.80 ms | - | - | - | - | - |
-| Direct 800×600 region capture, fastest batch | - | - | - | - | 8.50 ms | - | - | - | - | - |
-| Arm64 dylib size | - | - | - | 654.281 KiB | - | - | - | - | - | - |
-| Blur 4k | - | - | 21.57 ms | 5.86 ms | - | - | - | - | - | - |
-| Blur 4k in place | - | - | 13.33 ms | 6.43 ms | - | - | - | - | - | - |
-| Clone 4k | - | - | 7.74 ms | 0.68 ms | - | - | - | - | - | - |
-| Compiler warnings | - | 0 warnings | - | - | - | - | - | - | - | - |
-| Direct region 800x600 trials | - | - | - | - | 350 trials | - | - | - | - | - |
-| Dmg size | - | - | - | - | - | - | 0.997000 MiB | - | - | - |
-| Entry to hotkeys ready | - | - | - | - | - | - | - | - | 6.79 ms | 5.30 ms |
-| Entry to inputs ready | - | - | - | - | - | - | - | - | 6.96 ms | 5.39 ms |
-| Entry to inputs ready round7 | 5.63 ms | - | - | - | - | - | - | - | - | - |
-| Entry to inputs ready rust linked round7 | 5.39 ms | - | - | - | - | - | - | - | - | - |
-| Executable size round7 | 0.660 MiB | - | - | - | - | - | - | - | - | - |
-| Executable size rust linked round7 | 1.309 MiB | - | - | - | - | - | - | - | - | - |
-| Expanded msix size | - | - | - | - | - | - | - | 147.531 MiB | - | - |
-| Fresh full 1080p p95 | - | - | - | - | 12.69 ms | - | - | - | - | - |
-| H264 aac 4k cpu | 16.076% of one core | - | - | - | - | - | - | - | - | 24.051% of one core |
-| H264 aac 4k cpu round7 | 31.125% of one core | - | - | - | - | - | - | - | - | - |
-| H264 aac 4k cpu rust linked | 20.938% of one core | - | - | - | - | - | - | - | - | - |
-| H264 aac 4k cpu rust linked round7 | 24.051% of one core | - | - | - | - | - | - | - | - | - |
-| H264 aac 4k fps round7 | 72.436 fps | - | - | - | - | - | - | - | - | - |
-| H264 aac 4k fps rust linked round7 | 65.968 fps | - | - | - | - | - | - | - | - | - |
-| H264 compositor drops | - | - | - | - | 0 frames | - | - | - | - | - |
-| H264 compositor footprint | - | - | - | - | 92.810000 MiB | - | - | - | - | - |
-| H264 compositor frames | - | - | - | - | 300 frames | - | - | - | - | - |
-| H264 encoder footprint | - | - | - | - | 17.140000 MiB | - | - | - | - | - |
-| Idle cpu first 60s | - | 0.008744% of one core | - | - | - | - | - | - | - | - |
-| Idle cpu rust linked | - | - | - | - | - | - | - | - | - | 0% of one core |
-| Idle footprint 60s | - | - | - | - | - | 11.454 MiB | - | - | - | - |
-| Idle private round7 | 6.309 MiB | - | - | - | - | - | - | - | - | - |
-| Idle private rust linked | 6.348 MiB | - | - | - | - | - | - | - | 6.312 MiB | 6.328 MiB |
-| Idle private rust linked round7 | 6.328 MiB | - | - | - | - | - | - | - | - | - |
-| Idle ram | - | - | - | - | - | - | 11.563000 MiB | - | - | - |
-| Idle working set round7 | 18.000 MiB | - | - | - | - | - | - | - | - | - |
-| Idle working set rust linked | 19.137 MiB | - | - | - | - | - | - | - | - | 17.898 MiB |
-| Idle working set rust linked round7 | 17.898 MiB | - | - | - | - | - | - | - | - | - |
-| Inputs ready | 65.90 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready p95 | 74.79 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready p95 round7 | 106.06 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready p95 rust linked | 104.37 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready p95 rust linked round7 | 115.83 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready round7 | 99.95 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready rust linked | 87.98 ms | - | - | - | - | - | - | - | - | - |
-| Inputs ready rust linked round7 | 103.18 ms | - | - | - | - | - | - | - | - | - |
-| Launch to inputs ready | - | - | - | - | - | - | - | - | 172.42 ms | 103.18 ms |
-| Launch to inputs ready p95 | - | - | - | - | - | - | - | - | 397.96 ms | 115.83 ms |
-| Metal crop 400x400 | - | - | - | - | 0.23 ms | - | - | - | - | - |
-| Metal crop 400x400 p95 | - | - | - | - | 0.47 ms | - | - | - | - | - |
-| Msix size | - | - | - | - | - | - | - | 63.333 MiB | - | - |
-| Native idle cpu | 0% of one core | - | - | - | - | - | - | - | - | - |
-| Native idle cpu round7 | 0% of one core | - | - | - | - | - | - | - | - | - |
-| Native idle cpu rust linked | 0% of one core | - | - | - | - | - | - | - | - | - |
-| Native idle cpu rust linked round7 | 0% of one core | - | - | - | - | - | - | - | - | - |
-| Native tray idle private | - | - | - | - | - | - | - | 5.758 MiB | - | - |
-| Native tray ready | - | - | - | - | - | - | - | 152.21 ms | - | - |
-| Ocr 12 line exact runs | - | 20 trials | - | - | - | - | - | - | - | - |
-| 12-line OCR latency p95 | - | 36.48 ms | - | - | - | - | - | - | - | - |
-| Ocr exact lines | - | - | - | - | 12 lines | - | - | - | - | - |
-| Ocr exact runs | - | - | - | - | - | 20 trials | - | - | - | - |
-| Ocr qr 1080p | - | - | - | - | 16.72 ms | - | - | - | - | - |
-| Ocr qr 1080p p95 | - | - | - | - | 17.54 ms | - | - | - | - | - |
-| Peak idle cpu | - | - | - | - | - | - | 0.000065% | - | - | - |
-| Project 1080p | - | - | 5.05 ms | - | - | - | - | - | - | - |
-| Project 1080p reload | - | - | 5.05 ms | 0.67 ms | - | - | - | - | - | - |
-| Project 1080p save | - | - | 0.02 ms | 0.01 ms | - | - | - | - | - | - |
-| Project 8x7 | - | - | 0.04 ms | 0.01 ms | - | - | - | - | - | - |
-| Project save reload | - | - | - | 0.68 ms | - | - | - | - | - | - |
-| Qr 424x424 | - | - | 0.65 ms | - | - | - | - | - | - | - |
-| Qr decode | - | - | - | 0.14 ms | - | - | - | - | - | - |
-| Qr rotations passed | - | - | - | - | 4 rotations | - | - | - | - | - |
-| Reported readiness p95 | 94.41 ms | - | - | - | - | - | - | - | - | - |
-| Ready p95 round7 | 165.60 ms | - | - | - | - | - | - | - | - | - |
-| Ready p95 rust linked round7 | 177.10 ms | - | - | - | - | - | - | - | - | - |
-| Ready round7 | 160.45 ms | - | - | - | - | - | - | - | - | - |
-| Ready rust linked round7 | 163.92 ms | - | - | - | - | - | - | - | - | - |
-| Rust check warnings | - | - | 0 warnings | 0 warnings | - | - | - | - | - | - |
-| Rust release tests passed | - | 79 tests | 119 tests | 117 tests | - | - | 57 tests | - | - | - |
-| Rust release tests total | - | 79 tests | - | 117 tests | - | - | 57 tests | - | - | - |
-| Scroll 960x720 | - | - | 2.28 ms | - | - | - | - | - | - | - |
-| Scroll stitch | - | - | - | 0.11 ms | - | - | - | - | - | - |
-| Seeded mosaic 4k | - | - | 11.18 ms | 1.38 ms | - | - | - | - | - | - |
-| Seeded mosaic 4k in place | - | - | 3.49 ms | 0.81 ms | - | - | - | - | - | - |
-| Self test passed | 20 checks | - | - | - | - | - | - | - | - | - |
-| Self test passed round7 | 61 checks | - | - | - | - | - | - | - | - | - |
-| Self test passed rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks |
-| Self test passed rust linked round7 | 106 checks | - | - | - | - | - | - | - | - | - |
-| Self test total | 20 checks | - | - | - | - | - | - | - | - | - |
-| Self test total round7 | 61 checks | - | - | - | - | - | - | - | - | - |
-| Self test total rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks |
-| Self test total rust linked round7 | 106 checks | - | - | - | - | - | - | - | - | - |
-| Shared fixtures passed | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - |
-| Shared fixtures total | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - |
-| Signed bundle size | - | - | - | - | - | - | 2.043000 MiB | - | - | - |
-| Warm editor draw | - | 4.25 ms | - | - | - | - | 8.16 ms | - | - | - |
-| Webp 4k | - | - | 3.06 ms | 0.62 ms | - | - | - | - | - | - |
-| Windows release tests failed | - | - | - | - | - | - | - | 0 tests | - | - |
-| Windows release tests passed | - | - | - | - | - | - | - | 4,029 tests | - | - |
-| Windows release tests skipped | - | - | - | - | - | - | - | 2 tests | - | - |
-| Winshot ffi.dll | - | - | 0.554 MiB | - | - | - | - | - | - | - |
-| Winshot ffi.dll.lib | - | - | 0.008 MiB | - | - | - | - | - | - | - |
-| Winshot ffi.lib | - | - | 4.508 MiB | - | - | - | - | - | - | - |
-| Zip size | - | - | - | - | - | - | - | 64.388 MiB | - | - |
+| Measurement | Windows | macOS | Rust | WinShot X shared Rust core Round 6 on Apple M4 | WinShot X macOS M4 Kernel Lab Round 4 | WinShot X macOS M4 matched endpoints | WinShot X macOS RC5 | WinShot X Windows desktop v1.7.0 | WinShot X Native Windows v7 | WinShot X Native Windows v8 (Round 7) | WinShot X 2.0.0 Dell verification | WinShot X macOS Settings v2 handoff | WinShot X M4 benchmark handoff |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Version | WinShot X Native Windows Wave 4 | WinShot X macOS Round 6 on Apple M3 | 0.1.0-rust-core-round-6 | WinShot X shared Rust core Round 6 on Apple M4 | WinShot X macOS M4 Kernel Lab Round 4 | WinShot X macOS M4 matched endpoints | WinShot X macOS RC5 | WinShot X Windows desktop v1.7.0 | WinShot X Native Windows v7 | WinShot X Native Windows v8 (Round 7) | WinShot X 2.0.0 Dell verification | WinShot X macOS Settings v2 handoff | WinShot X M4 benchmark handoff |
+| Machine | Dell XPS 14 DA14260 | MacBook Pro | Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1 | Mac mini M4 | Mac mini M4 | Mac mini M4 | macOS | Windows x64 | Dell XPS 14 DA14260 | Dell XPS 14 DA14260 | Dell XPS 14 DA14260 | MacBook Pro | Mac mini M4 |
+| Expanded ZIP / logical app bundle | - | 1.945 MiB | - | - | - | 1.995 MiB | - | 151.529 MiB | - | - | - | - | - |
+| Allocated app bundle | - | 1.957 MiB | - | - | - | - | - | - | - | - | - | - | - |
+| Executable | 0.427 MiB | - | - | - | - | 0.105 MiB | - | - | - | - | - | - | - |
+| Idle private RAM | 6.301 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle working set | 17.906 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle physical footprint | - | 11.251 MiB | - | - | - | 11.454 MiB | - | - | - | - | - | - | - |
+| Idle CPU | - | 0.003523% of one core | - | - | - | 0% of one core | - | - | - | - | - | 0.00002% | - |
+| Reported readiness | 86.32 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Offline 1080p OCR median | - | - | - | - | - | 43.66 ms | - | - | - | - | - | - | - |
+| Offline 1080p OCR p95 | - | - | - | - | - | 46.98 ms | - | - | - | - | - | - | - |
+| OCR lines recognized | - | - | - | - | - | 12 lines | - | - | - | - | - | - | - |
+| 4K60 H.264 hardware encode frames | - | 240 frames | - | - | - | 240 frames | - | - | - | - | - | - | - |
+| 4K60 H.264 dropped frames | - | - | - | - | - | 0 frames | - | - | - | - | - | - | - |
+| 4K60 H.264 burst throughput | - | - | - | - | - | 60.93 fps | - | - | - | - | - | - | - |
+| 4K60 H.264 burst CPU | - | - | - | - | - | 1.28% of one core | - | - | - | - | - | - | - |
+| 4K60 H.264 paced throughput | - | - | - | - | - | 59.25 fps | - | - | - | - | - | - | - |
+| 4K60 H.264 paced CPU | - | - | - | - | - | 1.44% of one core | - | - | - | - | - | - | - |
+| 1080p full-display PNG median | - | - | - | - | - | 21.17 ms | - | - | - | - | - | - | - |
+| 1080p full-display PNG p95 | - | - | - | - | - | 22.11 ms | - | - | - | - | - | - | - |
+| 800×600 region PNG median | - | - | - | - | - | 13.12 ms | - | - | - | - | - | - | - |
+| 800×600 region PNG p95 | - | - | - | - | - | 14.02 ms | - | - | - | - | - | - | - |
+| Warm .winshot editor on screen | - | 93.43 ms | - | - | - | - | - | - | - | - | - | - | - |
+| 12-line OCR latency | - | 33.77 ms | - | - | - | - | - | - | - | - | - | - | - |
+| 4K H.264 encode throughput | - | 56.6635 fps | - | - | - | - | - | - | - | - | - | - | - |
+| 4K H.264 encode CPU | - | 1.522855% of one core | - | - | - | - | - | - | - | - | - | - | - |
+| 4K H.264 encode dropped frames | - | 0 frames | - | - | - | - | - | - | - | - | - | - | - |
+| XCTests passed | - | 149 tests | - | 121 tests | - | - | 80 tests | - | - | - | - | 152 tests | - |
+| XCTests total | - | 149 tests | - | 121 tests | - | - | 80 tests | - | - | - | - | 152 tests | - |
+| Rust-linked executable | 0.986 MiB | - | - | - | - | - | - | - | 1.319 MiB | 1.309 MiB | 1.375 MiB | - | - |
+| Rust-linked readiness | 115.10 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Rust-linked readiness p95 | 138.74 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| 4K60 H.264 and AAC throughput including finalize | 82.309 fps | - | - | - | - | - | - | - | - | 65.968 fps | - | - | - |
+| Rust-linked 4K60 H.264 and AAC throughput including finalize | 53.601 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| Fresh 1080p full-display capture | - | - | - | - | 9.99 ms | - | - | - | - | - | - | - | - |
+| Direct 800×600 region capture, pooled | - | - | - | - | 8.80 ms | - | - | - | - | - | - | - | - |
+| Direct 800×600 region capture, fastest batch | - | - | - | - | 8.50 ms | - | - | - | - | - | - | - | - |
+| Apple lossless png capture and save | - | - | - | - | - | - | - | - | - | - | - | - | 96.90 ms |
+| Apple lossless png size | - | - | - | - | - | - | - | - | - | - | - | - | 733 KB |
+| Arm64 dylib size | - | - | - | 654.281 KiB | - | - | - | - | - | - | - | - | - |
+| Blur 4k | - | - | 21.57 ms | 5.86 ms | - | - | - | - | - | - | - | - | - |
+| Blur 4k in place | - | - | 13.33 ms | 6.43 ms | - | - | - | - | - | - | - | - | - |
+| Clone 4k | - | - | 7.74 ms | 0.68 ms | - | - | - | - | - | - | - | - | - |
+| Compiler warnings | - | 0 warnings | - | - | - | - | - | - | - | - | - | - | - |
+| Direct region 800x600 trials | - | - | - | - | 350 trials | - | - | - | - | - | - | - | - |
+| Dmg size | - | - | - | - | - | - | 0.997000 MiB | - | - | - | - | - | - |
+| Entry to hotkeys ready | - | - | - | - | - | - | - | - | 6.79 ms | 5.30 ms | - | - | - |
+| Entry to inputs ready | - | - | - | - | - | - | - | - | 6.96 ms | 5.39 ms | - | - | - |
+| Entry to inputs ready round7 | 5.63 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Entry to inputs ready rust linked round7 | 5.39 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Executable size round7 | 0.660 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Executable size rust linked round7 | 1.309 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Executable size standalone | - | - | - | - | - | - | - | - | - | - | 0.724 MiB | - | - |
+| Expanded msix size | - | - | - | - | - | - | - | 147.531 MiB | - | - | - | - | - |
+| Fresh full 1080p p95 | - | - | - | - | 12.69 ms | - | - | - | - | - | - | - | - |
+| H264 aac 4k cpu | 16.076% of one core | - | - | - | - | - | - | - | - | 24.051% of one core | - | - | - |
+| H264 aac 4k cpu round7 | 31.125% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k cpu rust linked | 20.938% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k cpu rust linked round7 | 24.051% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps round7 | 72.436 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps rust linked round7 | 65.968 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 compositor drops | - | - | - | - | 0 frames | - | - | - | - | - | - | - | - |
+| H264 compositor footprint | - | - | - | - | 92.810000 MiB | - | - | - | - | - | - | - | - |
+| H264 compositor frames | - | - | - | - | 300 frames | - | - | - | - | - | - | - | - |
+| H264 encoder footprint | - | - | - | - | 17.140000 MiB | - | - | - | - | - | - | - | - |
+| Idle cpu first 60s | - | 0.008744% of one core | - | - | - | - | - | - | - | - | - | - | - |
+| Idle cpu rust linked | - | - | - | - | - | - | - | - | - | 0% of one core | - | - | - |
+| Idle footprint 60s | - | - | - | - | - | 11.454 MiB | - | - | - | - | - | - | - |
+| Idle private round7 | 6.309 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle private rust linked | 6.348 MiB | - | - | - | - | - | - | - | 6.312 MiB | 6.328 MiB | - | - | - |
+| Idle private rust linked round7 | 6.328 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle ram | - | - | - | - | - | - | 11.563000 MiB | - | - | - | - | 11.130000 MiB | - |
+| Idle working set round7 | 18.000 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle working set rust linked | 19.137 MiB | - | - | - | - | - | - | - | - | 17.898 MiB | - | - | - |
+| Idle working set rust linked round7 | 17.898 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready | 65.90 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready p95 | 74.79 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready p95 round7 | 106.06 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready p95 rust linked | 104.37 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready p95 rust linked round7 | 115.83 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready round7 | 99.95 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready rust linked | 87.98 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Inputs ready rust linked round7 | 103.18 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Launch to inputs ready | - | - | - | - | - | - | - | - | 172.42 ms | 103.18 ms | - | - | - |
+| Launch to inputs ready p95 | - | - | - | - | - | - | - | - | 397.96 ms | 115.83 ms | - | - | - |
+| Lossless png capture and save | - | - | - | - | - | - | - | - | - | - | - | - | 21.30 ms |
+| Lossless png size | - | - | - | - | - | - | - | - | - | - | - | - | 565 KB |
+| Lossless png size reduction | - | - | - | - | - | - | - | - | - | - | - | - | 23% |
+| Lossless png speedup high | - | - | - | - | - | - | - | - | - | - | - | - | 5.3 ? |
+| Lossless png speedup low | - | - | - | - | - | - | - | - | - | - | - | - | 4.5 ? |
+| Metal crop 400x400 | - | - | - | - | 0.23 ms | - | - | - | - | - | - | - | - |
+| Metal crop 400x400 p95 | - | - | - | - | 0.47 ms | - | - | - | - | - | - | - | - |
+| Msix size | - | - | - | - | - | - | - | 63.333 MiB | - | - | - | - | - |
+| Native idle cpu | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Native idle cpu round7 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Native idle cpu rust linked | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Native idle cpu rust linked round7 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Native tray idle private | - | - | - | - | - | - | - | 5.758 MiB | - | - | - | - | - |
+| Native tray ready | - | - | - | - | - | - | - | 152.21 ms | - | - | - | - | - |
+| Ocr 12 line exact runs | - | 20 trials | - | - | - | - | - | - | - | - | - | - | - |
+| 12-line OCR latency p95 | - | 36.48 ms | - | - | - | - | - | - | - | - | - | - | - |
+| Ocr exact lines | - | - | - | - | 12 lines | - | - | - | - | - | - | - | - |
+| Ocr exact runs | - | - | - | - | - | 20 trials | - | - | - | - | - | - | - |
+| Ocr qr 1080p | - | - | - | - | 16.72 ms | - | - | - | - | - | - | - | - |
+| Ocr qr 1080p p95 | - | - | - | - | 17.54 ms | - | - | - | - | - | - | - | - |
+| Peak idle cpu | - | - | - | - | - | - | 0.000065% | - | - | - | - | - | - |
+| Post editor memory | - | - | - | - | - | - | - | - | - | - | - | - | 12.140000 MiB |
+| Project 1080p | - | - | 5.05 ms | - | - | - | - | - | - | - | - | - | - |
+| Project 1080p reload | - | - | 5.05 ms | 0.67 ms | - | - | - | - | - | - | - | - | - |
+| Project 1080p save | - | - | 0.02 ms | 0.01 ms | - | - | - | - | - | - | - | - | - |
+| Project 8x7 | - | - | 0.04 ms | 0.01 ms | - | - | - | - | - | - | - | - | - |
+| Project save reload | - | - | - | 0.68 ms | - | - | - | - | - | - | - | - | - |
+| Qr 424x424 | - | - | 0.65 ms | - | - | - | - | - | - | - | - | - | - |
+| Qr decode | - | - | - | 0.14 ms | - | - | - | - | - | - | - | - | - |
+| Qr rotations passed | - | - | - | - | 4 rotations | - | - | - | - | - | - | - | - |
+| Reported readiness p95 | 94.41 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Ready p95 round7 | 165.60 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Ready p95 rust linked round7 | 177.10 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Ready round7 | 160.45 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Ready rust linked round7 | 163.92 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Rust check warnings | - | - | 0 warnings | 0 warnings | - | - | - | - | - | - | 0 warnings | - | - |
+| Rust release tests passed | - | 79 tests | 119 tests | 117 tests | - | - | 57 tests | - | - | - | 119 tests | - | - |
+| Rust release tests total | - | 79 tests | - | 117 tests | - | - | 57 tests | - | - | - | 119 tests | - | - |
+| Scroll 960x720 | - | - | 2.28 ms | - | - | - | - | - | - | - | - | - | - |
+| Scroll stitch | - | - | - | 0.11 ms | - | - | - | - | - | - | - | - | - |
+| Seeded mosaic 4k | - | - | 11.18 ms | 1.38 ms | - | - | - | - | - | - | - | - | - |
+| Seeded mosaic 4k in place | - | - | 3.49 ms | 0.81 ms | - | - | - | - | - | - | - | - | - |
+| Self test passed | 20 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
+| Self test passed rust linked round7 | 106 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed standalone | - | - | - | - | - | - | - | - | - | - | 71 checks | - | - |
+| Self test total | 20 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
+| Self test total rust linked round7 | 106 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total standalone | - | - | - | - | - | - | - | - | - | - | 71 checks | - | - |
+| Shared fixtures passed | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - | 86 fixtures | - | - |
+| Shared fixtures total | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - | 86 fixtures | - | - |
+| Shottr post editor memory | - | - | - | - | - | - | - | - | - | - | - | - | 243.000000 MiB |
+| Shottr post editor memory ratio | - | - | - | - | - | - | - | - | - | - | - | - | 20.02 ? |
+| Signed bundle size | - | - | - | - | - | - | 2.043000 MiB | - | - | - | - | - | - |
+| Warm editor draw | - | 4.25 ms | - | - | - | - | 8.16 ms | - | - | - | - | - | - |
+| Webp 4k | - | - | 3.06 ms | 0.62 ms | - | - | - | - | - | - | - | - | - |
+| Windows release tests failed | - | - | - | - | - | - | - | 0 tests | - | - | - | - | - |
+| Windows release tests passed | - | - | - | - | - | - | - | 4,029 tests | - | - | - | - | - |
+| Windows release tests skipped | - | - | - | - | - | - | - | 2 tests | - | - | - | - | - |
+| Winshot ffi.dll | - | - | 0.554 MiB | - | - | - | - | - | - | - | - | - | - |
+| Winshot ffi.dll.lib | - | - | 0.008 MiB | - | - | - | - | - | - | - | - | - | - |
+| Winshot ffi.lib | - | - | 4.508 MiB | - | - | - | - | - | - | - | - | - | - |
+| Zip size | - | - | - | - | - | - | - | 64.388 MiB | - | - | - | - | - |
 
 ## Live peer comparisons
 
@@ -370,6 +383,7 @@ Remaining factor shows how much further WinShot X must improve to reach 10×. Wh
 | Shottr | candidate | Expanded ZIP / logical app bundle | 1.945 MiB | 6.930 MiB | - | - | workload profiles or machines differ |
 | Shottr | candidate | Idle CPU | 0.003523% of one core | 0.00018% of one core | - | - | workload profiles or machines differ |
 | Shottr | candidate | Idle physical footprint | 11.251 MiB | 58.954 MiB | - | - | workload profiles or machines differ |
+| Shottr | WinShot X macOS Settings v2 handoff | Idle CPU | 0.00002% | 0.00018% of one core | - | - | workload profiles or machines differ |
 | CleanShot X | native macOS probe | Expanded ZIP / logical app bundle | 0.161 MiB | 73.373 MiB | - | - | workload profiles or machines differ |
 | CleanShot X | native macOS probe | Idle physical footprint | 10.579 MiB | 202.892 MiB | - | - | workload profiles or machines differ |
 | CleanShot X | WinShot X macOS M4 matched endpoints | Expanded ZIP / logical app bundle | 1.995 MiB | 73.373 MiB | - | - | workload profiles or machines differ |
@@ -379,6 +393,7 @@ Remaining factor shows how much further WinShot X must improve to reach 10×. Wh
 | CleanShot X | candidate | Expanded ZIP / logical app bundle | 1.945 MiB | 73.373 MiB | 37.72× | 1.00× | 10× met |
 | CleanShot X | candidate | Idle CPU | 0.003523% of one core | 0.033% of one core | - | - | workload profiles or machines differ |
 | CleanShot X | candidate | Idle physical footprint | 11.251 MiB | 202.892 MiB | 18.03× | 1.00× | 10× met |
+| CleanShot X | WinShot X macOS Settings v2 handoff | Idle CPU | 0.00002% | 0.033% of one core | - | - | workload profiles or machines differ |
 | Apple Screenshot | WinShot X macOS M4 Kernel Lab Round 4 | Fresh 1080p full-display capture | 9.99 ms | 155.63 ms | 15.58× | - | Fresh capture versus a timed PNG file workflow |
 | Apple Screenshot | WinShot X macOS M4 Kernel Lab Round 4 | Direct 800×600 region capture, pooled | 8.80 ms | 84.80 ms | 9.64× | - | Pooled region capture versus a timed PNG file workflow |
 | Apple Screenshot | WinShot X macOS M4 Kernel Lab Round 4 | Direct 800×600 region capture, fastest batch | 8.50 ms | 84.80 ms | 9.98× | - | Fastest region batch versus median PNG file workflow |
