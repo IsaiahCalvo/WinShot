@@ -18,6 +18,8 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/volume"
 ditto "$app" "$stage/volume/WinShot X.app"
 ln -s /Applications "$stage/volume/Applications"
+cp "$app/Contents/Resources/AppIcon.icns" "$stage/volume/.VolumeIcon.icns"
+SetFile -a C "$stage/volume"
 
 name=WinShot-X-macOS-arm64.dmg
 dmg="$stage/$name"
@@ -26,11 +28,10 @@ hdiutil create -srcfolder "$stage/volume" -volname "WinShot X" -fs HFS+ -format 
 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     codesign --sign "$DEVELOPER_ID_APP" --timestamp "$dmg"
-    codesign --verify --verbose=2 "$dmg"
-elif [[ -n "${WINSHOT_SIGN_IDENTITY:-}" ]]; then
-    codesign --sign "$WINSHOT_SIGN_IDENTITY" --timestamp=none "$dmg"
-    codesign --verify --verbose=2 "$dmg"
+else
+    codesign --sign "${WINSHOT_SIGN_IDENTITY:--}" --timestamp=none "$dmg"
 fi
+codesign --verify --verbose=2 "$dmg"
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     profile=(--keychain-profile "$NOTARY_PROFILE")
     if [[ -n "${NOTARY_KEYCHAIN:-}" ]]; then profile+=(--keychain "$NOTARY_KEYCHAIN"); fi

@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['apps/macos/**', 'crates/**', 'Cargo.*', '.github/workflows/macos-release.yml']
   push:
-    branches: [macos-daily-driver-rc1]
+    branches: [macos-daily-driver-rc1, xplat-icon-settings-v2]
     tags: ['macos-v*']
   workflow_dispatch:
 

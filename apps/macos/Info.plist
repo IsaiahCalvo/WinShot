@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>WinShot X</string>
-  <key>CFBundleIconFile</key><string>WinShotX</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleDisplayName</key><string>WinShot X</string>
   <key>CFBundleExecutable</key><string>WinShotX</string>
   <key>CFBundleIdentifier</key><string>com.kalvoe.winshotx</string>

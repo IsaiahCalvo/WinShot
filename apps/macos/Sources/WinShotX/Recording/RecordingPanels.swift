@@ -174,7 +174,8 @@ final class RecordingChoice {
 
     private func updateDimensions() {
         let rect = AspectPreset.crop(CGRect(origin: .zero, size: pixelSize), ratio: options.ratio)
-        dimensions.stringValue = "\(max(2, Int(rect.width) / 2 * 2)) × \(max(2, Int(rect.height) / 2 * 2)) px"
+        let shrink = min(1, (options.quality ?? .full).maximumPixels / max(rect.width, rect.height))
+        dimensions.stringValue = "\(max(2, Int(rect.width * shrink) / 2 * 2)) × \(max(2, Int(rect.height * shrink) / 2 * 2)) px"
     }
 
     private func finish(gif: Bool) {

@@ -533,17 +533,17 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     catch { report(error) }
                 }
                 if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
-                if savePNG { try saveImageData(png) }
+                if savePNG { try saveImageData(png, kind: kind) }
             }
             catch { report(error) }
         }
-        if actions.contains(.save), !savePNG { save(image) }
+        if actions.contains(.save), !savePNG { save(image, kind: kind) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
-            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
+            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image, kind: kind) },
                        edit: { [weak self] in self?.showEditor(Project(source: image)) }, pin: { [weak self] in self?.pin(image) },
                        text: { [weak self] in self?.recognize(image) })
         }
@@ -553,12 +553,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
     }
 
-    private func save(_ image: CGImage) {
-        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image)) } catch { report(error) }
+    private func save(_ image: CGImage, kind: String? = nil) {
+        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind) } catch { report(error) }
     }
 
-    private func saveImageData(_ data: Data) throws {
-        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
+    private func saveImageData(_ data: Data, kind: String?) throws {
+        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename(kind: kind ?? "screenshot"))
         try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }

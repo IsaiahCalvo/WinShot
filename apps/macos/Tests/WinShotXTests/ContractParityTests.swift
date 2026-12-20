@@ -680,14 +680,19 @@ extension ContractParityTests {
                 try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == name })
             }
             try button("Quick Access").performClick(nil)
-            try button("Show Quick Access on the left").performClick(nil)
+            let corner = left ? "Bottom left" : "Bottom right"
+            let placement = try XCTUnwrap(views(root, ChromeButton.self)
+                .first { $0.accessibilityLabel() == "Quick Access position: \(corner)" })
+            placement.performClick(nil)
             try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Card size percentage" }).integerValue = percent
             try button("Done").performClick(nil)
             XCTAssertNil(failure)
             let reopened = self.settingsPanel(store)
             let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
             try press("Quick Access", in: reopenedRoot)
-            XCTAssertEqual(try toggle("Show Quick Access on the left", in: reopenedRoot).state, left ? .on : .off)
+            let selected = try XCTUnwrap(views(reopenedRoot, ChromeButton.self)
+                .first { $0.accessibilityLabel() == "Quick Access position: \(corner)" })
+            XCTAssertTrue(selected.selected)
             XCTAssertEqual(views(reopenedRoot, NSTextField.self)
                 .first { $0.accessibilityLabel() == "Card size percentage" }?.integerValue, percent)
             let preferences = try XCTUnwrap(LocalStore(directory: store.directory)
