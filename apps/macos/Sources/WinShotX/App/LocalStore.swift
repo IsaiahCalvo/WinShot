@@ -2,7 +2,6 @@ import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import ImageIO
-import UniformTypeIdentifiers
 
 struct Settings: Codable {
     var shortcuts = Shortcut.defaults
@@ -13,6 +12,29 @@ struct Settings: Codable {
     var saveFolder = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
     var recentColors: [ScreenColor] = []
     var previousRegion: CaptureRegion?
+    var quickAccess: QuickAccessPreferences?
+    var filenameTemplate: String?
+    var recording: RecordingOptions?
+
+    func captureFilename(date: Date = .now, id: UUID = UUID()) -> String {
+        let stamp = date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
+        let shortID = String(id.uuidString.prefix(8))
+        let template = (filenameTemplate ?? "WinShot {date}-{id}").trimmingCharacters(in: .whitespacesAndNewlines)
+        let invalid = CharacterSet(charactersIn: "/:").union(.controlCharacters)
+        let filled = template.replacingOccurrences(of: "{date}", with: stamp)
+            .replacingOccurrences(of: "{id}", with: shortID)
+            .components(separatedBy: invalid).joined(separator: "-")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let stem = String((filled.isEmpty ? "WinShot" : filled).prefix(55))
+        return (stem.contains(shortID) ? stem : "\(stem)-\(shortID)") + ".png"
+    }
+}
+
+struct QuickAccessPreferences: Codable, Equatable {
+    var onLeft = false
+    var timeout = 15
+
+    static let standard = Self()
 }
 
 struct HistoryItem: Codable, Identifiable {
@@ -45,6 +67,20 @@ struct LocalStore {
         historyFolder.appendingPathComponent(record.id.uuidString).appendingPathExtension(record.ext)
     }
 
+    func delete(_ record: HistoryItem) throws {
+        let history = load("history.json", fallback: [HistoryItem]())
+        let file = url(for: record)
+        let removed = historyFolder.appendingPathComponent(".removed-\(UUID().uuidString)")
+        let exists = FileManager.default.fileExists(atPath: file.path)
+        if exists { try FileManager.default.moveItem(at: file, to: removed) }
+        do { try write(history.filter { $0.id != record.id }, as: "history.json") }
+        catch {
+            if exists { try? FileManager.default.moveItem(at: removed, to: file) }
+            throw error
+        }
+        if exists { try FileManager.default.removeItem(at: removed) }
+    }
+
     func addToHistory(_ ext: String, limit: Int, save: (URL) throws -> Void) throws {
         let record = HistoryItem(id: UUID(), date: Date(), ext: ext)
         try FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
@@ -71,13 +107,7 @@ enum WinShotError: LocalizedError {
 
 enum Images {
     static func png(_ image: CGImage) throws -> Data {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
-            throw WinShotError.message("Could not create a PNG.")
-        }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw WinShotError.message("Could not write the PNG.") }
-        return data as Data
+        try RustCore.encodePNG(image)
     }
 
     static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
@@ -109,7 +139,10 @@ enum Images {
     }
 
     static func copy(_ image: CGImage) throws {
-        let data = try png(image)
+        copyPNG(try png(image))
+    }
+
+    static func copyPNG(_ data: Data) {
         let clipboard = NSPasteboard.general
         clipboard.clearContents()
         clipboard.setData(data, forType: .png)

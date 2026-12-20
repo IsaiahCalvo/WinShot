@@ -23,12 +23,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool test = argc == 4 && wcscmp(argv[1], L"--self-test") == 0;
         const bool webcam = argc == 2 && wcscmp(argv[1], L"--probe-webcam") == 0;
         const bool edit = argc == 3 && wcscmp(argv[1], L"--edit") == 0;
+        const bool visual = argc == 3 && wcscmp(argv[1], L"--visual-proof") == 0;
         const auto editUri = argc == 2 ? ws::ParseEditUri(argv[1]) : std::wstring{};
-        if (test || webcam || edit || !editUri.empty()) {
+        if (test || webcam || visual || edit || !editUri.empty()) {
             if (SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {
                 struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
                 if (test) code = ws::SelfTest(argv[2], argv[3]);
                 else if (webcam) code = ws::ProbeCamera();
+                else if (visual) { ws::RenderVisualProof(argv[2]); code = 0; }
                 else code = ws::RunFileEditor(edit ? argv[2] : editUri.c_str());
             }
         } else if (argc == 3 && wcscmp(argv[1], L"--probe-start") == 0) {

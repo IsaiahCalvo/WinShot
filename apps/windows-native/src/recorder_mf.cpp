@@ -2,12 +2,16 @@
 #include "rust_core.hpp"
 #include "graphics.hpp"
 #include "recorder_camera.hpp"
+#include "settings.hpp"
 #include <d3d11_4.h>
+#include <dwmapi.h>
+#include <windowsx.h>
 #include <mferror.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mftransform.h>
+#include <codecapi.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <commdlg.h>
@@ -17,11 +21,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <deque>
 
 namespace ws {
 namespace {
 constexpr UINT Rate = 60, AudioRate = 48000;
-constexpr UINT VideoSlots = 6;
+constexpr UINT VideoSlots = 10;
 constexpr LONGLONG Units = 10000000;
 constexpr UINT Channels = 2, Block = Channels * sizeof(short);
 constexpr auto HudClass = L"WinShotX.Native.Recorder";
@@ -218,7 +223,14 @@ struct Encoder {
         Check(allocator.As(&release));
         Check(release->SetCallback(videoSlots.Get()));
         Check(writer->AddStream(output.Get(), &stream));
-        Check(writer->SetInputMediaType(stream, input.Get(), nullptr));
+        ComPtr<IMFAttributes> encoding;
+        if (uint64_t(w)*h >= 3840ull*2160) {
+            Check(MFCreateAttributes(&encoding, 1));
+            // Favor real-time encoding at 4K while keeping the same bitrate and frame size.
+            Check(encoding->SetUINT32(CODECAPI_AVEncCommonQualityVsSpeed, 33));
+        }
+        if (!encoding || FAILED(writer->SetInputMediaType(stream, input.Get(), encoding.Get())))
+            Check(writer->SetInputMediaType(stream, input.Get(), nullptr));
         if (audio) {
             Check(MFCreateMediaType(output.ReleaseAndGetAddressOf()));
             Check(MFCreateMediaType(input.ReleaseAndGetAddressOf()));
@@ -330,23 +342,24 @@ struct RecordingFile {
     }
 };
 
-struct Loopback {
+struct AudioInput {
     ComPtr<IAudioClient> client;
     ComPtr<IAudioCaptureClient> capture;
-    Loopback() {
+    std::deque<short> queue;
+    explicit AudioInput(EDataFlow flow) {
         ComPtr<IMMDeviceEnumerator> devices;
-        ComPtr<IMMDevice> output;
+        ComPtr<IMMDevice> endpoint;
         Check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&devices)));
-        Check(devices->GetDefaultAudioEndpoint(eRender, eConsole, &output));
-        Check(output->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
+        Check(devices->GetDefaultAudioEndpoint(flow, eConsole, &endpoint));
+        Check(endpoint->Activate(__uuidof(IAudioClient), CLSCTX_INPROC_SERVER, nullptr,
             reinterpret_cast<void**>(client.GetAddressOf())));
-        WAVEFORMATEX wave{WAVE_FORMAT_PCM, Channels, AudioRate, AudioRate * Block, Block, 16, 0};
-        Check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            1000000, 0, &wave, nullptr));
+        const WAVEFORMATEX wave{WAVE_FORMAT_PCM, Channels, AudioRate, AudioRate * Block, Block, 16, 0};
+        const DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY |
+            (flow == eRender ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0);
+        Check(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &wave, nullptr));
         Check(client->GetService(IID_PPV_ARGS(&capture)));
     }
-    void Drain(Encoder& encoder, UINT64 dueFrames) {
+    void Pull() {
         UINT available{};
         Check(capture->GetNextPacketSize(&available));
         while (available) {
@@ -354,16 +367,57 @@ struct Loopback {
             DWORD flags{};
             UINT frames{};
             Check(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr));
-            try { encoder.Audio(flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : data, frames); }
-            catch (...) { capture->ReleaseBuffer(frames); throw; }
+            try {
+                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) queue.insert(queue.end(), size_t(frames)*Channels, 0);
+                else {
+                    const auto samples = reinterpret_cast<const short*>(data);
+                    queue.insert(queue.end(), samples, samples+size_t(frames)*Channels);
+                }
+            } catch (...) { capture->ReleaseBuffer(frames); throw; }
             Check(capture->ReleaseBuffer(frames));
             Check(capture->GetNextPacketSize(&available));
         }
-        if (encoder.audioFrames + AudioRate / 10 < dueFrames)
-            encoder.Audio(nullptr, static_cast<UINT>(dueFrames - encoder.audioFrames));
+        const size_t limit = AudioRate * Channels / 4;
+        if (queue.size() > limit) queue.erase(queue.begin(), queue.end()-limit);
+    }
+    short Next() {
+        if (queue.empty()) return 0;
+        const auto sample = queue.front();
+        queue.pop_front();
+        return sample;
     }
 };
-
+short MixSample(short a, short b) { return short(std::clamp(int(a)+b, SHRT_MIN, SHRT_MAX)); }
+struct Loopback {
+    std::unique_ptr<AudioInput> mic, system;
+    Loopback(bool microphone, bool loopback) {
+        if (microphone) mic = std::make_unique<AudioInput>(eCapture);
+        if (loopback) system = std::make_unique<AudioInput>(eRender);
+    }
+    void Start() {
+        if (mic) Check(mic->client->Start());
+        if (system) Check(system->client->Start());
+    }
+    void Stop() {
+        for (auto input : {mic.get(), system.get()}) if (input) {
+            Check(input->client->Stop());
+            Check(input->client->Reset());
+            input->queue.clear();
+        }
+    }
+    void Drain(Encoder& encoder, UINT64 dueFrames, bool finish = false) {
+        for (auto input : {mic.get(), system.get()}) if (input) input->Pull();
+        const UINT hold = finish ? 0 : AudioRate/30;
+        while (encoder.audioFrames + hold < dueFrames) {
+            std::array<short, 2048> samples{};
+            const auto frames = static_cast<UINT>(std::min<UINT64>(samples.size()/Channels,
+                dueFrames-hold-encoder.audioFrames));
+            for (size_t i = 0; i < size_t(frames)*Channels; ++i)
+                samples[i] = MixSample(mic ? mic->Next() : 0, system ? system->Next() : 0);
+            encoder.Audio(reinterpret_cast<BYTE*>(samples.data()),frames);
+        }
+    }
+};
 RECT Fit(RECT area, RECT bounds, unsigned ratio) {
     if (ratio > 0 && ratio < std::size(Ratios)) {
 #ifdef WINSHOT_USE_RUST_CORE
@@ -392,59 +446,129 @@ RECT Fit(RECT area, RECT bounds, unsigned ratio) {
     return area;
 }
 
+constexpr int HudWidth = 380, HudHeight = 210;
+constexpr PCWSTR HudOptions[]{L"Microphone",L"System audio",L"Webcam",L"Mouse clicks",L"Shortcut keys"};
 struct Hud {
-    HWND window{}, ratio{}, audio{}, camera{}, clicks{}, keys{}, start{}, pause{}, stop{};
-    bool begin{}, paused{}, closed{};
+    HWND window{};
+    unsigned ratio{};
+    std::array<bool, std::size(HudOptions)> options{};
+    bool begin{}, paused{}, closed{}, recording{}, restart{};
+    ComPtr<ID3D11Device> device;
+    Image surface;
     ~Hud() { if (window) DestroyWindow(window); }
 };
+RECT HudOption(size_t i) {
+    const LONG x = 12 + LONG(i%3)*119, y = 78 + LONG(i/3)*33;
+    return {x,y,x+112,y+28};
+}
+Image HudPixels(ID3D11Device* device, const Hud& hud) {
+    Graphics g;
+    g.Open(device);
+    g.Text();
+    return RenderPixels(g, device, HudWidth, HudHeight, [&] {
+        g.draw->Clear(D2D1::ColorF(0x121923));
+        const bool live = hud.recording && !hud.paused;
+        g.brush->SetColor(D2D1::ColorF(live ? 0xFB626C : 0x6CE8DC));
+        g.draw->FillEllipse({{20,24},5,5}, g.brush.Get());
+        g.Label(live ? L"Recording" : hud.paused ? L"Paused" : L"Recording setup", {34,8,245,40});
+        g.Round({12,42,369,70}, 5, D2D1::ColorF(0x27384C));
+        const auto aspect = std::wstring(L"Aspect ratio   ") + AspectNames[hud.ratio] + (hud.recording ? L"" : L"   ▾");
+        g.Label(aspect, {23,42,365,70});
+        for (size_t i = 0; i < hud.options.size(); ++i) {
+            const auto r = HudOption(i);
+            g.Round({float(r.left),float(r.top),float(r.right),float(r.bottom)}, 5,
+                D2D1::ColorF(hud.options[i] ? 0x396671 : 0x26364A));
+            g.Label(HudOptions[i], {float(r.left+8),float(r.top),float(r.right),float(r.bottom)});
+        }
+        const PCWSTR commands[]{hud.recording ? (hud.paused ? L"Resume" : L"Pause") : L"Start recording",
+            L"Restart", L"Stop"};
+        const auto count = hud.recording ? 3u : 1u;
+        for (unsigned i = 0; i < count; ++i) {
+            const float x = 12 + 119 * float(i);
+            g.Round({x,160,hud.recording ? x+112 : 369,196}, 6, D2D1::ColorF(i == 2 ? 0x934653 : 0x386570));
+            g.Label(commands[i], {x+10,160,x+112+140*(count==1),196});
+        }
+    });
+}
+void RefreshHud(Hud& hud) {
+    hud.surface = HudPixels(hud.device.Get(), hud);
+    InvalidateRect(hud.window, nullptr, FALSE);
+}
 LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) {
         const auto create = reinterpret_cast<CREATESTRUCTW*>(lp);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto hud = reinterpret_cast<Hud*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (hud && message == WM_COMMAND) {
-        switch (LOWORD(wp)) {
-        case 1: hud->begin = true; return 0;
-        case 2:
-            hud->paused = !hud->paused;
-            SetWindowTextW(hud->pause, hud->paused ? L"Resume" : L"Pause");
+    if (!hud) return DefWindowProcW(window, message, wp, lp);
+    try {
+        switch (message) {
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            const auto dc = BeginPaint(window, &paint);
+            const auto& image = hud->surface;
+            BITMAPINFO bitmap{};
+            bitmap.bmiHeader = {sizeof(BITMAPINFOHEADER), LONG(image.width), -LONG(image.height), 1, 32, BI_RGB};
+            if (image.width) SetDIBitsToDevice(dc, 0, 0, image.width, image.height, 0, 0, 0, image.height,
+                image.pixels.data(), &bitmap, DIB_RGB_COLORS);
+            EndPaint(window, &paint);
             return 0;
-        case 3: hud->closed = true; return 0;
         }
-    }
-    if (hud && message == WM_CLOSE) { hud->closed = true; return 0; }
+        case WM_LBUTTONUP: {
+            POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            if (p.x >= 12 && p.x < 369 && p.y >= 160 && p.y < 196) {
+                const auto action = hud->recording ? (p.x-12)/119 : 0;
+                if (action == 0) {
+                    if (hud->recording) hud->paused = !hud->paused;
+                    else hud->begin = true;
+                } else if (action == 1) hud->restart = true;
+                else hud->closed = true;
+            } else if (!hud->recording && p.y >= 42 && p.y < 70) {
+                auto menu = CreatePopupMenu();
+                for (UINT i = 0; i < std::size(AspectNames); ++i)
+                    AppendMenuW(menu, MF_STRING | (i == hud->ratio ? MF_CHECKED : 0), i+1, AspectNames[i]);
+                p = {12,70};
+                ClientToScreen(window,&p);
+                const auto choice = TrackPopupMenu(menu,TPM_RETURNCMD,p.x,p.y,0,window,nullptr);
+                DestroyMenu(menu);
+                if (choice) hud->ratio = choice-1;
+            } else if (!hud->recording) {
+                for (size_t i = 0; i < hud->options.size(); ++i) {
+                    const auto box = HudOption(i);
+                    if (PtInRect(&box,p)) hud->options[i] = !hud->options[i];
+                }
+            }
+            RefreshHud(*hud);
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE) hud->closed = true;
+            if (wp == VK_RETURN && !hud->recording) hud->begin = true;
+            if (wp == VK_SPACE && hud->recording) { hud->paused = !hud->paused; RefreshHud(*hud); }
+            return 0;
+        case WM_CLOSE: hud->closed = true; return 0;
+        }
+    } catch (...) { hud->closed = true; }
     return DefWindowProcW(window, message, wp, lp);
 }
 
 void OpenHud(Hud& hud, HWND owner) {
     const auto instance = GetModuleHandleW(nullptr);
-    WNDCLASSW window{0, HudProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
-        reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1), nullptr, HudClass};
+    WNDCLASSW window{0, HudProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, HudClass};
     if (!RegisterClassW(&window) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         Check(HRESULT_FROM_WIN32(GetLastError()));
-    hud.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, HudClass, L"WinShot X Recorder",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 328, 206,
-        owner, nullptr, instance, &hud);
+    Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr, 0, D3D11_SDK_VERSION, &hud.device, nullptr, nullptr));
+    RECT size{0,0,HudWidth,HudHeight};
+    constexpr DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    AdjustWindowRectExForDpi(&size,style,FALSE,ex,GetDpiForSystem());
+    hud.window = CreateWindowExW(ex, HudClass, L"WinShot X Recorder", style, CW_USEDEFAULT, CW_USEDEFAULT,
+        Width(size), Height(size), owner, nullptr, instance, &hud);
     if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
-    auto control = [&](const wchar_t* type, const wchar_t* text, DWORD style, int x, int y, int w, int h, INT_PTR id) {
-        auto child = CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, hud.window,
-            reinterpret_cast<HMENU>(id), instance, nullptr);
-        if (!child) Check(HRESULT_FROM_WIN32(GetLastError()));
-        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-        return child;
-    };
-    hud.ratio = control(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 12, 12, 115, 280, 10);
-    for (auto label : AspectNames) SendMessageW(hud.ratio, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
-    SendMessageW(hud.ratio, CB_SETCURSEL, 0, 0);
-    hud.audio = control(L"BUTTON", L"System audio", BS_AUTOCHECKBOX, 145, 11, 152, 25, 11);
-    hud.camera = control(L"BUTTON", L"Webcam", BS_AUTOCHECKBOX, 12, 44, 115, 25, 12);
-    hud.clicks = control(L"BUTTON", L"Show mouse clicks", BS_AUTOCHECKBOX, 145, 44, 160, 25, 13);
-    hud.keys = control(L"BUTTON", L"Show shortcut keys", BS_AUTOCHECKBOX, 12, 75, 230, 25, 14);
-    hud.start = control(L"BUTTON", L"Start", BS_PUSHBUTTON, 12, 116, 90, 29, 1);
-    hud.pause = control(L"BUTTON", L"Pause", BS_PUSHBUTTON | WS_DISABLED, 110, 116, 90, 29, 2);
-    hud.stop = control(L"BUTTON", L"Stop", BS_PUSHBUTTON | WS_DISABLED, 208, 116, 90, 29, 3);
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(hud.window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     SetWindowDisplayAffinity(hud.window, WDA_EXCLUDEFROMCAPTURE);
+    RefreshHud(hud);
     ShowWindow(hud.window, SW_SHOW);
     SetForegroundWindow(hud.window);
 }
@@ -633,7 +757,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     OpenHud(hud, owner);
     while (!hud.begin && !hud.closed) Pump(hud, true);
     if (hud.closed) return;
-    const auto ratio = static_cast<unsigned>(SendMessageW(hud.ratio, CB_GETCURSEL, 0, 0));
+    const auto ratio = hud.ratio;
     area = Fit(area, desktop.bounds, ratio);
     if (Width(area) < 2 || Height(area) < 2 || Width(area) > 3840 || Height(area) > 2160) Check(E_INVALIDARG);
     auto base = std::find_if(desktop.displays.begin(), desktop.displays.end(), [&](const Display& display) {
@@ -648,25 +772,31 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         if (display.device.Get() != base->device.Get()) Check(DXGI_ERROR_UNSUPPORTED);
         inputs.push_back({&display, slice, {}});
     }
-    const auto enabled = [](HWND box) { return SendMessageW(box, BM_GETCHECK, 0, 0) == BST_CHECKED; };
-    std::unique_ptr<Loopback> audio;
-    if (SendMessageW(hud.audio, BM_GETCHECK, 0, 0) == BST_CHECKED) audio = std::make_unique<Loopback>();
-    wchar_t path[32768] = L"WinShot X recording.mp4";
+    wchar_t path[32768]{};
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    const auto name = CaptureFilename(Settings().name,L"recording",L".mp4",time);
+    wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = hud.window;
     dialog.lpstrFilter = L"MP4 video\0*.mp4\0\0";
     dialog.lpstrFile = path;
+    dialog.lpstrInitialDir = Settings().folder.empty() ? nullptr : Settings().folder.c_str();
     dialog.nMaxFile = static_cast<DWORD>(std::size(path));
     dialog.lpstrDefExt = L"mp4";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
+    do {
+    hud.restart = hud.paused = false;
+    std::unique_ptr<Loopback> audio;
+    if (hud.options[0] || hud.options[1]) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
     RecordingFile output(path);
     Encoder encoder(base->device.Get(), output.temporary.c_str(), Width(area), Height(area), bool(audio));
     auto frame = Texture(base->device.Get(), Width(area), Height(area), DXGI_FORMAT_B8G8R8A8_UNORM,
         D3D11_BIND_RENDER_TARGET);
     auto frameInput = encoder.InputView(frame.Get());
     std::shared_ptr<RecorderCamera> camera;
-    if (enabled(hud.camera)) {
+    if (hud.options[2]) {
         try {
             camera = OpenCamera(base->device.Get(), encoder.manager.Get(),
                 std::max(1, Width(area) / 4), std::max(1, Height(area) / 4));
@@ -684,24 +814,18 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     Check(base->context.As(&context));
     Graphics labels;
     ComPtr<ID2D1Bitmap1> labelTarget;
-    if (enabled(hud.keys)) {
+    if (hud.options[4]) {
         labels.Open(base->device.Get());
         labels.Text();
         labelTarget = labels.Bitmap(frame.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
     }
     InputOverlay overlay;
-    overlay.Open(enabled(hud.clicks), enabled(hud.keys));
+    overlay.Open(hud.options[3], hud.options[4]);
     Handle timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
     if (!timer) Check(HRESULT_FROM_WIN32(GetLastError()));
-    EnableWindow(hud.start, FALSE);
-    EnableWindow(hud.ratio, FALSE);
-    EnableWindow(hud.audio, FALSE);
-    EnableWindow(hud.camera, FALSE);
-    EnableWindow(hud.clicks, FALSE);
-    EnableWindow(hud.keys, FALSE);
-    EnableWindow(hud.pause, TRUE);
-    EnableWindow(hud.stop, TRUE);
-    if (audio) Check(audio->client->Start());
+    hud.recording = true;
+    RefreshHud(hud);
+    if (audio) audio->Start();
     bool paused{};
     UINT64 index{};
     Clock epoch = Now();
@@ -714,22 +838,22 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         return MsgWaitForMultipleObjectsEx(1, &timer.value, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     };
     double pauseAt{};
-    while (!hud.closed) {
+    while (!hud.closed && !hud.restart) {
         Pump(hud, false);
-        if (hud.closed) break;
+        if (hud.closed || hud.restart) break;
         if (hud.paused != paused) {
             paused = hud.paused;
             overlay.paused = paused;
             overlay.clicked = overlay.typed = {};
             if (paused) {
-                if (audio) { Check(audio->client->Stop()); Check(audio->client->Reset()); }
+                if (audio) audio->Stop();
                 pauseAt = Milliseconds(epoch);
             } else {
                 LARGE_INTEGER frequency{};
                 QueryPerformanceFrequency(&frequency);
                 const auto gap = Milliseconds(epoch) - pauseAt;
                 epoch.QuadPart += static_cast<LONGLONG>(gap * frequency.QuadPart / 1000);
-                if (audio) Check(audio->client->Start());
+                if (audio) audio->Start();
             }
         }
         if (paused) { Pump(hud, true); continue; }
@@ -775,8 +899,26 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         encoder.Frame(frameInput.Get(), index++);
         if (audio) audio->Drain(encoder, index * AudioRate / Rate);
     }
-    if (audio && !paused) Check(audio->client->Stop());
+    if (audio && !paused) {
+        if (!hud.restart) audio->Drain(encoder, index * AudioRate / Rate, true);
+        audio->Stop();
+    }
     encoder.Finish();
-    if (index) output.Commit(path);
+    if (index && !hud.restart) { output.Commit(path); RememberLocalFile(path); }
+    } while (hud.restart && !hud.closed);
+}
+
+void TestRecordingAudioMix() {
+    if (MixSample(30000,10000) != SHRT_MAX || MixSample(-30000,-10000) != SHRT_MIN ||
+        MixSample(3000,-1000) != 2000) Check(E_FAIL);
+    const auto a = HudOption(0), b = HudOption(4);
+    if (a.left >= a.right || a.bottom >= b.top || b.right > HudWidth) Check(E_FAIL);
+}
+Image RecorderVisual(ID3D11Device* device) {
+    Hud hud;
+    hud.recording = true;
+    hud.ratio = 7;
+    hud.options = {true,true,false,true,false};
+    return HudPixels(device,hud);
 }
 }

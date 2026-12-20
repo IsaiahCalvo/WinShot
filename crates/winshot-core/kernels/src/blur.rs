@@ -75,14 +75,7 @@ pub fn blur(
             ready.wait();
         }
     };
-    std::thread::scope(|scope| {
-        let (first, rest) = target.split_at_mut(rows * stride);
-        for (index, part) in rest.chunks_mut(rows * stride).enumerate() {
-            let run = &run;
-            scope.spawn(move || run(part, index + 1));
-        }
-        run(first, 0);
-    });
+    crate::run_stripes(target, rows * stride, &run);
 }
 
 #[derive(Default)]
@@ -189,12 +182,23 @@ fn down_rows(
     let r = scale.radius;
     let height = scale.values.len();
     // Keep the running sums and the three hot row segments in L1.
-    const TILE: usize = 128 * 4;
+    const TILE: usize = 256 * 4;
     let rows = target.len() / stride;
     #[cfg(target_arch = "x86_64")]
     let mean = x86::Mean::new(2 * r + 1);
     #[cfg(target_arch = "x86_64")]
     let avx2 = std::arch::is_x86_feature_detected!("avx2");
+    // Consecutive rows with the same window sum can be copied across the full
+    // stripe once. Handle the narrower repeats inside each tile separately.
+    let repeats: Vec<_> = (top..top + rows)
+        .map(|y| {
+            y > top
+                && y > r
+                && y + r < height
+                && scale.values[y] == scale.values[y - 1]
+                && source[y + r - source_top].as_ptr() == source[y - r - 1 - source_top].as_ptr()
+        })
+        .collect();
     for left in (0..bytes).step_by(TILE) {
         let span = TILE.min(bytes - left);
         let mut sums = [0u64; TILE / 4];
@@ -208,7 +212,7 @@ fn down_rows(
         let mut remaining = &mut *target;
         let mut previous: &[u8] = &[];
         let mut reusable = false;
-        for y in top..top + rows {
+        for (y, &repeat) in (top..top + rows).zip(&repeats) {
             let factor = scale.values[y];
             let (out, tail) = remaining.split_at_mut(stride);
             remaining = tail;
@@ -218,6 +222,9 @@ fn down_rows(
             let remove = (y + 1 < top + rows && y >= r).then(|| row(y - r));
             let unchanged =
                 matches!((add, remove), (Some(a), Some(b)) if a.as_ptr() == b.as_ptr() || a == b);
+            if unchanged && repeat {
+                continue;
+            }
             if unchanged && reusable {
                 outputs.copy_from_slice(previous);
                 previous = outputs;
@@ -261,5 +268,9 @@ fn down_rows(
             reusable = unchanged; // The next window has the same width.
             previous = outputs;
         }
+    }
+    for (row, _) in repeats.iter().enumerate().filter(|&(_, repeat)| *repeat) {
+        let dest = row * stride + offset;
+        target.copy_within(dest - stride..dest - stride + bytes, dest);
     }
 }

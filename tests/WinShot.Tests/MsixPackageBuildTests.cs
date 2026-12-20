@@ -87,8 +87,18 @@ public class MsixPackageBuildTests
         Assert.Equal("WinShotStartupTask", (string?)startup.Elements().Single().Attribute("TaskId"));
         Assert.Equal("false", (string?)startup.Elements().Single().Attribute("Enabled"));
         Assert.Equal("winshot", (string?)package.Descendants(Ns("uap") + "Protocol").Single().Attribute("Name"));
-        Assert.Equal(2, package.Descendants(Ns("uap") + "FileTypeAssociation").Count());
-        Assert.Equal("WinShot.ShellExt.dll", (string?)package.Descendants(Ns("com") + "Class").Single().Attribute("Path"));
+        var associations = package.Descendants(Ns("uap") + "FileTypeAssociation").ToArray();
+        Assert.Equal(2, associations.Length);
+        Assert.Equal(CommandServer.EditableExtensions.Order(), associations
+            .SelectMany(e => e.Descendants(Ns("uap") + "FileType")).Select(e => e.Value).Order());
+        var server = package.Descendants(Ns("com") + "Class").Single();
+        Assert.Equal("WinShot.ShellExt.dll", (string?)server.Attribute("Path"));
+        var items = package.Descendants(Ns("desktop4") + "FileExplorerContextMenus").Single()
+            .Elements(Ns("desktop5") + "ItemType").ToArray();
+        Assert.Equal(CommandServer.EditableExtensions.Order(), items.Select(e => (string)e.Attribute("Type")!).Order());
+        foreach (var item in items)
+            Assert.Equal((string?)server.Attribute("Id"),
+                (string?)item.Elements(Ns("desktop5") + "Verb").Single().Attribute("Clsid"));
     }
 
     [Fact]

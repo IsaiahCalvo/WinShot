@@ -295,6 +295,20 @@ fn scroll_round_trip_both_axes_and_directions() {
 }
 
 #[test]
+fn vertical_scroll_extends_and_reverses_after_exact_first_overlap() {
+    let page = pattern(360, 320, 19);
+    let frame = |y| page.view().subview(rect(7, y, 320, 150)).unwrap();
+    let mut session = Session::begin(Axis::Vertical, frame(0), 320 * 320 * 4).unwrap();
+    for (y, shift) in [(55, 55), (55, 0), (110, 55), (40, -70), (150, 110)] {
+        assert_eq!(session.feed(frame(y)).unwrap().offset, shift);
+    }
+    assert_eq!(
+        session.finish_complete().unwrap(),
+        page.view().crop(rect(7, 0, 320, 300)).unwrap()
+    );
+}
+
+#[test]
 fn scroll_handles_fixed_chrome_and_animated_sidebar() {
     let content = pattern(320, 280, 17);
     let footer = pattern(320, 16, 9);
@@ -464,6 +478,42 @@ fn parallel_blur_matches_reference_across_worker_boundaries() {
         });
         assert_eq!(image.view().pixel(0, y), expected);
         assert_eq!(image.view().pixel(639, y), expected);
+    }
+}
+
+#[test]
+fn three_pass_blur_reuses_equal_rows_within_a_strided_crop() {
+    let (width, height) = (769, 512);
+    let mut image = Image::new(width, height).unwrap();
+    let area = rect(7, 3, 753, 496);
+    let mut expected: Vec<_> = (0..area.height)
+        .map(|y| [y as u8 / 48 * 21, y as u8 / 48 * 9, 75, 212])
+        .collect();
+    for (y, &pixel) in expected.iter().enumerate() {
+        image.fill(rect(area.x, area.y + y as i32, area.width, 1), pixel);
+    }
+    for _ in 0..3 {
+        let mut filtered = expected.clone();
+        for (y, pixel) in filtered.iter_mut().enumerate() {
+            let start = y.saturating_sub(12);
+            let end = (y + 13).min(expected.len());
+            *pixel = [0, 1, 2, 3].map(|channel| {
+                (expected[start..end]
+                    .iter()
+                    .map(|p| usize::from(p[channel]))
+                    .sum::<usize>()
+                    / (end - start)) as u8
+            });
+        }
+        expected = filtered;
+    }
+    image.gaussian_blur(area, 12).unwrap();
+    for (y, pixel) in expected.into_iter().enumerate() {
+        let row = image.view().row(area.y as usize + y).as_chunks::<4>().0;
+        let start = area.x as usize;
+        let end = start + area.width as usize;
+        assert!(row[start..end].iter().all(|p| *p == pixel));
+        assert!(row[..start].iter().chain(&row[end..]).all(|p| *p == [0; 4]));
     }
 }
 

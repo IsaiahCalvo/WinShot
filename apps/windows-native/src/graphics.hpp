@@ -2,6 +2,7 @@
 #include "native.hpp"
 #include <d2d1_1.h>
 #include <dwrite.h>
+#include <cstring>
 
 namespace ws {
 struct Graphics {
@@ -40,10 +41,51 @@ struct Graphics {
         brush->SetColor(color);
         draw->FillRectangle(rect, brush.Get());
     }
+    void Round(D2D1_RECT_F rect, float radius, D2D1_COLOR_F color) const {
+        brush->SetColor(color);
+        draw->FillRoundedRectangle({rect, radius, radius}, brush.Get());
+    }
     void Label(std::wstring_view value, D2D1_RECT_F rect, IDWriteTextFormat* format = nullptr) const {
         brush->SetColor(D2D1::ColorF(1, 1, 1));
         draw->DrawTextW(value.data(), static_cast<UINT32>(value.size()), format ? format : label.Get(),
             rect, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 };
+inline ComPtr<ID2D1Bitmap1> ImageBitmap(Graphics& g, const Image& image) {
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    ComPtr<ID2D1Bitmap1> bitmap;
+    Check(g.draw->CreateBitmap({image.width, image.height}, image.pixels.data(), image.width * 4, &props, &bitmap));
+    return bitmap;
+}
+template <typename Paint>
+Image RenderPixels(Graphics& g, ID3D11Device* device, UINT width, UINT height, Paint paint) {
+    constexpr auto format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    auto texture = Texture(device, width, height, format, D3D11_BIND_RENDER_TARGET);
+    auto stage = Texture(device, width, height, format, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+    auto bitmap = g.Bitmap(texture.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
+    g.draw->SetTarget(bitmap.Get());
+    g.draw->BeginDraw();
+    try { paint(); }
+    catch (...) { g.draw->EndDraw(); g.draw->SetTarget(nullptr); throw; }
+    const auto result = g.draw->EndDraw();
+    g.draw->SetTarget(nullptr);
+    Check(result);
+    Image out{width, height, std::vector<std::uint8_t>(size_t(width) * height * 4)};
+    ComPtr<ID3D11DeviceContext> gpu;
+    device->GetImmediateContext(&gpu);
+    gpu->CopyResource(stage.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    Check(gpu->Map(stage.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+    for (UINT row = 0; row < height; ++row)
+        memcpy(out.pixels.data() + size_t(row) * width * 4,
+            static_cast<const std::uint8_t*>(mapped.pData) + size_t(row) * mapped.RowPitch, width * 4);
+    gpu->Unmap(stage.Get(), 0);
+    for (size_t i = 3; i < out.pixels.size(); i += 4) out.pixels[i] = 255;
+    return out;
+}
+Image VisualFixture(ID3D11Device* device);
+Image EditorVisual(ID3D11Device* device);
+Image CardVisual(ID3D11Device* device, bool color);
+Image RecorderVisual(ID3D11Device* device);
 }

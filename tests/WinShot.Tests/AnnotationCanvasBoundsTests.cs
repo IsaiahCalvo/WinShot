@@ -27,15 +27,17 @@ public class AnnotationCanvasBoundsTests
     }
 
     [CanvasEditorFact]
-    public async Task EditorGesturesAndHistoryKeepTheSourceAnchoredAndExportTheCurrentCanvas()
+    public Task EditorGesturesAndHistoryKeepTheSourceAnchoredAndExportTheCurrentCanvas() =>
+        IsolatedWpfTest.RunAsync<AnnotationCanvasBoundsTests>(RunEditorGesturesAsync);
+
+    private static async Task RunEditorGesturesAsync()
     {
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             try
             {
-                var app = Application.Current ?? new Application();
-                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 ThemeResources.EnsureLoaded();
                 var settings = new SettingsService();
                 settings.Current.EditorSnapping = false;
@@ -57,6 +59,11 @@ public class AnnotationCanvasBoundsTests
                 finished.SetResult();
             }
             catch (Exception failure) { finished.SetException(failure); }
+            finally
+            {
+                app.Shutdown();
+                if (!app.Dispatcher.HasShutdownStarted) app.Dispatcher.InvokeShutdown();
+            }
         });
         thread.IsBackground = true;
         thread.SetApartmentState(ApartmentState.STA);

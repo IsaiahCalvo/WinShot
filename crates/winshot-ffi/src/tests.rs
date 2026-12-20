@@ -312,6 +312,36 @@ fn ffi_resize_and_mosaic_sampling_are_explicit() {
 }
 
 #[test]
+fn portable_bicubic_c_abi_filters_transparent_edges() {
+    let pixels = [255, 0, 0, 0, 0, 0, 255, 255];
+    let input = input_bgra(&pixels, 2, 1);
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 2,
+        height: 1,
+    };
+    let mut output = Raster {
+        width: 0,
+        height: 0,
+        stride: 0,
+        buffer: EMPTY,
+    };
+    unsafe {
+        assert_eq!(
+            winshot_pixels_transform_with(input, area, 4, 1, 0, 0, 3, &mut output),
+            0
+        );
+        assert_eq!((output.width, output.height, output.stride), (4, 1, 16));
+        assert_eq!(
+            slice::from_raw_parts(output.buffer.data, output.buffer.len),
+            &[0, 0, 0, 0, 0, 0, 255, 52, 0, 0, 255, 203, 0, 0, 255, 255],
+        );
+        winshot_buffer_free(output.buffer);
+    }
+}
+
+#[test]
 fn abi_string_and_fractional_centered_crop() {
     let version = unsafe { std::ffi::CStr::from_ptr(winshot_core_abi_version_string()) };
     assert_eq!(

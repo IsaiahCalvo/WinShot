@@ -33,3 +33,18 @@ public func runBenchmark(_ path: UnsafePointer<CChar>?) -> Int32 {
         return 1
     }
 }
+
+@_cdecl("winshot_write_visual_proof")
+public func writeVisualProof(_ path: UnsafePointer<CChar>) -> Int32 {
+    MainActor.assumeIsolated {
+        do {
+            RustCore.checkABI()
+            _ = NSApplication.shared
+            try VisualProof.write(to: URL(fileURLWithPath: String(cString: path), isDirectory: true))
+            return 0
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            return 1
+        }
+    }
+}

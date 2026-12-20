@@ -32,16 +32,17 @@ final class ScrollingCapture: NSObject {
     private var automatic = false
     private var result: CheckedContinuation<CGImage?, Never>?
     private let stitcher: ScrollStitcher
-    private let snapshot: ScreenCapture.PreparedSnapshot
+    private let snapshot: ScreenCapture.ScrollSnapshot
     private let rect: CGRect
     private let pointer: CGPoint
     private let status = NSTextField(labelWithString: "Scroll slowly within the selected area.")
 
-    init(filter: SCContentFilter, rect: CGRect, pointer: CGPoint, initial: CGImage, direction: ScrollDirection) {
-        snapshot = ScreenCapture.PreparedSnapshot(filter, rect: rect)
+    init(filter: SCContentFilter, pixels: CGRect, rect: CGRect, pointer: CGPoint, direction: ScrollDirection) async throws {
+        let snapshot = ScreenCapture.ScrollSnapshot(filter, pixels: pixels)
+        self.snapshot = snapshot
         self.rect = rect
         self.pointer = pointer
-        stitcher = ScrollStitcher(initial, direction: direction)
+        stitcher = ScrollStitcher(try await snapshot.image(), direction: direction)
     }
 
     func run() async -> CGImage? {
@@ -113,7 +114,7 @@ final class ScrollingCapture: NSObject {
         if automatic { automatic = false; sender.title = "Auto-scroll"; return }
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             status.stringValue = "Auto-scroll needs Accessibility access. Manual scrolling still works."
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            Task { await CapturePermissions.offer(.accessibility) }
             return
         }
         automatic = true

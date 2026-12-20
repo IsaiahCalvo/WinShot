@@ -1,5 +1,6 @@
 #include "native.hpp"
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <wincodec.h>
 #include <algorithm>
 #include <cwchar>
@@ -28,14 +29,38 @@ LRESULT CALLBACK HistoryProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(window, message, wp, lp);
 }
-std::vector<std::wstring>& Recent() {
-    static std::vector<std::wstring> paths;
-    return paths;
-}
 void AddRecent(std::vector<std::wstring>& paths, std::wstring path) {
     std::erase_if(paths, [&](const auto& old) { return _wcsicmp(old.c_str(), path.c_str()) == 0; });
     paths.insert(paths.begin(), std::move(path));
     if (paths.size() > HistoryLimit) paths.pop_back();
+}
+std::wstring HistoryDirectory() {
+    wchar_t local[32768]{};
+    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
+    return length && length < std::size(local) ? std::wstring(local)+L"\\WinShot" : std::wstring{};
+}
+std::vector<std::wstring> ReadHistory(const std::wstring& directory) {
+    if (directory.empty()) return {};
+    const auto path = directory+L"\\NativeHistory.txt";
+    Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
+        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+    if (!file) return {};
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file.value,&size) || size.QuadPart < 2 || size.QuadPart > 2*1024*1024 ||
+        size.QuadPart % sizeof(wchar_t)) return {};
+    std::wstring text(size_t(size.QuadPart)/sizeof(wchar_t),L'\0');
+    DWORD read{};
+    if (!ReadFile(file.value,text.data(),DWORD(size.QuadPart),&read,nullptr) || read != size.QuadPart ||
+        text.front() != L'\uFEFF') return {};
+    std::vector<std::wstring> paths;
+    for (size_t offset = 1; offset < text.size() && paths.size() < HistoryLimit;) {
+        const auto end = text.find(L'\n',offset);
+        auto row = text.substr(offset,end == std::wstring::npos ? end : end-offset);
+        if (!row.empty() && row.find(L'\0') == std::wstring::npos) paths.push_back(std::move(row));
+        if (end == std::wstring::npos) break;
+        offset = end+1;
+    }
+    return paths;
 }
 int Hex(wchar_t c) {
     if (c >= L'0' && c <= L'9') return c - L'0';
@@ -113,11 +138,29 @@ std::wstring ParseEditUri(std::wstring_view uri) {
 }
 
 void RememberLocalFile(std::wstring path) {
-    AddRecent(Recent(), std::move(path));
+    const auto directory = HistoryDirectory();
+    if (directory.empty() || path.find_first_of(L"\r\n") != std::wstring::npos) return;
+    // Tray and file-editor launches can update history at the same time.
+    Handle lock(CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History"));
+    if (!lock) return;
+    const auto waited = WaitForSingleObject(lock.value,2000);
+    if (waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED) return;
+    struct Unlock { HANDLE value; ~Unlock(){ ReleaseMutex(value); } } unlock{lock.value};
+    try {
+        auto current = ReadHistory(directory);
+        AddRecent(current,std::move(path));
+        std::wstring text = L"\uFEFF";
+        for (const auto& entry : current) { text += entry; text += L'\n'; }
+        if (CreateDirectoryW(directory.c_str(),nullptr) || GetLastError() == ERROR_ALREADY_EXISTS)
+            WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
+                reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
+    } catch (...) {
+        // History is optional when the capture or file action itself succeeds.
+    }
 }
 
 void ShowHistory(HWND owner) {
-    HistoryPanel panel{Recent()};
+    HistoryPanel panel{ReadHistory(HistoryDirectory())};
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto className = L"WinShotX.Native.History";
     const WNDCLASSW cls{0, HistoryProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
@@ -126,6 +169,8 @@ void ShowHistory(HWND owner) {
     const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, className, L"WinShot X History",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 596, 316, owner, nullptr, instance, nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(window,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
     struct Dialog {
         HWND window, owner;
         bool restore{};
@@ -142,7 +187,7 @@ void ShowHistory(HWND owner) {
         SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
         return child;
     };
-    control(L"STATIC", panel.paths.empty() ? L"No recent files this session." : L"Recent files this session",
+    control(L"STATIC", panel.paths.empty() ? L"No recent files." : L"Recent files",
         SS_NOPREFIX, 12, 12, 544, 20, 0);
     panel.list = control(L"LISTBOX", L"", WS_BORDER | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
         12, 34, 552, 183, HistoryList);
@@ -173,10 +218,10 @@ void ShowHistory(HWND owner) {
     if (dialog.restore) { EnableWindow(owner, TRUE); dialog.restore = false; }
     if (panel.choice < 0) return;
     auto path = size_t(panel.choice) == panel.paths.size() ?
-        PickLocalFile(owner, L"Images and video\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.mov;*.m4v\0\0") :
+        PickLocalFile(owner, L"Images, projects and video\0*.winshot;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.mov;*.m4v\0\0") :
         panel.paths.at(panel.choice);
     if (!path.empty()) {
-        if (!EditMediaFile(path.c_str(), false)) Edit(DecodeLocalImage(path.c_str()));
+        if (!EditMediaFile(path.c_str(), false)) OpenImageFile(path.c_str());
         RememberLocalFile(std::move(path));
     }
 }

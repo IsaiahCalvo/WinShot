@@ -40,7 +40,10 @@ public class VideoEditorPlaybackTests
     }
 
     [Fact]
-    public async Task Editors_MinimumLayout_SeekTrimExportAndClose()
+    public Task Editors_MinimumLayout_SeekTrimExportAndClose() =>
+        IsolatedWpfTest.RunAsync<VideoEditorPlaybackTests>(RunPlaybackAsync);
+
+    private static async Task RunPlaybackAsync()
     {
         var folder = Directory.CreateTempSubdirectory("winshot-playback-");
         try

@@ -443,7 +443,6 @@ dependencies = [
  "foldhash",
  "miniz_oxide 0.8.9",
  "png",
- "safe_arch",
  "serde",
  "serde_json",
  "sha2",

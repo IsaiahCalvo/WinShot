@@ -1,9 +1,11 @@
 #include "native.hpp"
+#include "settings.hpp"
 #include <shellapi.h>
 #include <sddl.h>
 #include <roapi.h>
 #include <cwchar>
 #include <string_view>
+#include <cstring>
 
 namespace ws {
 namespace {
@@ -50,7 +52,7 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::Ocr,L"Copy text", '4'}, {Action::Color,L"Pick color", '5'},
     {Action::Scroll,L"Scrolling capture", '6'},
     {Action::All,L"All-in-one", '7'}, {Action::Window,L"Capture window", '8'},
-    {Action::History,L"History", 0}, {Action::Exit,L"Exit", 0}};
+    {Action::History,L"History", 0}, {Action::Settings,L"Settings", 0}, {Action::Exit,L"Exit", 0}};
 
 struct UserAcl {
     std::wstring sid;
@@ -84,12 +86,13 @@ struct Tray {
     const wchar_t* pendingError{};
     std::unique_ptr<Desktop> desktop;
     bool hotkeys[std::size(Commands)]{};
+    NativeSettings options;
     HMENU menu{};
     ~Tray() {
+        for (UINT i = 0; i < std::size(Commands); ++i)
+            if (hotkeys[i]) UnregisterHotKey(nullptr, i + 1);
         if (window) {
             if (iconAdded) Shell_NotifyIconW(NIM_DELETE, &icon);
-            for (UINT i = 0; i < std::size(Commands); ++i)
-                if (hotkeys[i]) UnregisterHotKey(window, i + 1);
             DestroyWindow(window);
         }
         if (menu) DestroyMenu(menu);
@@ -119,11 +122,24 @@ struct Tray {
         for (UINT i = 0; i < std::size(Commands); ++i) {
             const auto& command = Commands[i];
             wchar_t text[80]{};
-            if (hotkeys[i]) swprintf_s(text, L"%s\tCtrl+Alt+Shift+%lc", command.label, command.key);
+            if (hotkeys[i]) swprintf_s(text, L"%s\t%s", command.label, ShortcutText(options.shortcuts[i]).c_str());
             else wcscpy_s(text, command.label);
             AppendMenuW(menu, MF_STRING, i + 1, text);
         }
         return menu;
+    }
+    unsigned RegisterShortcuts(const NativeSettings& proposed) {
+        unsigned failed{};
+        for (UINT i = 0; i < proposed.shortcuts.size(); ++i) {
+            if (hotkeys[i]) UnregisterHotKey(nullptr,i+1);
+            hotkeys[i] = false;
+        }
+        for (UINT i = 0; i < proposed.shortcuts.size(); ++i) {
+            const auto key = proposed.shortcuts[i];
+            hotkeys[i] = RegisterHotKey(nullptr,i+1,key.modifiers|MOD_NOREPEAT,key.key) != FALSE;
+            if (!hotkeys[i]) ++failed;
+        }
+        return failed;
     }
     void Error(const wchar_t* message) {
         if (!iconAdded) { pendingError = message; return; }
@@ -148,6 +164,24 @@ struct Tray {
                 busy = false;
                 return;
             }
+            if (action == Action::Settings) {
+                auto next = options;
+                if (EditSettings(window,next)) {
+                    if (RegisterShortcuts(next)) {
+                        RegisterShortcuts(options);
+                        MessageBoxW(window,L"One or more shortcuts are already in use. Choose a different shortcut.",
+                            L"WinShot X Settings",MB_ICONWARNING);
+                    } else {
+                        try { StoreSettings(next); }
+                        catch (...) { RegisterShortcuts(options); throw; }
+                        options = next;
+                        Settings() = std::move(next);
+                        if (menu) { DestroyMenu(menu); menu = nullptr; }
+                    }
+                }
+                busy = false;
+                return;
+            }
             UINT wait{};
             if (!desktop) {
                 auto next = std::make_unique<Desktop>();
@@ -164,7 +198,20 @@ struct Tray {
             switch (selection.action) {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
-            case Action::Color: PresentColor(desktop->Crop(selection.area)); break;
+            case Action::Color: {
+                const auto x = selection.area.left, y = selection.area.top;
+                auto sample = desktop->Crop(selection.area);
+                Image loupe{16, 16, std::vector<BYTE>(16*16*4, 255)};
+                RECT tile{x-8,y-8,x+8,y+8}, visible{};
+                if (IntersectRect(&visible, &tile, &desktop->bounds)) {
+                    const auto pixels = desktop->Crop(visible);
+                    for (UINT row = 0; row < pixels.height; ++row)
+                        memcpy(loupe.pixels.data() + (size_t(visible.top-tile.top+row)*16 + visible.left-tile.left)*4,
+                            pixels.pixels.data() + size_t(row)*pixels.width*4, pixels.width*4);
+                }
+                PresentColor(std::move(sample), std::move(loupe));
+                break;
+            }
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
                 const auto text = Recognize(desktop->Crop(selection.area));
@@ -172,7 +219,11 @@ struct Tray {
                 else CopyText(window, text);
                 break;
             }
+            case Action::Copy:
             case Action::Fullscreen: CopyImage(window, desktop->Crop(selection.area)); break;
+            case Action::Edit: Edit(desktop->Crop(selection.area)); break;
+            case Action::Save: SaveFlatImage(window, desktop->Crop(selection.area)); break;
+            case Action::Pin: Pin(desktop->Crop(selection.area)); break;
             default: QuickAccess(desktop->Crop(selection.area)); break;
             }
         } catch (...) {
@@ -352,24 +403,10 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
     if (initial == Action::Exit) return 0;
     Tray tray;
     tray.probe = probe;
-    tray.restartMessage = RegisterWindowMessageW(L"TaskbarCreated");
-    const auto instance = GetModuleHandleW(nullptr);
-    constexpr auto className = L"WinShotX.Native.Host";
-    const WNDCLASSW cls{CS_DBLCLKS, TrayProc, 0, 0, instance, nullptr, nullptr, nullptr, nullptr, className};
-    if (!RegisterClassW(&cls)) return 3;
-    tray.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, className, L"WinShot X", WS_POPUP,
-        0, 0, 0, 0, nullptr, nullptr, instance, &tray);
-    if (!tray.window) return 4;
-    trace.Mark(StartupTrace::Window);
-    unsigned registrationFailures{};
-    for (UINT i = 0; i < std::size(Commands); ++i) {
-        const auto& command = Commands[i];
-        if (command.key) {
-            tray.hotkeys[i] = RegisterHotKey(tray.window, i + 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
-                command.key) != FALSE;
-            if (!tray.hotkeys[i]) ++registrationFailures;
-        }
-    }
+    MSG initializeQueue{};
+    PeekMessageW(&initializeQueue,nullptr,0,0,PM_NOREMOVE);
+    tray.options = probe ? DefaultSettings() : Settings();
+    const auto registrationFailures = tray.RegisterShortcuts(tray.options);
     trace.Mark(StartupTrace::Hotkeys);
     if (registrationFailures) {
         if (probe) return 6;
@@ -383,13 +420,22 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
         ready.value = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyEvent);
         if (!ready || !stop) return 7;
     }
+    trace.Mark(StartupTrace::InputsReady);
+    if (inputsReady && !SetEvent(inputsReady.value)) return 7;
+    tray.restartMessage = RegisterWindowMessageW(L"TaskbarCreated");
+    const auto instance = GetModuleHandleW(nullptr);
+    constexpr auto className = L"WinShotX.Native.Host";
+    const WNDCLASSW cls{CS_DBLCLKS, TrayProc, 0, 0, instance, nullptr, nullptr, nullptr, nullptr, className};
+    if (!RegisterClassW(&cls)) return 3;
+    tray.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, className, L"WinShot X", WS_POPUP,
+        0, 0, 0, 0, nullptr, nullptr, instance, &tray);
+    if (!tray.window) return 4;
+    trace.Mark(StartupTrace::Window);
     tray.PrepareIcon();
     IconStartup icon{trace, tray.icon, Handle{}};
     icon.thread.value = CreateThread(nullptr, 0, IconStartup::Add, &icon, 0, nullptr);
     if (!icon.thread) return 5;
     tray.Dispatch(initial);
-    trace.Mark(StartupTrace::InputsReady);
-    if (inputsReady && !SetEvent(inputsReady.value)) return 7;
     while (!tray.quit) {
         const HANDLE handles[]{server.event.value, icon.thread ? icon.thread.value : stop.value, stop.value};
         const DWORD count = 1 + static_cast<DWORD>(bool(icon.thread)) + static_cast<DWORD>(bool(stop));
@@ -412,6 +458,11 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
             MSG message{};
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 if (message.message == WM_QUIT) return 0;
+                if (message.message == WM_HOTKEY && !message.hwnd && message.wParam > 0 &&
+                    message.wParam <= std::size(Commands)) {
+                    tray.Dispatch(Commands[message.wParam-1].action);
+                    continue;
+                }
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }

@@ -93,6 +93,9 @@ enum Renderer {
 
     static func draw(_ project: Project, draft: Mark? = nil) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
+        let radius = min(min(project.sourceBounds.width, project.sourceBounds.height) / 2,
+                         max(0, (project.backdrop?["radius"] as? NSNumber)?.doubleValue ?? 0))
+        let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
         if let backdrop = project.backdrop {
             let rect = canvasBounds(project)
             NSGradient(starting: color(backdrop["start"] as? String, fallback: .systemIndigo),
@@ -101,11 +104,14 @@ enum Renderer {
                 cg.saveGState()
                 cg.setShadow(offset: CGSize(width: 0, height: 8), blur: 24, color: NSColor.black.withAlphaComponent(0.6).cgColor)
                 NSColor.black.setFill()
-                cg.fill(project.sourceBounds)
+                sourceShape.fill()
                 cg.restoreGState()
             }
         }
+        cg.saveGState()
+        if radius > 0 { sourceShape.addClip() }
         drawImage(project.source, in: project.sourceBounds)
+        cg.restoreGState()
         for mark in project.marks { draw(mark, on: project, cg: cg) }
         if let draft { draw(draft, on: project, cg: cg) }
     }
@@ -153,6 +159,11 @@ enum Renderer {
         default: break
         }
 
+        if mark.fields["lineStyle"] as? String == "cloud",
+           let cloud = cloudImage(mark) {
+            drawImage(cloud.image, in: cloud.bounds, alpha: min(1, max(0, mark.number("macOpacity", default: 1))))
+            return
+        }
         let points = mark.points
         if let r = mark.rect {
             switch mark.kind {
@@ -321,6 +332,32 @@ enum Renderer {
             path.close()
             if style == "openTriangle" { path.stroke() } else { path.fill() }
         }
+    }
+
+    private static let cloudCache: NSCache<NSData, NSImage> = {
+        let cache = NSCache<NSData, NSImage>()
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+
+    static func cloudImage(_ mark: Mark) -> (image: CGImage, bounds: CGRect)? {
+        let bounds = mark.localBounds.insetBy(dx: -96, dy: -96).integral
+        guard !bounds.isNull, bounds.width <= 8192, bounds.height <= 8192,
+              bounds.width * bounds.height <= 16_777_216 else { return nil }
+        var fields = mark.fields
+        for key in ["tx", "ty", "angle", "macFlipX", "macFlipY", "macOpacity"] { fields.removeValue(forKey: key) }
+        fields["tx"] = -bounds.minX
+        fields["ty"] = -bounds.minY
+        guard let key = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return nil }
+        if let cached = cloudCache.object(forKey: key as NSData) {
+            var rect = CGRect(origin: .zero, size: cached.size)
+            if let image = cached.cgImage(forProposedRect: &rect, context: nil, hints: nil) { return (image, bounds) }
+        }
+        guard let context = Images.context(Int(bounds.width), Int(bounds.height)), let image = context.makeImage(),
+              let rust = try? Project(source: image, marks: [Mark(fields: fields)]).makeRustProject(),
+              let png = try? rust.flatten(), let rendered = Images.decode(png) else { return nil }
+        cloudCache.setObject(Images.appKit(rendered), forKey: key as NSData, cost: rendered.bytesPerRow * rendered.height)
+        return (rendered, bounds)
     }
 
     private static func cloud(_ rect: CGRect, path: NSBezierPath) {

@@ -166,7 +166,14 @@ public class MultiMonitorPlacementTests
     }
 
     [Fact]
-    public void NativeWpfPlacementPreservesNegativeOriginAndTargetDpi() => RunSta(() =>
+    public Task NativeWpfPlacementPreservesNegativeOriginAndTargetDpi() =>
+        IsolatedWpfTest.RunAsync<MultiMonitorPlacementTests>(() =>
+        {
+            RunSta(CheckNativeWpfPlacement);
+            return Task.CompletedTask;
+        });
+
+    private static void CheckNativeWpfPlacement()
     {
         var window = new W.Window { Width = 760, Height = 600, ShowInTaskbar = false };
         Above.CenterOnOpen(window);
@@ -180,7 +187,7 @@ public class MultiMonitorPlacementTests
                 rect.Left, rect.Top, rect.Right, rect.Bottom));
         }
         finally { window.Close(); }
-    });
+    }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     private struct NativeRect { public int Left, Top, Right, Bottom; }

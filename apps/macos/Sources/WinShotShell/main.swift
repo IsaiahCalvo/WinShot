@@ -132,7 +132,11 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 let processStart = DispatchTime.now().uptimeNanoseconds
 let arguments = CommandLine.arguments
 let projectProbe = arguments.count == 3 && arguments[1] == "--benchmark-project"
-if projectProbe || arguments.contains("--benchmark-media") {
+if arguments.count == 3, arguments[1] == "--visual-proof" {
+    guard let symbol = FeatureLibrary.symbol("winshot_write_visual_proof") else { exit(1) }
+    let write = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>) -> Int32).self)
+    exit(arguments[2].withCString { write($0) })
+} else if projectProbe || arguments.contains("--benchmark-media") {
     guard let symbol = FeatureLibrary.symbol("winshot_run_benchmark") else { exit(1) }
     let measure = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>?) -> Int32).self)
     exit(projectProbe ? arguments[2].withCString { measure($0) } : measure(nil))

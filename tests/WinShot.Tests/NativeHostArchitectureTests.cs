@@ -17,11 +17,13 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     private readonly string id = $"WinShot.Tests.{Guid.NewGuid():N}";
     private readonly string root = TestPaths.RepoRoot();
     private readonly List<Process> owned = [];
-    private string Folder => Path.Combine(root, "artifacts", id);
+    private string Folder => Path.Combine(AppContext.BaseDirectory, id);
     private string SettingsPath => Path.Combine(Folder, "settings.json");
     private string Native => Path.Combine(Folder, "WinShot.Host.exe");
-    private string Managed => Path.Combine(root, "src", "WinShot", "bin", "x64", "Release",
-        "net8.0-windows", "win-x64", "WinShot.exe");
+    private string Managed => Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is not null
+        ? Path.Combine(Folder, "WinShot.exe")
+        : Path.Combine(root, "src", "WinShot", "bin", "x64", "Release",
+            "net8.0-windows", "win-x64", "WinShot.exe");
 
     private void Report(string line)
     {
@@ -35,8 +37,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Directory.CreateDirectory(Folder);
         if (Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is { } path)
         {
-            using var archive = ZipFile.OpenRead(path);
-            archive.GetEntry("WinShot.Host.exe")!.ExtractToFile(Native);
+            ZipFile.ExtractToDirectory(path, Folder);
         }
         else BuildNativeHost();
         var host = FileVersionInfo.GetVersionInfo(Native);
@@ -80,7 +81,10 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         foreach (var arg in args) start.ArgumentList.Add(arg);
         start.Environment["WINSHOT_SETTINGS_PATH"] = SettingsPath;
         start.Environment["WINSHOT_HOST_INSTANCE"] = @"Local\" + id;
-        start.Environment["WINSHOT_WORKER_EXE"] = Managed;
+        if (Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is null)
+            start.Environment["WINSHOT_WORKER_EXE"] = Managed;
+        if (exe == Managed)
+            start.Environment["WINSHOT_HOST_FALLBACK"] = "1"; // Measure the managed tray directly.
         start.Environment["WINSHOT_PIPE_NAME"] = id;
         start.Environment["WINSHOT_READY_EVENT"] = id + ".Ready";
         start.Environment["WINSHOT_HANDLED_EVENT"] = id + ".Handled";
@@ -107,7 +111,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     private void Sample(Process p, string label)
     {
         p.Refresh();
-        Report($"{label} private {p.PrivateMemorySize64 / 1048576d:F3} MiB, working set {p.WorkingSet64 / 1048576d:F3} MiB, threads {p.Threads.Count}, handles {p.HandleCount}");
+        Report($"{label} private {p.PrivateMemorySize64} bytes ({p.PrivateMemorySize64 / 1048576d:F3} MiB), working set {p.WorkingSet64 / 1048576d:F3} MiB, threads {p.Threads.Count}, handles {p.HandleCount}");
     }
 
     private Process Measure(string exe, EventWaitHandle ready, EventWaitHandle removed)

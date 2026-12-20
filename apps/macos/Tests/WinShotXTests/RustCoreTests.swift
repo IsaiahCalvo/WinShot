@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import WinShotCoreBridge
 import XCTest
 @testable import WinShotX
@@ -90,6 +91,118 @@ final class RustCoreTests: XCTestCase {
         let decoded = try XCTUnwrap(opened.dataProvider?.data)
         XCTAssertEqual(decoded as Data, pixels)
         XCTAssertNil(try? RustCore.decodeWebP(Data(webp.prefix(16))))
+    }
+
+    func testFastPNGSavesAnAlphaImageToDisk() throws {
+        let context = try XCTUnwrap(Images.context(3, 2))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        context.fill(CGRect(x: 0, y: 1, width: 3, height: 1))
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 2, y: 0, width: 1, height: 1))
+        let source = try XCTUnwrap(context.makeImage())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Images.png(source).write(to: url, options: .atomic)
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        let result = try XCTUnwrap(Images.decode(data))
+        XCTAssertEqual(result.width, 3)
+        XCTAssertEqual(result.height, 2)
+        XCTAssertEqual(try RustCore.encodeWebP(result), try RustCore.encodeWebP(source))
+    }
+
+    func testScrollStitchesScreenFramesWithSmallColorChanges() throws {
+        let width = 80, height = 100, shift = 30
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let bitmap = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue))
+        func frame(offset: Int, noise: Int, period: Int = .max) throws -> CGImage {
+            var pixels = Data()
+            for y in offset..<offset + height {
+                let row = y % period
+                for x in 0..<width {
+                    let value = 16 + ((row * 73) ^ (x * 13) ^ (row * row)) % 192 + noise
+                    pixels.append(contentsOf: [UInt8(value), UInt8(value + 4), UInt8(value + 8), 255])
+                }
+            }
+            let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))
+            return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                         bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmap,
+                                         provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        }
+        let stitcher = ScrollStitcher(try frame(offset: 0, noise: 0), direction: .down)
+        XCTAssertTrue(stitcher.add(try frame(offset: shift, noise: 2)))
+        XCTAssertTrue(stitcher.add(try frame(offset: shift * 2, noise: 0)))
+        XCTAssertEqual(stitcher.output()?.height, height + 2 * shift)
+
+        let repeating = ScrollStitcher(try frame(offset: 0, noise: 0, period: 8), direction: .down)
+        XCTAssertFalse(repeating.add(try frame(offset: shift, noise: 2, period: 8)))
+        XCTAssertNil(repeating.output())
+    }
+
+    @MainActor
+    func testLiveScreenScroll() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1",
+                         "Set WINSHOT_TEST_LIVE_SCROLL=1 in a desktop session with Screen Recording access.")
+        guard CGPreflightScreenCaptureAccess() else {
+            return XCTFail("The test process needs Screen Recording access.")
+        }
+        let app = NSApplication.shared
+        let policy = app.activationPolicy()
+        app.setActivationPolicy(.accessory)
+        defer { app.setActivationPolicy(policy) }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let display = try XCTUnwrap(content.displays.first { $0.displayID == CGMainDisplayID() })
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let scale = CGFloat(filter.pointPixelScale)
+        let crop = CGRect(x: 100, y: 100, width: 800, height: 600)
+        let frame = CGRect(x: screen.frame.minX + crop.minX / scale,
+                           y: screen.frame.maxY - crop.maxY / scale,
+                           width: crop.width / scale, height: crop.height / scale)
+        let window = NSPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.setFrame(frame, display: false)
+        window.level = .screenSaver
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let view = NSImageView(frame: CGRect(origin: .zero, size: frame.size))
+        view.imageScaling = .scaleAxesIndependently
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        let snapshot = ScreenCapture.ScrollSnapshot(filter, pixels: crop)
+
+        for dense in [false, true] {
+            let context = try XCTUnwrap(Images.context(800, 1320))
+            context.setFillColor(NSColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 1320))
+            for row in 0..<1320 {
+                let value = (row &* 16_777_619) ^ (row &* row &* 1_831_565_813)
+                context.setFillColor(red: CGFloat((value >> 16) & 255) / 255,
+                                     green: CGFloat((value >> 8) & 255) / 255,
+                                     blue: CGFloat(value & 255) / 255, alpha: 1)
+                if dense || row % 59 < 45 {
+                    context.fill(CGRect(x: dense ? 0 : (row / 59 * 157) % 300, y: row,
+                                        width: dense ? 800 : 400, height: 1))
+                }
+            }
+            let source = try XCTUnwrap(context.makeImage())
+            var session: RustScroll?
+            for offset in [0, 180, 360, 540, 720] {
+                let part = try XCTUnwrap(source.cropping(to: CGRect(x: 0, y: offset, width: 800, height: 600)))
+                view.image = NSImage(cgImage: part, size: frame.size)
+                window.display()
+                try await Task.sleep(for: .milliseconds(180))
+                let captured = try await snapshot.image()
+                if let session {
+                    XCTAssertEqual(try session.feed(captured), 180)
+                } else {
+                    session = try RustScroll(first: captured, horizontal: false)
+                }
+            }
+            let stitched = try XCTUnwrap(session).finish()
+            XCTAssertEqual(stitched.width, 800)
+            XCTAssertEqual(stitched.height, 1320)
+        }
     }
 
     func testRustV1ProjectRoundTripAndDestructiveRedaction() throws {

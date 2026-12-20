@@ -101,6 +101,7 @@ fn resample(value: u32) -> Result<pixels::Resample> {
         0 => Ok(Resample::Portable),
         1 => Ok(Resample::Windows(WindowsResample::HighQualityBilinear)),
         2 => Ok(Resample::Windows(WindowsResample::HighQualityBicubic)),
+        3 => Ok(Resample::PortableBicubic),
         _ => Err(Error::InvalidInput),
     }
 }
@@ -123,10 +124,11 @@ pub unsafe extern "C" fn winshot_pixels_transform_with(
             return Err(Error::InvalidInput);
         }
         let sampling = resample(sampling)?;
-        let mut image = view.crop(area)?;
-        if width != 0 || height != 0 {
-            image = image.view().resize_with(width, height, sampling)?;
-        }
+        let mut image = if width != 0 || height != 0 {
+            view.subview(area)?.resize_with(width, height, sampling)?
+        } else {
+            view.crop(area)?
+        };
         if turns != 0 || flips != 0 {
             image = image
                 .view()

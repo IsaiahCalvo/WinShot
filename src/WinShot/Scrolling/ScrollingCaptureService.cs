@@ -511,6 +511,11 @@ public static class ScrollingCaptureService
             bool identical = ScrollMatcher.Identical(_prevSig, sig);
             if (!identical)
                 _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
+            // Sparse sideways movement can look like a local update to the vertical
+            // tracker. Try the input axis before refreshing away the last frame.
+            if (!identical && _direction is null && _autoAxisHorizontal &&
+                LockHorizontalIfMatched(frame, out bool keepGoing))
+                return keepGoing;
             if (identical ||
                 (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
                  ViewportContent.LocalChange(_lastFrame!, frame)))
@@ -692,15 +697,6 @@ public static class ScrollingCaptureService
             // that won't align vertically but aligns horizontally locks horizontal mode.
             if (_direction is null && _stitchedFrames <= 1 && _lastFrame is not null)
             {
-                // The axis we just injected on gets first refusal. Once the ladder has
-                // flipped to the horizontal axis, the frame coming back moved sideways —
-                // but on repetitive content its rows can still score a spurious vertical
-                // offset, and locking Vertical there strands the whole run: the axis
-                // reverts to the one nothing responds to, HorizontalAxis goes false again,
-                // and the auto-heal budget is spent injecting notches the page ignores.
-                if (_autoAxisHorizontal && LockHorizontalIfMatched(frame, out bool locked))
-                    return locked;
-
                 int dv = matchedOffset;
                 if (dv > 0)
                 {
@@ -717,7 +713,7 @@ public static class ScrollingCaptureService
                     FinishVerticalFrame(frame, sig, matchSig);
                     return _stitch.Height < _verticalLimit || EndAtCap();
                 }
-                if (LockHorizontalIfMatched(frame, out bool horizontal))
+                if (!_autoAxisHorizontal && LockHorizontalIfMatched(frame, out bool horizontal))
                     return horizontal;
                 FinishVerticalFrame(frame, sig, matchSig);
                 return true; // keep watching; direction still unknown

@@ -1,4 +1,5 @@
 #include "media_files.hpp"
+#include "rust_core.hpp"
 #include <wincodec.h>
 #include <algorithm>
 #include <cstring>
@@ -21,6 +22,18 @@ struct Step { UINT index; USHORT delay; };
 std::vector<Step> Timeline(UINT first, UINT last, UINT fps, bool reverse) {
     if (last < first || fps < 1 || fps > 100 || last - first >= 10000) Check(E_INVALIDARG);
     std::vector<Step> result;
+#ifdef WINSHOT_USE_RUST_CORE
+    std::vector<std::uint16_t> delays(last-first+1, 1);
+    CoreBuffer timeline;
+    if (winshot_gif_timeline(delays.data(), delays.size(), 0, last-first,
+        {fps,1,1,reverse ? 1u : 0u}, &timeline.value) != WINSHOT_OK || timeline.value.len % 6) Check(E_FAIL);
+    for (size_t i = 0; i < timeline.value.len; i += 6) {
+        const auto p = timeline.value.data+i;
+        const auto index = UINT(p[0]) | UINT(p[1])<<8 | UINT(p[2])<<16 | UINT(p[3])<<24;
+        if (index > last-first) Check(E_FAIL);
+        result.push_back({index+first, USHORT(UINT(p[4]) | UINT(p[5])<<8)});
+    }
+#else
     auto add = [&](UINT index) {
         auto n = result.size();
         const auto rounded = [&](size_t frame) { return (frame * 100 + fps / 2) / fps; };
@@ -28,6 +41,7 @@ std::vector<Step> Timeline(UINT first, UINT last, UINT fps, bool reverse) {
     };
     for (auto i = first;; ++i) { add(i); if (i == last) break; }
     if (reverse) for (auto i = last; i > first + 1;) add(--i);
+#endif
     return result;
 }
 std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,

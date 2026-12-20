@@ -117,11 +117,14 @@ WINSHOT_API int32_t winshot_pixels_transform(winshot_bgra image, winshot_rect ar
                                            uint32_t turns, uint32_t flips, winshot_raster *out);
 
 /* Sampling modes for the opt-in resize and mosaic APIs. The Windows modes
-   require Windows GDI+ and return WINSHOT_UNSUPPORTED on other platforms. */
+   require Windows GDI+ and return WINSHOT_UNSUPPORTED on other platforms.
+   Portable bicubic uses Catmull-Rom with antialiasing on reduction and
+   premultiplied-alpha filtering. Results are returned as straight BGRA. */
 typedef enum winshot_resample {
     WINSHOT_RESAMPLE_PORTABLE = 0,
     WINSHOT_RESAMPLE_WINDOWS_BILINEAR = 1,
-    WINSHOT_RESAMPLE_WINDOWS_BICUBIC = 2
+    WINSHOT_RESAMPLE_WINDOWS_BICUBIC = 2,
+    WINSHOT_RESAMPLE_PORTABLE_BICUBIC = 3
 } winshot_resample;
 
 WINSHOT_API int32_t winshot_pixels_transform_with(winshot_bgra image, winshot_rect area, uint32_t width,

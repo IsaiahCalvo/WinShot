@@ -11,7 +11,6 @@ using System.Text;
 // Exit code is the child's exit code.
 internal static class Program
 {
-    private const string DesktopName = "WinShotHiddenTests";
     private const uint GenericAll = 0x10000000;
     private const uint Infinite = 0xFFFFFFFF;
 
@@ -23,7 +22,9 @@ internal static class Program
             return 2;
         }
 
-        IntPtr desktop = CreateDesktopW(DesktopName, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
+        // Keep separate runner invocations from sharing windows and activation state.
+        string desktopName = $"WinShotHiddenTests-{Environment.ProcessId}";
+        IntPtr desktop = CreateDesktopW(desktopName, IntPtr.Zero, IntPtr.Zero, 0, GenericAll, IntPtr.Zero);
         if (desktop == IntPtr.Zero)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateDesktop failed");
 
@@ -38,7 +39,7 @@ internal static class Program
         var startup = new Startupinfo
         {
             cb = Marshal.SizeOf<Startupinfo>(),
-            lpDesktop = DesktopName,
+            lpDesktop = desktopName,
         };
         if (!CreateProcessW(null, commandLine.ToString(), IntPtr.Zero, IntPtr.Zero, false, 0,
                 IntPtr.Zero, Environment.CurrentDirectory, ref startup, out ProcessInformation process))

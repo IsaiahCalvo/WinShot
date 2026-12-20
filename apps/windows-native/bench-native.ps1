@@ -277,7 +277,7 @@ $baseline = [ordered]@{
 }
 $json = $baseline | ConvertTo-Json -Depth 12
 if (!$selfTestExit -and !$RustLibrary -and !$NoPublish) {
-    foreach ($name in 'native-baseline-v4.json', 'native-baseline.json') {
+    foreach ($name in 'native-baseline-v5.json', 'native-baseline.json') {
         $destination = Join-Path $PSScriptRoot $name
         [IO.File]::WriteAllText($destination, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     }

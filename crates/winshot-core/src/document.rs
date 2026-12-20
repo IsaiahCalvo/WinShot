@@ -63,17 +63,64 @@ fn array<const N: usize>(value: &Value) -> Option<[f64; N]> {
     Some(out)
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Schema {
-    #[serde(default = "version", alias = "Version")]
     pub version: u32,
-    #[serde(default, alias = "Annotations")]
     pub annotations: Vec<Annotation>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
-fn version() -> u32 {
-    1
+impl<'de> Deserialize<'de> for Schema {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        use serde::de::{Error, MapAccess, Visitor};
+
+        struct SchemaVisitor;
+
+        impl<'de> Visitor<'de> for SchemaVisitor {
+            type Value = Schema;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a project schema object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Schema, A::Error> {
+                let mut version = None;
+                let mut annotations = None;
+                let mut extra = Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "version" | "Version" => {
+                            if version.is_some() {
+                                return Err(A::Error::duplicate_field("version"));
+                            }
+                            version = Some(map.next_value()?);
+                        }
+                        "annotations" | "Annotations" => {
+                            if annotations.is_some() {
+                                return Err(A::Error::duplicate_field("annotations"));
+                            }
+                            annotations = Some(map.next_value()?);
+                        }
+                        _ => {
+                            extra.insert(key, map.next_value()?);
+                        }
+                    }
+                }
+                Ok(Schema {
+                    version: version.unwrap_or(1),
+                    annotations: annotations.unwrap_or_default(),
+                    extra,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(SchemaVisitor)
+    }
 }
 
 impl Default for Schema {
@@ -189,19 +236,19 @@ impl Project {
                 return Err(Error::Limit);
             }
         }
-        let json = serde_json::to_vec_pretty(&self.schema).map_err(|_| Error::InvalidData)?;
+        let json = serde_json::to_vec(&self.schema).map_err(|_| Error::InvalidData)?;
         if json.len() > JSON_LIMIT {
             return Err(Error::Limit);
         }
         let mut archive = project_zip::ProjectZip::default();
-        archive.entry("source.png", |output| {
+        archive.entry("source.png", &mut |output| {
             pixels::write_png(self.source.view(), output)
         })?;
-        archive.entry("annotations.json", |output| {
+        archive.entry("annotations.json", &mut |output| {
             output.write_all(&json).map_err(|_| Error::InvalidData)
         })?;
         for (i, image) in self.images.iter().enumerate() {
-            archive.entry(&format!("images/{i}.png"), |output| {
+            archive.entry(&format!("images/{i}.png"), &mut |output| {
                 pixels::write_png(image.view(), output)
             })?;
         }

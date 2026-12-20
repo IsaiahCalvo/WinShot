@@ -1,0 +1,118 @@
+#include "native.hpp"
+#include <shlobj.h>
+#include <ole2.h>
+#include <wrl/implements.h>
+#include <cstring>
+#include <limits>
+
+namespace ws {
+namespace {
+using Microsoft::WRL::ClassicCom;
+using Microsoft::WRL::RuntimeClass;
+using Microsoft::WRL::RuntimeClassFlags;
+using Microsoft::WRL::Make;
+struct DragSource final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDropSource> {
+    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape,DWORD keys) override {
+        return escape ? DRAGDROP_S_CANCEL : keys & MK_LBUTTON ? S_OK : DRAGDROP_S_DROP;
+    }
+    HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
+};
+struct PngFile final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDataObject> {
+    FORMATETC descriptor{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW)),
+        nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    FORMATETC contents{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILECONTENTS)),
+        nullptr,DVASPECT_CONTENT,0,TYMED_ISTREAM};
+    std::vector<BYTE> png;
+    std::wstring name;
+    HRESULT STDMETHODCALLTYPE QueryGetData(FORMATETC* format) override {
+        if (!format) return E_POINTER;
+        if (format->dwAspect != DVASPECT_CONTENT) return DV_E_DVASPECT;
+        const FORMATETC* match = format->cfFormat == descriptor.cfFormat ? &descriptor :
+            format->cfFormat == contents.cfFormat ? &contents : nullptr;
+        if (!match) return DV_E_FORMATETC;
+        if (!(format->tymed & match->tymed)) return DV_E_TYMED;
+        if (format->lindex != match->lindex && !(match == &contents && format->lindex == -1)) return DV_E_LINDEX;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetData(FORMATETC* format,STGMEDIUM* medium) override {
+        if (!medium) return E_POINTER;
+        const HRESULT result = QueryGetData(format);
+        if (FAILED(result)) return result;
+        *medium = {};
+        if (format->cfFormat == descriptor.cfFormat) {
+            const auto memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT,sizeof(FILEGROUPDESCRIPTORW));
+            if (!memory) return E_OUTOFMEMORY;
+            auto info = static_cast<FILEGROUPDESCRIPTORW*>(GlobalLock(memory));
+            if (!info) { GlobalFree(memory); return E_OUTOFMEMORY; }
+            info->cItems = 1;
+            auto& file = info->fgd[0];
+            file.dwFlags = FD_ATTRIBUTES | FD_FILESIZE | FD_PROGRESSUI;
+            file.dwFileAttributes = FILE_ATTRIBUTE_NORMAL;
+            file.nFileSizeLow = DWORD(png.size());
+            file.nFileSizeHigh = DWORD(uint64_t(png.size())>>32);
+            wcsncpy_s(file.cFileName,name.c_str(),_TRUNCATE);
+            GlobalUnlock(memory);
+            medium->tymed = TYMED_HGLOBAL;
+            medium->hGlobal = memory;
+            return S_OK;
+        }
+        if (png.size() > std::numeric_limits<ULONG>::max()) return E_OUTOFMEMORY;
+        ComPtr<IStream> stream;
+        HRESULT hr = CreateStreamOnHGlobal(nullptr,TRUE,&stream);
+        if (SUCCEEDED(hr)) hr = stream->Write(png.data(),ULONG(png.size()),nullptr);
+        if (SUCCEEDED(hr)) hr = stream->Seek({},STREAM_SEEK_SET,nullptr);
+        if (FAILED(hr)) return hr;
+        medium->tymed = TYMED_ISTREAM;
+        medium->pstm = stream.Detach();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD direction,IEnumFORMATETC** formats) override {
+        if (direction != DATADIR_GET) return E_NOTIMPL;
+        const FORMATETC entries[]{descriptor,contents};
+        return SHCreateStdEnumFmtEtc(2,entries,formats);
+    }
+    HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*,STGMEDIUM*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*,FORMATETC* out) override {
+        if (!out) return E_POINTER;
+        out->ptd = nullptr;
+        return DATA_S_SAMEFORMATETC;
+    }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC*,STGMEDIUM*,BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*,DWORD,IAdviseSink*,DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
+    HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA**) override { return OLE_E_ADVISENOTSUPPORTED; }
+};
+struct Transfer {
+    std::vector<BYTE> png;
+    std::wstring name;
+    static DWORD WINAPI Run(void* data) {
+        std::unique_ptr<Transfer> transfer(static_cast<Transfer*>(data));
+        if (FAILED(OleInitialize(nullptr))) return 1;
+        {
+            auto file = Make<PngFile>();
+            auto source = Make<DragSource>();
+            if (file && source) {
+                file->png = std::move(transfer->png);
+                file->name = std::move(transfer->name);
+                if (GetAsyncKeyState(VK_LBUTTON) < 0) {
+                    DWORD effect{};
+                    DoDragDrop(file.Get(),source.Get(),DROPEFFECT_COPY,&effect);
+                }
+            }
+        }
+        OleUninitialize();
+        return 0;
+    }
+};
+}
+void BeginPngDrag(const Image& image, std::wstring name) {
+    auto transfer = std::make_unique<Transfer>(Transfer{EncodePng(image),std::move(name)});
+    // The capture thread uses WinRT in the MTA. OLE drag and drop requires an STA.
+    auto data = transfer.release();
+    Handle thread(CreateThread(nullptr,0,Transfer::Run,data,0,nullptr));
+    if (!thread) {
+        delete data;
+        Check(HRESULT_FROM_WIN32(GetLastError()));
+    }
+}
+}

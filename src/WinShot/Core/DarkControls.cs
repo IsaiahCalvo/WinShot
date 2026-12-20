@@ -238,7 +238,7 @@ public sealed class DarkButton : WF.Control, WF.IButtonControl
         AccessibleRole = WF.AccessibleRole.PushButton;
     }
 
-    public double Scale { get; init; } = 1.0;
+    public new double Scale { get; init; } = 1.0;
 
     /// <summary>Resting fill. Hover/press shades derive from it.</summary>
     public SD.Color FillColor { get; set; } = DarkControlPalette.Field;
@@ -415,7 +415,7 @@ public sealed class DarkDropDown : WF.Control
         MouseLeave += (_, _) => _hover.To(0);
     }
 
-    public double Scale { get; init; } = 1.0;
+    public new double Scale { get; init; } = 1.0;
 
     public List<string> Items { get; } = new();
 
@@ -677,10 +677,11 @@ public sealed class DarkNumberBox : WF.Control
         Resize += (_, _) => LayoutInner();
     }
 
-    public double Scale { get; init; } = 1.0;
+    public new double Scale { get; init; } = 1.0;
 
     private int S(int logical) => (int)Math.Round(logical * Scale);
 
+    [System.Diagnostics.CodeAnalysis.AllowNull]
     public override string Text
     {
         get => _inner.Text;
@@ -772,7 +773,7 @@ public sealed class DarkSegmented : WF.Control
         ForeColor = DarkControlPalette.Text;
     }
 
-    public double Scale { get; init; } = 1.0;
+    public new double Scale { get; init; } = 1.0;
 
     /// <summary>
     /// The cells. Assigning a shorter array used to leave the selection, the hot cell and a
@@ -1100,7 +1101,7 @@ public sealed class DarkCheckBox : WF.CheckBox
     }
 
     /// <summary>Manual DPI scale, like every other hand-laid-out surface in the app.</summary>
-    public double Scale { get; init; } = 1.0;
+    public new double Scale { get; init; } = 1.0;
 
     private int S(int logical) => (int)Math.Round(logical * Scale);
 

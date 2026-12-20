@@ -14,8 +14,35 @@ swift test
 scripts/build-app.sh --run
 ```
 
-The signed app is in `dist/WinShot X.app`. The script signs the launcher and bundled libraries ad hoc by default.
-Set `WINSHOT_SIGN_IDENTITY` to use an installed Apple Development identity.
+The signed local app is in `dist/WinShot X.app`. Build and verify the drag-to-Applications
+disk image with:
+
+```sh
+scripts/build-dmg.sh
+```
+
+The command writes `dist/WinShot-X-macOS-arm64.dmg` and its `.sha256` file. Local
+builds use ad hoc signing by default. Set `WINSHOT_SIGN_IDENTITY` to use an installed
+Apple Development identity. To prepare a public build, set `DEVELOPER_ID_APP` to
+your Developer ID Application identity and `NOTARY_PROFILE` to an existing
+`notarytool` keychain profile. The build signs the app and disk image, then
+submits and staples the disk image when a profile is supplied.
+
+The macOS release workflow builds on Apple silicon and publishes assets on
+`macos-vX.Y.Z` tags after it verifies the stapled ticket. Its signing secrets
+are `DEVELOPER_ID_APP`, `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD`,
+`MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_ISSUER`, and `MACOS_NOTARY_KEY_BASE64`.
+CI generates the release cask from `homebrew/winshot-x.rb` with the tagged version
+and the final DMG digest. The checked-in digest identifies the local candidate
+build. CI runs the Swift suite without the physical hardware encoder test. Run
+the full suite and the benchmark on an Apple silicon Mac before release.
+See [Publish WinShot X for macOS](RELEASE-MACOS.md) for the release and appcast steps.
+
+Render eight native demo windows offscreen in dark and light appearance:
+
+```sh
+"dist/WinShot X.app/Contents/MacOS/WinShotX" --visual-proof /path/to/screenshots
+```
 
 Run the benchmark on the bundled release:
 
@@ -37,8 +64,10 @@ they are already running.
 ## Capture and edit
 
 Open the menu bar icon or use a default Control+Shift+number shortcut. Region
-capture draws from a frozen display image. Hold Shift when releasing a region to
-adjust it in physical pixels with the arrow keys. Return captures it and Escape
+capture draws from a frozen display image. Click a highlighted window to use
+its bounds. Hold Control for the crosshair and live pixel loupe. Hold Shift
+when releasing a region to resize it by its corners or move it by one physical
+pixel with each arrow key press. Return captures it and Escape
 cancels. In Measure, Return copies the width and height.
 
 Select an arrow to drag its bend handle. Click each point of a polygon or
@@ -73,13 +102,13 @@ and a negative value plays once.
 
 The signed release builds and links the shared Rust archive from the repository.
 The feature library checks ABI version 1 when it loads. The Rust core handles
-v1 project I/O, scrolling, color conversion, QR decode, lossless WebP, and GIF
-timing. The editor can also read older v1 files with gaps in embedded image IDs.
+v1 project I/O, revision cloud geometry, redaction effects, scrolling, color
+conversion, QR decode, lossless WebP, and GIF timing. The editor can also read older v1 files with gaps in embedded image IDs.
 
-## First-build limits
+## Current limits
 
 A region is confined to one display. Fullscreen capture combines the displays.
-The window picker uses a list. The editor supports the v1 ZIP and preserves
+The editor supports the v1 ZIP and preserves
 unrecognized per-mark fields on save. Some Windows styles and editor commands
 still differ. The video trimmer exports a new MP4. System audio and
 microphone are separate capture tracks. Interrupted recording recovery and

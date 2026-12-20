@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -64,14 +65,19 @@ std::vector<std::uint8_t> EncodePng(const Image& image);
 void CopyImage(HWND owner, const Image& image);
 void CopyText(HWND owner, const std::wstring& text);
 std::wstring ColorAt(const Image& image);
+std::array<std::wstring, 4> ColorRows(const Image& image);
 std::wstring Recognize(const Image& image);
 bool CheckOcr();
 void TestOcr(ID3D11Device* device);
-enum class Action { None, Region, Window, Fullscreen, All, Color, Ocr, Record, Exit, Scroll, History };
+enum class Action { None, Region, Window, Fullscreen, All, Color, Ocr, Record, Exit, Scroll, History,
+    Copy, Edit, Save, Pin, Settings };
 struct Selection { RECT area{}; Action action{}; };
 Selection Select(Desktop& desktop, Action mode);
 double TestOverlay(Desktop& desktop);
+void TestSelectorGeometry();
+void TestSelectorActions();
 void Edit(Image image);
+HWND OpenImageFile(const wchar_t* path);
 int RunFileEditor(const wchar_t* path);
 bool EditMediaFile(const wchar_t* path, bool standalone);
 Image DecodeLocalImage(const wchar_t* path);
@@ -86,14 +92,19 @@ void TestGifEdit(const wchar_t* base);
 void TestVideoEdit(const wchar_t* source);
 void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size);
 void TestEditorTools(ID3D11Device* device);
+void TestEditorHandles();
+void TestEditableProject(ID3D11Device* device);
 void TestEditorComposition(ID3D11Device* device);
 void TestEditorPrivacy(ID3D11Device* device);
 void Pin(Image image);
 void QuickAccess(Image image);
-void PresentColor(const Image& image);
+void BeginPngDrag(const Image& image, std::wstring name);
+void PresentColor(Image image, Image loupe);
 void SaveFlatImage(HWND owner, const Image& image, bool webp = false);
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area);
 void TestCaptureActions();
+void TestCardLayout();
+void RenderVisualProof(const wchar_t* directory);
 void TestRedactions(ID3D11Device* device);
 double TestEditor(ID3D11Device* device);
 struct EncodeResult {
@@ -104,6 +115,7 @@ struct EncodeResult {
 };
 EncodeResult TestRecorder(const wchar_t* file, unsigned frames);
 void TestRecordingAspects();
+void TestRecordingAudioMix();
 void Record(Desktop& desktop, HWND owner, RECT area);
 int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry = {});
 Action ParseAction(std::wstring command);

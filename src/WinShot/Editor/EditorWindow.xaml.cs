@@ -167,7 +167,6 @@ public partial class EditorWindow : Window
     /// (PDFViewer.jsx:4538-4555) — "closing doesn't change the tool, so this effect doesn't
     /// re-open" (:4535-4537).
     /// </summary>
-    private bool _groupRowOpen = true;
     private bool _eraserPartial = true;
     private double _eraserSize = 20; // Survey default
     // Survey snapshots the eraser's mode and radius at pointer-down and never re-reads the
@@ -1506,10 +1505,10 @@ public partial class EditorWindow : Window
     {
         switch (EditorShellContract.GroupFor(tool, false))
         {
-            case "Draw": _lastDrawTool = tool; _groupRowOpen = true; break;
-            case "Shapes": _lastShapeTool = tool; _groupRowOpen = true; break;
-            case "Text": _lastTextTool = tool; _groupRowOpen = true; break;
-            case "Effects": _lastEffectsTool = tool; _groupRowOpen = true; break;
+            case "Draw": _lastDrawTool = tool; break;
+            case "Shapes": _lastShapeTool = tool; break;
+            case "Text": _lastTextTool = tool; break;
+            case "Effects": _lastEffectsTool = tool; break;
         }
     }
 
@@ -2760,8 +2759,9 @@ public partial class EditorWindow : Window
                 bool on = cell.Tag as string == current;
                 cell.Background = on ? onFill : offFill;
                 cell.BorderBrush = on ? gold : offBorder;
-                foreach (Shape glyph in ((cell.Content as Panel)?.Children).OfType<Shape>())
-                    glyph.Fill = on ? gold : offCellDot;
+                if (cell.Content is Panel panel)
+                    foreach (Shape glyph in panel.Children.OfType<Shape>())
+                        glyph.Fill = on ? gold : offCellDot;
             }
         }
         if (AlignTriggerGrid is not null)

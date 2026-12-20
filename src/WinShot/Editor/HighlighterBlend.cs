@@ -151,7 +151,7 @@ internal static class HighlighterBlend
         Rect region, Rect source)
     {
         var children = annotations.Children.Cast<UIElement>().ToList();
-        int limit = children.IndexOf(target);
+        int limit = target is null ? children.Count : children.IndexOf(target);
         if (limit < 0) limit = children.Count;
         var previous = children.Select(el => el.Visibility).ToArray();
         var shotWas = screenshot.Visibility;

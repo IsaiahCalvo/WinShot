@@ -41,7 +41,7 @@ impl ProjectZip {
     pub(super) fn entry(
         &mut self,
         name: &str,
-        write: impl FnOnce(&mut dyn Write) -> Result<()>,
+        write: &mut dyn FnMut(&mut dyn Write) -> Result<()>,
     ) -> Result<()> {
         let name = name.as_bytes();
         let name_len = u16::try_from(name.len()).map_err(|_| Error::Limit)?;

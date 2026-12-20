@@ -16,7 +16,7 @@ namespace WinShot.Tests;
 public class ThemedMessageDialogTests
 {
     [Fact]
-    public void EntranceStartsHiddenAndAnimatesTheWholeCard() => WithAnimations(true, () => RunOnSta(() =>
+    public Task EntranceStartsHiddenAndAnimatesTheWholeCard() => RunIsolated(true, () =>
     {
         var (dialog, body, footer) = ThemedMessageDialog.Build(null, "Title", "Body");
         ThemedMessageDialog.AddButton(footer, "OK", true, () => { });
@@ -32,13 +32,13 @@ public class ThemedMessageDialogTests
 
         Assert.True(body.HasAnimatedProperties, "the content never got its fade");
         Assert.True(scale.HasAnimatedProperties, "the content never got its grow");
-    }));
+    });
 
     /// <summary>The hotkey dialogs call Build() and then add their own rows. Enter() has
     /// already run by then, so the entrance has to be on the container rather than on the
     /// children it happened to find in it.</summary>
     [Fact]
-    public void ContentAppendedAfterBuildComesInWithTheDialog() => WithAnimations(true, () => RunOnSta(() =>
+    public Task ContentAppendedAfterBuildComesInWithTheDialog() => RunIsolated(true, () =>
     {
         var (dialog, body, footer) = ThemedMessageDialog.Build(null, "Title", "Body");
         var extra = new TextBlock { Text = "appended later" };
@@ -50,7 +50,7 @@ public class ThemedMessageDialogTests
         Assert.Contains(extra, body.Children.Cast<UIElement>());
         Assert.True(body.HasAnimatedProperties, "the entrance is not on the panel the child was added to");
         Assert.False(extra.HasAnimatedProperties, "the child should ride the panel, not carry its own animation");
-    }));
+    });
 
     /// <summary>
     /// With no Application there is no merged theme, so MotionEnter does not resolve and the
@@ -60,7 +60,7 @@ public class ThemedMessageDialogTests
     /// that faded and grew anyway.
     /// </summary>
     [Fact]
-    public void AnimationOffLeavesTheDialogVisibleAndUnanimated() => WithAnimations(false, () => RunOnSta(() =>
+    public Task AnimationOffLeavesTheDialogVisibleAndUnanimated() => RunIsolated(false, () =>
     {
         var (dialog, body, footer) = ThemedMessageDialog.Build(null, "Save failed", "Body");
         ThemedMessageDialog.AddButton(footer, "OK", true, () => { });
@@ -73,20 +73,21 @@ public class ThemedMessageDialogTests
 
         Assert.Equal(1d, body.Opacity);
         Assert.False(body.HasAnimatedProperties, "animation-off still animated the entrance");
-    }));
+    });
 
     /// <summary>Runs the entrance without showing a window: Enter() hangs its work off Loaded,
     /// and the routed event can be raised directly.</summary>
     private static void RaiseLoaded(Window dialog) =>
         dialog.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent, dialog));
 
-    private static void WithAnimations(bool enabled, Action body)
-    {
-        Func<bool> previous = Motion.AnimationsEnabled;
-        Motion.AnimationsEnabled = () => enabled;
-        try { body(); }
-        finally { Motion.AnimationsEnabled = previous; }
-    }
+    private static Task RunIsolated(bool animated, Action body,
+        [System.Runtime.CompilerServices.CallerMemberName] string method = "") =>
+        IsolatedWpfTest.RunAsync<ThemedMessageDialogTests>(() =>
+        {
+            Motion.AnimationsEnabled = () => animated;
+            RunOnSta(body);
+            return Task.CompletedTask;
+        }, method);
 
     private static void RunOnSta(Action action)
     {
@@ -95,6 +96,7 @@ public class ThemedMessageDialogTests
         {
             try { action(); }
             catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();

@@ -1,12 +1,16 @@
 import AppKit
 
 @MainActor
-final class EditorCanvas: NSView {
+final class EditorCanvas: NSView, NSTextFieldDelegate {
     private(set) var project: Project
     private let changes = UndoManager()
     private(set) var selected = IndexSet()
     private var marquee = false
     private var resizeSelection = false
+    private var rotatesSelection = false
+    private var inlineField: NSTextField?
+    private var inlineMark: Mark?
+    private var inlineIndex: Int?
     private var originalSelection = CGRect.null
     private var polygon: [CGPoint] = []
     private var gestureChanged = false
@@ -15,6 +19,12 @@ final class EditorCanvas: NSView {
     private var pickedText = IndexSet()
     private var spaceDown = false
     private var panMouse: CGPoint?
+    func setCounterFormat(_ format: CounterFormat) {
+        var series = counterSeries
+        series.format = format
+        setCounterSeries(series)
+    }
+
     var snaps = false
     var cropRatio: Double?
     private var activeSeries = CounterSeries()
@@ -50,6 +60,7 @@ final class EditorCanvas: NSView {
     var showShortcuts: (() -> Void)?
     private var selectsMarks: Bool { currentTool == .select || currentTool == .lasso }
     var firstDraw: (() -> Void)?
+    var selectionChanged: (() -> Void)?
     var toolChanged: ((EditorTool) -> Void)?
     var currentTool: EditorTool = .select {
         didSet {
@@ -90,7 +101,7 @@ final class EditorCanvas: NSView {
     }
 
     override func draw(_ dirtyRect: CGRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        NSColor.windowBackgroundColor.setFill()
         dirtyRect.fill()
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
@@ -112,6 +123,9 @@ final class EditorCanvas: NSView {
         } else if !selection.isNull {
             outline(selection)
             handle(CGPoint(x: selection.maxX, y: selection.maxY))
+            let rotation = rotationHandle(selection)
+            NSBezierPath.strokeLine(from: CGPoint(x: selection.midX, y: selection.minY), to: rotation)
+            handle(rotation)
             if selected.count == 1, let index = selected.first {
                 let mark = project.marks[index]
                 if let bend = mark.bend { handle(bend) }
@@ -140,6 +154,56 @@ final class EditorCanvas: NSView {
         path.lineWidth = 1 / zoom
         path.setLineDash([4 / zoom, 3 / zoom], count: 2, phase: 0)
         path.stroke()
+    }
+
+    private func rotationHandle(_ rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.midX, y: rect.minY - 20 / zoom)
+    }
+
+    private func editInline(_ mark: Mark, index: Int? = nil) {
+        guard let box = mark.rect ?? (mark.localBounds.isNull ? nil : mark.localBounds) else { return }
+        let origin = box.origin.applying(mark.transform)
+        let field = NSTextField(string: mark.text)
+        field.frame = CGRect(x: (origin.x - visibleBounds.minX) * zoom, y: (origin.y - visibleBounds.minY) * zoom,
+                             width: min(720, max(140, box.width * zoom)), height: 30)
+        field.font = .systemFont(ofSize: min(24, max(12, mark.number("fontSize", default: 24) * zoom)))
+        field.placeholderString = mark.kind == "callout" ? "Callout text" : "Type here"
+        field.setAccessibilityLabel(field.placeholderString)
+        field.delegate = self
+        inlineMark = mark
+        inlineIndex = index
+        inlineField = field
+        addSubview(field)
+        window?.makeFirstResponder(field)
+    }
+
+    private func endInline(save: Bool) {
+        guard let field = inlineField, var mark = inlineMark else { return }
+        let index = inlineIndex
+        inlineField = nil
+        inlineMark = nil
+        inlineIndex = nil
+        field.delegate = nil
+        field.removeFromSuperview()
+        if save, !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            register(project)
+            mark.fields["text"] = field.stringValue
+            if let index, project.marks.indices.contains(index) { project.marks[index] = mark }
+            else { project.marks.append(mark) }
+            refresh()
+        }
+        window?.makeFirstResponder(self)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) { endInline(save: true) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.cancelOperation(_:)): endInline(save: false)
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): endInline(save: true)
+        default: return false
+        }
+        return true
     }
 
     private func handle(_ point: CGPoint) {
@@ -192,6 +256,7 @@ final class EditorCanvas: NSView {
         gestureChanged = false
         marquee = false
         resizeSelection = false
+        rotatesSelection = false
         dragBendsArrow = false
         dragVertex = nil
         if currentTool == .pan || spaceDown { beginPan(event); return }
@@ -203,7 +268,18 @@ final class EditorCanvas: NSView {
         case .select, .lasso:
             let multiple = event.modifierFlags.contains(.shift)
             originalSelection = selectionBounds
-            if selected.count == 1, let index = selected.first, ["polygon", "polyline"].contains(project.marks[index].kind),
+            if event.clickCount == 2, let hit, ["text", "callout"].contains(project.marks[hit].kind),
+               project.marks[hit].fields["macLocked"] as? Bool != true {
+                selected = IndexSet(integer: hit)
+                oldProject = nil
+                start = nil
+                editInline(project.marks[hit], index: hit)
+                return
+            }
+            let rotation = rotationHandle(originalSelection)
+            if !originalSelection.isNull, hypot(p.x - rotation.x, p.y - rotation.y) <= tolerance {
+                rotatesSelection = true
+            } else if selected.count == 1, let index = selected.first, ["polygon", "polyline"].contains(project.marks[index].kind),
                let vertex = project.marks[index].points.firstIndex(where: {
                    let q = $0.applying(project.marks[index].transform)
                    return hypot(p.x - q.x, p.y - q.y) <= tolerance
@@ -297,6 +373,18 @@ final class EditorCanvas: NSView {
                 let shifted = points[fixed].applying(mark.transform)
                 mark.shift(fixedPoint.x - shifted.x, fixedPoint.y - shifted.y)
                 project.marks[index] = mark
+            } else if rotatesSelection {
+                let center = CGPoint(x: originalSelection.midX, y: originalSelection.midY)
+                let angle = atan2(p.y - center.y, p.x - center.x) - atan2(start.y - center.y, start.x - center.x)
+                let increment = CGFloat.pi / 12
+                let edit = CanvasTransform.rotation(event.modifierFlags.contains(.shift) ?
+                    (angle / increment).rounded() * increment : angle)
+                let transform = edit.affine(in: originalSelection, at: center)
+                for index in selected {
+                    var mark = oldProject.marks[index]
+                    mark.reorient(edit, transform: transform)
+                    project.marks[index] = mark
+                }
             } else if resizeSelection {
                 let anchor = originalSelection.origin
                 scaleSelection(oldProject, anchor: anchor, x: max(0.03, (p.x - anchor.x) / max(1, originalSelection.width)),
@@ -348,6 +436,7 @@ final class EditorCanvas: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let start, let previous = oldProject else { return }
         let end = location(event)
+        var textToEdit: Mark?
         if panStart == nil {
             switch currentTool {
             case .select where marquee, .lasso where marquee:
@@ -382,8 +471,8 @@ final class EditorCanvas: NSView {
             case .select, .lasso, .pan, .eraser, .partialEraser, .polygon, .polyline: break
             default:
                 if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end), preview: false) {
-                    project.marks.append(mark)
-                    gestureChanged = true
+                    if mark.kind == "text" || mark.kind == "callout" { textToEdit = mark }
+                    else { project.marks.append(mark); gestureChanged = true }
                 }
             }
         }
@@ -399,6 +488,8 @@ final class EditorCanvas: NSView {
         panMouse = nil
         marquee = false
         refresh()
+        selectionChanged?()
+        if let textToEdit { editInline(textToEdit) }
     }
 
     private func updatePolygon() {
@@ -450,17 +541,6 @@ final class EditorCanvas: NSView {
             fields["rect"] = Mark.rectangle(rect)
             fields["fontSize"] = fields["fontSize"] ?? 24
             if preview { fields["text"] = type.capitalized }
-            else {
-                let alert = NSAlert()
-                alert.messageText = "Add \(type.capitalized)"
-                let input = NSTextField(frame: CGRect(x: 0, y: 0, width: 250, height: 24))
-                alert.accessoryView = input
-                alert.window.initialFirstResponder = input
-                alert.addButton(withTitle: "Add")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn, !input.stringValue.isEmpty else { return nil }
-                fields["text"] = input.stringValue
-            }
         case .step:
             fields["type"] = "step"
             fields["points"] = (hypot(a.x - b.x, a.y - b.y) > 5 ? [a, b] : [a]).map(Mark.point)
@@ -479,18 +559,7 @@ final class EditorCanvas: NSView {
                 fields["points"] = [Mark.point(a)]
                 fields["zoom"] = 2.5
             }
-            if currentTool == .redact && !preview {
-                let alert = NSAlert()
-                alert.messageText = "Redact Selection"
-                alert.informativeText = "Editable projects retain source pixels. Use Irreversible Sanitized Export to share the image safely."
-                let styles = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 220, height: 28))
-                styles.addItems(withTitles: ["Black Out", "Blur", "Pixelate", "Auto (Opaque)"])
-                alert.accessoryView = styles
-                alert.addButton(withTitle: "Add Redaction")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-                fields["style"] = ["BlackOut", "Blur", "Pixelate", "Auto"][styles.indexOfSelectedItem]
-            }
+            if currentTool == .redact { fields["style"] = fields["style"] ?? "BlackOut" }
         }
         return Mark(fields: fields)
     }
@@ -540,8 +609,8 @@ final class EditorCanvas: NSView {
         refresh()
     }
 
-    func setStyle(_ fields: [String: Any], text: String) {
-        if selected.isEmpty { styleFields = fields; return }
+    func setStyle(_ fields: [String: Any], text: String = "") {
+        if selected.isEmpty { styleFields.merge(fields) { _, new in new }; return }
         register(project)
         for index in selected where project.marks[index].fields["macLocked"] as? Bool != true {
             let isText = ["text", "callout", "emoji"].contains(project.marks[index].kind)

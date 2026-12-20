@@ -1,5 +1,7 @@
 #include "native.hpp"
 #include "rust_core.hpp"
+#include "graphics.hpp"
+#include "settings.hpp"
 #include <cstdio>
 #include <array>
 #include <algorithm>
@@ -98,6 +100,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     ComPtr<ID3D11DeviceContext> context;
     Result nativeDevice, duplication, overlay, crop, rotation, editor, ocr, recording, color, redactions, wgc, aspects;
     Result editorTools, composition, magnifierPrivacy, imageFiles, uri, history, gif, videoEdit;
+    Result selectorGeometry, selectorActions, cardLayout, editorHandles, audioMix, cardVisual, editorVisual, hudVisual, settings;
     std::vector<double> captureSamples, reconnectSamples, uncachedAcquireSamples, cropSamples, overlaySamples, warmFreezeSamples;
     double coldOverlayMs{};
     unsigned warmFreshCount{};
@@ -110,6 +113,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
             nullptr, 0, D3D11_SDK_VERSION, &gpu, nullptr, &context));
     });
     auto requireDevice = [&] { Check(nativeDevice.error); };
+    recording.Run([&] { encode = TestRecorder(video, 120); });
     crop.Run([&] { requireDevice(); CropFixture(gpu.Get(), context.Get()); });
     rotation.Run([&] { requireDevice(); TestRotation(gpu.Get(), context.Get()); });
     duplication.Run([&] {
@@ -178,11 +182,29 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     uri.Run(TestEditRoute);
     history.Run(TestHistoryModel);
     gif.Run([&] { TestGifEdit(report); });
-    recording.Run([&] { encode = TestRecorder(video, 120); });
     videoEdit.Run([&] { Check(recording.error); TestVideoEdit(video); });
+    selectorGeometry.Run(TestSelectorGeometry);
+    selectorActions.Run(TestSelectorActions);
+    cardLayout.Run(TestCardLayout);
+    editorHandles.Run(TestEditorHandles);
+    audioMix.Run(TestRecordingAudioMix);
+    settings.Run(TestSettings);
+    const auto proof = [&](const Image& image, UINT w, UINT h) {
+        if (image.width != w || image.height != h || image.pixels.size() != size_t(w)*h*4) Check(E_FAIL);
+        const auto first = image.pixels.data();
+        size_t differences{};
+        for (size_t i = 0; i < image.pixels.size(); i += 4)
+            if (memcmp(first,image.pixels.data()+i,3)) ++differences;
+        if (differences < size_t(w)*h/10) Check(E_FAIL);
+    };
+    cardVisual.Run([&] { requireDevice(); proof(CardVisual(gpu.Get(),false),374,246);
+        proof(CardVisual(gpu.Get(),true),374,300); });
+    editorVisual.Run([&] { requireDevice(); proof(EditorVisual(gpu.Get()),884,570); });
+    hudVisual.Run([&] { requireDevice(); proof(RecorderVisual(gpu.Get()),380,210); });
 #ifdef WINSHOT_USE_RUST_CORE
-    Result core;
+    Result core, editableProject;
     core.Run(TestCoreBridge);
+    editableProject.Run([&] { requireDevice(); TestEditableProject(gpu.Get()); });
 #endif
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n  \"checks\": {\n    ", monitorCount, CoreVersion());
     nativeDevice.Print(out, "hardware_d3d11");
@@ -205,8 +227,18 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     fprintf(out, ",\n    "); history.Print(out, "local_history_order_deduplication_and_limit");
     fprintf(out, ",\n    "); gif.Print(out, "gif_ping_pong_loop_cumulative_delay_and_decode");
     fprintf(out, ",\n    "); videoEdit.Print(out, "video_preview_trim_resolution_fps_and_audio");
+    fprintf(out, ",\n    "); selectorGeometry.Print(out, "selector_resize_and_move_across_negative_origin");
+    fprintf(out, ",\n    "); selectorActions.Print(out, "selector_action_bar_hit_and_copy");
+    fprintf(out, ",\n    "); cardLayout.Print(out, "card_hit_targets_and_recent_swatches");
+    fprintf(out, ",\n    "); editorHandles.Print(out, "editor_bend_endpoint_resize_and_hit_testing");
+    fprintf(out, ",\n    "); audioMix.Print(out, "recorder_hud_targets_and_saturating_mix");
+    fprintf(out, ",\n    "); cardVisual.Print(out, "offscreen_quick_access_and_color_picker");
+    fprintf(out, ",\n    "); editorVisual.Print(out, "offscreen_editor_toolbar_and_document");
+    fprintf(out, ",\n    "); hudVisual.Print(out, "offscreen_recording_hud");
+    fprintf(out, ",\n    "); settings.Print(out, "settings_hotkey_and_filename_template");
 #ifdef WINSHOT_USE_RUST_CORE
     fprintf(out, ",\n    "); core.Print(out, "rust_scroll_document_webp_gif_bridge");
+    fprintf(out, ",\n    "); editableProject.Print(out, "rust_v1_project_editable_round_trip");
 #endif
     fprintf(out, "\n  },\n  ");
     Samples(out, "fresh_dxgi_capture_ms", captureSamples);
@@ -229,7 +261,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         encode.sampleAllocateMs, encode.gpuConversionSubmitMs, encode.videoWriterMs);
     fclose(out);
 #ifdef WINSHOT_USE_RUST_CORE
-    if (FAILED(core.error)) return 11;
+    if (FAILED(core.error) || FAILED(editableProject.error)) return 11;
 #endif
     return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||
@@ -237,6 +269,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         FAILED(color.error) || FAILED(redactions.error) || FAILED(wgc.error) || FAILED(aspects.error) ||
         FAILED(editorTools.error) || FAILED(composition.error) || FAILED(magnifierPrivacy.error) ||
         FAILED(imageFiles.error) || FAILED(uri.error) || FAILED(history.error) || FAILED(gif.error) ||
-        FAILED(videoEdit.error) ? 11 : 0;
+        FAILED(videoEdit.error) || FAILED(selectorGeometry.error) || FAILED(selectorActions.error) ||
+        FAILED(cardLayout.error) || FAILED(editorHandles.error) || FAILED(audioMix.error) ||
+        FAILED(cardVisual.error) || FAILED(editorVisual.error) || FAILED(hudVisual.error) || FAILED(settings.error) ? 11 : 0;
 }
 }

@@ -1,5 +1,6 @@
 use crate::{Error, Result, geometry::Rect};
 
+mod bicubic;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod gdiplus;
@@ -14,6 +15,7 @@ pub enum WindowsResample {
 pub enum Resample {
     #[default]
     Portable,
+    PortableBicubic,
     Windows(WindowsResample),
 }
 mod random;
@@ -167,6 +169,7 @@ impl<'a> View<'a> {
     pub fn resize_with(self, width: u32, height: u32, mode: Resample) -> Result<Image> {
         match mode {
             Resample::Portable => self.resize(width, height),
+            Resample::PortableBicubic => bicubic::resize(self, width, height),
             #[cfg(windows)]
             Resample::Windows(mode) => self.resize_windows(width, height, mode),
             #[cfg(not(windows))]
@@ -267,6 +270,26 @@ impl Image {
 
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
         &mut self.data
+    }
+
+    pub(crate) fn append_rows(&mut self, rows: View<'_>) -> Result<()> {
+        if rows.width != self.width as usize {
+            return Err(Error::InvalidInput);
+        }
+        let height = self
+            .height
+            .checked_add(rows.height as u32)
+            .ok_or(Error::Limit)?;
+        image_len(self.width, height)?;
+        if let Some(packed) = rows.packed_bytes() {
+            self.data.extend_from_slice(packed);
+        } else {
+            for y in 0..rows.height {
+                self.data.extend_from_slice(rows.row(y));
+            }
+        }
+        self.height = height;
+        Ok(())
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
@@ -425,7 +448,9 @@ impl Image {
             };
             let (w, h) = (dimension(r.width), dimension(r.height));
             let mut small = match mode {
-                Resample::Portable => self.view().subview(r)?.resize(w, h)?,
+                Resample::Portable | Resample::PortableBicubic => {
+                    self.view().subview(r)?.resize_with(w, h, mode)?
+                }
                 #[cfg(windows)]
                 Resample::Windows(mode) => gdiplus::resize(self.view(), r, w, h, mode, true)?,
                 #[cfg(not(windows))]
@@ -481,18 +506,9 @@ impl Image {
                     previous = sy;
                 }
             };
-            if workers == 1 {
-                paint(target, 0);
-            } else {
-                let (first, remaining) = target.split_at_mut(rows * stride);
-                std::thread::scope(|scope| {
-                    for (index, stripe) in remaining.chunks_mut(rows * stride).enumerate() {
-                        let paint = &paint;
-                        scope.spawn(move || paint(stripe, (index + 1) * rows));
-                    }
-                    paint(first, 0);
-                });
-            }
+            winshot_kernels::run_stripes(target, rows * stride, &|stripe, index| {
+                paint(stripe, index * rows);
+            });
             return Ok(());
         }
         let cell = i32::try_from(cell).unwrap_or(i32::MAX);
@@ -601,8 +617,25 @@ pub(crate) fn write_png(view: View<'_>, output: &mut dyn std::io::Write) -> Resu
 }
 
 pub fn decode_png(bytes: &[u8]) -> Result<Image> {
+    if let Some(dimensions) = bytes.get(16..24) {
+        let width = u32::from_be_bytes(dimensions[..4].try_into().unwrap());
+        let height = u32::from_be_bytes(dimensions[4..].try_into().unwrap());
+        if image_len(width, height).is_ok() {
+            if let Some(data) =
+                winshot_kernels::read_project_png(bytes, width as usize, height as usize)
+            {
+                return Image::from_bgra(width, height, data);
+            }
+        }
+    }
+    decode_other_png(bytes)
+}
+
+#[cold]
+fn decode_other_png(bytes: &[u8]) -> Result<Image> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
+    decoder.ignore_checksums(false);
     let mut reader = decoder.read_info().map_err(|_| Error::InvalidData)?;
     let (width, height) = (reader.info().width, reader.info().height);
     image_len(width, height)?;
@@ -615,7 +648,7 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image> {
     }
     if info.color_type == png::ColorType::Rgba {
         data.truncate(info.buffer_size());
-        swap_red_blue_in_place(&mut data);
+        winshot_kernels::swap_red_blue_in_place(&mut data);
         return Image::from_bgra(width, height, data);
     }
     let mut output = Image::new(width, height)?;
@@ -634,37 +667,49 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image> {
     Ok(output)
 }
 
-fn swap_red_blue_in_place(data: &mut [u8]) {
-    #[cfg(target_arch = "x86_64")]
-    let data = {
-        let (blocks, tail) = data.as_chunks_mut::<16>();
-        for block in blocks {
-            *block = swap_four_pixels(*block);
-        }
-        tail
-    };
-    for pixel in data.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(always)]
-fn swap_four_pixels(block: [u8; 16]) -> [u8; 16] {
-    use safe_arch::{bitand_m128i, bitor_m128i, m128i, shl_imm_u32_m128i, shr_imm_u32_m128i};
-    let pixel = m128i::from(block);
-    let low = bitand_m128i(shr_imm_u32_m128i::<16>(pixel), m128i::from([0xffu32; 4]));
-    let high = bitand_m128i(
-        shl_imm_u32_m128i::<16>(pixel),
-        m128i::from([0xff0000u32; 4]),
-    );
-    let unchanged = bitand_m128i(pixel, m128i::from([0xff00ff00u32; 4]));
-    bitor_m128i(unchanged, bitor_m128i(low, high)).into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_png_fast_path_matches_general_decoder() {
+        let (width, height) = (517, 173);
+        let mut image = Image::new(width, height).unwrap();
+        for y in 0..height as usize {
+            // Incompressible rows test split IDAT chunks and widths with SIMD
+            // tails. The repeated rows exercise PNG Up and transparent BGRA.
+            let group = y as u32 / 2;
+            for (x, pixel) in image
+                .row_mut(y)
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let seed = group * width + x as u32;
+                let mixed = seed.wrapping_mul(0x9e3779b9).rotate_left(seed % 31);
+                *pixel = mixed.to_le_bytes();
+            }
+        }
+        let encoded = encode_png(image.view()).unwrap();
+        assert!(encoded.len() > 65_536);
+        let decoded = winshot_kernels::read_project_png(&encoded, width as usize, height as usize);
+        assert_eq!(decoded.as_deref(), Some(image.data.as_slice()));
+        assert_eq!(decode_other_png(&encoded).unwrap(), image);
+    }
+
+    #[test]
+    fn png_rejects_wrong_adler_even_with_valid_chunk_crc() {
+        let image = Image::from_bgra(2, 1, vec![33; 8]).unwrap();
+        let mut png = encode_png(image.view()).unwrap();
+        assert_eq!(&png[37..41], b"IDAT");
+        let size = u32::from_be_bytes(png[33..37].try_into().unwrap()) as usize;
+        let end = 41 + size;
+        png[end - 1] ^= 1;
+        let crc = crc32fast::hash(&png[37..end]);
+        png[end..end + 4].copy_from_slice(&crc.to_be_bytes());
+        assert_eq!(decode_png(&png), Err(Error::InvalidData));
+    }
 
     #[test]
     fn seeded_mosaic_matches_per_pixel_reference_on_clipped_strided_regions() {

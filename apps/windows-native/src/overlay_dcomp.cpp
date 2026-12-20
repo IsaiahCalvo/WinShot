@@ -30,14 +30,58 @@ RECT PixelRect(POINT a, POINT b) {
     return {std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x) + 1, std::max(a.y, b.y) + 1};
 }
 bool HasArea(RECT rect) { return Width(rect) > 0 && Height(rect) > 0; }
+const D2D1::ColorF Panel(0x121923), Accent(0x6CE8DC), Border(0xF5FAFF);
+constexpr const wchar_t* Labels[]{L"Copy", L"Edit", L"Save", L"Pin", L"OCR", L"Scroll", L"Record"};
+constexpr Action Actions[]{Action::Copy, Action::Edit, Action::Save, Action::Pin, Action::Ocr,
+    Action::Scroll, Action::Record};
+constexpr LONG ButtonWidth = 61, ToolbarWidth = ButtonWidth * std::size(Actions);
+enum Edge { Left = 1, Top = 2, Right = 4, Bottom = 8, Inside = 16 };
+
+std::array<std::pair<POINT, int>, 8> Handles(RECT r) {
+    const auto x = r.left + Width(r) / 2, y = r.top + Height(r) / 2;
+    return {{{{r.left,r.top},Left|Top},{{x,r.top},Top},{{r.right,r.top},Right|Top},
+        {{r.right,y},Right},{{r.right,r.bottom},Right|Bottom},{{x,r.bottom},Bottom},
+        {{r.left,r.bottom},Left|Bottom},{{r.left,y},Left}}};
+}
+int DragTarget(RECT r, POINT point) {
+    for (const auto& [p, edge] : Handles(r))
+        if (abs(p.x - point.x) <= 6 && abs(p.y - point.y) <= 6) return edge;
+    return PtInRect(&r, point) ? Inside : 0;
+}
+RECT DragRect(RECT r, RECT bounds, POINT delta, int edge) {
+    if (edge == Inside) {
+        OffsetRect(&r, std::clamp(delta.x, bounds.left-r.left, bounds.right-r.right),
+            std::clamp(delta.y, bounds.top-r.top, bounds.bottom-r.bottom));
+        return r;
+    }
+    if (edge & Left) r.left = std::clamp(r.left + delta.x, bounds.left, r.right - 1);
+    if (edge & Right) r.right = std::clamp(r.right + delta.x, r.left + 1, bounds.right);
+    if (edge & Top) r.top = std::clamp(r.top + delta.y, bounds.top, r.bottom - 1);
+    if (edge & Bottom) r.bottom = std::clamp(r.bottom + delta.y, r.top + 1, bounds.bottom);
+    return r;
+}
+RECT Toolbar(RECT selected, RECT monitor) {
+    const LONG right = std::clamp(selected.right, monitor.left + ToolbarWidth + 8, monitor.right - 8);
+    LONG top = selected.bottom + 10;
+    if (top + 36 > monitor.bottom - 8) top = selected.top - 46;
+    top = std::clamp(top, monitor.top + 8, monitor.bottom - 44);
+    return {right - ToolbarWidth, top, right, top + 36};
+}
+int ToolbarHit(RECT bar, POINT p) {
+    return PtInRect(&bar, p) ? int((p.x - bar.left) / ButtonWidth) : -1;
+}
 
 struct Selector {
     explicit Selector(Action action) : mode(action) {}
     Action mode;
     Selection result;
     POINT point{}, start{};
-    RECT selected{}, bounds{};
-    bool dragging{}, done{};
+    POINT samplePoint{LONG_MIN, LONG_MIN};
+    RECT selected{}, bounds{}, original{}, bar{};
+    bool dragging{}, done{}, placed{}, crosshair{};
+    int dragEdge{}, pressed{-1};
+    Desktop* desktop{};
+    std::array<std::wstring, 4> color;
     HRESULT failure{S_OK};
     std::vector<RECT> windows;
     std::vector<Pane*> panes;
@@ -67,38 +111,62 @@ struct Selector {
             g.Fill(D2D1::RectF(0, rect.bottom, w, h), shade);
             g.Fill(D2D1::RectF(0, rect.top, rect.left, rect.bottom), shade);
             g.Fill(D2D1::RectF(rect.right, rect.top, w, rect.bottom), shade);
-            g.brush->SetColor(D2D1::ColorF(0.24f, 0.84f, 1));
+            g.brush->SetColor(placed ? Border : Accent);
             g.draw->DrawRectangle(D2D1::RectF(float(selected.left - pane.bounds.left) + 0.5f,
                 float(selected.top - pane.bounds.top) + 0.5f, float(selected.right - pane.bounds.left) - 0.5f,
                 float(selected.bottom - pane.bounds.top) - 0.5f), g.brush.Get());
         } else {
             g.Fill(full, shade);
         }
-        if (GetKeyState(VK_CONTROL) < 0) {
+        if (placed && mode != Action::Color) {
+            for (const auto& [p, edge] : Handles(selected)) {
+                const float hx = float(p.x - pane.bounds.left), hy = float(p.y - pane.bounds.top);
+                g.Round({hx-5, hy-5, hx+5, hy+5}, 2, Panel);
+                g.Round({hx-3, hy-3, hx+3, hy+3}, 1, Accent);
+            }
+        }
+        if (crosshair) {
             g.brush->SetColor(D2D1::ColorF(1, 1, 1, 0.8f));
             g.draw->DrawLine({x + 0.5f, 0}, {x + 0.5f, h}, g.brush.Get());
             g.draw->DrawLine({0, y + 0.5f}, {w, y + 0.5f}, g.brush.Get());
         }
-        if (PtInRect(&pane.bounds, point) && w >= 125 && h >= 105) {
-            const float left = x + 115 < w ? x + 18 : std::max(0.0f, x - 114);
-            const float top = y + 115 < h ? y + 18 : std::max(0.0f, y - 114);
-            const float sx = std::clamp(x - 8, 0.0f, w - 17);
-            const float sy = std::clamp(y - 8, 0.0f, h - 17);
-            const auto loupe = D2D1::RectF(left, top, left + 85, top + 85);
-            g.Fill(D2D1::RectF(left - 2, top - 2, left + 87, top + 87), D2D1::ColorF(0.08f, 0.12f, 0.17f));
-            const auto source = D2D1::RectF(sx, sy, sx + 17, sy + 17);
+        if (PtInRect(&pane.bounds, point) && (!placed || dragging) && w >= 360 && h >= 150) {
+            const float left = x + 356 < w ? x + 18 : std::max(6.0f, x - 350);
+            const float top = std::clamp(y + 115 < h ? y + 18 : y - 116, 10.0f, h - 108);
+            const float sx = std::clamp(x - 8, 0.0f, w - 16);
+            const float sy = std::clamp(y - 8, 0.0f, h - 16);
+            const auto loupe = D2D1::RectF(left + 8, top + 8, left + 88, top + 88);
+            g.Round({left, top, left + 334, top + 96}, 9, Panel);
+            const auto source = D2D1::RectF(sx, sy, sx + 16, sy + 16);
             g.draw->DrawBitmap(pane.frozen.Get(), loupe, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
-            g.brush->SetColor(D2D1::ColorF(0.24f, 0.84f, 1));
-            const float markerX = left + (x - sx) * 5, markerY = top + (y - sy) * 5;
+            g.brush->SetColor(Accent);
+            const float markerX = loupe.left + (x - sx) * 5, markerY = loupe.top + (y - sy) * 5;
             g.draw->DrawRectangle({markerX, markerY, markerX + 5, markerY + 5}, g.brush.Get());
+            for (size_t i = 0; i < color.size(); ++i) {
+                const float row = top + 6 + 21 * float(i);
+                g.Label(color[i], {left+99, row, left+330, row+20});
+            }
         }
         if (PtInRect(&pane.bounds, point) && h > 50) {
             const auto label = D2D1::RectF(12, 12, std::min(w - 12, 490.0f), 44);
-            g.Fill(label, D2D1::ColorF(0.04f, 0.07f, 0.11f, 0.96f));
-            g.Label(mode == Action::All ? L"  Enter Quick Access    C Copy    T Text    R Record    Esc Cancel" :
-                mode == Action::Color ? L"  Click to pick color    Esc Cancel" :
-                mode == Action::Window ? L"  Click a window    Esc Cancel" :
-                L"  Drag to select    Arrows Move    Enter Confirm    Esc Cancel", label);
+            g.Round(label, 7, Panel);
+            wchar_t dimensions[96]{};
+            swprintf_s(dimensions, L"   %ld × %ld px    X %ld   Y %ld", Width(selected), Height(selected),
+                selected.left, selected.top);
+            g.Label(mode == Action::Color ? L"   Click to sample   ·   Esc to cancel" :
+                HasArea(selected) ? dimensions : L"   Drag a region   ·   Click a window   ·   Esc to cancel", label);
+        }
+        RECT visibleBar{};
+        if (IntersectRect(&visibleBar, &bar, &pane.bounds)) {
+            const float bx = float(bar.left - pane.bounds.left), by = float(bar.top - pane.bounds.top);
+            g.Round({bx, by, bx + ToolbarWidth, by + 36}, 8, Panel);
+            const int hovered = ToolbarHit(bar, point);
+            for (int i = 0; i < int(std::size(Actions)); ++i) {
+                const float x0 = bx + i * ButtonWidth;
+                const D2D1_RECT_F r{x0+4, by+4, x0+ButtonWidth-4, by+32};
+                if (hovered == i) g.Round(r, 5, D2D1::ColorF(0x2C5561));
+                g.Label(Labels[i], {r.left+8, r.top, r.right+3, r.bottom});
+            }
         }
         Check(g.draw->EndDraw());
         g.draw->SetTarget(nullptr);
@@ -109,14 +177,63 @@ struct Selector {
     void Move(POINT position) {
         point = {std::clamp(position.x, bounds.left, bounds.right - 1),
             std::clamp(position.y, bounds.top, bounds.bottom - 1)};
-        if (dragging) selected = PixelRect(start, point);
-        else if (mode == Action::Window) {
+        if (dragging) selected = dragEdge ? DragRect(original, bounds, {point.x-start.x, point.y-start.y}, dragEdge)
+            : PixelRect(start, point);
+        else if (mode == Action::Color) selected = PixelRect(point, point);
+        else if (!placed) {
             selected = {};
             for (auto rect : windows) {
                 if (PtInRect(&rect, point)) { selected = rect; break; }
             }
-        } else if (mode == Action::Color) selected = PixelRect(point, point);
+        }
+        bar = {};
+        if (placed && !dragging && (mode == Action::Region || mode == Action::All || mode == Action::Window)) {
+            const POINT corner{selected.right-1, selected.bottom-1};
+            for (const auto pane : panes) if (PtInRect(&pane->bounds, corner) &&
+                Width(pane->bounds) >= ToolbarWidth + 16 && Height(pane->bounds) >= 52) {
+                bar = Toolbar(selected, pane->bounds);
+                break;
+            }
+        }
+        if (desktop && (!placed || dragging) && (point.x != samplePoint.x || point.y != samplePoint.y)) {
+            color = {};
+            for (const auto pane : panes) if (PtInRect(&pane->bounds, point)) {
+                color = ColorRows(desktop->Crop(PixelRect(point, point)));
+                break;
+            }
+            samplePoint = point;
+        }
         for (auto& pane : panes) Paint(*pane);
+    }
+
+    void Press(HWND hwnd, POINT p) {
+        pressed = ToolbarHit(bar, p);
+        start = p;
+        original = selected;
+        if (pressed < 0 && mode != Action::Color && mode != Action::Window) {
+            dragEdge = placed ? DragTarget(selected, p) : 0;
+            dragging = true;
+            SetCapture(hwnd);
+        }
+        Move(p);
+    }
+
+    void Release(HWND hwnd, POINT p) {
+        Move(p);
+        const int hit = ToolbarHit(bar, p);
+        if (pressed >= 0) {
+            if (pressed == hit) Confirm(Actions[hit]);
+            pressed = -1;
+            return;
+        }
+        if (mode == Action::Color) { if (HasArea(selected)) Confirm(mode); return; }
+        if (!dragging && mode != Action::Window) return;
+        if (!placed && dragging && !dragEdge && abs(start.x-p.x) < 3 && abs(start.y-p.y) < 3 &&
+            (mode == Action::Region || mode == Action::All) && HasArea(original)) selected = original;
+        dragging = false;
+        placed = HasArea(selected);
+        if (GetCapture() == hwnd) ReleaseCapture();
+        Move(p);
     }
 
     void Confirm(Action action) {
@@ -129,7 +246,7 @@ struct Selector {
         if (key == VK_ESCAPE) { done = true; return; }
         if (key == VK_RETURN) { Confirm(mode == Action::All ? Action::Region : mode); return; }
         if (mode == Action::All) {
-            if (key == 'C') Confirm(Action::Fullscreen);
+            if (key == 'C') Confirm(Action::Copy);
             if (key == 'T') Confirm(Action::Ocr);
             if (key == 'R') Confirm(Action::Record);
         }
@@ -139,13 +256,9 @@ struct Selector {
         if (key == VK_UP) --moved.y;
         if (key == VK_DOWN) ++moved.y;
         if (moved.x != point.x || moved.y != point.y) {
-            if (HasArea(selected) && !dragging && mode != Action::Window && mode != Action::Color) {
-                const LONG dx = std::clamp(moved.x - point.x, bounds.left - selected.left, bounds.right - selected.right);
-                const LONG dy = std::clamp(moved.y - point.y, bounds.top - selected.top, bounds.bottom - selected.bottom);
-                OffsetRect(&selected, dx, dy);
-            }
+            if (placed && !dragging) selected = DragRect(selected, bounds, {moved.x-point.x, moved.y-point.y}, Inside);
             Move(moved);
-        } else if (key == VK_CONTROL) Move(point);
+        } else if (key == VK_CONTROL) { crosshair = true; Move(point); }
     }
 };
 
@@ -163,21 +276,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         case WM_MOUSEMOVE: {
             POINT position{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ClientToScreen(hwnd, &position);
-            if (message == WM_LBUTTONDOWN && state->mode != Action::Window && state->mode != Action::Color) {
-                state->start = position;
-                state->dragging = true;
-                SetCapture(hwnd);
-            }
-            state->Move(position);
-            if (message == WM_LBUTTONUP) {
-                state->dragging = false;
-                if (GetCapture() == hwnd) ReleaseCapture();
-                if (state->mode == Action::Window || state->mode == Action::Color) state->Confirm(state->mode);
-            }
+            if (message == WM_LBUTTONDOWN) state->Press(hwnd, position);
+            else if (message == WM_LBUTTONUP) state->Release(hwnd, position);
+            else state->Move(position);
             return 0;
         }
         case WM_KEYDOWN: state->Key(wp); return 0;
-        case WM_KEYUP: if (wp == VK_CONTROL) state->Move(state->point); return 0;
+        case WM_KEYUP:
+            if (wp == VK_CONTROL) { state->crosshair = false; state->Move(state->point); }
+            return 0;
+        case WM_CAPTURECHANGED:
+            if (state->dragging) {
+                state->dragging = false;
+                state->selected = state->original;
+                state->Move(state->point);
+            }
+            return 0;
         case WM_CLOSE: state->done = true; return 0;
         case WM_ERASEBKGND: return 1;
         }
@@ -232,15 +346,19 @@ void Open(Selector& state, Desktop& desktop) {
         Check(HRESULT_FROM_WIN32(GetLastError()));
     state.bounds = desktop.bounds;
     GetCursorPos(&state.point);
-    if (state.mode == Action::Window) {
-        for (auto hwnd = GetTopWindow(nullptr); hwnd; hwnd = GetWindow(hwnd, GW_HWNDNEXT)) {
-            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || hwnd == GetShellWindow()) continue;
+    if (state.desktop && (state.mode == Action::Window || state.mode == Action::Region || state.mode == Action::All)) {
+        EnumWindows([](HWND hwnd, LPARAM data) -> BOOL {
+            auto& selector = *reinterpret_cast<Selector*>(data);
+            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || hwnd == GetShellWindow() ||
+                (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) return TRUE;
             DWORD cloaked{};
-            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
-            RECT rect{};
-            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) && HasArea(rect))
-                state.windows.push_back(rect);
-        }
+            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
+            RECT rect{}, clipped{};
+            if ((SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) ||
+                GetWindowRect(hwnd, &rect)) && IntersectRect(&clipped, &rect, &selector.bounds))
+                selector.windows.push_back(clipped);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&state));
     }
     if (!desktop.composition) {
         auto cache = std::make_shared<CompositionCache>();
@@ -272,6 +390,8 @@ double TestOverlay(Desktop& desktop) {
 
 Selection Select(Desktop& desktop, Action mode) {
     Selector selector(mode);
+    selector.desktop = &desktop;
+    selector.crosshair = GetKeyState(VK_CONTROL) < 0;
     Open(selector, desktop);
     HWND active{};
     for (auto& pane : selector.panes) {
@@ -292,5 +412,24 @@ Selection Select(Desktop& desktop, Action mode) {
     }
     Check(selector.failure);
     return selector.result;
+}
+void TestSelectorGeometry() {
+    const RECT bounds{-500,-80,1000,800}, box{-80,40,100,140};
+    const auto resized = DragRect(box, bounds, {500,-300}, Left | Top);
+    if (resized.left != 99 || resized.top != -80 || Width(resized) != 1) Check(E_FAIL);
+    const auto moved = DragRect(box, bounds, {-500,900}, Inside);
+    if (moved.left != -500 || moved.bottom != 800 || Width(moved) != Width(box) ||
+        DragTarget(box, {10,40}) != Top || DragTarget(box, {0,80}) != Inside) Check(E_FAIL);
+}
+void TestSelectorActions() {
+    const RECT monitor{-800,0,0,680}, selected{-300,526,-10,663};
+    const auto bar = Toolbar(selected, monitor);
+    if (bar.bottom > selected.top || bar.left < monitor.left || ToolbarHit(bar, {bar.left-1,bar.top}) != -1) Check(E_FAIL);
+    for (int i = 0; i < int(std::size(Actions)); ++i)
+        if (ToolbarHit(bar, {bar.left + i*ButtonWidth + 5, bar.top+8}) != i) Check(E_FAIL);
+    Selector state(Action::All);
+    state.selected = selected;
+    state.Key('C');
+    if (!state.done || state.result.action != Action::Copy || !EqualRect(&state.result.area, &selected)) Check(E_FAIL);
 }
 }

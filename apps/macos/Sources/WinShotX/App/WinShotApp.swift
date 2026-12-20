@@ -14,6 +14,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private var active = false
     private var quickAccess: QuickAccess?
     private var pins: Pins?
+    private var colorPicker: ColorPickerPanel?
     private var last: CGImage?
     private var windows: [NSWindowController] = []
     private var recorder: ScreenRecorder?
@@ -179,18 +180,39 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let isTimer = command == .timer || command == .regionTimer
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { await countdown(min(60, max(1, delay))) }
-        let content = try await ScreenCapture.shareable()
         let actions = request.actions ?? settings.after
+        if (command == .fullscreen || command == .timer), NSScreen.screens.count == 1,
+           let image = await ScreenCapture.directSnapshot(displayID: CGMainDisplayID()) {
+            deliver(image, actions: actions)
+            return
+        }
+        if command == .previous, let region = settings.previousRegion,
+           let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+            deliver(image, actions: actions)
+            return
+        }
+        let content = try await ScreenCapture.shareable()
         switch command {
         case .fullscreen, .timer:
             deliver(try ScreenCapture.composite(await ScreenCapture.freeze(content)), actions: actions)
         case .window, .windowBackground:
-            deliver(try await ScreenCapture.window(content, withBackground: command == .windowBackground), actions: actions)
+            let windows = ScreenCapture.windowTargets(content)
+            guard !windows.isEmpty else { throw WinShotError.message("No windows are available to capture.") }
+            let picked = await FrozenOverlay().pick(try await ScreenCapture.freeze(content), windows: windows, windowOnly: true)
+            if case .window(let id) = picked {
+                deliver(try await ScreenCapture.window(id, content: content, withBackground: command == .windowBackground), actions: actions)
+            }
         case .display, .recordDisplay:
             let display = try ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
                                                    title: command == .display ? "Capture Display" : "Record Display")
             let filter = ScreenCapture.filter(display, content: content)
-            if command == .display { deliver(try await ScreenCapture.snapshot(filter), actions: actions) }
+            if command == .display {
+                if let image = await ScreenCapture.directSnapshot(displayID: display.displayID) {
+                    deliver(image, actions: actions)
+                } else {
+                    deliver(try await ScreenCapture.snapshot(filter), actions: actions)
+                }
+            }
             else { try await record(filter: filter, rect: CGRect(origin: .zero, size: filter.contentRect.size), gif: false) }
         case .previous:
             guard let region = settings.previousRegion else { throw WinShotError.message("Select a region first.") }
@@ -206,10 +228,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
             }
             let displays = try await ScreenCapture.freeze(content)
             let overlay = FrozenOverlay()
-            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure)
+            let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
+            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets)
             switch selection {
-            case .cancelled: return
-            case .color(let color): offerColor(color)
+            case .cancelled, .window: return
+            case .color(let color, let loupe): offerColor(color, loupe: loupe)
             case .region(let region, let image):
                 if command == .measure {
                     putString("\(image.width) × \(image.height) px")
@@ -225,6 +248,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 case .ocr: recognize(image)
                 case .regionTimer:
                     await countdown(min(60, max(1, delay ?? settings.timer)))
+                    if let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+                        deliver(image, actions: actions)
+                        return
+                    }
                     let live = try await ScreenCapture.shareable()
                     guard let currentDisplay = live.displays.first(where: { $0.displayID == region.displayID }) else {
                         throw WinShotError.message("The selected display is no longer available.")
@@ -242,9 +269,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     }
                 case .scrolling, .scrollUp, .scrollHorizontal:
                     let mode: ScrollDirection = command == .scrollUp ? .up : (command == .scrollHorizontal ? .horizontal : .down)
-                    let session = ScrollingCapture(filter: filter, rect: rect,
+                    let session = try await ScrollingCapture(filter: filter, pixels: region.pixels, rect: rect,
                                                    pointer: CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY),
-                                                   initial: image, direction: mode)
+                                                   direction: mode)
                     if let stitched = await session.run() { deliver(stitched, actions: actions) }
                 default: deliver(image, actions: actions)
                 }
@@ -276,12 +303,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func record(filter: SCContentFilter, rect: CGRect, gif: Bool) async throws {
         guard recorder == nil else { throw WinShotError.message("A recording is already running.") }
-        let options = try RecordingOptions.choose(gif: gif)
+        let options = try RecordingOptions.choose(gif: gif, defaults: settings.recording)
         if options.microphone {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw WinShotError.message("Microphone access is off in System Settings.") }
+            guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
         }
         if options.camera {
-            guard await AVCaptureDevice.requestAccess(for: .video) else { throw WinShotError.message("Camera access is off in System Settings.") }
+            guard await CapturePermissions.ensure(.camera) else { throw CancellationError() }
         }
         try await startRecord(filter: filter, rect: rect, options: options, gif: gif)
     }
@@ -310,38 +337,23 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func showHUD(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool) {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 380, height: 55),
-                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Recording"
-        panel.isFloatingPanel = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         var paused = false
         let count = NSTextField(labelWithString: "00:00")
-        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        let pause = ActionButton("Pause") { [weak self] in
+        let panel = Self.makeRecordingHUD(timer: count, togglePause: { [weak self] in
             paused.toggle()
             self?.recorder?.setPaused(paused)
-        }
-        pause.setButtonType(.pushOnPushOff)
-        pause.alternateTitle = "Resume"
-        let stack = NSStackView(views: [
-            count, pause, ActionButton("Stop") { [weak self] in self?.finishRecord(discard: false, gif: gif) },
-            ActionButton("Restart") { [weak self] in
-                Task {
-                    guard let self, !self.stoppingRecord else { return }
-                    do {
-                        try await self.endRecord(discard: true, gif: gif)
-                        try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif)
-                    } catch { self.report(error) }
-                }
-            },
-            ActionButton("Discard") { [weak self] in self?.finishRecord(discard: true, gif: gif) }
-        ])
-        stack.edgeInsets = NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 9)
-        panel.contentView = stack
+        }, stop: { [weak self] in self?.finishRecord(discard: false, gif: gif) }, restart: { [weak self] in
+            Task {
+                guard let self, !self.stoppingRecord else { return }
+                do {
+                    try await self.endRecord(discard: true, gif: gif)
+                    try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif)
+                } catch { self.report(error) }
+            }
+        }, discard: { [weak self] in self?.finishRecord(discard: true, gif: gif) })
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
-            panel.setFrameOrigin(CGPoint(x: frame.midX - 190, y: frame.minY + 18))
+            panel.setFrameOrigin(CGPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 18))
         }
         hud = panel
         panel.orderFrontRegardless()
@@ -355,6 +367,32 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
+    static func makeRecordingHUD(timer: NSTextField, togglePause: @escaping () -> Void, stop: @escaping () -> Void,
+                                 restart: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 400, height: 52),
+                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "Recording"
+        panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        timer.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        timer.alignment = .center
+        timer.widthAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        timer.setAccessibilityLabel("Elapsed time")
+        let pause = ActionButton("Pause", symbol: "pause.fill", run: togglePause)
+        pause.setButtonType(.pushOnPushOff)
+        pause.alternateTitle = "Resume"
+        pause.alternateImage = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        pause.widthAnchor.constraint(greaterThanOrEqualToConstant: 86).isActive = true
+        let stack = NSStackView(views: [
+            timer, pause, ActionButton("Stop", symbol: "stop.fill", run: stop),
+            ActionButton("Restart", symbol: "arrow.clockwise", run: restart),
+            ActionButton("Discard", symbol: "trash", run: discard)
+        ])
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        panel.contentView = windowMaterial(content: stack)
+        return panel
+    }
 
     private func finishRecord(discard: Bool, gif: Bool) {
         Task {
@@ -401,18 +439,24 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func deliver(_ image: CGImage, actions: Set<AfterCapture>) {
         last = image
-        if settings.keepHistory {
-            do { try store.addToHistory("png", limit: settings.historyLimit) { try Images.png(image).write(to: $0, options: .atomic) } }
+        if settings.keepHistory || actions.contains(.copy) || actions.contains(.save) {
+            do {
+                let png = try Images.png(image)
+                if settings.keepHistory {
+                    do { try store.addToHistory("png", limit: settings.historyLimit) { try png.write(to: $0, options: .atomic) } }
+                    catch { report(error) }
+                }
+                if actions.contains(.copy) { Images.copyPNG(png) }
+                if actions.contains(.save) { try savePNG(png) }
+            }
             catch { report(error) }
         }
-        if actions.contains(.copy) { copy(image) }
-        if actions.contains(.save) { save(image) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
-            quick.show(image, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
+            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
                        edit: { [weak self] in self?.showEditor(Project(source: image)) }, pin: { [weak self] in self?.pin(image) },
                        text: { [weak self] in self?.recognize(image) })
         }
@@ -423,12 +467,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func save(_ image: CGImage) {
-        let stamp = Date().formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
-        let url = settings.saveFolder.appendingPathComponent("WinShot \(stamp)-\(UUID().uuidString.prefix(6)).png")
-        do {
-            try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
-            try Images.png(image).write(to: url, options: .atomic)
-        } catch { report(error) }
+        do { try savePNG(Images.png(image)) } catch { report(error) }
+    }
+
+    private func savePNG(_ png: Data) throws {
+        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
+        try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
+        try png.write(to: url, options: .atomic)
     }
 
     private func pin(_ image: CGImage) {
@@ -462,28 +507,19 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func offerColor(_ color: ScreenColor) {
+    private func offerColor(_ color: ScreenColor, loupe: CGImage? = nil) {
         putString(color.hex)
         settings.recentColors.removeAll { $0 == color }
         settings.recentColors.insert(color, at: 0)
         settings.recentColors = Array(settings.recentColors.prefix(8))
         persist()
         menuNeedsItems = true
-        let alert = NSAlert()
-        alert.messageText = "\(color.hex) Copied"
-        let text = NSTextField(labelWithString: [color.hex, color.rgb, color.hsl, color.cmyk].joined(separator: "\n"))
-        text.textColor = .labelColor
-        text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        text.frame = CGRect(x: 0, y: 0, width: 360, height: 74)
-        alert.accessoryView = text
-        for title in ["Done", "Copy RGB", "Copy HSL", "Copy CMYK"] { alert.addButton(withTitle: title) }
-        NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal().rawValue {
-        case 1001: putString(color.rgb)
-        case 1002: putString(color.hsl)
-        case 1003: putString(color.cmyk)
-        default: break
+        colorPicker?.close()
+        let picker = ColorPickerPanel(color: color, loupe: loupe, recent: settings.recentColors, copy: putString) {
+            [weak self] in self?.run(CommandRequest(.color))
         }
+        colorPicker = picker
+        picker.window?.orderFrontRegardless()
     }
 
     private func putString(_ string: String) {

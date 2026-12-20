@@ -64,13 +64,25 @@ public class EditorOpenSpeedTests(ITestOutputHelper output)
                 VerifyStandby(app);
                 output.WriteLine($"Prewarm including idle layout {clock.Elapsed.TotalMilliseconds:F2} ms");
                 var targets = PresentationSource.CurrentSources.OfType<HwndSource>().ToArray();
-                var small = Measure(647, 278, settings, history);
-                VerifyStandby(app);
-                var large = Measure(1920, 1080, settings, history);
-                VerifyStandby(app);
-                var ultra = Measure(3840, 2160, settings, history);
+                double MedianFirstFrame(int width, int height)
+                {
+                    // Each trial still checks the first frame's contents. Use the
+                    // median for the timing gate because WPF Show can wait on Windows.
+                    var samples = new double[3];
+                    for (int i = 0; i < samples.Length; i++)
+                    {
+                        samples[i] = Measure(width, height, settings, history);
+                        VerifyStandby(app);
+                    }
+                    Array.Sort(samples);
+                    return samples[1];
+                }
+
+                var small = MedianFirstFrame(647, 278);
+                var large = MedianFirstFrame(1920, 1080);
+                var ultra = MedianFirstFrame(3840, 2160);
                 Assert.True(small < 250 && large < 250 && ultra < 250,
-                    $"First image took {small:F2} / {large:F2} / {ultra:F2} ms.");
+                    $"Median first image took {small:F2} / {large:F2} / {ultra:F2} ms.");
                 VerifyStandby(app);
                 VerifyScrollingPreview(settings, history);
                 Assert.Empty(app.Windows);

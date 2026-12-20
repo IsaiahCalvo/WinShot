@@ -75,7 +75,7 @@ internal static class InlineValidation
 internal sealed class InlineValidationAdorner : Adorner
 {
     private const double Gap = 3;
-    private const double MinWidth = 120;
+    private const double MinLabelWidth = 120;
 
     private readonly VisualCollection _children;
     private readonly TextBlock _label;
@@ -144,13 +144,13 @@ internal sealed class InlineValidationAdorner : Adorner
 
     protected override Size MeasureOverride(Size constraint)
     {
-        _label.Measure(new Size(Math.Max(MinWidth, AdornedElement.RenderSize.Width), double.PositiveInfinity));
+        _label.Measure(new Size(Math.Max(MinLabelWidth, AdornedElement.RenderSize.Width), double.PositiveInfinity));
         return AdornedElement.RenderSize;
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        double width = Math.Max(MinWidth, finalSize.Width);
+        double width = Math.Max(MinLabelWidth, finalSize.Width);
         _label.Arrange(new Rect(0, finalSize.Height + Gap, width, _label.DesiredSize.Height));
         return finalSize;
     }

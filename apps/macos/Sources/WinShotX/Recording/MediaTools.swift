@@ -149,7 +149,7 @@ final class MediaEditor: NSWindowController {
     private let ratio = NSPopUpButton()
     private let report: (Error) -> Void
 
-    init(url: URL, gif: Bool, report: @escaping (Error) -> Void) {
+    init(url: URL, gif: Bool, proofImage: CGImage? = nil, report: @escaping (Error) -> Void) {
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         self.report = report
@@ -159,17 +159,28 @@ final class MediaEditor: NSWindowController {
         window.title = gif ? "WinShot X — GIF Editor" : "WinShot X — Video Trimmer"
         window.minSize = CGSize(width: 600, height: 370)
         window.isReleasedWhenClosed = false
-        let view = AVPlayerView()
-        view.player = player
+        let view: NSView
+        if let proofImage {
+            let preview = NSImageView(image: Images.appKit(proofImage))
+            preview.imageScaling = .scaleProportionallyUpOrDown
+            view = preview
+        } else {
+            let preview = AVPlayerView()
+            preview.controlsStyle = .inline
+            preview.player = player
+            view = preview
+        }
         let timeline = NSStackView()
         for (label, field) in [("Start (s)", start), ("End (s)", end), ("FPS", fps), ("Width", width)] {
             timeline.addArrangedSubview(NSTextField(labelWithString: label))
+            field.setAccessibilityLabel(label)
             timeline.addArrangedSubview(field)
             field.widthAnchor.constraint(equalToConstant: 65).isActive = true
         }
         ratio.addItems(withTitles: ["Source aspect"] + AspectPreset.all.map(\.title))
         audio.state = .on
         let controls = NSStackView(views: [ratio])
+        let output = NSStackView()
         if gif {
             fps.stringValue = "20"
             width.stringValue = "640"
@@ -180,15 +191,24 @@ final class MediaEditor: NSWindowController {
             }
             controls.addArrangedSubview(ping)
         } else { controls.addArrangedSubview(audio) }
-        controls.addArrangedSubview(NSButton(title: "Current Frame PNG", target: self, action: #selector(framePNG)))
-        controls.addArrangedSubview(NSButton(title: gif ? "Export GIF" : "Export MP4", target: self,
-                                              action: gif ? #selector(exportGIF(_:)) : #selector(exportVideo(_:))))
-        let stack = NSStackView(views: [view, timeline, controls])
+        output.addArrangedSubview(NSButton(title: "Save Frame as PNG…", target: self, action: #selector(framePNG)))
+        let export = NSButton(title: gif ? "Export GIF…" : "Export MP4…", target: self,
+                              action: gif ? #selector(exportGIF(_:)) : #selector(exportVideo(_:)))
+        export.keyEquivalent = "\r"
+        output.addArrangedSubview(export)
+        let stack = NSStackView(views: [view, timeline, controls, output])
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         stack.orientation = .vertical
-        window.contentView = stack
+        stack.spacing = 10
+        window.contentView = windowMaterial(content: stack)
         view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        view.heightAnchor.constraint(equalTo: stack.heightAnchor, constant: -130).isActive = true
         window.center()
+        if proofImage != nil {
+            duration = 4
+            end.doubleValue = duration
+            return
+        }
         Task {
             do {
                 duration = try await asset.load(.duration).seconds

@@ -33,5 +33,11 @@ int main(void) {
     if (winshot_pixels_transform_with(first, area, 1, 1, 0, 0, sampling, &decoded) != WINSHOT_OK) return 7;
     const int resized = decoded.width == 1 && decoded.height == 1 && decoded.buffer.len == 4;
     winshot_buffer_free(decoded.buffer);
-    return resized ? 0 : 8;
+    if (!resized) return 8;
+
+    if (winshot_pixels_transform_with(first, area, 4, 1, 0, 0, WINSHOT_RESAMPLE_PORTABLE_BICUBIC,
+                                      &decoded) != WINSHOT_OK) return 9;
+    const int portable = decoded.width == 4 && decoded.height == 1 && decoded.buffer.len == 16;
+    winshot_buffer_free(decoded.buffer);
+    return portable ? 0 : 10;
 }
