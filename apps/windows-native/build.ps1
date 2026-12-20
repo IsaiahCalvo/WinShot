@@ -29,7 +29,7 @@ $delayedDlls = @(
     'ole32.dll', 'OLEAUT32.dll', 'COMDLG32.dll', 'SHELL32.dll',
     'api-ms-win-core-winrt-l1-1-0.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll'
 )
-if ($RustLibrary) { $delayedDlls += 'bcryptprimitives.dll' }
+if ($RustLibrary) { $delayedDlls += 'bcryptprimitives.dll', 'gdiplus.dll' }
 # WIC loads through COM activation. windowscodecs.lib and mfuuid.lib supply GUIDs.
 $delayFlags = ($delayedDlls | ForEach-Object { "/DELAYLOAD:$_" }) -join ' '
 $batch = @"

@@ -280,7 +280,8 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
 final class Pins {
     private var panels: [NSPanel] = []
 
-    func add(_ image: CGImage, edit: @escaping () -> Void, copy: @escaping () -> Void, save: @escaping () -> Void) {
+    func add(_ image: CGImage, rounded: Bool = true, shadow: Bool = true, border: Bool = false,
+             edit: @escaping () -> Void, copy: @escaping () -> Void, save: @escaping () -> Void) {
         panels.removeAll { ($0.contentView as? PinSurface)?.closed == true }
         let available = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame
             ?? CGRect(x: 0, y: 0, width: 900, height: 600)
@@ -288,8 +289,12 @@ final class Pins {
         let size = CGSize(width: max(80, CGFloat(image.width) * scale), height: max(60, CGFloat(image.height) * scale))
         let panel = RecordingPanel.floating(size: size, canActivate: false)
         panel.title = "Pinned Capture"
+        panel.hasShadow = shadow
         panel.isMovableByWindowBackground = true
         let pin = PinSurface(size: size, image: image)
+        pin.layer?.cornerRadius = rounded ? 7 : 0
+        pin.layer?.borderWidth = border ? 1 : 0
+        pin.layer?.borderColor = ShippedChrome.line.cgColor
         pin.changeScale = { [weak panel] factor in
             guard let panel else { return }
             let scale = min(2500 / panel.frame.width, 2500 / panel.frame.height,
@@ -350,7 +355,6 @@ private final class PinSurface: NSView {
     init(size: CGSize, image: CGImage) {
         super.init(frame: CGRect(origin: .zero, size: size))
         wantsLayer = true
-        layer?.cornerRadius = 7
         layer?.masksToBounds = true
         let thumbnail = NSImageView(image: Images.appKit(image))
         thumbnail.imageScaling = .scaleProportionallyUpOrDown

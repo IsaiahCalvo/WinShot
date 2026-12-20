@@ -34,6 +34,12 @@ extension Mark {
     func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         let p = point.applying(transform.inverted())
         guard localBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p) else { return false }
+        if kind == "rectangle", let rect, (fields["lineStyle"] as? String) != "cloud" {
+            let reach = tolerance + max(0.5, number("thickness", default: 4)) / 2
+            let hasFill = fields["fillColor"] is String || ["Solid", "Quarter"].contains(fields["fill"] as? String ?? "")
+            let interior = rect.insetBy(dx: reach, dy: reach)
+            return rect.insetBy(dx: -reach, dy: -reach).contains(p) && (hasFill || interior.isEmpty || !interior.contains(p))
+        }
         if rect != nil || kind == "step" || kind == "text" || kind == "emoji" || kind == "polygon" { return true }
         var path = points
         if let control = controlPoint, let a = points.first, let b = points.last {
@@ -75,7 +81,8 @@ extension Mark {
     }
 
     func erasingInk(at point: CGPoint, radius: CGFloat) -> [Mark] {
-        guard kind == "freehand" || kind == "highlighter", bounds.insetBy(dx: -radius, dy: -radius).contains(point) else { return [self] }
+        guard fields["macLocked"] as? Bool != true, kind == "freehand" || kind == "highlighter",
+              bounds.insetBy(dx: -radius, dy: -radius).contains(point) else { return [self] }
         let center = point.applying(transform.inverted())
         let reach = radius + number("thickness", default: 4) / 2
         let original = points

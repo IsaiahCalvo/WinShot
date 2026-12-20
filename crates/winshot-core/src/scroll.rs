@@ -567,12 +567,13 @@ impl Session {
         } else {
             bands
         };
-        let mut measurement =
+        let clean_overlap =
             if self.tiles.is_empty() && self.axis == Axis::Vertical && provisional == (0, 0) {
                 clean_vertical_overlap(previous, frame)
             } else {
                 None
-            }
+            };
+        let mut measurement = clean_overlap
             .unwrap_or_else(|| measure_overlap(previous, frame, self.axis, provisional));
         if measurement.offset == 0 && provisional != bands {
             measurement = measure_overlap(previous, frame, self.axis, bands);
@@ -627,7 +628,9 @@ impl Session {
             let overlap = length - shift;
             let old_overlap = previous.subview(self.axis.rect(previous, shift, overlap))?;
             let new_overlap = frame.subview(self.axis.rect(frame, 0, overlap))?;
-            if same_pixels(old_overlap, new_overlap) {
+            if clean_overlap.is_some_and(|exact| exact.offset == measurement.offset)
+                || same_pixels(old_overlap, new_overlap)
+            {
                 let strip = frame.subview(self.axis.rect(frame, overlap, shift))?;
                 Arc::make_mut(&mut self.previous).append_rows(strip)?;
                 self.offset = position;

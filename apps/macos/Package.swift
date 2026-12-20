@@ -29,7 +29,13 @@ let package = Package(
             name: "WinShotX",
             dependencies: ["WinShotCoreBridge", "WinShotLegacyArchive", startup],
             swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]
+            linkerSettings: [.unsafeFlags([
+                "-Xlinker", "-dead_strip",
+                // The shell loads only these entry points from the feature library.
+                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_open_features",
+                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_run_benchmark",
+                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_write_visual_proof"
+            ], .when(configuration: .release))]
         ),
         .testTarget(name: "WinShotXTests", dependencies: ["WinShotX", "WinShotCoreBridge", startup])
     ]

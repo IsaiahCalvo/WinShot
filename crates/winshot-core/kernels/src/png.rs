@@ -44,7 +44,8 @@ pub fn read_project_png(png: &[u8], width: usize, height: usize) -> Option<Vec<u
     let row_bytes = stride - 1;
     let mut previous_filter = u8::MAX;
     let mut previous = Vec::new();
-    let mut zero_delta = false;
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = std::arch::is_x86_feature_detected!("avx2");
     for y in 0..height {
         let from = y * stride;
         let to = y * row_bytes;
@@ -53,33 +54,33 @@ pub fn read_project_png(png: &[u8], width: usize, height: usize) -> Option<Vec<u
         if filter > 2 {
             return None;
         }
-        let same_delta = filter == previous_filter && data[from + 1..end] == previous;
-        if filter < 2 && same_delta {
+        #[cfg(target_arch = "x86_64")]
+        if filter == 2 && y != 0 && avx2 {
+            // The prior decoded row is disjoint. Each delta block is read
+            // before compaction overwrites any bytes in it.
+            unsafe { undo_up(&mut data, from + 1, to, row_bytes) };
+            previous_filter = 2;
+            continue;
+        }
+        let delta = &data[from + 1..end];
+        let zero_up = filter == 2 && y != 0 && is_zero(delta);
+        if zero_up || (filter < 2 && filter == previous_filter && delta == previous) {
             data.copy_within(to - row_bytes..to, to);
         } else {
-            if !same_delta {
-                previous.clear();
-                previous.extend_from_slice(&data[from + 1..end]);
-                zero_delta = filter == 2 && previous.iter().all(|&sample| sample == 0);
-            }
+            previous.clear();
+            previous.extend_from_slice(delta);
             let (decoded, tail) = data.split_at_mut(to);
             let output = &mut tail[..row_bytes];
             match filter {
                 0 => swap_red_blue(&previous, output),
                 1 => undo_sub(&previous, output),
                 2 => {
+                    swap_red_blue(&previous, output);
                     if y != 0 {
                         let prior = &decoded[to - row_bytes..];
-                        if zero_delta {
-                            output.copy_from_slice(prior);
-                        } else {
-                            swap_red_blue(&previous, output);
-                            for (out, &base) in output.iter_mut().zip(prior) {
-                                *out = out.wrapping_add(base);
-                            }
+                        for (out, &base) in output.iter_mut().zip(prior) {
+                            *out = out.wrapping_add(base);
                         }
-                    } else {
-                        swap_red_blue(&previous, output);
                     }
                 }
                 _ => unreachable!(),
@@ -89,6 +90,70 @@ pub fn read_project_png(png: &[u8], width: usize, height: usize) -> Option<Vec<u
     }
     data.truncate(height * row_bytes);
     Some(data)
+}
+
+fn is_zero(row: &[u8]) -> bool {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    let row = {
+        use std::arch::aarch64::*;
+
+        let (blocks, tail) = row.as_chunks::<128>();
+        // Reduce once per block rather than comparing each vector separately.
+        for block in blocks {
+            // Each load stays inside the block. This build enables NEON.
+            let nonzero = unsafe {
+                let start = block.as_ptr();
+                let pair = |offset| {
+                    vorrq_u8(
+                        vld1q_u8(start.add(offset)),
+                        vld1q_u8(start.add(offset + 16)),
+                    )
+                };
+                vmaxvq_u8(vorrq_u8(
+                    vorrq_u8(pair(0), pair(32)),
+                    vorrq_u8(pair(64), pair(96)),
+                ))
+            };
+            if nonzero != 0 {
+                return false;
+            }
+        }
+        tail
+    };
+    let (blocks, tail) = row.as_chunks::<64>();
+    blocks.iter().all(|block| *block == [0; 64]) && tail.iter().all(|&byte| byte == 0)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn undo_up(data: &mut [u8], from: usize, to: usize, bytes: usize) {
+    use std::arch::x86_64::*;
+    let order = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15,
+    ));
+    let data = data.as_mut_ptr();
+    // Rows fit the inflated buffer. The output starts before its delta
+    // bytes, so forward vector loads also work when the two ranges overlap.
+    unsafe {
+        let delta = data.add(from);
+        let output = data.add(to);
+        let prior = output.sub(bytes);
+        let aligned = bytes / 32 * 32;
+        for x in (0..aligned).step_by(32) {
+            let rgba = _mm256_loadu_si256(delta.add(x).cast());
+            let base = _mm256_loadu_si256(prior.add(x).cast());
+            let bgra = _mm256_add_epi8(_mm256_shuffle_epi8(rgba, order), base);
+            _mm256_storeu_si256(output.add(x).cast(), bgra);
+        }
+        for x in (aligned..bytes).step_by(4) {
+            let [r, g, b, a] = delta.add(x).cast::<[u8; 4]>().read();
+            let base = prior.add(x).cast::<[u8; 4]>().read();
+            let samples = [b, g, r, a];
+            output.add(x).cast::<[u8; 4]>().write(std::array::from_fn(|i| {
+                base[i].wrapping_add(samples[i])
+            }));
+        }
+    }
 }
 
 fn undo_sub(source: &[u8], dest: &mut [u8]) {
@@ -160,26 +225,23 @@ pub fn write_png<'a>(
     header[4..8].copy_from_slice(&(height as u32).to_be_bytes());
     header[8..10].copy_from_slice(&[8, 6]); // Eight-bit RGBA.
     chunk(output, b"IHDR", &header)?;
+    let row_len = 1 + width * 4;
+    let capacity = row_len.saturating_mul(height).clamp(512, 64 * 1024);
     let mut compressor =
-        fdeflate::Compressor::new(BufWriter::with_capacity(64 * 1024, Idat(output)))?;
-    let mut row = vec![0; 1 + width * 4];
+        fdeflate::Compressor::new(BufWriter::with_capacity(capacity, Idat(output)))?;
+    let mut row = vec![0; row_len];
     let mut previous = &[][..];
     for source in rows {
         if source.len() != width * 4 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        // A zero transparent row already compresses as a single zero run.
-        // For other rows Sub also turns opaque solid spans into zero runs.
+        // Up encodes repeated rows as zero runs. Sub does the same within
+        // a row, without a separate pass to select a filter.
         if source == previous {
             if row[0] != 2 {
                 row[0] = 2;
                 row[1..].fill(0);
             }
-        } else if source.iter().step_by(128).all(|&value| value == 0)
-            && source[3..].iter().step_by(128).all(|&value| value == 0)
-        {
-            row[0] = 0;
-            swap_red_blue(source, &mut row[1..]);
         } else {
             row[0] = 1;
             sub_rgba(source, &mut row[1..]);

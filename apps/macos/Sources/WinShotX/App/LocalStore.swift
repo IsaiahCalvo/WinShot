@@ -21,6 +21,15 @@ struct Settings: Codable {
     var shutterSound: ShutterSound?
     var showMenuBar: Bool?
     var hideDesktopIcons: Bool?
+    var editorAlwaysOnTop: Bool?
+    var inverseArrow: Bool?
+    var pinRoundedCorners: Bool?
+    var pinShadow: Bool?
+    var pinBorder: Bool?
+    var ocrJoinLines: Bool?
+    var ocrDetectLinks: Bool?
+    var historyRetentionDays: Int?
+    var imageExportFormat: ImageExportFormat?
 
     static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
@@ -34,7 +43,18 @@ struct Settings: Codable {
             .components(separatedBy: invalid).joined(separator: "-")
             .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
         let stem = String((filled.isEmpty ? "WinShot" : filled).prefix(55))
-        return (stem.contains(shortID) ? stem : "\(stem)-\(shortID)") + ".png"
+        return (stem.contains(shortID) ? stem : "\(stem)-\(shortID)") + "." + (imageExportFormat ?? .png).rawValue
+    }
+}
+
+enum ImageExportFormat: String, Codable, CaseIterable {
+    case png, webp
+
+    func encode(_ image: CGImage) throws -> Data {
+        switch self {
+        case .png: return try FastPNGEncoder.capturePNG(image)
+        case .webp: return try RustCore.encodeWebP(image)
+        }
     }
 }
 
@@ -134,8 +154,17 @@ struct LocalStore {
         }
     }
 
-    func addToHistory(_ ext: String, limit: Int, kind: String? = nil, save: (URL) throws -> Void) throws {
-        let record = HistoryItem(id: UUID(), date: Date(), ext: ext, kind: kind)
+    func pruneHistory(olderThanDays days: Int?, now: Date = .now) throws {
+        guard let days, days > 0 else { return }
+        let cutoff = now.addingTimeInterval(-86400 * Double(days))
+        let expired = load("history.json", fallback: [HistoryItem]()).filter { $0.date < cutoff }
+        if !expired.isEmpty { try delete(expired) }
+    }
+
+    func addToHistory(_ ext: String, limit: Int, kind: String? = nil, retentionDays: Int? = nil,
+                      save: (URL) throws -> Void) throws {
+        try pruneHistory(olderThanDays: retentionDays)
+        let record = HistoryItem(id: UUID(), date: .now, ext: ext, kind: kind)
         try FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
         let destination = url(for: record)
         try save(destination)
@@ -195,8 +224,7 @@ enum Images {
         copyPNG(try png(image))
     }
 
-    static func copyPNG(_ data: Data) {
-        let clipboard = NSPasteboard.general
+    static func copyPNG(_ data: Data, to clipboard: NSPasteboard = .general) {
         clipboard.clearContents()
         clipboard.setData(data, forType: .png)
     }

@@ -4,6 +4,7 @@ import AppKit
 final class EditorCanvas: NSView, NSTextFieldDelegate {
     private(set) var project: Project
     private let changes = UndoManager()
+    private let inverseArrow: Bool
     private(set) var selected = IndexSet()
     private var marquee = false
     private var resizeSelection = false
@@ -85,8 +86,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     override var acceptsFirstResponder: Bool { true }
     override var undoManager: UndoManager? { changes }
 
-    init(project: Project) {
+    init(project: Project, inverseArrow: Bool = false) {
         self.project = project
+        self.inverseArrow = inverseArrow
         super.init(frame: .zero)
         changes.groupsByEvent = false
     }
@@ -535,7 +537,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         case .line, .arrow:
             guard hypot(a.x - b.x, a.y - b.y) > 1 else { return nil }
             fields["type"] = currentTool == .line ? "line" : "arrow"
-            fields["points"] = [a, b].map(Mark.point)
+            fields["points"] = (currentTool == .arrow && inverseArrow ? [b, a] : [a, b]).map(Mark.point)
         case .text, .callout:
             let type = currentTool == .text ? "text" : "callout"
             fields["type"] = type
@@ -642,8 +644,24 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         needsDisplay = true
     }
 
-    func arrangeSelection(front: Bool) {
+    func arrangeSelection(front: Bool, toEdge: Bool = true) {
         guard !selected.isEmpty else { return }
+        if !toEdge {
+            var order = Array(project.marks.indices)
+            let direction = front ? 1 : -1
+            let indices = front ? Array(selected.reversed()) : Array(selected)
+            for index in indices {
+                let neighbor = index + direction
+                guard order.indices.contains(neighbor), !selected.contains(order[neighbor]) else { continue }
+                order.swapAt(index, neighbor)
+            }
+            guard order != Array(project.marks.indices) else { return }
+            register(project)
+            project.marks = order.map { project.marks[$0] }
+            selected = IndexSet(order.indices.filter { selected.contains(order[$0]) })
+            needsDisplay = true
+            return
+        }
         register(project)
         let picked = selected.map { project.marks[$0] }
         let rest = project.marks.indices.filter { !selected.contains($0) }.map { project.marks[$0] }
@@ -668,6 +686,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         if selected.isEmpty {
             try changed.transform(edit)
         } else {
+            guard !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return }
             let bounds = selectionBounds
             switch edit {
             case let .resize(size):

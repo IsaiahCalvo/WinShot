@@ -13,7 +13,7 @@ if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
 fi
 repo="$(cd ../.. && pwd)"
 cargo build --locked --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target" --release -p winshot-ffi >&2
-build_flags=(-c release)
+build_flags=(-c release -Xswiftc -cross-module-optimization -Xlinker -dead_strip_dylibs)
 swift build "${build_flags[@]}" >&2
 bin="$(swift build "${build_flags[@]}" --show-bin-path)"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources"
@@ -24,7 +24,9 @@ install -m 755 "$bin/libWinShotFeatures.dylib" "$bundle/Contents/Frameworks/libW
 install -m 755 "$bin/libWinShotStartup.dylib" "$bundle/Contents/Frameworks/libWinShotStartup.dylib"
 install_name_tool -change @rpath/libWinShotStartup.dylib @executable_path/../Frameworks/libWinShotStartup.dylib "$bundle/Contents/MacOS/WinShotX"
 install_name_tool -change @rpath/libWinShotStartup.dylib @loader_path/libWinShotStartup.dylib "$bundle/Contents/Frameworks/libWinShotFeatures.dylib"
-strip -x "$bundle/Contents/MacOS/WinShotX" "$bundle/Contents/Frameworks/"*.dylib
+# The dynamic loader uses the export trie and fixups. Keep those and drop the
+# duplicate Mach-O symbol and string tables from the shipped binaries.
+strip -N "$bundle/Contents/MacOS/WinShotX" "$bundle/Contents/Frameworks/"*.dylib
 install -m 644 Info.plist "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist" >&2
 if [[ -n "${WINSHOT_RELEASE_VERSION:-}" ]]; then

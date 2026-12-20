@@ -211,43 +211,43 @@
   ],
   "matched_endpoint_run": {
     "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
-    "trials_per_workflow": 30,
+    "trials_per_workflow": 50,
     "observations": {
       "full_1080p_png_median": {
-        "value": 126.86,
+        "value": 157.583,
         "unit": "ms",
         "statistic": "median",
         "profile": "macos-screencapture-full-display-1080p-png",
         "direction": "lower",
         "valid": true,
-        "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow"
+        "evidence": "Same session, display, crop and APFS volume as WinShot X. Live screencapture process startup through PNG write and exit. 50 decoded outputs."
       },
       "full_1080p_png_p95": {
-        "value": 133.65,
+        "value": 168.266,
         "unit": "ms",
         "statistic": "p95",
         "profile": "macos-screencapture-full-display-1080p-png",
         "direction": "lower",
         "valid": true,
-        "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow"
+        "evidence": "Same session, display, crop and APFS volume as WinShot X. Live screencapture process startup through PNG write and exit. 50 decoded outputs."
       },
       "region_800x600_png_median": {
-        "value": 75.9,
+        "value": 82.872,
         "unit": "ms",
         "statistic": "median",
         "profile": "macos-screencapture-800x600-region-png",
         "direction": "lower",
         "valid": true,
-        "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow"
+        "evidence": "Same session, display, crop and APFS volume as WinShot X. Live screencapture process startup through PNG write and exit. 50 decoded outputs."
       },
       "region_800x600_png_p95": {
-        "value": 79.0,
+        "value": 93.402,
         "unit": "ms",
         "statistic": "p95",
         "profile": "macos-screencapture-800x600-region-png",
         "direction": "lower",
         "valid": true,
-        "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow"
+        "evidence": "Same session, display, crop and APFS volume as WinShot X. Live screencapture process startup through PNG write and exit. 50 decoded outputs."
       }
     }
   }

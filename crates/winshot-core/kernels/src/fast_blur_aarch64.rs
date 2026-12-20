@@ -43,14 +43,28 @@ pub(super) fn across(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
         while x + r + 2 < width {
             // The loop bounds guarantee both 8-byte loads and the store.
             unsafe {
-                let add = vmovl_u8(vld1_u8(src.as_ptr().add(4 * (x + r + 1))));
-                let remove = vmovl_u8(vld1_u8(src.as_ptr().add(4 * (x - r))));
+                let add = src.as_ptr().add(4 * (x + r + 1));
+                let remove = src.as_ptr().add(4 * (x - r));
+                let out = dst.as_mut_ptr().add(4 * x);
+                // When eight entering pixels equal their leaving partners,
+                // all eight windows have the same sum.
+                if x + r + 8 < width {
+                    let first = veorq_u8(vld1q_u8(add), vld1q_u8(remove));
+                    let second = veorq_u8(vld1q_u8(add.add(16)), vld1q_u8(remove.add(16)));
+                    if vmaxvq_u8(vorrq_u8(first, second)) == 0 {
+                        let pixel = vmovn_u16(average(running, reciprocal));
+                        let block = vcombine_u8(pixel, pixel);
+                        vst1q_u8(out, block);
+                        vst1q_u8(out.add(16), block);
+                        x += 8;
+                        continue;
+                    }
+                }
+                let add = vmovl_u8(vld1_u8(add));
+                let remove = vmovl_u8(vld1_u8(remove));
                 let delta = vsubq_u16(add, remove);
                 let pair = vaddq_u16(running, vextq_u16::<4>(zero, delta));
-                vst1_u8(
-                    dst.as_mut_ptr().add(4 * x),
-                    vmovn_u16(average(pair, reciprocal)),
-                );
+                vst1_u8(out, vmovn_u16(average(pair, reciprocal)));
                 let end = vget_high_u16(vaddq_u16(pair, delta));
                 running = vcombine_u16(end, end);
             }

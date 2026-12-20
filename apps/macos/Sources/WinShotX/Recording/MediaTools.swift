@@ -63,9 +63,11 @@ enum MediaTools {
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, timeline.count, nil) else {
             throw WinShotError.message("Could not create a GIF.")
         }
-        if let loops {
+        let repeats = loops.map { min(Int(UInt16.max), max(0, $0)) }
+        if let repeats {
+            // ImageIO counts the first play; the GIF extension counts repeats.
             CGImageDestinationSetProperties(destination, [kCGImagePropertyGIFDictionary: [
-                kCGImagePropertyGIFLoopCount: loops
+                kCGImagePropertyGIFLoopCount: repeats == 0 || repeats == Int(UInt16.max) ? 0 : repeats + 1
             ]] as CFDictionary)
         }
         let generator = AVAssetImageGenerator(asset: asset)
@@ -78,20 +80,43 @@ enum MediaTools {
             let seconds = Double(entry.index) * speed / fps
             let time = CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 600))
             let frame = try await generator.image(at: time).image
-            let rect = AspectPreset.crop(CGRect(x: 0, y: 0, width: frame.width, height: frame.height), ratio: ratio).integral
-            guard let crop = frame.cropping(to: rect),
-                  let context = Images.context(width, max(1, Int(Double(width) * rect.height / rect.width))) else {
-                throw WinShotError.message("Could not crop a GIF frame.")
-            }
-            context.interpolationQuality = .high
-            context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
-            guard let image = context.makeImage() else { throw WinShotError.message("Could not render a GIF frame.") }
+            let image = try gifFrame(frame, width: width, ratio: ratio)
             let delay = Double(entry.delay) / 100
             CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [
                 kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
             ]] as CFDictionary)
         }
         guard CGImageDestinationFinalize(destination) else { throw WinShotError.message("Could not finish the GIF.") }
+        if repeats == Int(UInt16.max) {
+            // ImageIO wraps 65,536 total plays to zero. Replace the repeat
+            // field in its application extension after the global palette.
+            let file = try FileHandle(forUpdating: output)
+            defer { try? file.close() }
+            let marker = Data([0x21, 0xFF, 0x0B] + Array("NETSCAPE2.0".utf8) + [0x03, 0x01, 0, 0, 0])
+            guard let header = try file.read(upToCount: 1024), header.count >= 13 else {
+                throw WinShotError.message("Could not read the GIF header.")
+            }
+            let colorTable = header[10]
+            let paletteLength = colorTable & 0x80 == 0 ? 0 : 3 << (Int(colorTable & 7) + 1)
+            let extensionStart = 13 + paletteLength
+            guard extensionStart < header.count, let range = header[extensionStart...].range(of: marker) else {
+                throw WinShotError.message("Could not write the GIF repeat count.")
+            }
+            try file.seek(toOffset: UInt64(range.upperBound - 3))
+            try file.write(contentsOf: Data([0xFF, 0xFF]))
+        }
+    }
+
+    static func gifFrame(_ frame: CGImage, width: Int, ratio: Double?) throws -> CGImage {
+        let rect = AspectPreset.crop(CGRect(x: 0, y: 0, width: frame.width, height: frame.height), ratio: ratio).integral
+        guard let crop = frame.cropping(to: rect),
+              let context = Images.context(width, max(1, Int(Double(width) * rect.height / rect.width))) else {
+            throw WinShotError.message("Could not crop a GIF frame.")
+        }
+        context.interpolationQuality = .high
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        guard let image = context.makeImage() else { throw WinShotError.message("Could not render a GIF frame.") }
+        return image
     }
 
     static func video(_ asset: AVAsset, range: CMTimeRange, fps: Int32, width: Int,

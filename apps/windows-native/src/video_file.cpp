@@ -310,6 +310,55 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
     output.Commit(destination);
 }
 
+void TestRecordedMp4(PCWSTR path) {
+    Reader reader(path);
+    const auto info=reader.info;
+    if (info.width!=3840 || info.height!=2160 || info.fps!=60*info.denominator || !info.audio ||
+        std::abs(info.duration-2*MediaSecond)>MediaSecond/20) Check(E_FAIL);
+    ComPtr<IMFMediaType> type;
+    GUID subtype{};
+    Check(reader.source->GetNativeMediaType(reader.video,0,&type));
+    Check(type->GetGUID(MF_MT_SUBTYPE,&subtype));
+    if (subtype!=MFVideoFormat_H264) Check(E_FAIL);
+    Check(reader.source->GetNativeMediaType(reader.audio,0,type.ReleaseAndGetAddressOf()));
+    Check(type->GetGUID(MF_MT_SUBTYPE,&subtype));
+    if (subtype!=MFAudioFormat_AAC) Check(E_FAIL);
+    reader.EnableVideo();
+    unsigned frames{};
+    for (;;) {
+        DWORD flags{};
+        LONGLONG time{};
+        ComPtr<IMFSample> sample;
+        Check(reader.source->ReadSample(reader.video,0,nullptr,&flags,&time,&sample));
+        if (flags&MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        if (frames>=120 || std::abs(time-LONGLONG(frames)*MediaSecond/60)>1) Check(E_FAIL);
+        ++frames;
+    }
+    if (frames!=120) Check(E_FAIL);
+}
+
+void TestVideoTrim(PCWSTR source) {
+    const auto before=InspectVideo(source);
+    const auto path=std::wstring(source)+L".trim-only.mp4";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    SaveVideo(source,path.c_str(),MediaSecond/4,MediaSecond/2,before.width,before.height,
+        before.fps/before.denominator,before.audio);
+    const auto after=InspectVideo(path.c_str());
+    if (after.width!=before.width || after.height!=before.height || after.audio!=before.audio ||
+        after.fps*before.denominator!=before.fps*after.denominator ||
+        std::abs(after.duration-MediaSecond/4)>MediaSecond/20) Check(E_FAIL);
+    const auto decoded=VideoFrame(path.c_str(),0);
+    const auto wanted=VideoFrame(source,MediaSecond/4);
+    // The moving colored marker should survive trimming and re-encoding at the chosen timestamp.
+    if (decoded.width!=wanted.width || decoded.height!=wanted.height) Check(E_FAIL);
+    for (UINT y=200;y<decoded.height;y+=400) for (UINT x=100;x<decoded.width;x+=160) {
+        const size_t offset=(size_t(y)*decoded.width+x)*4;
+        for (size_t c=0;c<3;++c)
+            if (abs(int(decoded.pixels[offset+c])-wanted.pixels[offset+c])>30) Check(E_FAIL);
+    }
+}
+
 void TestVideoEdit(const wchar_t* source) {
     const auto original = InspectVideo(source);
     if (original.width != 3840 || original.height != 2160 || !original.audio) Check(E_FAIL);

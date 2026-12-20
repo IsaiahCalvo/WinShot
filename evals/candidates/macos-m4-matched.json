@@ -5,59 +5,61 @@
   "version": "WinShot X macOS M4 matched endpoints",
   "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
   "os_build": "25D125",
-  "base_commit": "5b6c3b5e",
+  "base_commit": "74003c4d",
   "limitations": [
-    "Both capture workflows end with a PNG file. WinShot X uses an atomic write and the Apple command includes process startup.",
-    "Shottr comparisons cover logical regular-file bytes and a 30-second idle footprint. Shottr has no saved matched capture timing.",
-    "The encoder uses generated frames. This app benchmark uses a separate build from the Round 5 Rust microbenchmarks."
+    "The capture harness runs WinShot X's direct ScreenCaptureKit acquisition and PNG encoder followed by an atomic write to APFS. Apple Screenshot uses screencapture with cursor and sounds off. Its timing includes child process startup and exit.",
+    "Both workflows captured the same main 1920x1080 display and the same 800x600 rectangle at (100, 100) in one desktop session. Fifty timed captures per workflow and size were taken in alternating groups after warmups. Every output was decoded with ImageIO outside the timed interval.",
+    "Shottr comparisons use the recorded Shottr 1.10.0 logical bundle and idle baseline. There is no matched Shottr capture timing.",
+    "The idle probe launches the signed release shell with benchmark hotkeys disabled. OCR and H.264 rows retain their previous handoff measurements and build evidence.",
+    "Codec experiments time encoding and atomic writing on a reused captured frame. The separate encoder timing run reports the slowest strip per component for each capture. Strip times overlap."
   ],
   "capture_trials": 50,
   "ocr_trials": 20,
   "observations": {
     "expanded_size": {
-      "value": 1863549,
+      "value": 2092061,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-logical",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+      "evidence": "Signed arm64 release package on Apple M4, macOS 26.3 build 25D125. Idle samples use a fresh shell with global hotkeys disabled."
     },
     "executable_size": {
-      "value": 97456,
+      "value": 109904,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-executable-logical",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+      "evidence": "Signed arm64 release package on Apple M4, macOS 26.3 build 25D125. Idle samples use a fresh shell with global hotkeys disabled."
     },
     "idle_footprint": {
-      "value": 11960968,
+      "value": 12010120,
       "unit": "bytes",
       "statistic": "sample",
       "profile": "macos-physical-footprint-idle-30s",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+      "evidence": "Signed arm64 release package on Apple M4, macOS 26.3 build 25D125. Idle samples use a fresh shell with global hotkeys disabled."
     },
     "idle_footprint_60s": {
-      "value": 11977352,
+      "value": 12010120,
       "unit": "bytes",
       "statistic": "sample",
       "profile": "macos-physical-footprint-idle-60s",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+      "evidence": "Signed arm64 release package on Apple M4, macOS 26.3 build 25D125. Idle samples use a fresh shell with global hotkeys disabled."
     },
     "idle_cpu": {
-      "value": 3.3e-05,
+      "value": 0.0,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "macos-idle-cpu-second-30s",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+      "evidence": "Signed arm64 release package on Apple M4, macOS 26.3 build 25D125. Idle samples use a fresh shell with global hotkeys disabled."
     },
     "ocr_median": {
       "value": 43.66,
@@ -150,40 +152,125 @@
       "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
     },
     "full_1080p_png_median": {
-      "value": 36.34,
+      "value": 21.166,
       "unit": "ms",
       "statistic": "median",
       "profile": "macos-screencapture-full-display-1080p-png",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+      "evidence": "Apple M4, macOS 26.3 build 25D125. Live ScreenCaptureKit capture, in-process PNG encode, and atomic file write. 50 decoded outputs."
     },
     "full_1080p_png_p95": {
-      "value": 39.08,
+      "value": 22.111,
       "unit": "ms",
       "statistic": "p95",
       "profile": "macos-screencapture-full-display-1080p-png",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+      "evidence": "Apple M4, macOS 26.3 build 25D125. Live ScreenCaptureKit capture, in-process PNG encode, and atomic file write. 50 decoded outputs."
     },
     "region_800x600_png_median": {
-      "value": 19.14,
+      "value": 13.124,
       "unit": "ms",
       "statistic": "median",
       "profile": "macos-screencapture-800x600-region-png",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+      "evidence": "Apple M4, macOS 26.3 build 25D125. Live ScreenCaptureKit capture, in-process PNG encode, and atomic file write. 50 decoded outputs."
     },
     "region_800x600_png_p95": {
-      "value": 21.15,
+      "value": 14.021,
       "unit": "ms",
       "statistic": "p95",
       "profile": "macos-screencapture-800x600-region-png",
       "direction": "lower",
       "valid": true,
-      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+      "evidence": "Apple M4, macOS 26.3 build 25D125. Live ScreenCaptureKit capture, in-process PNG encode, and atomic file write. 50 decoded outputs."
     }
+  },
+  "capture_breakdown": {
+    "full_1080p": {
+      "round_6_before": {
+        "acquire_ms": 16.983,
+        "encode_ms": 20.16,
+        "atomic_write_ms": 1.02,
+        "endpoint_ms": {
+          "median": 38.057,
+          "p95": 42.632
+        },
+        "median_png_bytes": 3686762.0
+      },
+      "stored_deflate": {
+        "acquire_ms": 17.076,
+        "encode_ms": 2.578,
+        "atomic_write_ms": 1.564,
+        "endpoint_ms": {
+          "median": 21.166,
+          "p95": 22.111
+        },
+        "median_png_bytes": 6222796.0
+      },
+      "reused_capture_codec_and_atomic_write_ms": {
+        "zlib_best_speed_parallel": 19.15,
+        "zlib_stored_parallel": 2.703,
+        "zlib_rle_parallel": 13.605,
+        "zlib_huffman_only_parallel": 12.153,
+        "apple_compression_zlib_serial": 135.873,
+        "zlib_stored_serial": 7.071
+      },
+      "stored_deflate_instrumented_median": {
+        "provider_and_format_ms": 1.463,
+        "chunk_assembly_ms": 0.332,
+        "idat_copy_and_crc32_ms": 0.289,
+        "slowest_strip_alpha_check_and_rgb_ms": 0.487,
+        "slowest_strip_deflate_ms": 0.137,
+        "slowest_strip_adler32_ms": 0.055,
+        "join_ms": 0.152
+      }
+    },
+    "region_800x600": {
+      "round_6_before": {
+        "acquire_ms": 13.052,
+        "encode_ms": 4.246,
+        "atomic_write_ms": 0.313,
+        "endpoint_ms": {
+          "median": 17.634,
+          "p95": 18.368
+        },
+        "median_png_bytes": 652082.0
+      },
+      "stored_deflate": {
+        "acquire_ms": 12.247,
+        "encode_ms": 0.42,
+        "atomic_write_ms": 0.474,
+        "endpoint_ms": {
+          "median": 13.124,
+          "p95": 14.021
+        },
+        "median_png_bytes": 1441146.0
+      },
+      "reused_capture_codec_and_atomic_write_ms": {
+        "zlib_best_speed_parallel": 4.235,
+        "zlib_stored_parallel": 0.736,
+        "zlib_rle_parallel": 3.506,
+        "zlib_huffman_only_parallel": 2.926,
+        "apple_compression_zlib_serial": 35.825,
+        "zlib_stored_serial": 1.728
+      },
+      "stored_deflate_instrumented_median": {
+        "provider_and_format_ms": 0.197,
+        "chunk_assembly_ms": 0.106,
+        "idat_copy_and_crc32_ms": 0.066,
+        "slowest_strip_alpha_check_and_rgb_ms": 0.108,
+        "slowest_strip_deflate_ms": 0.048,
+        "slowest_strip_adler32_ms": 0.018,
+        "join_ms": 0.038
+      }
+    }
+  },
+  "packaging_before": {
+    "expanded_size": 2184925,
+    "executable_size": 120064,
+    "idle_footprint": 12108448
   }
 }

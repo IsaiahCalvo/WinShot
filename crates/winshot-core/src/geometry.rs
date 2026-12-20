@@ -191,6 +191,22 @@ pub const RECORDING_RATIOS: [(&str, Option<f64>); 14] = [
 
 pub const CAPTURE_RATIOS: [usize; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13];
 
+/// Largest centered rectangle with the requested width-to-height ratio.
+pub fn crop_aspect([x, y, width, height]: [f64; 4], ratio: f64) -> Option<[f64; 4]> {
+    if ![x, y, width, height, ratio].into_iter().all(f64::is_finite)
+        || width <= 0.0
+        || height <= 0.0
+        || ratio <= 0.0
+    {
+        return None;
+    }
+    let w = width.min(height * ratio);
+    let h = height.min(width / ratio);
+    let l = x + (width - w) / 2.0;
+    let t = y + (height - h) / 2.0;
+    (l.is_finite() && t.is_finite() && w > 0.0 && h > 0.0).then_some([l, t, w, h])
+}
+
 pub fn fit_aspect(region: Rect, bounds: Rect, index: usize) -> Option<Rect> {
     region.edges()?;
     let (right, bottom) = bounds.edges()?;

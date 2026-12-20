@@ -182,21 +182,34 @@ class HillClimb(unittest.TestCase):
         inputs = self.inputs()
         score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, False)
         observations = score["candidate_observations"]
-        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "80")
+        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "149")
+        self.assertEqual(observations["macos"]["xctests_total"]["value_exact"], "149")
+        self.assertEqual(observations["macos"]["expanded_size"]["value_exact"], "2039469")
+        self.assertEqual(observations["macos"]["allocated_size"]["value_exact"], "2052096")
         self.assertEqual(observations["macos"]["shared_fixtures_passed"]["value_exact"], "86")
-        self.assertEqual(observations["macos"]["rust_release_tests_passed"]["value_exact"], "57")
+        self.assertEqual(observations["macos"]["rust_release_tests_passed"]["value_exact"], "79")
         self.assertNotIn("fresh_full_1080p_median", observations["macos"])
         self.assertEqual(observations["windows"]["self_test_passed_rust_linked"]["value_exact"], "21")
+        self.assertEqual(observations["windows"]["self_test_passed_round7"]["value_exact"], "61")
+        self.assertEqual(observations["windows"]["self_test_passed_rust_linked_round7"]["value_exact"], "106")
         startup = observations["windows"]["inputs_ready"]
         self.assertEqual(Fraction(startup["value_exact"]), Fraction("65.8995"))
-        self.assertEqual(observations["rust"]["rust_release_tests_passed"]["value_exact"], "81")
-        rust = scorecard.read(scorecard.HERE / "candidates" / "rust-core.json")
+        rust = scorecard.read(scorecard.CANDIDATE_DIR / "rust-core.json")
+        windows = scorecard.read(scorecard.CANDIDATE_DIR / "windows-native-wave4.json")
+        release_tests = observations["rust"]["rust_release_tests_passed"]["value_exact"]
+        self.assertEqual(int(release_tests), rust["observations"]["rust_release_tests_passed"]["value"])
+        self.assertEqual(release_tests, "119")
         mapped = sum(feature["status"] == "pass" for feature in rust["features"].values())
-        self.assertEqual(mapped, 50)
+        self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
-        for platform, passed, required in [("rust", 50, 102), ("macos", 11, 380)]:
+        native_mapped = sum(feature["status"] == "pass" for feature in windows.get("features", {}).values())
+        self.assertEqual(native_mapped, 72)
+        for platform, passed, required in [("rust", 102, 102), ("macos", 105, 380), ("windows", 72, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
+        comparison = inputs[0]["windows-native-v8"]
+        self.assertFalse(comparison.get("features"))
+        self.assertEqual(observations["windows-native-v8"]["self_test_passed_rust_linked"]["value_exact"], "106")
         self.assertEqual(observations["macos-rc5"]["xctests_passed"]["value_exact"], "80")
         self.assertEqual(observations["windows-native-v7"]["self_test_passed_rust_linked"]["value_exact"], "33")
         native = observations["windows-native-v7"]
@@ -205,22 +218,25 @@ class HillClimb(unittest.TestCase):
         desktop = observations["windows-desktop-v1.7.0"]
         self.assertEqual(desktop["windows_release_tests_passed"]["value_exact"], "4029")
         self.assertEqual(observations["rust-m4"]["shared_fixtures_passed"]["value_exact"], "86")
-        self.assertEqual(observations["rust-m4"]["rust_release_tests_passed"]["value_exact"], "79")
-        self.assertEqual(observations["rust-m4"]["xctests_passed"]["value_exact"], "80")
-        self.assertEqual(Fraction(observations["rust-m4"]["scroll_stitch"]["value_exact"]), Fraction("0.130"))
+        self.assertEqual(observations["rust-m4"]["rust_release_tests_passed"]["value_exact"], "117")
+        self.assertEqual(observations["rust-m4"]["rust_release_tests_total"]["value_exact"], "117")
+        self.assertEqual(observations["rust-m4"]["xctests_passed"]["value_exact"], "121")
+        self.assertEqual(Fraction(observations["rust-m4"]["scroll_stitch"]["value_exact"]), Fraction("0.110"))
         self.assertEqual(score["candidate_sources"]["rust-m4"], ["evals/candidates/m4-rust-core.json"])
         self.assertIn("fresh_full_1080p_median", observations["macos-m4-kernels"])
         comparisons = score["live_comparisons"]
         m4 = score["versions"]["candidate"]["macos-m4-matched"]
         for peer, build, metric, ratio, status in [
-            ("cleanshot-x", "candidate", "expanded_size", 36.86, "pass"),
-            ("cleanshot-x", "candidate", "allocated_size", 36.88, "pass"),
-            ("cleanshot-x", "candidate", "idle_footprint", 18.11, "pass"),
-            ("shottr", m4, "expanded_size", 3.90, "below-target"),
-            ("shottr", m4, "executable_size", 61.03, "pass"),
-            ("shottr", m4, "idle_footprint", 5.17, "below-target"),
-            ("macos-apple-screenshot", m4, "full_1080p_png_median", 3.49, "below-target"),
-            ("macos-apple-screenshot", m4, "region_800x600_png_median", 3.97, "below-target"),
+            ("cleanshot-x", "candidate", "expanded_size", 37.72, "pass"),
+            ("cleanshot-x", "candidate", "allocated_size", 37.69, "pass"),
+            ("cleanshot-x", "candidate", "idle_footprint", 18.03, "pass"),
+            ("shottr", m4, "expanded_size", 3.47, "below-target"),
+            ("shottr", m4, "executable_size", 54.12, "pass"),
+            ("shottr", m4, "idle_footprint", 5.15, "below-target"),
+            ("macos-apple-screenshot", m4, "full_1080p_png_median", 7.45, "below-target"),
+            ("macos-apple-screenshot", m4, "full_1080p_png_p95", 7.61, "below-target"),
+            ("macos-apple-screenshot", m4, "region_800x600_png_median", 6.31, "below-target"),
+            ("macos-apple-screenshot", m4, "region_800x600_png_p95", 6.66, "below-target"),
         ]:
             with self.subTest(peer=peer, metric=metric):
                 row = comparisons[peer][build]["metrics"][metric]
@@ -229,8 +245,8 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(comparisons["shottr"]["candidate"]["metrics"]["expanded_size"]["status"], "blocked")
         self.assertEqual(comparisons["cleanshot-x"][m4]["metrics"]["expanded_size"]["status"], "blocked")
         apple = comparisons["macos-apple-screenshot"][m4]["metrics"]
-        self.assertEqual(Fraction(apple["full_1080p_png_median"]["reference_exact"]), Fraction("126.86"))
-        self.assertEqual(Fraction(apple["region_800x600_png_p95"]["reference_exact"]), Fraction("79.00"))
+        self.assertEqual(Fraction(apple["full_1080p_png_median"]["reference_exact"]), Fraction("157.583"))
+        self.assertEqual(Fraction(apple["region_800x600_png_p95"]["reference_exact"]), Fraction("93.402"))
         self.assertEqual(score["decision"], "blocked")
 
     def write_native_benchmark(self):

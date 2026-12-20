@@ -10,10 +10,11 @@
 namespace ws {
 namespace {
 constexpr const wchar_t* Fields[]{L"Capture region",L"Copy full desktop",L"Record region",L"Copy text",
-    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window"};
+    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region"};
 std::optional<Shortcut> ParseShortcut(std::wstring text) {
     std::erase_if(text, [](wchar_t c) { return std::iswspace(c); });
     std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){ return wchar_t(std::towupper(c)); });
+    if (text.empty() || text==L"UNASSIGNED") return Shortcut{};
     Shortcut out;
     size_t offset{};
     for (size_t next = text.find(L'+'); next != std::wstring::npos; next = text.find(L'+',offset)) {
@@ -39,11 +40,31 @@ constexpr const wchar_t* BehaviorKeys[]{L"StartAtLogin",L"CheckUpdates",L"PlaySo
 constexpr bool NativeSettings::* BehaviorFlags[]{&NativeSettings::startAtLogin,&NativeSettings::checkUpdates,
     &NativeSettings::playSounds,&NativeSettings::showIcon,&NativeSettings::hideDesktopIcons};
 constexpr PCWSTR SoundNames[]{L"Default",L"Classic",L"Subtle",L"Silent"};
-NativeSettings ReadSettings(bool trayOnly=false) {
+enum Page : unsigned { General, Shortcuts, QuickAccessPage, RecordingPage, Screenshots, Annotate, Advanced, About };
+struct Option {
+    Page page;
+    PCWSTR key, label;
+    unsigned NativeSettings::*value;
+    std::initializer_list<PCWSTR> labels;
+    unsigned row;
+};
+const Option Options[]{
+    {Screenshots,L"ImageFormat",L"Image format",&NativeSettings::imageFormat,{L"PNG",L"BMP"},0},
+    {Screenshots,L"ScreenshotPin",L"Pin after capture",&NativeSettings::screenshotPin,{L"Off",L"On"},1},
+    {Screenshots,L"CrosshairMode",L"Crosshair mode",&NativeSettings::crosshairMode,{L"Hold Ctrl",L"Always",L"Never"},2},
+    {Screenshots,L"ShowCrosshair",L"Show crosshair",&NativeSettings::showCrosshair,{L"Off",L"On"},3},
+    {Screenshots,L"ShowMagnifier",L"Magnifier",&NativeSettings::showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"},4},
+    {Screenshots,L"AdjustSelection",L"Adjust region before capture",&NativeSettings::adjustSelection,{L"Off",L"On"},5},
+    {Screenshots,L"RememberAllInOne",L"Reuse region in All-in-one",&NativeSettings::rememberAllInOne,{L"Off",L"On"},6},
+    {QuickAccessPage,L"HistoryEnabled",L"Keep capture history",&NativeSettings::historyEnabled,{L"Off",L"On"},0},
+    {QuickAccessPage,L"HistoryAge",L"History retention",&NativeSettings::historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"},1},
+    {RecordingPage,L"RecordingRate",L"Video frame rate",&NativeSettings::recordingRate,{L"60 fps",L"30 fps",L"24 fps"},0},
+    {RecordingPage,L"GifRate",L"GIF frame rate",&NativeSettings::gifRate,{L"12 fps",L"6 fps",L"24 fps"},1},
+    {Annotate,L"EditorTopmost",L"Keep editor above other windows",&NativeSettings::editorTopmost,{L"Off",L"On"},0},
+    {Advanced,L"OcrJoin",L"Join OCR text into one line",&NativeSettings::ocrJoin,{L"Off",L"On"},1},
+};
+NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
     auto result = DefaultSettings();
-    const auto folder = SettingsFolder();
-    if (folder.empty()) return result;
-    const auto path = folder + L"\\Native.ini";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return result;
     wchar_t text[32768]{};
     for (size_t i = 0; i < result.shortcuts.size(); ++i) {
@@ -67,7 +88,17 @@ NativeSettings ReadSettings(bool trayOnly=false) {
         result.screenshot[i]=read((L"Screenshot"+std::to_wstring(i)).c_str(),result.screenshot[i])!=0;
         if (i!=2) result.recording[i]=read((L"Recording"+std::to_wstring(i)).c_str(),result.recording[i])!=0;
     }
+    for (const auto& option : Options) {
+        const auto value=read(option.key,result.*option.value);
+        if (value<option.labels.size()) result.*option.value=value;
+    }
+    GetPrivateProfileStringW(L"Native",L"OcrLanguage",L"",text,DWORD(std::size(text)),path.c_str());
+    result.ocrLanguage=text;
     return result;
+}
+NativeSettings ReadSettings(bool trayOnly=false) {
+    const auto folder = SettingsFolder();
+    return folder.empty() ? DefaultSettings() : ReadFile(folder+L"\\Native.ini",trayOnly);
 }
 constexpr UINT RestoreDefaults=312, Browse=313;
 constexpr float ContentTop=72, ContentBottom=625;
@@ -77,15 +108,16 @@ constexpr Tab Tabs[]{
     {L"Quick Access",ui::Icon::TaskView,209,68}, {L"Recording",ui::Icon::Video,289,62},
     {L"Screenshots",ui::Icon::Camera,367,70}, {L"Annotate",ui::Icon::Pen,443,57},
     {L"Advanced",ui::Icon::Sliders,513,58}, {L"About",ui::Icon::Info,582,44}};
-enum Page { General, Shortcuts, QuickAccessPage, RecordingPage, Screenshots, Annotate, Advanced, About };
 constexpr PCWSTR Actions[]{L"Show the Quick Access card",L"Copy file to clipboard",
     L"Save to export location",L"Open the annotation editor"};
 constexpr float BehaviorRows[]{146,172,198,260,378};
 constexpr float MatrixRow(size_t i) { return 534+30*float(i); }
 struct Dialog {
     NativeSettings values;
-    std::array<HWND,8> keys{};
-    HWND folder{}, name{}, browse{};
+    std::array<HWND,std::size(Fields)> keys{};
+    HWND folder{}, name{}, browse{}, language{};
+    std::array<HWND,std::size(Options)> choices{};
+    std::vector<std::wstring> languages;
     bool accept{};
     unsigned page{};
     int scroll{};
@@ -174,7 +206,7 @@ Image SettingsPixels(Dialog& dialog, bool proof=false) {
                 ui::Text(g,Actions[i],at(312,y-12,505,y+12),label.Get());
             }
         } else if (dialog.page==Shortcuts) {
-            card(83,494,L"Global shortcuts");
+            card(83,569,L"Global shortcuts");
             for (size_t i=0;i<dialog.keys.size();++i) {
                 const float y=143+42*float(i);
                 ui::Text(g,Fields[i],at(35,y,193,y+28),label.Get(),ui::Muted);
@@ -191,6 +223,12 @@ Image SettingsPixels(Dialog& dialog, bool proof=false) {
             ui::Text(g,dialog.page==About ? L"Native Windows edition" : L"Open the editor and press Ctrl+/ for shortcuts.",
                 at(35,137,611,157),label.Get(),ui::Muted);
         }
+        for (const auto& option : Options) if (dialog.page==option.page) {
+            const float y=324.0f+38.0f*option.row;
+            ui::Text(g,option.label,at(35,y,310,y+28),label.Get(),ui::Muted);
+        }
+        if (dialog.page==Advanced)
+            ui::Text(g,L"OCR language",at(35,324,310,352),label.Get(),ui::Muted);
         if (dialog.page==General)
             g.Round({633,85+offset,638,540+offset},3,border);
         g.draw->PopAxisAlignedClip();
@@ -218,6 +256,9 @@ void Layout(HWND window, Dialog& dialog, unsigned page) {
     ShowWindow(dialog.folder,general ? SW_SHOWNA : SW_HIDE);
     ShowWindow(dialog.browse,general ? SW_SHOWNA : SW_HIDE);
     ShowWindow(dialog.name,page==Advanced ? SW_SHOWNA : SW_HIDE);
+    for (size_t i=0;i<std::size(Options);++i)
+        ShowWindow(dialog.choices[i],page==Options[i].page ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(dialog.language,page==Advanced ? SW_SHOWNA : SW_HIDE);
     dialog.surface=SettingsPixels(dialog);
     InvalidateRect(window,nullptr,FALSE);
 }
@@ -316,6 +357,9 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 if (dialog->page!=RecordingPage) dialog->values.screenshot=defaults.screenshot;
                 if (dialog->page!=Screenshots) dialog->values.recording=defaults.recording;
             }
+            for (size_t i=0;i<std::size(Options);++i) if (dialog->page==Options[i].page)
+                SendMessageW(dialog->choices[i],CB_SETCURSEL,defaults.*Options[i].value,0);
+            if (dialog->page==Advanced) SendMessageW(dialog->language,CB_SETCURSEL,0,0);
             Layout(window,*dialog,dialog->page);
             return 0;
         }
@@ -324,9 +368,9 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             auto& values = dialog->values;
             for (size_t i = 0; i < values.shortcuts.size(); ++i) {
                 const auto shortcut = ParseShortcut(ControlText(dialog->keys[i]));
-                if (!shortcut || std::find(values.shortcuts.begin(),values.shortcuts.begin()+i,*shortcut) !=
-                    values.shortcuts.begin()+i) {
-                    MessageBoxW(window,L"Enter a unique shortcut such as Ctrl+Alt+Shift+1 or Ctrl+F8.",
+                if (!shortcut || (shortcut->key && std::find(values.shortcuts.begin(),values.shortcuts.begin()+i,*shortcut) !=
+                    values.shortcuts.begin()+i)) {
+                    MessageBoxW(window,L"Enter a unique shortcut such as Ctrl+F8, or clear the field to unbind it.",
                         Fields[i],MB_ICONWARNING);
                     Layout(window,*dialog,Shortcuts);
                     SetFocus(dialog->keys[i]);
@@ -358,6 +402,12 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 SetFocus(dialog->name);
                 return 0;
             }
+            for (size_t i=0;i<std::size(Options);++i) {
+                const auto index=SendMessageW(dialog->choices[i],CB_GETCURSEL,0,0);
+                if (index!=CB_ERR) values.*Options[i].value=unsigned(index);
+            }
+            const auto language=SendMessageW(dialog->language,CB_GETCURSEL,0,0);
+            if (language!=CB_ERR) values.ocrLanguage=dialog->languages[size_t(language)];
             dialog->accept = true;
             DestroyWindow(window);
             return 0;
@@ -369,9 +419,14 @@ LRESULT CALLBACK SettingsProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 }
 NativeSettings DefaultSettings() {
     NativeSettings out;
-    for (size_t i = 0; i < out.shortcuts.size(); ++i)
+    for (size_t i = 0; i<8; ++i)
         out.shortcuts[i] = {MOD_CONTROL|MOD_ALT|MOD_SHIFT,UINT('1'+i)};
     return out;
+}
+NativeSettings ReadSettingsFile(const std::wstring& path) { return ReadFile(path); }
+unsigned RecordingFps(const NativeSettings& settings, bool gif) {
+    constexpr unsigned videoRates[]{60,30,24}, gifRates[]{12,6,24};
+    return gif ? gifRates[settings.gifRate] : videoRates[settings.recordingRate];
 }
 NativeSettings TraySettings() { return ReadSettings(true); }
 NativeSettings& Settings() {
@@ -384,6 +439,7 @@ std::wstring SettingsFolder() {
     return size && size < std::size(folder) ? std::wstring(folder) + L"\\WinShot" : std::wstring{};
 }
 std::wstring ShortcutText(Shortcut shortcut) {
+    if (!shortcut.key) return L"Unassigned";
     std::wstring text;
     if (shortcut.modifiers & MOD_CONTROL) text += L"Ctrl+";
     if (shortcut.modifiers & MOD_ALT) text += L"Alt+";
@@ -402,7 +458,8 @@ std::wstring CaptureFilename(std::wstring_view pattern, std::wstring_view kind, 
     for (const auto& [token,value] : std::array<std::pair<std::wstring_view,std::wstring_view>,3>{
         {{L"{kind}",kind},{L"{date}",date},{L"{time}",clock}}}) {
         size_t offset{};
-        while ((offset = result.find(token,offset)) != std::wstring::npos) {
+        while (offset+token.size()<=result.size()) {
+            if (_wcsnicmp(result.c_str()+offset,token.data(),token.size())) { ++offset; continue; }
             result.replace(offset,token.size(),value);
             offset += value.size();
         }
@@ -412,11 +469,7 @@ std::wstring CaptureFilename(std::wstring_view pattern, std::wstring_view kind, 
     result.append(extension);
     return result;
 }
-void StoreSettings(const NativeSettings& settings) {
-    const auto folder = SettingsFolder();
-    if (folder.empty()) Check(E_FAIL);
-    if (!CreateDirectoryW(folder.c_str(),nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-        Check(HRESULT_FROM_WIN32(GetLastError()));
+void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings) {
     auto text = std::wstring(L"\uFEFF[Native]\r\nFolder=")+settings.folder+L"\r\nName="+settings.name+L"\r\n";
     for (size_t i = 0; i < settings.shortcuts.size(); ++i)
         text += L"Hotkey"+std::to_wstring(i)+L"="+ShortcutText(settings.shortcuts[i])+L"\r\n";
@@ -425,12 +478,20 @@ void StoreSettings(const NativeSettings& settings) {
     };
     for (size_t i=0;i<std::size(BehaviorFlags);++i) append(BehaviorKeys[i],settings.*BehaviorFlags[i]);
     append(L"ShutterSound",settings.shutterSound);
+    for (const auto& option : Options) append(option.key,settings.*option.value);
+    text+=L"OcrLanguage="+settings.ocrLanguage+L"\r\n";
     for (size_t i=0;i<settings.screenshot.size();++i) {
         append(L"Screenshot"+std::to_wstring(i),settings.screenshot[i]);
         if (i!=2) append(L"Recording"+std::to_wstring(i),settings.recording[i]);
     }
-    const auto path = folder+L"\\Native.ini";
     WriteLocalFile(path.c_str(),reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
+}
+void StoreSettings(const NativeSettings& settings) {
+    const auto folder = SettingsFolder();
+    if (folder.empty()) Check(E_FAIL);
+    if (!CreateDirectoryW(folder.c_str(),nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+        Check(HRESULT_FROM_WIN32(GetLastError()));
+    WriteSettingsFile(folder+L"\\Native.ini",settings);
 }
 std::wstring PickFolder(HWND owner, PCWSTR title) {
     wchar_t name[MAX_PATH]{};
@@ -475,6 +536,26 @@ bool EditSettings(HWND owner, NativeSettings& candidate) {
     }
     dialog.folder=child(L"EDIT",candidate.folder.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,216,337,279,19);
     dialog.name=child(L"EDIT",candidate.name.c_str(),WS_TABSTOP|ES_AUTOHSCROLL,216,149,380,19);
+    constexpr DWORD combo=WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST;
+    for (size_t i=0;i<std::size(Options);++i) {
+        const auto& option=Options[i];
+        const auto list=dialog.choices[i]=child(L"COMBOBOX",L"",combo,314,324+38*int(option.row),294,170);
+        for (const auto label : option.labels)
+            SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        SendMessageW(list,CB_SETCURSEL,candidate.*option.value,0);
+    }
+    dialog.language=child(L"COMBOBOX",L"",combo,314,324,294,170);
+    dialog.languages=OcrLanguages();
+    dialog.languages.insert(dialog.languages.begin(),std::wstring{});
+    if (std::find(dialog.languages.begin(),dialog.languages.end(),candidate.ocrLanguage)==dialog.languages.end())
+        dialog.languages.push_back(candidate.ocrLanguage);
+    size_t languageIndex{};
+    for (size_t i=0;i<dialog.languages.size();++i) {
+        const auto& tag=dialog.languages[i];
+        SendMessageW(dialog.language,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(tag.empty() ? L"Auto" : tag.c_str()));
+        if (tag==candidate.ocrLanguage) languageIndex=i;
+    }
+    SendMessageW(dialog.language,CB_SETCURSEL,languageIndex,0);
     dialog.browse=child(L"BUTTON",L"Browse...",WS_TABSTOP|BS_OWNERDRAW,523,331,84,30,Browse);
     child(L"BUTTON",L"Restore defaults",WS_TABSTOP|BS_OWNERDRAW,24,640,125,30,RestoreDefaults);
     child(L"BUTTON",L"Close",WS_TABSTOP|BS_OWNERDRAW,486,640,64,30,IDCANCEL);
@@ -501,6 +582,30 @@ Image SettingsVisual(ID3D11Device* device) {
     dialog.graphics.Open(device);
     dialog.graphics.Text();
     return SettingsPixels(dialog,true);
+}
+void TestSettingsPersistence(PCWSTR base) {
+    const auto path=std::wstring(base)+L".settings.ini";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    constexpr wchar_t seed[]=L"\uFEFF[Native]\r\nHotkey0=Ctrl+Alt+F8\r\nHotkey1=invalid\r\n"
+        L"Name={kind} prior\r\nFolder=C:\\Fixture\r\nShowIcon=0\r\nRecording2=0\r\n";
+    WriteLocalFile(path.c_str(),reinterpret_cast<const BYTE*>(seed),sizeof(seed)-sizeof(wchar_t));
+    const auto defaults=DefaultSettings();
+    auto legacy=ReadSettingsFile(path);
+    if (legacy.shortcuts[0]!=Shortcut{MOD_CONTROL|MOD_ALT,VK_F8} ||
+        legacy.shortcuts[1]!=defaults.shortcuts[1] || legacy.name!=L"{kind} prior" ||
+        legacy.folder!=L"C:\\Fixture" || legacy.showIcon || legacy.screenshot!=defaults.screenshot ||
+        legacy.recording!=defaults.recording || legacy.checkUpdates!=defaults.checkUpdates) Check(E_FAIL);
+    legacy.screenshot={false,false,true,true};
+    legacy.recording={false,true,true,true};
+    legacy.shutterSound=2;
+    legacy.playSounds=true;
+    WriteSettingsFile(path,legacy);
+    const auto reopened=ReadSettingsFile(path);
+    const auto tray=ReadFile(path,true);
+    if (reopened.shortcuts!=legacy.shortcuts || reopened.folder!=legacy.folder || reopened.name!=legacy.name ||
+        reopened.showIcon!=legacy.showIcon || reopened.screenshot!=legacy.screenshot ||
+        reopened.recording!=legacy.recording || reopened.shutterSound!=2 || !reopened.playSounds ||
+        tray.shortcuts!=legacy.shortcuts || tray.showIcon!=legacy.showIcon) Check(E_FAIL);
 }
 void TestSettings() {
     if (ParseShortcut(L"ctrl+alt+F8") != Shortcut{MOD_CONTROL|MOD_ALT,VK_F8} ||

@@ -1,0 +1,2259 @@
+import AppKit
+import AVFoundation
+import AVKit
+import ImageIO
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+import WinShotCoreBridge
+import WinShotStartup
+import XCTest
+@testable import WinShotX
+
+final class ContractParityTests: XCTestCase {
+    private var fixtures: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("evals/fixtures", isDirectory: true)
+    }
+
+    private func fixture(_ path: String) throws -> CGImage {
+        try XCTUnwrap(Images.decode(Data(contentsOf: fixtures.appendingPathComponent(path))))
+    }
+
+    private func scratch() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    private func bitmap(width: Int, height: Int, pixel: (Int, Int) -> [UInt8]) throws -> CGImage {
+        let data = Data((0..<height).flatMap { y in (0..<width).flatMap { pixel($0, y) } })
+        let provider = try XCTUnwrap(CGDataProvider(data: data as CFData))
+        let color = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let layout = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue))
+        return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                     bytesPerRow: width * 4, space: color, bitmapInfo: layout, provider: provider,
+                                     decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    private func solid(_ value: UInt8 = 255, alpha: UInt8 = 255, width: Int = 160, height: Int = 110) throws -> CGImage {
+        try bitmap(width: width, height: height) { _, _ in [value, value, value, alpha] }
+    }
+
+    private func pattern(width: Int, height: Int) throws -> CGImage {
+        try bitmap(width: width, height: height) { x, y in
+            let value = UInt32(x + width * y) &* 0x9e37_79b1
+            return [UInt8(truncatingIfNeeded: value), UInt8(truncatingIfNeeded: value >> 8),
+                    UInt8(truncatingIfNeeded: value >> 16), 255]
+        }
+    }
+
+    private func assertPixels(_ actual: CGImage, _ expected: CGImage, file: StaticString = #filePath, line: UInt = #line) throws {
+        XCTAssertEqual(actual.width, expected.width, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, file: file, line: line)
+        let data = try RustCore.decodeWebP(RustCore.encodeWebP(actual)).dataProvider?.data
+        let reference = try RustCore.decodeWebP(RustCore.encodeWebP(expected)).dataProvider?.data
+        XCTAssertEqual(try XCTUnwrap(data) as Data, try XCTUnwrap(reference) as Data, file: file, line: line)
+    }
+
+    private func hex(_ image: CGImage, _ x: Int, _ y: Int) -> String? {
+        ScreenColor.sample(image, x: x, y: y)?.hex
+    }
+
+    func testMixedDPILocalMappingAndNegativeDesktopOrigin() {
+        let external = CGRect(x: -7, y: -3, width: 7, height: 5)
+        let retina = CGRect(x: 0, y: -3, width: 6, height: 5)
+        let layout = DesktopLayout(bounds: external.union(retina), scale: 2)
+        XCTAssertEqual(layout.pixelRect(for: external), CGRect(x: 0, y: 0, width: 14, height: 10))
+        XCTAssertEqual(layout.pixelRect(for: retina), CGRect(x: 14, y: 0, width: 12, height: 10))
+        for ratio in [1.0, 2.0] {
+            let view = external.size
+            let image = CGSize(width: view.width * ratio, height: view.height * ratio)
+            let left = CaptureRegion.pixels(from: CGRect(x: 0, y: 0, width: 3, height: 5), view: view, image: image)
+            let right = CaptureRegion.pixels(from: CGRect(x: 3, y: 0, width: 4, height: 5), view: view, image: image)
+            XCTAssertEqual(left.maxX, right.minX)
+            XCTAssertEqual(left.union(right), CGRect(origin: .zero, size: image))
+            let region = CaptureRegion(displayID: 42, pixels: right)
+            XCTAssertEqual(region.sourceRect(imageSize: image, displaySize: view), CGRect(x: 3, y: 0, width: 4, height: 5))
+        }
+    }
+
+    func testCropUsesHalfOpenRightAndBottomBoundaries() throws {
+        let source = try pattern(width: 7, height: 5)
+        let size = CGSize(width: 7, height: 5)
+        for requested in [CGRect(x: 6, y: 4, width: 3, height: 2), CGRect(x: 1, y: 1, width: 2, height: 3)] {
+            let bounds = CaptureRegion.pixels(from: requested, view: size, image: size)
+            let crop = try XCTUnwrap(source.cropping(to: bounds))
+            XCTAssertEqual(crop.width, requested.minX == 6 ? 1 : 2)
+            XCTAssertEqual(crop.height, requested.minY == 4 ? 1 : 3)
+            for y in 0..<crop.height {
+                for x in 0..<crop.width {
+                    XCTAssertEqual(hex(crop, x, y), hex(source, x + Int(bounds.minX), y + Int(bounds.minY)))
+                }
+            }
+        }
+        XCTAssertTrue(CaptureRegion.pixels(from: CGRect(x: 7, y: 4, width: 1, height: 1), view: size, image: size).isNull)
+    }
+
+    private struct ScrollVectors: Decodable {
+        struct Frame: Decodable { let path: String }
+        struct Vector: Decodable {
+            let id: String
+            let axis: String
+            let frames: [Frame]
+            let movingContentRectXywh: [CGFloat]
+            let expectRelativeDisplacements: [Int]?
+            let expectStitched: Frame?
+        }
+        let cases: [Vector]
+    }
+
+    func testScrollFixturesStitchExactPixelsAcrossDirectionsAndChrome() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("scroll-vectors/vectors.json"))
+        let vectors = try decoder.decode(ScrollVectors.self, from: data).cases
+        XCTAssertEqual(vectors.count, 9)
+        for vector in vectors {
+            let frames = try vector.frames.map { frame in
+                let image = try fixture(frame.path)
+                let rect = vector.movingContentRectXywh
+                let pane = vector.axis == "horizontal"
+                    ? CGRect(x: 0, y: rect[1], width: CGFloat(image.width), height: rect[3])
+                    : CGRect(x: rect[0], y: 0, width: rect[2], height: CGFloat(image.height))
+                return try XCTUnwrap(image.cropping(to: pane), vector.id)
+            }
+            let scroll = try RustScroll(first: XCTUnwrap(frames.first), horizontal: vector.axis == "horizontal")
+            if let expected = vector.expectStitched {
+                let offsets = try frames.dropFirst().map { try scroll.feed($0) }
+                XCTAssertEqual(offsets, try XCTUnwrap(vector.expectRelativeDisplacements), vector.id)
+                try assertPixels(scroll.finish(), fixture(expected.path))
+            } else {
+                XCTAssertEqual(vector.id, "ambiguous-refusal")
+                XCTAssertThrowsError(try frames.dropFirst().forEach { _ = try scroll.feed($0) })
+                XCTAssertThrowsError(try scroll.finish())
+            }
+        }
+    }
+
+    func testScrollOutputBudgetRefusesTruncation() throws {
+        let first = try fixture("scroll-vectors/vertical/frame-00.png")
+        let second = try fixture("scroll-vectors/vertical/frame-01.png")
+        let bytesPerFrame = first.width * first.height * 4
+        XCTAssertThrowsError(try RustScroll(first: first, horizontal: false, budget: bytesPerFrame - 1))
+        let scroll = try RustScroll(first: first, horizontal: false, budget: bytesPerFrame)
+        XCTAssertThrowsError(try scroll.feed(second))
+        XCTAssertThrowsError(try scroll.finish())
+    }
+
+    func testQRReadsEveryRotationAndRejectsCroppedAndBlankPixels() throws {
+        for angle in ["000", "090", "180", "270"] {
+            let image = try fixture("qr-vectors/qr-\(angle).png")
+            XCTAssertEqual(try RustCore.decodeQR(image), "WINSHOT-X-QR-01")
+            let crop = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: 0, width: image.width / 3, height: image.height)))
+            XCTAssertNil(try RustCore.decodeQR(crop, deep: true))
+        }
+        XCTAssertNil(try RustCore.decodeQR(fixture("qr-vectors/blank.png"), deep: true))
+    }
+
+    func testOCRReadsLineOrderAcrossRotations() throws {
+        let lines = ["Capture the selected area", "Save the final draft", "Pinned image"]
+        var project = Project(source: TextRecognition.fixture(lines: lines))
+        for _ in 0..<4 {
+            XCTAssertEqual(try TextRecognition.read(project.source).text, lines.joined(separator: "\n"))
+            try project.transform(.rotation(.pi / 2))
+        }
+    }
+
+    func testOCRLineJoinAndLinkParsingPreserveSurroundingText() throws {
+        let lines = ["Open https://example.org/status.", "Then visit www.example.net, please."]
+        let image = TextRecognition.fixture(lines: lines)
+        let regular = try TextRecognition.read(image)
+        XCTAssertEqual(regular.text, lines.joined(separator: "\n"))
+        XCTAssertEqual(regular.links, ["https://example.org/status", "https://www.example.net"])
+        let joined = try TextRecognition.read(image, joined: true, detectLinks: false)
+        XCTAssertEqual(joined.text, lines.joined(separator: " "))
+        XCTAssertTrue(joined.links.isEmpty)
+    }
+
+    private struct ColorVectors: Decodable {
+        struct Vector: Decodable {
+            let id: String
+            let inputSpace: String
+            let inputComponents: [CGFloat]
+            let expectHex: String
+            let expectRgb: String
+            let expectHsl: String
+            let expectCmyk: String
+        }
+        let cases: [Vector]
+    }
+
+    func testColorStringsFromManagedReferencePixels() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("color-vectors.json"))
+        let vectors = try decoder.decode(ColorVectors.self, from: data).cases
+        XCTAssertEqual(vectors.count, 12)
+        for vector in vectors {
+            let space = try XCTUnwrap(CGColorSpace(name: vector.inputSpace == "srgb" ? CGColorSpace.sRGB : CGColorSpace.displayP3))
+            let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 16,
+                                                 bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: space, components: vector.inputComponents + [1])))
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            let image = try XCTUnwrap(context.makeImage())
+            XCTAssertEqual(image.colorSpace, space, vector.id)
+            let sample = try XCTUnwrap(ScreenColor.sample(image, x: 0, y: 0))
+            XCTAssertEqual(sample.hex, vector.expectHex, vector.id)
+            XCTAssertEqual(sample.rgb, vector.expectRgb, vector.id)
+            XCTAssertEqual(sample.hsl, vector.expectHsl, vector.id)
+            XCTAssertEqual(sample.cmyk, vector.expectCmyk, vector.id)
+        }
+    }
+
+    func testRecordingPresetsRespectPortraitAndNegativeOrigins() throws {
+        let ratios = [1, 1.25, 4.0/3, 1.4, 1.5, 1.6, 16.0/9, 1.85, 2.35, 0.8, 0.75, 2.0/3, 9.0/16]
+        let screen = CGRect(x: -1400, y: -280, width: 1200, height: 900)
+        for region in [CGRect(x: -1200, y: -180, width: 500, height: 700),
+                       CGRect(x: -1300, y: -180, width: 980, height: 600)] {
+            XCTAssertEqual(RustCore.recordingAspect(region, bounds: screen, index: 0), region)
+            for (index, ratio) in ratios.enumerated() {
+                let result = try XCTUnwrap(RustCore.recordingAspect(region, bounds: screen, index: UInt32(index + 1)))
+                XCTAssertTrue(screen.contains(result))
+                XCTAssertEqual(result.width / result.height, ratio, accuracy: 0.006)
+                XCTAssertEqual(result.midX, region.midX, accuracy: 0.5)
+                XCTAssertEqual(result.midY, region.midY, accuracy: 0.5)
+            }
+        }
+    }
+
+    func testGIFTimestampsAndPingPongMatchReferenceIntervals() throws {
+        XCTAssertEqual(GIFTiming.indices(1, pingPong: true), [0])
+        XCTAssertEqual(GIFTiming.indices(2, pingPong: true), [0, 1])
+        XCTAssertEqual(GIFTiming.indices(5, pingPong: true), [0, 1, 2, 3, 4, 3, 2, 1])
+        for (fps, expected) in [(30.0, [3, 4, 3, 3, 4, 3, 3, 4, 3, 3, 4, 3]),
+                                (60, Array(repeating: 2, count: 12))] {
+            let actual = GIFTiming.centiseconds(12, fps: fps)
+            XCTAssertEqual(actual, expected)
+            XCTAssertEqual(actual.reduce(0, +), fps == 30 ? 40 : 24)
+        }
+        let slowed = try RustCore.gifPlan(delays: [5, 11, 23], speedNumerator: 2, pingPong: true)
+        XCTAssertEqual(slowed.map(\.delay), [3, 5, 12, 5])
+        XCTAssertEqual(slowed.map(\.index), [0, 1, 2, 1])
+        let clipped = try RustCore.gifPlan(delays: [65_535, 65_535], speedDenominator: 2, pingPong: false)
+        XCTAssertEqual(clipped.map(\.delay), [65_535, 65_535])
+    }
+
+    func testURLOverridesApplyToOneRequestAndIgnoreUnknownMetadata() throws {
+        func command(_ query: String) throws -> CommandRequest {
+            try XCTUnwrap(CommandRequest(url: XCTUnwrap(URL(string: "winshot://capture-area?\(query)"))))
+        }
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        var settings = Settings()
+        settings.after = [.pin]
+        try store.write(settings, as: "settings.json")
+        XCTAssertEqual(try command("then=copy,save,edit,pin,thumbnail").actions, Set(AfterCapture.allCases))
+        XCTAssertEqual(try command("THEN=ANNOTATE,%20Overlay,ignored").actions, [.edit, .thumbnail])
+        XCTAssertNil(try command("then=unknown").actions)
+        XCTAssertNil(try command("unknown=then%3Dcopy#then=save").actions)
+        for seconds in [1, 17, 60] {
+            XCTAssertEqual(try command("delayed=\(seconds)&unused=21#delayed=50").delay, seconds)
+        }
+        for invalid in ["0", "61", "-1", "1.5", "5s", ""] {
+            XCTAssertNil(try command("delayed=\(invalid)").delay)
+        }
+        XCTAssertEqual(LocalStore(directory: folder).load("settings.json", fallback: Settings()).after, [.pin])
+    }
+
+    func testSettingsMigrationAndAtomicReloadPreserveUserValues() throws {
+        let folder = try scratch()
+        let url = folder.appendingPathComponent("settings.json")
+        var original = Settings()
+        original.after = [.edit, .save]
+        original.timer = 12
+        original.keepHistory = false
+        original.historyLimit = 41
+        original.saveFolder = folder.appendingPathComponent("User Picks")
+        original.shortcuts = [.history: Shortcut(key: 33, modifiers: 256)]
+        original.previousRegion = CaptureRegion(displayID: 42, pixels: CGRect(x: 6, y: 7, width: 9, height: 10))
+        // Keep only fields from the prior schema.
+        let oldKeys: Set<String> = ["shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder", "recentColors", "previousRegion"]
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        try JSONSerialization.data(withJSONObject: encoded.filter { oldKeys.contains($0.key) }).write(to: url)
+        let store = LocalStore(directory: folder)
+        var loaded = store.load("settings.json", fallback: Settings())
+        XCTAssertEqual(loaded.after, original.after)
+        XCTAssertEqual(loaded.timer, original.timer)
+        XCTAssertEqual(loaded.saveFolder, original.saveFolder)
+        XCTAssertEqual(loaded.shortcuts, original.shortcuts)
+        XCTAssertEqual(loaded.historyLimit, original.historyLimit)
+        XCTAssertFalse(loaded.keepHistory)
+        XCTAssertEqual(loaded.previousRegion, original.previousRegion)
+        XCTAssertNil(loaded.recordingAfter)
+        XCTAssertEqual(loaded.quickAccess ?? .standard, .standard)
+        loaded.recordingAfter = [.copy]
+        try store.write(loaded, as: "settings.json")
+        let reopened = LocalStore(directory: folder).load("settings.json", fallback: Settings())
+        XCTAssertEqual(reopened.recordingAfter, [.copy])
+        XCTAssertEqual(reopened.after, original.after)
+        XCTAssertEqual(reopened.previousRegion, original.previousRegion)
+        try Data("truncated".utf8).write(to: url)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).after, Settings().after)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func canvas(_ project: Project) -> EditorCanvas {
+        _ = NSApplication.shared
+        let view = EditorCanvas(project: project)
+        view.refresh()
+        return view
+    }
+
+    @MainActor
+    private func mouse(_ view: EditorCanvas, _ type: NSEvent.EventType, _ point: CGPoint,
+                       modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        let bounds = Renderer.canvasBounds(view.project)
+        let local = CGPoint(x: point.x - bounds.minX + 96, y: point.y - bounds.minY + 96)
+        return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(local, to: nil),
+                                               modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    @MainActor
+    private func click(_ view: EditorCanvas, _ x: CGFloat, _ y: CGFloat, shift: Bool = false) throws {
+        let point = CGPoint(x: x, y: y)
+        let flags: NSEvent.ModifierFlags = shift ? .shift : []
+        view.mouseDown(with: try mouse(view, .leftMouseDown, point, modifiers: flags))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, point, modifiers: flags))
+    }
+
+    @MainActor
+    private func drag(_ view: EditorCanvas, _ first: CGPoint, _ last: CGPoint) throws {
+        view.mouseDown(with: try mouse(view, .leftMouseDown, first))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, last))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, last))
+    }
+
+    @MainActor
+    private func key(_ view: EditorCanvas, _ characters: String, code: UInt16 = 0,
+                     modifiers: NSEvent.ModifierFlags = []) throws {
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                                                         modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+                                                         context: nil, characters: characters,
+                                                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+    }
+
+    private func rectangle(_ x: Int, _ y: Int, color: String = "#FF0000", fill: Bool = true) -> Mark {
+        Mark(fields: ["type": "rectangle", "rect": [x, y, 30, 24], "color": color,
+                      "thickness": 4, "fill": fill ? "Solid" : "None"])
+    }
+
+    @MainActor
+    func testHollowRectangleClickThroughAndFilledRectangleGoldenPixels() throws {
+        let source = try solid()
+        let hollow = rectangle(20, 20, fill: false)
+        let filled = rectangle(20, 20)
+        let under = rectangle(20, 20, color: "#0000FF")
+        let hollowView = canvas(Project(source: source, marks: [under, hollow]))
+        try click(hollowView, 34, 32)
+        XCTAssertEqual(hollowView.selected, IndexSet(integer: 0))
+        try click(hollowView, 20, 32)
+        XCTAssertEqual(hollowView.selected, IndexSet(integer: 1))
+        let filledView = canvas(Project(source: source, marks: [under, filled]))
+        try click(filledView, 34, 32)
+        XCTAssertEqual(filledView.selected, IndexSet(integer: 1))
+        let hollowPixels = try Renderer.flattened(Project(source: source, marks: [hollow]))
+        let filledPixels = try Renderer.flattened(Project(source: source, marks: [filled]))
+        XCTAssertEqual(hex(hollowPixels, 34, 32), "#FFFFFF")
+        XCTAssertEqual(hex(hollowPixels, 20, 32), "#FF0000")
+        XCTAssertEqual(hex(filledPixels, 34, 32), "#FF0000")
+    }
+
+    @MainActor
+    func testGroupingSelectionKeepsStylesAndStackingOnUngroup() throws {
+        let marks = [rectangle(8, 18), rectangle(56, 18, color: "#00FF00"), rectangle(110, 18, color: "#0000FF")]
+        let view = canvas(Project(source: try solid(), marks: marks))
+        try click(view, 19, 28)
+        try click(view, 67, 28, shift: true)
+        view.groupSelection()
+        let group = try XCTUnwrap(view.project.marks[0].fields["macGroup"] as? String)
+        XCTAssertEqual(view.project.marks[1].fields["macGroup"] as? String, group)
+        try click(view, 150, 70)
+        try click(view, 67, 28)
+        XCTAssertEqual(view.selected, IndexSet([0, 1]))
+        view.groupSelection(clear: true)
+        try click(view, 150, 70)
+        try click(view, 19, 28)
+        XCTAssertEqual(view.selected, IndexSet(integer: 0))
+        XCTAssertTrue(view.project.marks.allSatisfy { $0.fields["macGroup"] == nil })
+        XCTAssertEqual(view.project.marks.map { $0.fields["color"] as? String }, marks.map { $0.fields["color"] as? String })
+        XCTAssertEqual(view.project.marks.map(\.rect), marks.map(\.rect))
+    }
+
+    @MainActor
+    func testLockedInkRejectsPointerEditsAndCanBeUnlocked() throws {
+        let ink = Mark(fields: ["type": "freehand", "points": [[20, 54], [48, 54], [75, 54]],
+                                "color": "#00AA00", "thickness": 6])
+        let view = canvas(Project(source: try solid(), marks: [ink]))
+        try click(view, 45, 54)
+        view.toggleLock()
+        try drag(view, CGPoint(x: 37, y: 54), CGPoint(x: 37, y: 75))
+        XCTAssertEqual(view.project.marks[0].dy, 0)
+        try view.transformSelection(.rotation(.pi / 2))
+        XCTAssertEqual(view.project.marks[0].number("angle"), 0)
+        for tool in [EditorTool.eraser, .partialEraser] {
+            view.currentTool = tool
+            try click(view, 48, 54)
+            XCTAssertEqual(view.project.marks.map(\.points), [ink.points])
+        }
+        view.currentTool = .select
+        try click(view, 45, 54)
+        view.toggleLock()
+        try drag(view, CGPoint(x: 37, y: 54), CGPoint(x: 37, y: 75))
+        XCTAssertEqual(view.project.marks[0].dy, 21)
+        XCTAssertEqual(view.project.marks[0].fields["color"] as? String, "#00AA00")
+    }
+
+    @MainActor
+    func testAllFourStackingMovesPreserveRelativeOrderAndPixels() throws {
+        let colors = ["#FF0000", "#00FF00", "#0000FF", "#FF00FF"]
+        let view = canvas(Project(source: try solid(), marks: colors.enumerated().map { rectangle(10 + 12 * $0.offset, 20, color: $0.element) }))
+        try click(view, 15, 30)
+        try click(view, 38, 30, shift: true)
+        XCTAssertEqual(view.selected, IndexSet([0, 2]))
+        func verify(_ order: [Int], sample: String) throws {
+            XCTAssertEqual(view.project.marks.map { $0.fields["color"] as? String }, order.map { colors[$0] })
+            XCTAssertEqual(hex(try Renderer.flattened(view.project), 48, 31), sample)
+        }
+        view.arrangeSelection(front: true, toEdge: false)
+        try verify([1, 0, 3, 2], sample: colors[2])
+        view.arrangeSelection(front: false, toEdge: false)
+        try verify([0, 1, 2, 3], sample: colors[3])
+        view.arrangeSelection(front: true)
+        try verify([1, 3, 0, 2], sample: colors[2])
+        view.arrangeSelection(front: false)
+        try verify([0, 2, 1, 3], sample: colors[3])
+        view.undoChange()
+        try verify([1, 3, 0, 2], sample: colors[2])
+    }
+
+    @MainActor
+    func testDuplicateMakesIndependentStylesAndDeleteKeepsLockedSelection() throws {
+        var locked = rectangle(60, 18, color: "#0000FF")
+        locked.fields["macLocked"] = true
+        let view = canvas(Project(source: try solid(), marks: [rectangle(12, 18), locked]))
+        try click(view, 22, 28)
+        try key(view, "d", modifiers: .command)
+        XCTAssertEqual(view.project.marks.count, 3)
+        XCTAssertEqual(view.project.marks[2].origin, CGPoint(x: 12, y: 12))
+        view.setStyle(["color": "#00FF00"])
+        XCTAssertEqual(view.project.marks[0].fields["color"] as? String, "#FF0000")
+        XCTAssertEqual(view.project.marks[2].fields["color"] as? String, "#00FF00")
+        try click(view, 72, 28, shift: true)
+        XCTAssertEqual(view.selected, IndexSet([1, 2]))
+        try key(view, "\u{7F}", code: 51)
+        XCTAssertEqual(view.project.marks.count, 2)
+        XCTAssertEqual(view.project.marks.map { $0.fields["color"] as? String }, ["#FF0000", "#0000FF"])
+    }
+
+    func testQuarterTurnAndBothFlipsKeepEverySourcePixelAndMarkAligned() throws {
+        let original = try pattern(width: 8, height: 6)
+        let mark = Mark(fields: ["type": "redact", "rect": [2, 1, 2, 2], "style": "BlackOut"])
+        let edits: [(CanvasTransform, Int, Int, (Int, Int) -> (Int, Int), CGRect)] = [
+            (.rotation(.pi / 2), 6, 8, { ($1, 5 - $0) }, CGRect(x: 3, y: 2, width: 2, height: 2)),
+            (.flip(horizontal: true), 8, 6, { (7 - $0, $1) }, CGRect(x: 4, y: 1, width: 2, height: 2)),
+            (.flip(horizontal: false), 8, 6, { ($0, 5 - $1) }, CGRect(x: 2, y: 3, width: 2, height: 2))
+        ]
+        for (edit, width, height, sourcePoint, mask) in edits {
+            var project = Project(source: original, marks: [mark])
+            try project.transform(edit)
+            XCTAssertEqual(project.source.width, width)
+            XCTAssertEqual(project.source.height, height)
+            let bounds = project.marks[0].bounds
+            XCTAssertEqual(bounds.minX, mask.minX, accuracy: 0.000_001)
+            XCTAssertEqual(bounds.minY, mask.minY, accuracy: 0.000_001)
+            XCTAssertEqual(bounds.width, mask.width, accuracy: 0.000_001)
+            XCTAssertEqual(bounds.height, mask.height, accuracy: 0.000_001)
+            let rendered = try Renderer.flattened(project)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let (sx, sy) = sourcePoint(x, y)
+                    XCTAssertEqual(hex(project.source, x, y), hex(original, sx, sy))
+                    let inside = mask.contains(CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5))
+                    XCTAssertEqual(hex(rendered, x, y), inside ? "#000000" : hex(original, sx, sy))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testUndoRedoRestoresStyleCanvasAndSourceTransform() throws {
+        let source = try solid()
+        let view = canvas(Project(source: source, marks: [rectangle(25, 20)]))
+        let initial = try Renderer.flattened(view.project)
+        try click(view, 36, 29)
+        view.setStyle(["color": "#0000FF", "thickness": 8])
+        let styled = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(styled, 25, 29), "#0000FF")
+        view.setBackdrop(["padding": 12, "start": "#00FF00", "end": "#00FF00"])
+        let expanded = try Renderer.flattened(view.project)
+        XCTAssertEqual(expanded.width, initial.width + 24)
+        try view.transformSelection(.rotation(.pi / 2))
+        // Clear selection before transforming the source.
+        try key(view, "\u{1B}", code: 53)
+        try view.transformSelection(.rotation(.pi / 2))
+        let turned = try Renderer.flattened(view.project)
+        XCTAssertEqual(view.project.source.width, source.height)
+        view.undoChange()
+        XCTAssertEqual(view.project.source.width, source.width)
+        view.undoChange()
+        try assertPixels(Renderer.flattened(view.project), expanded)
+        view.undoChange()
+        try assertPixels(Renderer.flattened(view.project), styled)
+        view.undoChange()
+        try assertPixels(Renderer.flattened(view.project), initial)
+        for _ in 0..<4 { view.redoChange() }
+        try assertPixels(Renderer.flattened(view.project), turned)
+    }
+
+    @MainActor
+    func testBackdropPresetRoundTripsAndReusesParametersWithoutEditingSource() throws {
+        let source = try pattern(width: 24, height: 16)
+        let palette = try XCTUnwrap(BackgroundComposer.gradients.first { $0.0 == "Deep Ocean" }).1
+        let settings = BackgroundComposer.fields(colors: palette, padding: 8, radius: 5, ratio: 1,
+                                                 shadow: true, softness: 12, intensity: 40)
+        let initial = Project(source: source, backdrop: settings)
+        let url = try scratch().appendingPathComponent("Styled.winshot")
+        try initial.write(to: url)
+        let reopened = try Project.read(url)
+        let saved = try XCTUnwrap(reopened.backdrop)
+        XCTAssertEqual(BackgroundComposer.colors(saved), palette)
+        XCTAssertEqual(saved["padding"] as? Int, 8)
+        XCTAssertEqual(saved["radius"] as? Int, 5)
+        XCTAssertEqual(saved["shadow"] as? Bool, true)
+        XCTAssertEqual(saved["shadowOpacity"] as? Double, 0.4)
+        try assertPixels(reopened.source, source)
+        try assertPixels(Renderer.flattened(reopened), Renderer.flattened(initial))
+        let other = try solid(80, width: 24, height: 16)
+        let reused = Project(source: other, backdrop: saved)
+        XCTAssertEqual(try Renderer.flattened(reused).width, 40)
+        try assertPixels(reused.source, other)
+    }
+
+    @MainActor
+    func testImageExportWritesStandalonePNGAndWebPFromActiveCanvas() throws {
+        let source = try solid(80, alpha: 128)
+        let view = canvas(Project(source: source, marks: [rectangle(28, 18)]))
+        try click(view, 39, 30)
+        XCTAssertFalse(view.selected.isEmpty)
+        view.showsRulers = true
+        view.snaps = true
+        let folder = try scratch()
+        for (ext, type) in [("png", UTType.png), ("webp", .webP)] {
+            let url = folder.appendingPathComponent("Export.\(ext)")
+            try Renderer.exportImage(view.project, to: url)
+            let bytes = try Data(contentsOf: url)
+            let container = try XCTUnwrap(CGImageSourceCreateWithData(bytes as CFData, nil))
+            XCTAssertEqual(CGImageSourceGetType(container) as String?, type.identifier)
+            XCTAssertEqual(CGImageSourceGetCount(container), 1)
+            let image = try XCTUnwrap(Images.decode(bytes))
+            XCTAssertEqual(image.width, 160)
+            XCTAssertEqual(image.height, 110)
+            XCTAssertEqual(hex(image, 39, 30), "#FF0000")
+            XCTAssertEqual(hex(image, 8, 8), hex(source, 8, 8))
+            let decoded = try RustCore.decodeWebP(RustCore.encodeWebP(image))
+            let raw = try XCTUnwrap(decoded.dataProvider?.data) as Data
+            XCTAssertEqual(raw[3], 128)
+            try assertPixels(image, Renderer.flattened(view.project))
+        }
+    }
+
+    func testBlackoutAndSpotlightMatchGoldenPixelRegions() throws {
+        let source = try solid()
+        let region = CGRect(x: 28, y: 19, width: 54, height: 26)
+        let covered = Project(source: source, marks: [
+            Mark(fields: ["type": "redact", "style": "BlackOut", "rect": Mark.rectangle(region)])
+        ])
+        let expected = try bitmap(width: source.width, height: source.height) { x, y in
+            let value: UInt8 = region.contains(CGPoint(x: x, y: y)) ? 0 : 255
+            return [value, value, value, 255]
+        }
+        try assertPixels(Renderer.flattened(covered), expected)
+        let bytes = try Renderer.sanitizedPNG(covered)
+        try assertPixels(XCTUnwrap(Images.decode(bytes)), expected)
+        var offset = 8
+        while offset + 12 <= bytes.count {
+            let length = bytes[offset..<(offset + 4)].reduce(0) { ($0 << 8) + Int($1) }
+            let type = String(decoding: bytes[(offset + 4)..<(offset + 8)], as: UTF8.self)
+            XCTAssertTrue(["IHDR", "PLTE", "IDAT", "IEND"].contains(type), type)
+            offset += length + 12
+        }
+        XCTAssertEqual(offset, bytes.count)
+        let spotlight = try Renderer.flattened(Project(source: source, marks: [
+            Mark(fields: ["type": "spotlight", "rect": Mark.rectangle(region)])
+        ]))
+        XCTAssertEqual(hex(spotlight, 36, 24), "#FFFFFF")
+        let outside = try XCTUnwrap(ScreenColor.sample(spotlight, x: 12, y: 12))
+        XCTAssertEqual(outside.red, outside.green)
+        XCTAssertEqual(outside.green, outside.blue)
+        XCTAssertEqual(Double(outside.red), 89, accuracy: 1)
+    }
+
+    @MainActor
+    func testPenErasersRestoreExactInkAndPersistPartialCut() throws {
+        let ink = Mark(fields: ["type": "freehand", "points": [[10, 45], [45, 45], [110, 45], [145, 45]],
+                                "color": "#0000FF", "thickness": 6])
+        let view = canvas(Project(source: try solid(), marks: [ink, rectangle(20, 75)]))
+        let original = try Renderer.flattened(view.project)
+        view.currentTool = .eraser
+        try click(view, 64, 45)
+        let erased = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(erased, 64, 45), "#FFFFFF")
+        XCTAssertEqual(hex(erased, 32, 83), "#FF0000")
+        view.undoChange()
+        try assertPixels(Renderer.flattened(view.project), original)
+        view.currentTool = .partialEraser
+        try click(view, 76, 45)
+        XCTAssertEqual(view.project.marks.map(\.kind), ["freehand", "freehand", "rectangle"])
+        let url = try scratch().appendingPathComponent("Cut.winshot")
+        try view.project.write(to: url)
+        let reopened = try Project.read(url)
+        let result = try Renderer.flattened(reopened)
+        XCTAssertEqual(hex(result, 76, 45), "#FFFFFF")
+        for x in [20, 35, 125, 139] { XCTAssertEqual(hex(result, x, 45), "#0000FF") }
+        XCTAssertEqual(reopened.marks.prefix(2).map { $0.fields["color"] as? String }, ["#0000FF", "#0000FF"])
+        try assertPixels(result, Renderer.flattened(view.project))
+    }
+
+    func testLineStyleGoldenPixelsShowEndpointsWidthAndPattern() throws {
+        let source = try solid()
+        func line(_ style: String, thickness: Int) throws -> CGImage {
+            try Renderer.flattened(Project(source: source, marks: [Mark(fields: [
+                "type": "line", "points": [[20, 35], [130, 35]], "color": "#008000",
+                "thickness": thickness, "lineStyle": style
+            ])]))
+        }
+        let solid = try line("solid", thickness: 8)
+        let dashed = try line("dashed", thickness: 2)
+        let dotted = try line("dotted", thickness: 2)
+        for x in [20, 75, 129] { XCTAssertEqual(hex(solid, x, 35), "#008000") }
+        XCTAssertEqual(hex(solid, 75, 37), "#008000")
+        XCTAssertEqual(hex(solid, 75, 40), "#FFFFFF")
+        XCTAssertEqual(hex(solid, 14, 35), "#FFFFFF")
+        XCTAssertEqual(hex(dashed, 25, 35), "#008000")
+        XCTAssertEqual(hex(dashed, 35, 35), "#FFFFFF")
+        let coverage = [solid, dashed, dotted].map { image in
+            (21..<130).count { hex(image, $0, 35) != "#FFFFFF" }
+        }
+        XCTAssertGreaterThan(coverage[0], coverage[1])
+        XCTAssertGreaterThan(coverage[1], coverage[2])
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func views<T: NSView>(_ root: NSView, _ type: T.Type) -> [T] {
+        (root as? T).map { [$0] } ?? root.subviews.flatMap { views($0, type) }
+    }
+
+    @MainActor
+    func testSavedQuickAccessSizeAndSideChangeNativeCardGeometry() throws {
+        let store = LocalStore(directory: try scratch())
+        let source = try solid()
+        let access = QuickAccess()
+        defer { access.dismiss() }
+        let screen = try XCTUnwrap(NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)
+        _ = NSApplication.shared
+        for (percent, left, width) in [(0, true, 160.0), (100, false, 224.0)] {
+            var failure: Error?
+            let settings = SettingsWindow(settings: store.load("settings.json", fallback: Settings()), conflicts: []) {
+                do { try store.write($0, as: "settings.json") } catch { failure = error }
+                return []
+            }
+            let root = try XCTUnwrap(settings.window?.contentView)
+            func button(_ name: String) throws -> ChromeButton {
+                try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == name })
+            }
+            try button("Quick Access").performClick(nil)
+            try button("Show Quick Access on the left").performClick(nil)
+            try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Card size percentage" }).integerValue = percent
+            try button("Done").performClick(nil)
+            XCTAssertNil(failure)
+            let reopened = self.settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Quick Access", in: reopenedRoot)
+            XCTAssertEqual(try toggle("Show Quick Access on the left", in: reopenedRoot).state, left ? .on : .off)
+            XCTAssertEqual(views(reopenedRoot, NSTextField.self)
+                .first { $0.accessibilityLabel() == "Card size percentage" }?.integerValue, percent)
+            let preferences = try XCTUnwrap(LocalStore(directory: store.directory)
+                .load("settings.json", fallback: Settings()).quickAccess)
+            XCTAssertEqual(preferences.sizePercent, percent)
+            XCTAssertEqual(preferences.onLeft, left)
+            access.show(source, preferences: preferences, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+            let frame = try XCTUnwrap(access.panel?.frame)
+            XCTAssertEqual(frame.width, width)
+            XCTAssertEqual(frame.minY, screen.visibleFrame.minY + 16)
+            XCTAssertEqual(left ? frame.minX : frame.maxX, left ? screen.visibleFrame.minX + 16 : screen.visibleFrame.maxX - 16)
+            XCTAssertTrue(screen.visibleFrame.contains(frame))
+        }
+    }
+
+    @MainActor
+    func testQuickAccessTimeoutUsesSavedSecondsAndZeroKeepsCardOpen() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let source = try solid()
+        let access = QuickAccess()
+        defer { access.dismiss() }
+        let clock = ContinuousClock()
+        for seconds in [0, 1, 2] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            try press("Quick Access", in: root)
+            let label = "Quick Access timeout in seconds"
+            try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == label }).integerValue = seconds
+            try press("Done", in: root)
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Quick Access", in: reopenedRoot)
+            XCTAssertEqual(views(reopenedRoot, NSTextField.self).first { $0.accessibilityLabel() == label }?.integerValue, seconds)
+            let saved = try XCTUnwrap(LocalStore(directory: store.directory).load("settings.json", fallback: Settings()).quickAccess)
+            let start = clock.now
+            access.show(source, preferences: saved, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+            XCTAssertEqual(access.panel?.isVisible, true)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(access.panel?.isVisible, true)
+            if seconds == 0 {
+                try await Task.sleep(for: .seconds(16))
+                XCTAssertEqual(access.panel?.isVisible, true)
+                access.dismiss()
+                XCTAssertNil(access.panel)
+            } else {
+                let deadline = start.advanced(by: .milliseconds(seconds * 1000 + 850))
+                while access.panel != nil && clock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                XCTAssertNil(access.panel)
+                XCTAssertGreaterThanOrEqual(start.duration(to: clock.now), .milliseconds(seconds * 1000 - 50))
+            }
+        }
+    }
+
+    @MainActor
+    func testPinsLockUnlockHideRestoreAndCloseActualPanels() throws {
+        let app = NSApplication.shared
+        let manager = Pins()
+        defer { manager.closeAll() }
+        let existing = Set(app.windows.map(ObjectIdentifier.init))
+        let still = try solid()
+        for _ in 0..<2 { manager.add(still, edit: {}, copy: {}, save: {}) }
+        let panels = app.windows.filter { !existing.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture" }
+        XCTAssertEqual(panels.count, 2)
+        let picked = try XCTUnwrap(panels.first)
+        let root = try XCTUnwrap(picked.contentView)
+        let lock = try XCTUnwrap(root.menu?.item(withTitle: "Lock"))
+        XCTAssertTrue(app.sendAction(try XCTUnwrap(lock.action), to: lock.target, from: lock))
+        XCTAssertTrue(picked.ignoresMouseEvents)
+        XCTAssertFalse(picked.isMovable)
+        manager.unlock()
+        XCTAssertTrue(panels.allSatisfy { !$0.ignoresMouseEvents && $0.isMovable })
+        let originalFrames = panels.map(\.frame)
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        manager.toggleVisibility()
+        XCTAssertFalse(panels.contains(where: \.isVisible))
+        manager.toggleVisibility()
+        XCTAssertTrue(panels.allSatisfy(\.isVisible))
+        XCTAssertEqual(panels.map(\.frame), originalFrames)
+        manager.closeAll()
+        manager.toggleVisibility()
+        XCTAssertFalse(panels.contains(where: \.isVisible))
+    }
+
+    @MainActor
+    func testHistoryReopenSearchAndSortingUseStoredFileMetadata() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        let original = try solid()
+        try store.addToHistory("png", limit: 10, kind: "scrolling") { try Images.png(original).write(to: $0) }
+        let gif = try Renderer.beforeAfterGIF(Project(source: original, marks: [rectangle(25, 20)]))
+        try store.addToHistory("gif", limit: 10) { try gif.write(to: $0) }
+        let reloaded = LocalStore(directory: folder)
+        let records = reloaded.load("history.json", fallback: [HistoryItem]())
+        XCTAssertEqual(records.map(\.ext), ["gif", "png"])
+        XCTAssertEqual(records.last?.kind, "scrolling")
+        XCTAssertEqual(try Data(contentsOf: reloaded.url(for: records[0])), gif)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: reloaded.url(for: records[1])))), original)
+
+        var opened: [URL] = []
+        let controller = HistoryWindow(store: reloaded) { opened.append($0) }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        let search = try XCTUnwrap(views(root, NSSearchField.self).first)
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: "\r",
+                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        func openFirst() {
+            grid.selectionIndexPaths = [IndexPath(item: 0, section: 0)]
+            grid.keyDown(with: enter)
+        }
+        XCTAssertEqual(controller.collectionView(grid, numberOfItemsInSection: 0), 2)
+        openFirst()
+        XCTAssertEqual(opened.last, reloaded.url(for: records[0]))
+        let type = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.itemTitles.contains("File type") })
+        type.selectItem(withTitle: "File type")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(type.action), to: type.target, from: type))
+        openFirst()
+        XCTAssertEqual(opened.last, reloaded.url(for: records[1]))
+        try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Reverse sort" }).performClick(nil)
+        openFirst()
+        XCTAssertEqual(opened.last, reloaded.url(for: records[0]))
+        search.stringValue = String(records[1].id.uuidString.prefix(8))
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+        XCTAssertEqual(controller.collectionView(grid, numberOfItemsInSection: 0), 1)
+        openFirst()
+        XCTAssertEqual(opened.last, reloaded.url(for: records[1]))
+        search.stringValue = "no matching capture"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+        XCTAssertEqual(controller.collectionView(grid, numberOfItemsInSection: 0), 0)
+    }
+
+    private func makeVideo(_ url: URL, textured: Bool = false) async throws -> AVURLAsset {
+        let width = 160, height = 96
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
+        ])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let pool = try XCTUnwrap(adaptor.pixelBufferPool)
+        for frame in 0..<20 {
+            var pixel: CVPixelBuffer?
+            XCTAssertEqual(CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel), kCVReturnSuccess)
+            let image = try XCTUnwrap(pixel)
+            CVPixelBufferLockBaseAddress(image, [])
+            let data = CVPixelBufferGetBaseAddress(image)!
+            if textured {
+                let base = data.assumingMemoryBound(to: UInt32.self)
+                let stride = CVPixelBufferGetBytesPerRow(image) / 4
+                for y in 0..<height {
+                    for x in 0..<width {
+                        let hash = UInt32(x + y * width + frame * width * height) &* 0x9e37_79b1
+                        base[y * stride + x] = (hash ^ (hash >> 7)) | 0xff00_0000
+                    }
+                }
+            } else {
+                memset(data, frame < 5 ? 36 : (frame < 14 ? 130 : 220), CVPixelBufferGetDataSize(image))
+            }
+            CVPixelBufferUnlockBaseAddress(image, [])
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(3))
+            while !input.isReadyForMoreMediaData && clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            guard input.isReadyForMoreMediaData, adaptor.append(image, withPresentationTime: CMTime(value: Int64(frame), timescale: 10)) else {
+                writer.cancelWriting()
+                throw try XCTUnwrap(writer.error)
+            }
+        }
+        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed, "\(String(describing: writer.error))")
+        return AVURLAsset(url: url)
+    }
+
+    @MainActor
+    func testHistoryReopensSavedScreenshotAndVideoInOrder() async throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        let screenshot = try solid(180)
+        let video = try await makeVideo(folder.appendingPathComponent("Source.mp4"))
+        try store.addToHistory("png", limit: 20, kind: "scrolling") { try Images.png(screenshot).write(to: $0) }
+        try store.addToHistory("mp4", limit: 20) { try FileManager.default.copyItem(at: video.url, to: $0) }
+        let restarted = LocalStore(directory: folder)
+        let records = restarted.load("history.json", fallback: [HistoryItem]())
+        XCTAssertEqual(records.map(\.ext), ["mp4", "png"])
+        XCTAssertEqual(records.map(\.kind), [nil, "scrolling"])
+        var opened: [URL] = []
+        let window = HistoryWindow(store: restarted) { opened.append($0) }
+        let root = try XCTUnwrap(window.window?.contentView)
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: 0, context: nil, characters: "\r",
+                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        for index in records.indices {
+            grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+            grid.keyDown(with: enter)
+        }
+        XCTAssertEqual(opened, records.map { restarted.url(for: $0) })
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(opened.first)), try Data(contentsOf: video.url))
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(opened.last)))), screenshot)
+    }
+
+    func testGIFExportEncodesPlayOnceForeverAndFiniteRepeats() async throws {
+        let folder = try scratch()
+        let asset = try await makeVideo(folder.appendingPathComponent("Source.mp4"))
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
+        for loops in [nil, 0, 1, 257, 65_535] as [Int?] {
+            let url = folder.appendingPathComponent("Loops-\(loops ?? -1).gif")
+            try await MediaTools.gif(asset, range: range, fps: 10, speed: 1, width: 32,
+                                     ratio: 1, pingPong: true, loops: loops, output: url)
+            let bytes = try Data(contentsOf: url)
+            let decoder = try XCTUnwrap(CGImageSourceCreateWithData(bytes as CFData, nil))
+            XCTAssertEqual(CGImageSourceGetCount(decoder), 18)
+            let first = try XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 0, nil))
+            let last = try XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 17, nil))
+            XCTAssertEqual(first.width, 32)
+            XCTAssertEqual(first.height, 32)
+            XCTAssertEqual(last.width, 32)
+            for index in 0..<18 {
+                let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(decoder, index, nil) as? [CFString: Any])
+                let gif = try XCTUnwrap(properties[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+                XCTAssertEqual(try XCTUnwrap(gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double), 0.1, accuracy: 0.001)
+            }
+            let marker = Data([0x21, 0xff, 0x0b] + Array("NETSCAPE2.0".utf8) + [0x03, 0x01])
+            if let loops {
+                let range = try XCTUnwrap(bytes.range(of: marker))
+                XCTAssertEqual(Array(bytes[range.upperBound..<(range.upperBound + 3)]),
+                               [UInt8(truncatingIfNeeded: loops), UInt8(loops >> 8), 0])
+            } else {
+                XCTAssertNil(bytes.range(of: marker))
+            }
+        }
+    }
+
+    func testVideoExportRetainsTrimmedContentAndSelectedDimensionsAndFPS() async throws {
+        let folder = try scratch()
+        let input = folder.appendingPathComponent("Original.mp4")
+        let source = try await makeVideo(input)
+        let original = try Data(contentsOf: input)
+        let output = folder.appendingPathComponent("Trimmed.mp4")
+        let range = CMTimeRange(start: CMTime(value: 6, timescale: 10), duration: CMTime(value: 6, timescale: 10))
+        try await MediaTools.video(source, range: range, fps: 20, width: 80, ratio: 1, audio: false, output: output)
+        let exported = AVURLAsset(url: output)
+        let tracks = try await exported.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let size = try await track.load(.naturalSize)
+        let fps = try await track.load(.nominalFrameRate)
+        let duration = try await exported.load(.duration)
+        let formats = try await track.load(.formatDescriptions)
+        XCTAssertEqual(size, CGSize(width: 80, height: 80))
+        XCTAssertEqual(fps, 20, accuracy: 0.1)
+        XCTAssertEqual(duration.seconds, 0.6, accuracy: 0.05)
+        XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(formats.first)), kCMVideoCodecType_H264)
+        let generator = AVAssetImageGenerator(asset: exported)
+        for time in [CMTime.zero, CMTime(value: 5, timescale: 10)] {
+            let result = try await generator.image(at: time)
+            let gray = try XCTUnwrap(ScreenColor.sample(result.image, x: 40, y: 40))
+            XCTAssertEqual(Double(gray.red), 130, accuracy: 12)
+        }
+        XCTAssertEqual(try Data(contentsOf: input), original)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testTopHitAdditiveSelectionAndDirectionalMarqueeSelectExpectedMarks() throws {
+        let view = canvas(Project(source: try solid(), marks: [
+            rectangle(15, 20), rectangle(31, 20, color: "#00FF00"), rectangle(88, 20, color: "#0000FF")
+        ]))
+        try click(view, 38, 29)
+        XCTAssertEqual(view.selected, IndexSet(integer: 1))
+        try click(view, 100, 29, shift: true)
+        XCTAssertEqual(view.selected, IndexSet([1, 2]))
+        try click(view, 38, 29, shift: true)
+        XCTAssertEqual(view.selected, IndexSet(integer: 2))
+        try drag(view, CGPoint(x: 8, y: 15), CGPoint(x: 48, y: 51))
+        XCTAssertEqual(view.selected, IndexSet(integer: 0))
+        try drag(view, CGPoint(x: 50, y: 55), CGPoint(x: 8, y: 15))
+        XCTAssertEqual(view.selected, IndexSet([0, 1]))
+        let rendered = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(rendered, 38, 29), "#00FF00")
+        XCTAssertEqual(hex(rendered, 100, 29), "#0000FF")
+    }
+
+    @MainActor
+    func testMultipleMarksApplyWidthAndOpacityToExport() throws {
+        let marks = [rectangle(20, 20, fill: false), rectangle(70, 20, fill: false)]
+        let view = canvas(Project(source: try solid(), marks: marks))
+        try click(view, 20, 30)
+        try click(view, 70, 30, shift: true)
+        let before = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(before, 73, 31), "#FFFFFF")
+        view.setStyle(["thickness": 10, "macOpacity": 0.5])
+        let after = try Renderer.flattened(view.project)
+        for x in [20, 23, 70, 73] {
+            let pixel = try XCTUnwrap(ScreenColor.sample(after, x: x, y: 31))
+            XCTAssertEqual(pixel.red, 255)
+            XCTAssertEqual(Double(pixel.green), 127, accuracy: 1)
+            XCTAssertEqual(pixel.green, pixel.blue)
+        }
+        XCTAssertEqual(hex(after, 76, 31), "#FFFFFF")
+        view.undoChange()
+        try assertPixels(Renderer.flattened(view.project), before)
+    }
+
+    func testSecureBlurChangesOnlyTheMaskAndAppliesBothStages() throws {
+        let source = try pattern(width: 120, height: 90)
+        let mask = CGRect(x: 20, y: 18, width: 68, height: 44)
+        let mark = Mark(fields: ["type": "redact", "style": "SecureBlur", "rect": Mark.rectangle(mask), "strength": 40])
+        let output = try Renderer.flattened(Project(source: source, marks: [mark]))
+        let raw = try XCTUnwrap(source.cropping(to: mask))
+        let visible = try XCTUnwrap(output.cropping(to: mask))
+        let local = CGRect(x: 0, y: 0, width: raw.width, height: raw.height)
+        let mosaic = try RustCore.effect(raw, area: local, .mosaic(cell: 20, seed: 0))
+        let expected = try RustCore.effect(mosaic, area: local, .blur(radius: 10))
+        try assertPixels(visible, expected)
+        XCTAssertNotEqual(try RustCore.encodeWebP(visible), try RustCore.encodeWebP(mosaic))
+        for area in [CGRect(x: 0, y: 0, width: 120, height: 18), CGRect(x: 0, y: 62, width: 120, height: 28),
+                     CGRect(x: 0, y: 18, width: 20, height: 44), CGRect(x: 88, y: 18, width: 32, height: 44)] {
+            try assertPixels(XCTUnwrap(output.cropping(to: area)), XCTUnwrap(source.cropping(to: area)))
+        }
+    }
+
+    func testEditableV1FixtureRetainsHiddenSourcePixelsAndEmbeddedImages() throws {
+        let file = fixtures.appendingPathComponent("project-v1-sample/annotation-suite.winshot")
+        let project = try Project.read(file)
+        let url = try scratch().appendingPathComponent("Rewritten.winshot")
+        try project.write(to: url)
+        XCTAssertEqual(Array(try Data(contentsOf: url).prefix(4)), [0x50, 0x4b, 3, 4])
+        let reopened = try Project.read(url)
+        XCTAssertEqual(reopened.marks.map(\.kind), project.marks.map(\.kind))
+        XCTAssertEqual(reopened.marks.map(\.rect), project.marks.map(\.rect))
+        XCTAssertEqual(reopened.marks.map(\.points), project.marks.map(\.points))
+        XCTAssertFalse(project.images.isEmpty)
+        XCTAssertEqual(Set(reopened.images.keys), Set(project.images.keys))
+        for (index, image) in project.images {
+            try assertPixels(XCTUnwrap(reopened.images[index]), image)
+        }
+        try assertPixels(reopened.source, project.source)
+        let redaction = try XCTUnwrap(reopened.marks.first { $0.kind == "redact" })
+        let region = try XCTUnwrap(redaction.rect).integral.intersection(reopened.sourceBounds)
+        let original = try XCTUnwrap(reopened.source.cropping(to: region))
+        let exported = try XCTUnwrap(Renderer.flattened(reopened, sanitized: true, frame: reopened.sourceBounds).cropping(to: region))
+        XCTAssertNotEqual(try RustCore.encodeWebP(original), try RustCore.encodeWebP(exported))
+    }
+
+    func testBeforeAfterGIFKeepsRedactionAndAlignedTimedFrames() throws {
+        let source = try solid(width: 120, height: 90)
+        let blackout = Mark(fields: ["type": "redact", "style": "BlackOut", "rect": [15, 21, 30, 23]])
+        let redRectangle = rectangle(75, 24)
+        let project = Project(source: source, marks: [blackout, redRectangle])
+        let gif = try Renderer.beforeAfterGIF(project)
+        let opened = try XCTUnwrap(CGImageSourceCreateWithData(gif as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetCount(opened), 2)
+        for index in 0..<2 {
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(opened, index, nil))
+            XCTAssertEqual(image.width, 120)
+            XCTAssertEqual(image.height, 90)
+            XCTAssertEqual(hex(image, 24, 29), "#000000")
+            XCTAssertEqual(hex(image, 88, 33), index == 0 ? "#FFFFFF" : "#FF0000")
+            let metadata = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(opened, index, nil) as? [CFString: Any])
+            let timing = try XCTUnwrap(metadata[kCGImagePropertyGIFDictionary] as? [CFString: Any])
+            XCTAssertEqual(timing[kCGImagePropertyGIFDelayTime] as? Double, 1.5)
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1",
+                         "Run the live screen fixtures in a desktop session with Screen Recording access.")
+        XCTAssertTrue(CGPreflightScreenCaptureAccess())
+        let app = NSApplication.shared
+        let originalPolicy = app.activationPolicy()
+        app.setActivationPolicy(.accessory)
+        defer { app.setActivationPolicy(originalPolicy) }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let window = NSPanel(contentRect: CGRect(x: screen.frame.midX - 160, y: screen.frame.midY - 110, width: 320, height: 220),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        window.hidesOnDeactivate = false
+        window.hasShadow = false
+        window.level = .screenSaver
+        let view = NSImageView(frame: CGRect(x: 0, y: 0, width: 320, height: 220))
+        view.imageScaling = .scaleAxesIndependently
+        window.contentView = view
+        let images = try [false, true].map { green in
+            Images.appKit(try bitmap(width: 320, height: 220) { x, _ in
+                if x >= 160 { return [255, 0, 0, 255] }
+                return green ? [0, 255, 0, 255] : [0, 0, 255, 255]
+            })
+        }
+        view.image = images[0]
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(180))
+        let windows = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).windows
+        let fixture = try XCTUnwrap(windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        let filter = SCContentFilter(desktopIndependentWindow: fixture)
+        let region = CGRect(x: 32, y: 30, width: 112, height: 74)
+        let url = try scratch().appendingPathComponent("Synthetic.mp4")
+        var recording = RecordingOptions.standard
+        recording.cursor = false
+        recording.fps = 30
+        var interruption: Error?
+        let recorder = try ScreenRecorder(filter: filter, rect: region, options: recording, url: url) { _ in }
+        try await recorder.start()
+        do {
+            for index in 0..<32 {
+                view.image = images[index / 16]
+                window.display()
+                try await Task.sleep(for: .milliseconds(33))
+            }
+        } catch { interruption = error }
+        try await recorder.stop(discard: interruption != nil)
+        if let interruption { throw interruption }
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(tracks.count, 1)
+        let track = try XCTUnwrap(tracks.first)
+        let size = try await track.load(.naturalSize)
+        let format = try await track.load(.formatDescriptions)
+        let scale = CGFloat(filter.pointPixelScale)
+        XCTAssertEqual(size, CGSize(width: Int(region.width * scale) / 2 * 2,
+                                    height: Int(region.height * scale) / 2 * 2))
+        XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(format.first)), kCMVideoCodecType_H264)
+        XCTAssertGreaterThan(duration.seconds, 0.4)
+        XCTAssertLessThan(duration.seconds, 2)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 4)
+        for (time, green) in [(CMTime.zero, false), (CMTimeMultiplyByFloat64(duration, multiplier: 0.79), true)] {
+            let frame = try await generator.image(at: time)
+            for (x, y) in [(8, 8), (Int(size.width) - 8, Int(size.height) - 8)] {
+                let pixel = try XCTUnwrap(ScreenColor.sample(frame.image, x: x, y: y))
+                let expected = green ? pixel.green : pixel.red
+                let other = green ? pixel.red : pixel.green
+                XCTAssertGreaterThan(Int(expected) - Int(other), 100)
+                XCTAssertGreaterThan(Int(expected) - Int(pixel.blue), 100)
+            }
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let packets = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        reader.add(packets)
+        XCTAssertTrue(reader.startReading())
+        var timestamps: [CMTime] = []
+        while let sample = packets.copyNextSampleBuffer() {
+            if sample.imageBuffer != nil { timestamps.append(sample.presentationTimeStamp) }
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertGreaterThan(timestamps.count, 1)
+        for (left, right) in zip(timestamps, timestamps.dropFirst()) { XCTAssertLessThan(left, right) }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func press(_ title: String, in root: NSView) throws {
+        try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == title }).performClick(nil)
+    }
+
+    @MainActor
+    private func invoke(_ title: String, in menu: NSMenu?) throws {
+        let item = try XCTUnwrap(menu?.item(withTitle: title))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+    }
+
+    @MainActor
+    private func captureToggles(in root: NSView, for kind: String) -> [ChromeButton] {
+        views(root, ChromeButton.self).filter { $0.accessibilityLabel()?.hasPrefix("\(kind): ") == true }
+    }
+
+    @MainActor
+    private func settingsPanel(_ store: LocalStore) -> SettingsWindow {
+        SettingsWindow(settings: store.load("settings.json", fallback: Settings()), conflicts: []) {
+            do { try store.write($0, as: "settings.json") }
+            catch { XCTFail("Settings write failed: \(error)") }
+            return []
+        }
+    }
+
+    @MainActor
+    private func newVisibleWindows(since baseline: Set<ObjectIdentifier>) -> [NSWindow] {
+        NSApp.windows.filter { !baseline.contains(ObjectIdentifier($0)) && $0.isVisible }
+    }
+
+    @MainActor
+    private func withCaptureDeliveryFixture<T>(_ run: (SCContentFilter) async throws -> T) async throws -> T {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1",
+                         "Requires a desktop session with Screen Recording access.")
+        XCTAssertTrue(CGPreflightScreenCaptureAccess())
+        let policy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.accessory)
+        defer { NSApp.setActivationPolicy(policy) }
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 176, height: 112),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.hasShadow = false
+        panel.level = .screenSaver
+        let image = try bitmap(width: 176, height: 112) { x, _ in x < 88 ? [0, 0, 255, 255] : [0, 255, 0, 255] }
+        panel.contentView = NSImageView(image: Images.appKit(image))
+        panel.center()
+        panel.orderFrontRegardless()
+        defer { panel.close() }
+        try await Task.sleep(for: .milliseconds(180))
+        let content = try await ScreenCapture.shareable()
+        let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
+        return try await run(SCContentFilter(desktopIndependentWindow: window))
+    }
+
+    @MainActor
+    func testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload() async throws {
+        _ = NSApplication.shared
+        let captured = try await withCaptureDeliveryFixture { try await ScreenCapture.snapshot($0) }
+        let red = try XCTUnwrap(ScreenColor.sample(captured, x: captured.width / 4, y: captured.height / 2))
+        let green = try XCTUnwrap(ScreenColor.sample(captured, x: captured.width * 3 / 4, y: captured.height / 2))
+        for (sample, expected) in [(red, [255.0, 0, 0]), (green, [0.0, 255, 0])] {
+            XCTAssertEqual(Double(sample.red), expected[0], accuracy: 4)
+            XCTAssertEqual(Double(sample.green), expected[1], accuracy: 4)
+            XCTAssertEqual(Double(sample.blue), expected[2], accuracy: 4)
+        }
+        let image = captured
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        let export = folder.appendingPathComponent("Screenshots")
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var settings = Settings()
+        settings.after = []
+        settings.keepHistory = false
+        settings.saveFolder = export
+        try store.write(settings, as: "settings.json")
+
+        do {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            try press("Screenshots", in: root)
+            let field = try XCTUnwrap(views(root, NSTextField.self).first { $0.isEditable && $0.stringValue == "WinShot {date}-{id}" })
+            field.stringValue = "Synthetic:{date}/{id}"
+            try press("Done", in: root)
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Screenshots", in: reopenedRoot)
+            XCTAssertTrue(views(reopenedRoot, NSTextField.self).contains {
+                $0.isEditable && $0.stringValue == "Synthetic:{date}/{id}"
+            })
+        }
+
+        let choices: [(String, AfterCapture)] = [
+            ("Show the Quick Access card", .thumbnail), ("Copy file to clipboard", .copy),
+            ("Save to export location", .save), ("Open the annotation editor", .edit), ("Pin to the screen", .pin)
+        ]
+        for (label, action) in choices {
+            for enabled in [true, false] {
+                let panel = settingsPanel(store)
+                let root = try XCTUnwrap(panel.window?.contentView)
+                let toggle = try XCTUnwrap(captureToggles(in: root, for: "Screenshot")
+                    .first { $0.accessibilityLabel() == "Screenshot: \(label)" })
+                toggle.performClick(nil)
+                let reopened = settingsPanel(store)
+                let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+                let persisted = try XCTUnwrap(captureToggles(in: reopenedRoot, for: "Screenshot")
+                    .first { $0.accessibilityLabel() == "Screenshot: \(label)" })
+                XCTAssertEqual(persisted.state, enabled ? .on : .off)
+                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                let existingFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: export.path)) ?? [])
+                pasteboard.clearContents()
+                XCTAssertTrue(pasteboard.setString("unchanged", forType: .string))
+                let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+                app.deliver(image)
+                let windows = newVisibleWindows(since: before)
+                defer { windows.forEach { $0.close() } }
+                let titles = windows.map(\.title)
+                XCTAssertEqual(titles.contains("Quick Access"), enabled && action == .thumbnail)
+                XCTAssertEqual(titles.contains("WinShot X — Annotate"), enabled && action == .edit)
+                XCTAssertEqual(titles.contains("Pinned Capture"), enabled && action == .pin)
+                let copied = pasteboard.data(forType: .png)
+                if enabled && action == .copy {
+                    try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(copied))), image)
+                } else {
+                    XCTAssertNil(copied)
+                    XCTAssertEqual(pasteboard.string(forType: .string), "unchanged")
+                }
+                let newFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: export.path)) ?? []).subtracting(existingFiles)
+                if enabled && action == .save {
+                    XCTAssertEqual(newFiles.count, 1)
+                    let name = try XCTUnwrap(newFiles.first)
+                    XCTAssertNotNil(name.range(of: "^Synthetic-[0-9TZW-]+-[A-F0-9]{8}\\.png$", options: .regularExpression))
+                    try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: export.appendingPathComponent(name)))), image)
+                } else {
+                    XCTAssertTrue(newFiles.isEmpty)
+                }
+                XCTAssertTrue(store.load("history.json", fallback: [HistoryItem]()).isEmpty)
+            }
+        }
+        let check = settingsPanel(store)
+        XCTAssertTrue(views(try XCTUnwrap(check.window?.contentView), NSTextField.self)
+            .contains { $0.stringValue == export.path })
+
+        for enabled in [true, false] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            try press("Screenshots", in: root)
+            try press("Keep local history", in: root)
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Screenshots", in: reopenedRoot)
+            let historySwitch = try XCTUnwrap(views(reopenedRoot, ChromeButton.self)
+                .first { $0.title == "Keep local history" })
+            XCTAssertEqual(historySwitch.state, enabled ? .on : .off)
+            let previous = store.load("history.json", fallback: [HistoryItem]())
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+            app.deliver(image)
+            let history = store.load("history.json", fallback: [HistoryItem]())
+            XCTAssertEqual(history.count, previous.count + (enabled ? 1 : 0))
+            if enabled {
+                let file = store.url(for: try XCTUnwrap(history.first))
+                try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: file))), image)
+            }
+        }
+
+        let otherFolder = folder.appendingPathComponent("New export folder")
+        settings = store.load("settings.json", fallback: Settings())
+        settings.after = [.copy, .save, .thumbnail, .edit, .pin]
+        try store.write(settings, as: "settings.json")
+        let folderPanel = settingsPanel(store)
+        let folderRoot = try XCTUnwrap(folderPanel.window?.contentView)
+        let location = try XCTUnwrap(views(folderRoot, NSTextField.self).first { $0.accessibilityLabel() == "Export location" })
+        location.stringValue = otherFolder.path
+        try press("Done", in: folderRoot)
+        let reopened = settingsPanel(store)
+        XCTAssertTrue(views(try XCTUnwrap(reopened.window?.contentView), NSTextField.self)
+            .contains { $0.stringValue == otherFolder.path })
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
+        let combined = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+        combined.deliver(image)
+        XCTAssertEqual(newVisibleWindows(since: baseline).map(\.title).sorted(),
+                       ["Pinned Capture", "Quick Access", "WinShot X — Annotate"])
+        try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), image)
+        let exports = try FileManager.default.contentsOfDirectory(at: otherFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(exports.count, 1)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(exports.first)))), image)
+    }
+
+    @MainActor
+    func testQuickAccessAndPinActionsUsePickedCaptureAndRecording() async throws {
+        _ = NSApplication.shared
+        let first = try solid(20), second = try solid(210)
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var prefs = Settings()
+        prefs.keepHistory = false
+        prefs.after = [.thumbnail]
+        prefs.recordingAfter = [.thumbnail]
+        prefs.quickAccess = QuickAccessPreferences(timeout: 0)
+        prefs.saveFolder = folder.appendingPathComponent("Saved")
+        try store.write(prefs, as: "settings.json")
+        let oldWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: oldWindows).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+        app.deliver(first)
+        let initialCard = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Quick Access" })
+        app.deliver(second)
+        let card = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Quick Access" && $0 !== initialCard })
+        let root = try XCTUnwrap(card.contentView)
+
+        try press("Copy", in: root)
+        try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
+        try press("Save", in: root)
+        var saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(saved.count, 1)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(saved.first)))), second)
+        try press("Save", in: try XCTUnwrap(initialCard.contentView))
+        saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(saved.count, 2)
+        let levels = try saved.map { path in hex(try XCTUnwrap(Images.decode(Data(contentsOf: path))), 10, 10) }
+        XCTAssertEqual(Set(levels), ["#141414", "#D2D2D2"])
+
+        try press("Pin", in: root)
+        let pin = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Pinned Capture" })
+        let pinRoot = try XCTUnwrap(pin.contentView)
+        let pinImage = try XCTUnwrap(views(pinRoot, NSImageView.self).first?.image)
+        try assertPixels(XCTUnwrap(pinImage.cgImage(forProposedRect: nil, context: nil, hints: nil)), second)
+        try invoke("Copy", in: pinRoot.menu)
+        try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
+        try invoke("Save", in: pinRoot.menu)
+        let allSaved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
+        let pinSave = try XCTUnwrap(Set(allSaved).subtracting(saved).first)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: pinSave))), second)
+        try invoke("Edit", in: pinRoot.menu)
+        let editor = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "WinShot X — Annotate" })
+        let editorCanvas = try XCTUnwrap(views(try XCTUnwrap(editor.contentView), EditorCanvas.self).first)
+        try assertPixels(editorCanvas.project.source, second)
+        XCTAssertTrue(pin.isVisible)
+
+        let media = try await makeVideo(folder.appendingPathComponent("Current.mp4"))
+        let beforeVideo = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try await app.deliverRecording(media.url, gif: false)
+        let mediaCard = try XCTUnwrap(newVisibleWindows(since: beforeVideo).first { $0.title == "Quick Access" })
+        try press("Copy", in: try XCTUnwrap(mediaCard.contentView))
+        XCTAssertEqual(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], [media.url])
+    }
+
+    @MainActor
+    func testRecordingSettingsRouteFinalizedMediaAfterReload() async throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let movie = folder.appendingPathComponent("Capture.mp4")
+        try await withCaptureDeliveryFixture { filter in
+            var options = RecordingOptions.standard
+            options.cursor = false
+            options.fps = 30
+            let recorder = try ScreenRecorder(filter: filter, rect: CGRect(x: 0, y: 0, width: 176, height: 112),
+                                              options: options, url: movie) { _ in }
+            try await recorder.start()
+            do { try await Task.sleep(for: .milliseconds(450)) }
+            catch {
+                try? await recorder.stop(discard: true)
+                throw error
+            }
+            try await recorder.stop(discard: false)
+        }
+        let asset = AVURLAsset(url: movie)
+        let duration = try await asset.load(.duration)
+        XCTAssertGreaterThan(duration.seconds, 0)
+        let store = LocalStore(directory: folder)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.recordingAfter = []
+        try store.write(settings, as: "settings.json")
+        let choices: [(String, AfterCapture)] = [
+            ("Show the Quick Access card", .thumbnail), ("Copy file to clipboard", .copy), ("Open the recording editor", .edit)
+        ]
+        for (label, action) in choices {
+            for enabled in [true, false] {
+                let panel = settingsPanel(store)
+                let toggle = try XCTUnwrap(captureToggles(in: try XCTUnwrap(panel.window?.contentView), for: "Recording")
+                    .first { $0.accessibilityLabel() == "Recording: \(label)" })
+                toggle.performClick(nil)
+                let reopened = settingsPanel(store)
+                let persisted = try XCTUnwrap(captureToggles(in: try XCTUnwrap(reopened.window?.contentView), for: "Recording")
+                    .first { $0.accessibilityLabel() == "Recording: \(label)" })
+                XCTAssertEqual(persisted.state, enabled ? .on : .off)
+                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                pasteboard.clearContents()
+                XCTAssertTrue(pasteboard.setString("unchanged", forType: .string))
+                let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+                try await app.deliverRecording(asset.url, gif: false)
+                let windows = newVisibleWindows(since: before)
+                defer { windows.forEach { $0.close() } }
+                XCTAssertEqual(windows.filter { $0.title == "Quick Access" }.count, enabled && action == .thumbnail ? 1 : 0)
+                XCTAssertEqual(windows.filter { $0.windowController is MediaEditor }.count, enabled && action == .edit ? 1 : 0)
+                if enabled && action == .copy {
+                    XCTAssertEqual(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], [asset.url])
+                } else {
+                    XCTAssertEqual(pasteboard.string(forType: .string), "unchanged")
+                }
+            }
+        }
+        settings.recordingAfter = [.copy, .edit, .thumbnail]
+        try store.write(settings, as: "settings.json")
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: before).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+        try await app.deliverRecording(asset.url, gif: false)
+        XCTAssertEqual(newVisibleWindows(since: before).map(\.title).sorted(), ["Quick Access", "WinShot X — Video Trimmer"])
+        XCTAssertEqual(pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL], [asset.url])
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testHistoryLoadMorePreservesVisibleOrderAndReachesLastCapture() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let bytes = try Images.png(solid(90, width: 32, height: 24))
+        for _ in 0..<127 { try store.addToHistory("png", limit: 200) { try bytes.write(to: $0) } }
+        let ids = store.load("history.json", fallback: [HistoryItem]())
+        var opened: [URL] = []
+        let history = HistoryWindow(store: store) { opened.append($0) }
+        let root = try XCTUnwrap(history.window?.contentView)
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        let load = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Load more" })
+        XCTAssertEqual(history.collectionView(grid, numberOfItemsInSection: 0), 60)
+        let start = ContinuousClock.now
+        for count in [120, 127] {
+            load.performClick(nil)
+            XCTAssertEqual(history.collectionView(grid, numberOfItemsInSection: 0), count)
+            for index in [0, count - 1] {
+                grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+                grid.activate?()
+                XCTAssertEqual(opened.last, store.url(for: ids[index]))
+            }
+        }
+        XCTAssertTrue(load.isHidden)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+    }
+
+    @MainActor
+    func testHistoryPreviewTracksNativeSelectionAndShowsSelectedPixels() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        for shade: UInt8 in [24, 212] {
+            try store.addToHistory("png", limit: 10) { try Images.png(solid(shade)).write(to: $0) }
+        }
+        let history = HistoryWindow(store: store) { _ in XCTFail("A still preview should stay in History.") }
+        let root = try XCTUnwrap(history.window?.contentView)
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
+        for (index, shade) in [UInt8(212), 24].enumerated() {
+            grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+            if index == 0 { grid.preview?() }
+            else { history.collectionView(grid, didSelectItemsAt: grid.selectionIndexPaths) }
+            let panel = try XCTUnwrap(newVisibleWindows(since: baseline).first)
+            let imageView = try XCTUnwrap(panel.contentView as? NSImageView)
+            let actual = try XCTUnwrap(imageView.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            try assertPixels(actual, solid(shade))
+            XCTAssertEqual(newVisibleWindows(since: baseline).count, 1)
+        }
+    }
+
+    @MainActor
+    func testStraightArrowGoldenShaftAndOptionalHeads() throws {
+        let source = try solid()
+        let points = [[24, 45], [108, 45]]
+        for (head, startHead) in [("none", "none"), ("horizontalLine", "none"), ("horizontalLine", "horizontalLine")] {
+            let view = canvas(Project(source: source))
+            view.currentTool = .arrow
+            view.color = .black
+            view.setStyle(["head": head, "startHead": startHead, "thickness": 4])
+            try drag(view, CGPoint(x: 24, y: 45), CGPoint(x: 108, y: 45))
+            let mark = try XCTUnwrap(view.project.marks.first)
+            XCTAssertEqual(mark.points, points.map { CGPoint(x: $0[0], y: $0[1]) })
+            let image = try Renderer.flattened(view.project)
+            XCTAssertEqual(hex(image, 60, 45), "#000000")
+            XCTAssertEqual(hex(image, 116, 45), "#FFFFFF")
+            XCTAssertEqual(hex(image, 108, 52), head == "none" ? "#FFFFFF" : "#000000")
+            XCTAssertEqual(hex(image, 24, 52), startHead == "none" ? "#FFFFFF" : "#000000")
+        }
+    }
+
+    @MainActor
+    func testPolylineGoldenLeavesClosingChordOpenAndMovesVertex() throws {
+        let view = canvas(Project(source: try solid()))
+        view.currentTool = .polyline
+        view.color = .black
+        view.setStyle(["fillColor": "#FF0000", "thickness": 4])
+        for (x, y): (CGFloat, CGFloat) in [(20, 20), (98, 20), (98, 82)] {
+            try click(view, x, y)
+        }
+        try key(view, "\r", code: 36)
+        view.currentTool = .select
+        try click(view, 60, 20)
+        let initial = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(initial, 60, 20), "#000000")
+        XCTAssertEqual(hex(initial, 98, 60), "#000000")
+        XCTAssertEqual(hex(initial, 59, 51), "#FFFFFF")
+        XCTAssertEqual(hex(initial, 84, 34), "#FFFFFF")
+        try drag(view, CGPoint(x: 98, y: 82), CGPoint(x: 75, y: 80))
+        let edited = try XCTUnwrap(view.project.marks.first)
+        XCTAssertEqual(edited.points.last, CGPoint(x: 75, y: 80))
+        XCTAssertEqual(edited.points.first, CGPoint(x: 20, y: 20))
+        let after = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(after, 75, 79), "#000000")
+        XCTAssertEqual(hex(after, 98, 76), "#FFFFFF")
+    }
+
+    @MainActor
+    func testMoveAndKeyboardNudgesExportAtNegativeAndPositiveOffsets() throws {
+        let source = try solid()
+        let view = canvas(Project(source: source, marks: [rectangle(8, 27)]))
+        view.currentTool = .select
+        try drag(view, CGPoint(x: 23, y: 39), CGPoint(x: 9, y: 39))
+        XCTAssertEqual(view.project.marks[0].dx, -14)
+        try key(view, "", code: 123)
+        try key(view, "", code: 126, modifiers: .shift)
+        let moved = view.project.marks[0]
+        XCTAssertEqual(moved.dx, -15)
+        XCTAssertEqual(moved.dy, -10)
+        let bounds = Renderer.canvasBounds(view.project)
+        let image = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(image, Int(5 - bounds.minX), 24), "#FF0000")
+        XCTAssertEqual(hex(image, Int(5 - bounds.minX), 46), "#FFFFFF")
+        view.undoChange()
+        XCTAssertEqual(view.project.marks[0].dy, 0)
+    }
+
+    @MainActor
+    func testCounterSeriesRenderDistinctLabelsAndUndoRenumbering() throws {
+        let view = canvas(Project(source: try solid(width: 180, height: 120)))
+        let numbers = CounterSeries(id: "numbers", start: 7, format: .numeric)
+        let letters = CounterSeries(id: "letters", start: 26, format: .uppercase)
+        view.setCounterSeries(numbers)
+        try click(view, 12, 11)
+        try click(view, 62, 11)
+        view.setCounterSeries(letters)
+        try click(view, 12, 66)
+        try click(view, 62, 66)
+        func labels() -> [String] {
+            view.project.marks.map { CounterFormat(mark: $0).label(Int($0.number("number"))) }
+        }
+        XCTAssertEqual(labels(), ["7", "8", "Z", "AA"])
+        let before = try Renderer.flattened(view.project)
+        view.setCounterSeries(CounterSeries(id: "numbers", start: 20, format: .numeric))
+        XCTAssertEqual(labels(), ["20", "21", "Z", "AA"])
+        let after = try Renderer.flattened(view.project)
+        let upper = CGRect(x: 0, y: 0, width: 180, height: 55)
+        let lower = CGRect(x: 0, y: 55, width: 180, height: 65)
+        let oldLabels = try XCTUnwrap(before.cropping(to: upper))
+        let newLabels = try XCTUnwrap(after.cropping(to: upper))
+        XCTAssertNotEqual(try Images.png(oldLabels), try Images.png(newLabels))
+        try assertPixels(XCTUnwrap(before.cropping(to: lower)), XCTUnwrap(after.cropping(to: lower)))
+        view.undoChange()
+        XCTAssertEqual(labels(), ["7", "8", "Z", "AA"])
+        try assertPixels(Renderer.flattened(view.project), before)
+    }
+
+    @MainActor
+    func testResizeSourceScalesPixelsAndArtworkAndUndoRestoresBoth() throws {
+        let source = try bitmap(width: 80, height: 60) { x, y in
+            [x < 40 ? 24 : 180, y < 30 ? 48 : 200, 60, 255]
+        }
+        let project = Project(source: source, marks: [rectangle(18, 12)])
+        let view = canvas(project)
+        for (width, height) in [(160, 120), (160, 90)] {
+            try view.transformSelection(.resize(CGSize(width: width, height: height)))
+            let output = view.project.source
+            XCTAssertEqual(output.width, width)
+            XCTAssertEqual(output.height, height)
+            XCTAssertEqual(hex(output, width / 8, height / 8), hex(source, 10, 7))
+            XCTAssertEqual(hex(output, width * 7 / 8, height * 7 / 8), hex(source, 70, 52))
+            let mark = try XCTUnwrap(view.project.marks.first)
+            XCTAssertEqual(mark.rect?.applying(mark.transform), CGRect(x: 36, y: CGFloat(height) / 5, width: 60, height: CGFloat(height) * 0.4))
+            let rendered = try Renderer.flattened(view.project)
+            XCTAssertEqual(hex(rendered, 60, height / 3), "#FF0000")
+            view.undoChange()
+            try assertPixels(view.project.source, source)
+            XCTAssertEqual(view.project.marks[0].rect, project.marks[0].rect)
+        }
+    }
+}
+
+extension ContractParityTests {
+    func testWideGamutPNGPreservesTaggedComponentsBeforeClippedSRGBSampling() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let vectors = try decoder.decode(ColorVectors.self, from: Data(contentsOf: fixtures.appendingPathComponent("color-vectors.json")))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let info = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
+        let cases = vectors.cases.filter { $0.inputSpace != "srgb" }
+        XCTAssertEqual(cases.count, 4)
+        for vector in cases {
+            let rgb = vector.inputComponents.map { UInt8(($0 * 255).rounded()) }
+            let bytes = Data([rgb[2], rgb[1], rgb[0], 255])
+            let image = try XCTUnwrap(CGImage(width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+                                             bytesPerRow: 4, space: space, bitmapInfo: info,
+                                             provider: XCTUnwrap(CGDataProvider(data: bytes as CFData)),
+                                             decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            let png = try XCTUnwrap(FastPNGEncoder.encodeOpaqueBGRA(image))
+            let restored = try XCTUnwrap(Images.decode(png))
+            XCTAssertEqual(restored.colorSpace, space, vector.id)
+            let tagged = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            tagged.draw(restored, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            XCTAssertEqual(Data(bytes: try XCTUnwrap(tagged.data), count: 4), Data(rgb + [255]), vector.id)
+            let sampled = try XCTUnwrap(ScreenColor.sample(restored, x: 0, y: 0))
+            let reference = try XCTUnwrap(RustCore.parseColor(vector.expectHex))
+            // Shared references use 16-bit source values. Converting the 8-bit fixture can differ by one level.
+            XCTAssertEqual(Double(sampled.red), Double(reference.r), accuracy: 1, vector.id)
+            XCTAssertEqual(Double(sampled.green), Double(reference.g), accuracy: 1, vector.id)
+            XCTAssertEqual(Double(sampled.blue), Double(reference.b), accuracy: 1, vector.id)
+        }
+    }
+
+    @MainActor
+    func testLassoAdditiveSelectionUsesIrregularBoundaryAndRendersSelectedOutlines() throws {
+        let view = canvas(Project(source: try solid(), marks: [
+            rectangle(13, 15), rectangle(65, 14, color: "#0000FF"), rectangle(105, 68, color: "#00FF00")
+        ]))
+        view.currentTool = .select
+        try click(view, 120, 80)
+        XCTAssertEqual(view.selected, IndexSet(integer: 2))
+        view.currentTool = .lasso
+        let points = [CGPoint(x: 55, y: 5), CGPoint(x: 56, y: 31), CGPoint(x: 48, y: 47),
+                      CGPoint(x: 5, y: 53), CGPoint(x: 7, y: 5)]
+        view.mouseDown(with: try mouse(view, .leftMouseDown, points[0], modifiers: .shift))
+        for point in points.dropFirst() { view.mouseDragged(with: try mouse(view, .leftMouseDragged, point, modifiers: .shift)) }
+        view.mouseUp(with: try mouse(view, .leftMouseUp, points[0], modifiers: .shift))
+        XCTAssertEqual(view.selected, IndexSet([0, 2]))
+        XCTAssertEqual(view.selectionBounds.minX, 10)
+        XCTAssertEqual(view.selectionBounds.maxY, 95)
+        let render = try XCTUnwrap(Images.context(Int(view.bounds.width), Int(view.bounds.height)))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        render.translateBy(x: 0, y: view.bounds.height)
+        render.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: render, flipped: true)
+        view.draw(view.bounds)
+        let selected = try XCTUnwrap(render.makeImage())
+        let grip = CGPoint(x: view.selectionBounds.maxX + 96, y: view.selectionBounds.maxY + 96)
+        XCTAssertNotEqual(hex(selected, Int(grip.x), Int(grip.y)), "#FFFFFF")
+        XCTAssertEqual(hex(selected, 176, 123), "#0000FF")
+    }
+
+    @MainActor
+    func testActualSizeAndFitModesForTallAndWideProjects() throws {
+        for size in [CGSize(width: 80, height: 400), CGSize(width: 400, height: 80)] {
+            let view = canvas(Project(source: try solid(20, width: Int(size.width), height: Int(size.height))))
+            let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 360, height: 260))
+            scroll.documentView = view
+            let viewport = scroll.contentView.bounds
+            let horizontal = (viewport.width - 12) / size.width
+            let vertical = (viewport.height - 12) / size.height
+            for (shortcut, zoom) in [("0", 1), ("1", min(horizontal, vertical)), ("2", horizontal), ("3", vertical)] {
+                try key(view, shortcut, modifiers: .command)
+                XCTAssertEqual(view.zoomScale, zoom, accuracy: 0.0001)
+                XCTAssertEqual(view.frame.width, (size.width + 192) * zoom, accuracy: 0.001)
+                XCTAssertEqual(view.frame.height, (size.height + 192) * zoom, accuracy: 0.001)
+                let context = try XCTUnwrap(Images.context(24, 24))
+                context.translateBy(x: (12 - (96 + size.width / 2) * zoom), y: (12 - (96 + size.height / 2) * zoom))
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+                view.draw(view.bounds)
+                NSGraphicsContext.restoreGraphicsState()
+                XCTAssertEqual(hex(try XCTUnwrap(context.makeImage()), 12, 12), "#141414")
+            }
+        }
+    }
+
+    @MainActor
+    func testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels() throws {
+        _ = NSApplication.shared
+        let source = try bitmap(width: 80, height: 600) { _, y in y < 300 ? [0, 0, 255, 255] : [255, 0, 0, 255] }
+        let access = QuickAccess()
+        defer { access.dismiss() }
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        access.show(source, preferences: QuickAccessPreferences(timeout: 0), copy: {
+            do { try Images.copyPNG(Images.png(source), to: clipboard) }
+            catch { XCTFail("Copy failed: \(error)") }
+        }, save: {}, edit: {}, pin: {}, text: {})
+        let root = try XCTUnwrap(access.panel?.contentView)
+        let preview = try XCTUnwrap(views(root, NSImageView.self).first)
+        XCTAssertEqual(preview.imageScaling, .scaleProportionallyUpOrDown)
+        let rendered = try XCTUnwrap(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
+        preview.cacheDisplay(in: preview.bounds, to: rendered)
+        let frame = try XCTUnwrap(rendered.cgImage)
+        XCTAssertEqual(hex(frame, frame.width / 2, frame.height / 8), "#FF0000")
+        XCTAssertEqual(hex(frame, frame.width / 2, frame.height * 7 / 8), "#0000FF")
+        let redWidth = (0..<frame.width).count { hex(frame, $0, frame.height / 8) == "#FF0000" }
+        XCTAssertEqual(Double(redWidth) / Double(frame.height), 80.0 / 600.0, accuracy: 0.015)
+        try press("Copy", in: root)
+        try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(clipboard.data(forType: .png)))), source)
+    }
+
+    func testBlurGoldenPreservesOutsideAndDoesNotReplacePixelsWithBlack() throws {
+        let source = try bitmap(width: 100, height: 72) { x, _ in x < 50 ? [64, 64, 64, 255] : [202, 202, 202, 255] }
+        let rect = CGRect(x: 20, y: 15, width: 60, height: 45)
+        let mark = Mark(fields: ["type": "redact", "style": "Blur", "rect": Mark.rectangle(rect), "macRedactionRadius": 6])
+        let project = Project(source: source, marks: [mark])
+        let ordinary = try Renderer.flattened(project)
+        let sanitized = try Renderer.flattened(project, sanitized: true)
+        for point in [CGPoint(x: 10, y: 30), CGPoint(x: 95, y: 30), CGPoint(x: 50, y: 5)] {
+            let x = Int(point.x), y = Int(point.y)
+            XCTAssertEqual(hex(ordinary, x, y), hex(source, x, y))
+            XCTAssertEqual(hex(sanitized, x, y), hex(source, x, y))
+        }
+        let left = try XCTUnwrap(ScreenColor.sample(ordinary, x: 49, y: 30))
+        let right = try XCTUnwrap(ScreenColor.sample(ordinary, x: 50, y: 30))
+        XCTAssertGreaterThan(left.red, 64)
+        XCTAssertLessThan(right.red, 202)
+        XCTAssertLessThan(left.red, right.red)
+        XCTAssertEqual(hex(sanitized, 49, 30), "#000000")
+        XCTAssertEqual(hex(sanitized, 50, 30), "#000000")
+    }
+}
+
+extension ContractParityTests {
+    func testVideoQualityPresetsKeepRequestedCodecDimensionsAndRate() async throws {
+        let folder = try scratch()
+        let asset = try await makeVideo(folder.appendingPathComponent("Textured.mp4"), textured: true)
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 15, timescale: 10))
+        var rates: [Float] = []
+        for (quality, width, fps): (String, Int, Int32) in [
+            (AVAssetExportPresetLowQuality, 128, 15), (AVAssetExportPresetHighestQuality, 128, 15)
+        ] {
+            let output = folder.appendingPathComponent("\(quality).mp4")
+            try await MediaTools.video(asset, range: range, fps: fps, width: width,
+                                       ratio: 1, audio: false, quality: quality, output: output)
+            let converted = AVURLAsset(url: output)
+            let tracks = try await converted.loadTracks(withMediaType: .video)
+            let track = try XCTUnwrap(tracks.first)
+            let size = try await track.load(.naturalSize)
+            let fpsRead = try await track.load(.nominalFrameRate)
+            let formats = try await track.load(.formatDescriptions)
+            let duration = try await converted.load(.duration)
+            XCTAssertEqual(size, CGSize(width: width, height: width))
+            XCTAssertEqual(fpsRead, Float(fps), accuracy: 0.7)
+            XCTAssertEqual(duration.seconds, 1.5, accuracy: 0.07)
+            let reader = try AVAssetReader(asset: converted)
+            let packets = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            reader.add(packets)
+            XCTAssertTrue(reader.startReading())
+            var previous: CMTime?
+            var count = 0
+            while let sample = packets.copyNextSampleBuffer() {
+                let pts = sample.presentationTimeStamp
+                if let previous { XCTAssertEqual((pts - previous).seconds, 1 / Double(fps), accuracy: 0.001) }
+                previous = pts
+                count += 1
+            }
+            XCTAssertEqual(reader.status, .completed)
+            XCTAssertGreaterThanOrEqual(count, 22)
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(formats.first)), kCMVideoCodecType_H264)
+            let decoded = try await AVAssetImageGenerator(asset: converted).image(at: .zero).image
+            XCTAssertEqual(decoded.width, width)
+            rates.append(try await track.load(.estimatedDataRate))
+        }
+        XCTAssertGreaterThan(rates[0], 0)
+        XCTAssertGreaterThan(rates[1], rates[0])
+    }
+
+    func testSolidDashedDottedAndCloudStylesRenderDifferentStrokesAndFills() throws {
+        let source = try solid()
+        var coverage: [Int] = []
+        for style in ["solid", "dashed", "dotted", "cloud"] {
+            let mark = Mark(fields: ["type": "rectangle", "rect": [25, 25, 100, 55],
+                                     "color": "#000000", "thickness": 3,
+                                     "fillColor": "#00FF00", "lineStyle": style])
+            let image = try Renderer.flattened(Project(source: source, marks: [mark]),
+                                               frame: CGRect(x: 0, y: 0, width: 160, height: 110))
+            XCTAssertEqual(hex(image, 70, 57), "#00FF00", style)
+            XCTAssertEqual(hex(image, 6, 6), "#FFFFFF", style)
+            coverage.append((32..<118).count { hex(image, $0, 25) == "#000000" })
+            if style == "cloud" {
+                XCTAssertTrue((17..<24).contains { y in (30..<120).contains { hex(image, $0, y) == "#000000" } })
+            } else {
+                XCTAssertEqual(hex(image, 70, 18), "#FFFFFF")
+            }
+        }
+        XCTAssertEqual(coverage[0], 86)
+        XCTAssertGreaterThan(coverage[1], coverage[2])
+        XCTAssertGreaterThan(coverage[2], 0)
+        XCTAssertLessThan(coverage[1], coverage[0])
+    }
+
+    @MainActor
+    func testImageLayerFromFilePersistsFullResolutionAfterMoveResizeAndOpacity() throws {
+        let folder = try scratch()
+        let imageURL = folder.appendingPathComponent("Layer.png")
+        let layer = try solid(0, width: 40, height: 26)
+        try Images.png(layer).write(to: imageURL)
+        let view = canvas(Project(source: try solid()))
+        view.addImage(try XCTUnwrap(Images.decode(Data(contentsOf: imageURL))))
+        XCTAssertEqual(view.project.marks.last?.rect, CGRect(x: 160, y: 0, width: 40, height: 26))
+        view.currentTool = .select
+        try drag(view, CGPoint(x: 178, y: 14), CGPoint(x: 88, y: 60))
+        try view.transformSelection(.resize(CGSize(width: 30, height: 20)))
+        view.setStyle(["alpha": 0.5])
+        let location = try XCTUnwrap(view.project.marks.last?.bounds)
+        XCTAssertEqual(location.size, CGSize(width: 30, height: 20))
+        XCTAssertEqual(location.origin, CGPoint(x: 70, y: 46))
+        let output = folder.appendingPathComponent("Composite.winshot")
+        try view.project.write(to: output)
+        let reopened = try Project.read(output)
+        try assertPixels(XCTUnwrap(reopened.images[0]), layer)
+        let rendered = try Renderer.flattened(reopened)
+        let center = try XCTUnwrap(ScreenColor.sample(rendered, x: 90, y: 59))
+        XCTAssertEqual(Double(center.red), 128, accuracy: 1)
+        XCTAssertEqual(hex(rendered, 12, 12), "#FFFFFF")
+        XCTAssertEqual(hex(rendered, 150, 54), "#FFFFFF")
+    }
+}
+
+extension ContractParityTests {
+    private struct GIFCropVectors: Decodable {
+        struct Fixture: Decodable {
+            let id: String
+            let sourceSize: [Int]?
+            let ratio: [Int]?
+            let scale: Double?
+            let expectCropXywh: [Int]?
+            let expectSize: [Int]?
+        }
+        let cases: [Fixture]
+    }
+
+    func testGIFCenteredOddCropAndScaleUseSharedReference() throws {
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("gif-timing-vectors.json"))
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let fixture = try XCTUnwrap(decoder.decode(GIFCropVectors.self, from: data).cases.first { $0.id == "odd-centered-crop" })
+        let size = try XCTUnwrap(fixture.sourceSize)
+        let ratio = try XCTUnwrap(fixture.ratio)
+        let scale = try XCTUnwrap(fixture.scale)
+        let crop = try XCTUnwrap(fixture.expectCropXywh)
+        let expected = try XCTUnwrap(fixture.expectSize)
+        let source = try bitmap(width: size[0], height: size[1]) { x, y in
+            if x < crop[0] || x >= crop[0] + crop[2] { return [0, 0, 255, 255] }
+            return y < size[1] / 2 ? [255, 0, 0, 255] : [0, 255, 0, 255]
+        }
+        let aspect = Double(ratio[0]) / Double(ratio[1])
+        let centered = AspectPreset.crop(CGRect(x: 0, y: 0, width: size[0], height: size[1]), ratio: aspect)
+        XCTAssertEqual(centered, CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3]))
+        let outputWidth = Int((centered.width * scale).rounded(.toNearestOrEven))
+        let frame = try MediaTools.gifFrame(source, width: outputWidth, ratio: aspect)
+        XCTAssertEqual([frame.width, frame.height], expected)
+        for x in [0, frame.width - 1] {
+            XCTAssertEqual(hex(frame, x, 6), "#0000FF")
+            XCTAssertEqual(hex(frame, x, frame.height - 7), "#00FF00")
+        }
+    }
+
+    @MainActor
+    func testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels() throws {
+        let source = try solid(width: 180, height: 160)
+        for grouped in [false, true] {
+            let marks = [rectangle(45, 50), rectangle(89, 50, color: "#0000FF")]
+            let view = canvas(Project(source: source, marks: marks))
+            view.currentTool = .select
+            try click(view, 61, 62)
+            if grouped {
+                try click(view, 102, 62, shift: true)
+                view.groupSelection(clear: false)
+            }
+            let selection = view.selectionBounds
+            let pivot = CGPoint(x: selection.midX, y: selection.midY)
+            let grip = CGPoint(x: pivot.x, y: selection.minY - 20)
+            let radians = 18.0 * CGFloat.pi / 180
+            let distance = pivot.y - grip.y
+            let end = CGPoint(x: pivot.x + distance * sin(radians), y: pivot.y - distance * cos(radians))
+            let original = try Renderer.flattened(view.project)
+            view.mouseDown(with: try mouse(view, .leftMouseDown, grip))
+            view.mouseDragged(with: try mouse(view, .leftMouseDragged, end, modifiers: .shift))
+            view.mouseUp(with: try mouse(view, .leftMouseUp, end, modifiers: .shift))
+            let actual = view.project.marks
+            XCTAssertEqual(actual[0].number("angle"), 15, accuracy: 0.001)
+            let snap = CGFloat.pi / 12
+            let transform = CGAffineTransform(translationX: pivot.x, y: pivot.y).rotated(by: snap)
+                .translatedBy(x: -pivot.x, y: -pivot.y)
+            let rendered = try Renderer.flattened(view.project)
+            for (index, mark) in marks.enumerated() {
+                let rect = try XCTUnwrap(mark.rect)
+                let center = CGPoint(x: rect.midX, y: rect.midY)
+                let expected = index == 0 || grouped ? center.applying(transform) : center
+                XCTAssertEqual(actual[index].number("angle"), index == 0 || grouped ? 15 : 0, accuracy: 0.001)
+                XCTAssertEqual(actual[index].bounds.midX, expected.x, accuracy: 0.001)
+                XCTAssertEqual(actual[index].bounds.midY, expected.y, accuracy: 0.001)
+                XCTAssertEqual(hex(rendered, Int(expected.x), Int(expected.y)), index == 0 ? "#FF0000" : "#0000FF")
+            }
+            XCTAssertNotEqual(try Images.png(rendered), try Images.png(original))
+            view.undoChange()
+            try assertPixels(Renderer.flattened(view.project), original)
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func toggle(_ title: String, in root: NSView) throws -> ChromeButton {
+        try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == title })
+    }
+
+    @MainActor
+    func testReopenedEditorSettingsSetWindowLevelAndReverseDrawnArrow() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.after = [.edit]
+        try store.write(settings, as: "settings.json")
+        let source = try solid()
+        let start = CGPoint(x: 30, y: 45)
+        let end = CGPoint(x: 126, y: 45)
+        let titles = ["Keep new editors above other windows", "Draw arrows toward the start of the drag"]
+        for enabled in [false, true, false] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            try press("Annotate", in: root)
+            for title in titles {
+                let button = try toggle(title, in: root)
+                if (button.state == .on) != enabled { button.performClick(nil) }
+            }
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Annotate", in: reopenedRoot)
+            for title in titles { XCTAssertEqual(try toggle(title, in: reopenedRoot).state, enabled ? .on : .off) }
+
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            app.deliver(source)
+            let window = try XCTUnwrap(newVisibleWindows(since: before).first)
+            defer { window.close() }
+            XCTAssertEqual(window.level, enabled ? .floating : .normal)
+            let editor = try XCTUnwrap(views(XCTUnwrap(window.contentView), EditorCanvas.self).first)
+            editor.currentTool = .arrow
+            editor.color = .red
+            try drag(editor, start, end)
+            XCTAssertEqual(editor.project.marks.last?.points, enabled ? [end, start] : [start, end])
+            let rendered = try Renderer.flattened(editor.project)
+            let head = enabled ? 38 : 118
+            let tail = enabled ? 118 : 38
+            let hits: (Int) -> Int = { x in (36...54).count { self.hex(rendered, x, $0) != "#FFFFFF" } }
+            XCTAssertGreaterThan(hits(head), hits(tail))
+        }
+    }
+
+    @MainActor
+    func testReopenedPinSettingsChangeOnlyTheChosenWindowDecoration() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.after = [.pin]
+        try store.write(settings, as: "settings.json")
+        let titles = ["Round pin corners", "Show pin shadow", "Show pin border"]
+        for (size, expected) in [(80, [true, true, false]), (160, [false, true, false]),
+                                 (240, [false, false, true]), (120, [true, false, true])] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            for (title, enabled) in zip(titles, expected) {
+                let button = try toggle(title, in: root)
+                if (button.state == .on) != enabled { button.performClick(nil) }
+            }
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            for (title, enabled) in zip(titles, expected) {
+                XCTAssertEqual(try toggle(title, in: reopenedRoot).state, enabled ? .on : .off)
+            }
+            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let source = try pattern(width: size, height: size)
+            app.deliver(source)
+            let window = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title == "Pinned Capture" })
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            XCTAssertEqual(content.layer?.cornerRadius, expected[0] ? 7 : 0)
+            XCTAssertEqual(window.hasShadow, expected[1])
+            XCTAssertEqual(content.layer?.borderWidth, expected[2] ? 1 : 0)
+            let view = try XCTUnwrap(views(content, NSImageView.self).first)
+            let image = try XCTUnwrap(view.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            try assertPixels(image, source)
+        }
+    }
+
+    @MainActor
+    func testReopenedOCRSettingsChangeRecognizedLinesAndDetectedLinks() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let lines = ["Visit https://example.org/report.", "Open the latest capture."]
+        let fixture = TextRecognition.fixture(lines: lines)
+        for enabled in [false, true, false] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            for title in ["Join recognized lines", "Detect links in recognized text"] {
+                let button = try toggle(title, in: root)
+                if (button.state == .on) != enabled { button.performClick(nil) }
+            }
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            XCTAssertEqual(try toggle("Join recognized lines", in: reopenedRoot).state, enabled ? .on : .off)
+            XCTAssertEqual(try toggle("Detect links in recognized text", in: reopenedRoot).state, enabled ? .on : .off)
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let result = try await app.recognizedText(fixture)
+            XCTAssertEqual(result.text, lines.joined(separator: enabled ? " " : "\n"))
+            XCTAssertEqual(result.links, enabled ? ["https://example.org/report"] : [])
+        }
+    }
+
+    @MainActor
+    func testReopenedHistoryAgeLimitKeepsBoundaryAndUnrelatedFiles() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let panel = settingsPanel(store)
+        let root = try XCTUnwrap(panel.window?.contentView)
+        try press("Screenshots", in: root)
+        let input = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "History retention days" })
+        input.stringValue = "7"
+        try press("Done", in: root)
+        let reopened = settingsPanel(store)
+        let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+        try press("Screenshots", in: reopenedRoot)
+        XCTAssertEqual(views(reopenedRoot, NSTextField.self)
+            .first { $0.accessibilityLabel() == "History retention days" }?.integerValue, 7)
+        let days = store.load("settings.json", fallback: Settings()).historyRetentionDays
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let records = [8, 7, 2].map {
+            HistoryItem(id: UUID(), date: now.addingTimeInterval(-86_400 * Double($0)), ext: "png")
+        }
+        let folder = store.url(for: records[0]).deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let unrelated = folder.appendingPathComponent("Keep.png")
+        for url in records.map(store.url(for:)) + [unrelated] { try Data([1, 2, 3]).write(to: url) }
+        try store.write(records, as: "history.json")
+        try store.pruneHistory(olderThanDays: days, now: now)
+        XCTAssertEqual(store.load("history.json", fallback: [HistoryItem]()).map(\.id), records.dropFirst().map(\.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url(for: records[0]).path))
+        for url in records.dropFirst().map(store.url(for:)) + [unrelated] { XCTAssertEqual(try Data(contentsOf: url), Data([1, 2, 3])) }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testScreenshotFormatPersistsAndSavesNativeAlphaInBothFormats() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.after = [.save]
+        settings.saveFolder = folder.appendingPathComponent("Export")
+        try store.write(settings, as: "settings.json")
+
+        let source = try bitmap(width: 24, height: 12) { x, _ in x < 12 ? [0, 0, 0, 0] : [32, 64, 128, 128] }
+        for format in ["PNG", "WebP"] {
+            let panel = settingsPanel(store)
+            let root = try XCTUnwrap(panel.window?.contentView)
+            try press("Screenshots", in: root)
+            let selector = try XCTUnwrap(views(root, NSPopUpButton.self)
+                .first { $0.accessibilityLabel() == "Screenshot file format" })
+            try invoke(format, in: selector.menu)
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Screenshots", in: reopenedRoot)
+            XCTAssertEqual(views(reopenedRoot, NSPopUpButton.self)
+                .first { $0.accessibilityLabel() == "Screenshot file format" }?.titleOfSelectedItem, format)
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            app.deliver(source)
+            let files = try FileManager.default.contentsOfDirectory(at: settings.saveFolder, includingPropertiesForKeys: nil)
+            let file = try XCTUnwrap(files.first { $0.pathExtension == format.lowercased() })
+            let data = try Data(contentsOf: file)
+            switch format {
+            case "PNG": XCTAssertEqual(Array(data.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+            default:
+                XCTAssertEqual(String(decoding: data.prefix(4), as: UTF8.self), "RIFF")
+                XCTAssertEqual(String(decoding: data.dropFirst(8).prefix(4), as: UTF8.self), "WEBP")
+            }
+            try assertPixels(XCTUnwrap(Images.decode(data)), source)
+        }
+    }
+
+    @MainActor
+    func testHistoryHonorsOptOutCountAndAgeWithoutDeletingUnrelatedFiles() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.after = []
+        settings.historyLimit = 2
+        settings.historyRetentionDays = 3
+        settings.keepHistory = false
+        try store.write(settings, as: "settings.json")
+        let expired = HistoryItem(id: UUID(), date: Date(timeIntervalSinceNow: -4 * 86400), ext: "png")
+        let expiredURL = store.url(for: expired)
+        let history = expiredURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: history, withIntermediateDirectories: true)
+        let unrelated = history.appendingPathComponent("unrelated.png")
+        let bytes = try Images.png(solid())
+        try bytes.write(to: expiredURL)
+        try bytes.write(to: unrelated)
+        try store.write([expired], as: "history.json")
+        let disabled = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        disabled.deliver(try solid(16))
+        XCTAssertEqual(store.load("history.json", fallback: [HistoryItem]()).map(\.id), [expired.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expiredURL.path))
+
+        settings.keepHistory = true
+        try store.write(settings, as: "settings.json")
+        let enabled = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        enabled.deliver(try solid(32))
+        let first = try XCTUnwrap(store.load("history.json", fallback: [HistoryItem]()).first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expiredURL.path))
+        enabled.deliver(try solid(64))
+        enabled.deliver(try solid(128))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url(for: first).path))
+        let retained = store.load("history.json", fallback: [HistoryItem]())
+        XCTAssertEqual(retained.count, 2)
+        for (item, expected) in zip(retained, ["#808080", "#404040"]) {
+            let data = try Data(contentsOf: store.url(for: item))
+            XCTAssertEqual(hex(try XCTUnwrap(Images.decode(data)), 0, 0), expected)
+        }
+        XCTAssertEqual(try Data(contentsOf: unrelated), bytes)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testVideoTrimFieldsClampBothEndpointsAndKeepMinimumRange() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let studio = MediaEditor(url: folder.appendingPathComponent("Trim fixture.mp4"), gif: false,
+                                 proofImage: try solid()) { error in XCTFail("Unexpected studio error: \(error)") }
+        defer { studio.close() }
+        let content = try XCTUnwrap(studio.window?.contentView)
+        let fields = views(content, NSTextField.self)
+        let start = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "In point in seconds" })
+        let end = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Out point in seconds" })
+        let cases: [(Double, Double, Double, Double)] = [
+            (-2, 8, 0, 4), (8, -2, 3.99, 4),
+            (1.25, 1.24, 1.25, 1.26), (0.125, 0.75, 0.125, 0.75)
+        ]
+        for (rawStart, rawEnd, expectedStart, expectedEnd) in cases {
+            start.doubleValue = rawStart
+            end.doubleValue = rawEnd
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(start.action), to: start.target, from: start))
+            XCTAssertEqual(start.doubleValue, expectedStart, accuracy: 0.000_001)
+            XCTAssertEqual(end.doubleValue, expectedEnd, accuracy: 0.000_001)
+            XCTAssertGreaterThanOrEqual(end.doubleValue - start.doubleValue + 0.000_001, 0.01)
+        }
+    }
+
+    @MainActor
+    func testNativeOpenRoutesUnicodeImageVideoAndEditableProject() async throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let store = LocalStore(directory: folder)
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let still = folder.appendingPathComponent("One screenshot 日本語.png")
+        let archive = folder.appendingPathComponent("Two layer résumé.winshot")
+        let video = folder.appendingPathComponent("Three moving 短片.mp4")
+        let source = try pattern(width: 173, height: 113)
+        try Images.png(source).write(to: still)
+        try Project(source: source, marks: [rectangle(12, 14)]).write(to: archive)
+        _ = try await makeVideo(video)
+
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        app.application(NSApp, open: [still, archive, video])
+        let windows = newVisibleWindows(since: before)
+        defer { windows.forEach { $0.close() } }
+        XCTAssertEqual(windows.count, 3)
+        let picture = try XCTUnwrap(windows.first { $0.title == "WinShot X — Annotate" })
+        let project = try XCTUnwrap(windows.first { $0.title == archive.lastPathComponent })
+        let videoWindow = try XCTUnwrap(windows.first { $0.title == "WinShot X — Video Trimmer" })
+        let pictureCanvas = try XCTUnwrap(views(XCTUnwrap(picture.contentView), EditorCanvas.self).first)
+        try assertPixels(pictureCanvas.project.source, source)
+        XCTAssertTrue(pictureCanvas.project.marks.isEmpty)
+        let projectCanvas = try XCTUnwrap(views(XCTUnwrap(project.contentView), EditorCanvas.self).first)
+        try assertPixels(projectCanvas.project.source, source)
+        XCTAssertEqual(projectCanvas.project.marks.map(\.rect), [CGRect(x: 12, y: 14, width: 30, height: 24)])
+        let playerView = try XCTUnwrap(views(XCTUnwrap(videoWindow.contentView), AVPlayerView.self).first)
+        let asset = try XCTUnwrap(playerView.player?.currentItem?.asset as? AVURLAsset)
+        XCTAssertEqual(asset.url, video)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        XCTAssertEqual(tracks.count, 1)
+    }
+}

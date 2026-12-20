@@ -254,8 +254,11 @@ fn ffi_native_renderer_receives_utf8_canvas_and_propagates_failures() {
             winshot_project_set_schema(project, mark.as_ptr(), mark.len()),
             0
         );
-        assert_eq!(winshot_project_flatten(project, 0, &mut output), 3);
-        assert!(output.data.is_null());
+        assert_eq!(winshot_project_flatten(project, 0, &mut output), 0);
+        let portable = pixels::decode_png(slice::from_raw_parts(output.data, output.len)).unwrap();
+        assert_ne!(portable.into_bytes(), original);
+        winshot_buffer_free(output);
+        output = EMPTY;
         assert_eq!(
             winshot_project_flatten_with(
                 project,

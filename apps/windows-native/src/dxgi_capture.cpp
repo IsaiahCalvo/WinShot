@@ -332,10 +332,12 @@ std::wstring ColorAt(const Image& image) {
     cmyk[3] = 1 - hi;
     if (hi) for (unsigned i = 0; i < 3; ++i) cmyk[i] = (hi - rgb[i]) / hi;
 #endif
+    const auto percent = [](double value) { return unsigned(std::lround(value * 100)); };
     wchar_t text[160];
-    swprintf_s(text, L"#%02X%02X%02X\nRGB(%u, %u, %u)\nHSL(%.1f, %.1f%%, %.1f%%)\nCMYK(%.1f%%, %.1f%%, %.1f%%, %.1f%%)",
+    swprintf_s(text, L"#%02X%02X%02X\nrgb(%u, %u, %u)\nhsl(%u, %u%%, %u%%)\ncmyk(%u%%, %u%%, %u%%, %u%%)",
         unsigned(r), unsigned(g), unsigned(b), unsigned(r), unsigned(g), unsigned(b),
-        hsl[0], hsl[1] * 100, hsl[2] * 100, cmyk[0] * 100, cmyk[1] * 100, cmyk[2] * 100, cmyk[3] * 100);
+        unsigned(std::lround(hsl[0])) % 360, percent(hsl[1]), percent(hsl[2]),
+        percent(cmyk[0]), percent(cmyk[1]), percent(cmyk[2]), percent(cmyk[3]));
     return text;
 }
 }

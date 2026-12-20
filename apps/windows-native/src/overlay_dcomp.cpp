@@ -1,3 +1,4 @@
+#include "settings.hpp"
 #include "chrome.hpp"
 #include <dcomp.h>
 #include <dwmapi.h>
@@ -60,6 +61,19 @@ RECT DragRect(RECT r, RECT bounds, POINT delta, int edge) {
     if (edge & Bottom) r.bottom = std::clamp(r.bottom + delta.y, r.top + 1, bounds.bottom);
     return r;
 }
+// A pointer drag can cross the fixed edge, while a keyboard resize stops at one pixel.
+RECT DragHandles(RECT r, RECT bounds, POINT delta, int edge) {
+    if (edge == Inside) return DragRect(r, bounds, delta, edge);
+    if (edge & Left) r.left = std::clamp(r.left+delta.x,bounds.left,bounds.right);
+    if (edge & Right) r.right = std::clamp(r.right+delta.x,bounds.left,bounds.right);
+    if (edge & Top) r.top = std::clamp(r.top+delta.y,bounds.top,bounds.bottom);
+    if (edge & Bottom) r.bottom = std::clamp(r.bottom+delta.y,bounds.top,bounds.bottom);
+    if (r.left > r.right) std::swap(r.left,r.right);
+    if (r.top > r.bottom) std::swap(r.top,r.bottom);
+    if (r.left == r.right) { if (r.right < bounds.right) ++r.right; else --r.left; }
+    if (r.top == r.bottom) { if (r.bottom < bounds.bottom) ++r.bottom; else --r.top; }
+    return r;
+}
 RECT Toolbar(RECT selected, RECT monitor) {
     const LONG right = std::clamp(selected.right, monitor.left + ToolbarWidth + 8, monitor.right - 8);
     LONG top = selected.bottom + 10;
@@ -72,13 +86,22 @@ int ToolbarHit(RECT bar, POINT p) {
 }
 
 struct Selector {
-    explicit Selector(Action action) : mode(action) {}
+    explicit Selector(Action action,const NativeSettings& options=DefaultSettings(),RECT prior={})
+        : mode(action), crosshairMode(options.crosshairMode), magnifierMode(options.showMagnifier),
+          showCrosshair(options.showCrosshair!=0), adjust(options.adjustSelection!=0) {
+        if (mode==Action::All && options.rememberAllInOne && HasArea(prior)) {
+            selected=prior;
+            placed=true;
+        }
+    }
     Action mode;
+    unsigned crosshairMode{}, magnifierMode{};
+    bool showCrosshair{}, adjust{}, controlHeld{};
     Selection result;
     POINT point{}, start{};
     POINT samplePoint{LONG_MIN, LONG_MIN};
     RECT selected{}, bounds{}, original{}, bar{};
-    bool dragging{}, done{}, placed{}, crosshair{}, showLoupe{}, altHeld{};
+    bool dragging{}, done{}, placed{}, showLoupe{}, altHeld{};
     int dragEdge{}, pressed{-1};
     Desktop* desktop{};
     std::array<std::wstring, 4> color;
@@ -93,12 +116,16 @@ struct Selector {
         }
     }
 
-    void Paint(Pane& pane) {
+    bool CrosshairVisible() const {
+        return showCrosshair && (crosshairMode==1 || (!crosshairMode && controlHeld));
+    }
+    bool MagnifierVisible() const {
+        return magnifierMode==1 || (!magnifierMode && (controlHeld || showLoupe));
+    }
+    void PaintLayers(Pane& pane) {
         auto& g = pane.graphics;
         const auto w = static_cast<float>(Width(pane.bounds)), h = static_cast<float>(Height(pane.bounds));
         const auto x = static_cast<float>(point.x - pane.bounds.left), y = static_cast<float>(point.y - pane.bounds.top);
-        g.draw->SetTarget(pane.backing.Get());
-        g.draw->BeginDraw();
         g.draw->Clear(D2D1::ColorF(0, 0, 0, 1));
         const auto full = D2D1::RectF(0, 0, w, h);
         g.draw->DrawBitmap(pane.frozen.Get(), full, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
@@ -125,7 +152,7 @@ struct Selector {
                 g.Round({hx-4,hy-4,hx+4,hy+4},4,Border);
             }
         }
-        if (crosshair) {
+        if (CrosshairVisible()) {
             const auto rails=[&](D2D1_COLOR_F color,float thickness) {
                 g.brush->SetColor(color);
                 if (x>=5) g.draw->DrawLine({0,y+.5f},{x-5,y+.5f},g.brush.Get(),thickness);
@@ -136,7 +163,7 @@ struct Selector {
             rails(D2D1::ColorF(0,.75f),3);
             rails(D2D1::ColorF(0xFFFFFF,.8f),1);
         }
-        if ((crosshair || showLoupe) && PtInRect(&pane.bounds,point) && w>=156 && h>=220) {
+        if (MagnifierVisible() && PtInRect(&pane.bounds,point) && w>=156 && h>=220) {
             const float left=std::clamp(x+144<w ? x+24 : x-144,6.0f,w-126);
             const float top=std::clamp(y+230<h ? y+52 : y-178,6.0f,h-153);
             const float sx=std::clamp(x-7,0.0f,w-15), sy=std::clamp(y-7,0.0f,h-15);
@@ -175,8 +202,16 @@ struct Selector {
                 g.Label(Labels[i], {r.left+8, r.top, r.right+3, r.bottom});
             }
         }
-        Check(g.draw->EndDraw());
-        g.draw->SetTarget(nullptr);
+    }
+
+    void Paint(Pane& pane) {
+        auto& draw=pane.graphics.draw;
+        draw->SetTarget(pane.backing.Get());
+        draw->BeginDraw();
+        PaintLayers(pane);
+        const auto drawn=draw->EndDraw();
+        draw->SetTarget(nullptr);
+        Check(drawn);
         Check(pane.swap->Present(0, 0));
         Check(pane.compositor->Commit());
     }
@@ -184,7 +219,7 @@ struct Selector {
     void Move(POINT position) {
         point = {std::clamp(position.x, bounds.left, bounds.right - 1),
             std::clamp(position.y, bounds.top, bounds.bottom - 1)};
-        if (dragging) selected = dragEdge ? DragRect(original, bounds, {point.x-start.x, point.y-start.y}, dragEdge)
+        if (dragging) selected = dragEdge ? DragHandles(original, bounds, {position.x-start.x, position.y-start.y}, dragEdge)
             : PixelRect(start, point);
         else if (mode == Action::Color) selected = PixelRect(point, point);
         else if (!placed) {
@@ -240,7 +275,8 @@ struct Selector {
         dragging = false;
         placed = HasArea(selected);
         if (GetCapture() == hwnd) ReleaseCapture();
-        Move(p);
+        if (placed && !adjust && mode==Action::Region) Confirm(mode);
+        else Move(p);
     }
 
     void Confirm(Action action) {
@@ -249,7 +285,7 @@ struct Selector {
         done = true;
     }
 
-    void Key(WPARAM key) {
+    void Key(WPARAM key, bool shift = false, bool control = false) {
         if (key == VK_ESCAPE) { done = true; return; }
         if (key == VK_RETURN) { Confirm(mode == Action::All ? Action::Region : mode); return; }
         if (mode == Action::All) {
@@ -257,15 +293,24 @@ struct Selector {
             if (key == 'T') Confirm(Action::Ocr);
             if (key == 'R') Confirm(Action::Record);
         }
-        POINT moved = point;
-        if (key == VK_LEFT) --moved.x;
-        if (key == VK_RIGHT) ++moved.x;
-        if (key == VK_UP) --moved.y;
-        if (key == VK_DOWN) ++moved.y;
-        if (moved.x != point.x || moved.y != point.y) {
-            if (placed && !dragging) selected = DragRect(selected, bounds, {moved.x-point.x, moved.y-point.y}, Inside);
-            Move(moved);
-        } else if (key == VK_CONTROL) { crosshair = true; Move(point); }
+        const LONG step = shift ? 10 : 1;
+        if (key == VK_OEM_4 || key == VK_OEM_6) {
+            if (!placed || dragging) return;
+            auto resized = selected;
+            InflateRect(&resized, key == VK_OEM_4 ? -step : step, key == VK_OEM_4 ? -step : step);
+            if (HasArea(resized) && IntersectRect(&selected, &resized, &bounds)) Move(point);
+            return;
+        }
+        POINT delta{};
+        if (key == VK_LEFT) delta.x = -step;
+        if (key == VK_RIGHT) delta.x = step;
+        if (key == VK_UP) delta.y = -step;
+        if (key == VK_DOWN) delta.y = step;
+        if (delta.x || delta.y) {
+            if (placed && !dragging)
+                selected = DragRect(selected, bounds, delta, control ? Right | Bottom : Inside);
+            Move({point.x+delta.x,point.y+delta.y});
+        } else if (key == VK_CONTROL) { controlHeld = true; Move(point); }
     }
 };
 
@@ -299,9 +344,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         case WM_SYSKEYUP:
             if (wp==VK_MENU) { state->altHeld=false; return 0; }
             break;
-        case WM_KEYDOWN: state->Key(wp); return 0;
+        case WM_KEYDOWN: state->Key(wp, GetKeyState(VK_SHIFT) < 0, GetKeyState(VK_CONTROL) < 0); return 0;
         case WM_KEYUP:
-            if (wp == VK_CONTROL) { state->crosshair = false; state->Move(state->point); }
+            if (wp == VK_CONTROL) { state->controlHeld = false; state->Move(state->point); }
             return 0;
         case WM_CAPTURECHANGED:
             if (state->dragging) {
@@ -406,10 +451,15 @@ double TestOverlay(Desktop& desktop) {
     return Milliseconds(start);
 }
 
-Selection Select(Desktop& desktop, Action mode) {
-    Selector selector(mode);
+RECT PreviousRegion(RECT previous,RECT desktop) {
+    RECT region{};
+    IntersectRect(&region,&previous,&desktop);
+    return region;
+}
+Selection Select(Desktop& desktop, Action mode,RECT initial) {
+    Selector selector(mode,Settings(),initial);
     selector.desktop = &desktop;
-    selector.crosshair = GetKeyState(VK_CONTROL) < 0;
+    selector.controlHeld = GetKeyState(VK_CONTROL) < 0;
     Open(selector, desktop);
     HWND active{};
     for (auto& pane : selector.panes) {
@@ -431,6 +481,78 @@ Selection Select(Desktop& desktop, Action mode) {
     Check(selector.failure);
     return selector.result;
 }
+void TestPreviousRegion() {
+    const RECT region{-100,-40,100,50}, bounds{-1920,-500,1800,1200}, resized{0,-10,400,200};
+    const RECT unchanged=PreviousRegion(region,bounds), clipped=PreviousRegion(region,resized);
+    const RECT expected{0,-10,100,50}, gone=PreviousRegion(region,{400,300,800,600});
+    if (!EqualRect(&unchanged,&region) || !EqualRect(&clipped,&expected) || !IsRectEmpty(&gone)) Check(E_FAIL);
+}
+void TestSelectorSettings(ID3D11Device* device,PCWSTR base,unsigned control) {
+    const auto path=std::wstring(base)+L".selector.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    auto settings=DefaultSettings();
+    const auto verify=[&](unsigned NativeSettings::*field,unsigned value) {
+        settings.*field=value;
+        WriteSettingsFile(path,settings);
+        const auto reopened=ReadSettingsFile(path);
+        if (reopened.*field!=value) Check(E_FAIL);
+        return reopened;
+    };
+    if (control==62) {
+        for (const auto adjust : {0u,1u}) {
+            Selector state(Action::Region,verify(&NativeSettings::adjustSelection,adjust));
+            state.bounds={-100,-80,300,300};
+            state.Press(nullptr,{-20,10});
+            state.Release(nullptr,{70,40});
+            if (state.done==bool(adjust)) Check(E_FAIL);
+            if (adjust) { state.Key(VK_RIGHT); state.Key(VK_RETURN); }
+            const RECT expected{-20+LONG(adjust),10,71+LONG(adjust),41};
+            if (state.result.action!=Action::Region || !EqualRect(&state.result.area,&expected)) Check(E_FAIL);
+        }
+        return;
+    }
+    if (control==65) {
+        const RECT prior{-50,10,70,85};
+        for (const auto remember : {0u,1u}) {
+            Selector state(Action::All,verify(&NativeSettings::rememberAllInOne,remember),prior);
+            state.bounds={-100,-80,300,300};
+            state.Move({200,200});
+            state.Key(VK_RETURN);
+            if (remember ? (state.result.action!=Action::Region || !EqualRect(&state.result.area,&prior)) :
+                state.result.action!=Action::None) Check(E_FAIL);
+        }
+        return;
+    }
+    Pane pane;
+    constexpr UINT width=320,height=300;
+    pane.bounds={0,0,width,height};
+    pane.graphics.Open(device);
+    pane.graphics.Text();
+    pane.frozen=ImageBitmap(pane.graphics,{width,height,std::vector<BYTE>(width*height*4,255)});
+    const auto pixel=[&](Selector& state) {
+        const auto image=RenderPixels(pane.graphics,device,width,height,[&] { state.PaintLayers(pane); });
+        const size_t index=control==61 ? 145*width+120 : 60*width+12;
+        return image.pixels[index*4];
+    };
+    Selector disabled(Action::Region);
+    disabled.bounds=pane.bounds;
+    disabled.point={80,60};
+    const auto reference=pixel(disabled);
+    for (unsigned value=0;value<(control==60 ? 2u : 3u);++value) {
+        if (control==60) settings.crosshairMode=1;
+        Selector state(Action::Region,verify(control==59 ? &NativeSettings::crosshairMode :
+            control==60 ? &NativeSettings::showCrosshair : &NativeSettings::showMagnifier,value));
+        state.bounds=pane.bounds;
+        state.point=disabled.point;
+        const auto visible=[&] { return pixel(state)!=reference; };
+        const auto before=visible();
+        state.Key(VK_CONTROL);
+        const auto during=visible();
+        state.controlHeld=false;
+        if (visible()!=before || before!=(value==1) || during!=(control==60 ? value==1 : value!=2))
+            Check(E_FAIL);
+    }
+}
 void TestSelectorGeometry() {
     const RECT bounds{-500,-80,1000,800}, box{-80,40,100,140};
     const auto resized = DragRect(box, bounds, {500,-300}, Left | Top);
@@ -438,6 +560,43 @@ void TestSelectorGeometry() {
     const auto moved = DragRect(box, bounds, {-500,900}, Inside);
     if (moved.left != -500 || moved.bottom != 800 || Width(moved) != Width(box) ||
         DragTarget(box, {10,40}) != Top || DragTarget(box, {0,80}) != Inside) Check(E_FAIL);
+}
+void TestSelectorNudge() {
+    Selector state(Action::Region);
+    state.bounds = {-100,-50,100,50};
+    state.selected = {-20,-10,20,10};
+    state.placed = true;
+    const auto expect = [&](RECT bounds) { if (!EqualRect(&state.selected,&bounds)) Check(E_FAIL); };
+    state.Key(VK_LEFT); expect({-21,-10,19,10});
+    state.Key(VK_DOWN,true); expect({-21,0,19,20});
+    state.Key(VK_RIGHT,true,true); expect({-21,0,29,20});
+    state.Key(VK_UP,false,true); expect({-21,0,29,19});
+    state.Key(VK_OEM_6); expect({-22,-1,30,20});
+    state.Key(VK_OEM_4); expect({-21,0,29,19});
+    state.selected = {99,49,100,50};
+    state.Key(VK_RIGHT,true); expect({99,49,100,50});
+    state.Key(VK_UP,true,true); expect({99,49,100,50});
+    state.Key(VK_OEM_4); expect({99,49,100,50});
+    state.Key(VK_OEM_6); expect({98,48,100,50});
+}
+
+void TestSelectorEdges() {
+    const RECT box{-20,-10,20,10}, bounds{-100,-50,100,50};
+    struct Case { int edge; POINT delta; RECT expected; };
+    constexpr Case cases[]{
+        {Left,{200,0},{20,-10,100,10}}, {Left,{-200,0},{-100,-10,20,10}},
+        {Right,{-200,0},{-100,-10,-20,10}}, {Right,{200,0},{-20,-10,100,10}},
+        {Top,{0,200},{-20,10,20,50}}, {Top,{0,-200},{-20,-50,20,10}},
+        {Bottom,{0,-200},{-20,-50,20,-10}}, {Bottom,{0,200},{-20,-10,20,50}},
+        {Left|Top,{40,20},{20,10,21,11}},
+    };
+    for (const auto& item : cases) {
+        const auto actual = DragHandles(box,bounds,item.delta,item.edge);
+        if (!EqualRect(&actual,&item.expected) ||
+            !PtInRect(&actual,{actual.right-1,actual.bottom-1}) ||
+            PtInRect(&actual,{actual.right,actual.bottom-1}) ||
+            PtInRect(&actual,{actual.right-1,actual.bottom})) Check(E_FAIL);
+    }
 }
 void TestSelectorActions() {
     const RECT monitor{-800,0,0,680}, selected{-300,526,-10,663};

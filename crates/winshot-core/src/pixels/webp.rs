@@ -85,8 +85,7 @@ pub fn encode_webp(view: View<'_>) -> Result<Vec<u8>> {
                 ]),
                 24,
             );
-            let value = u32::from_ne_bytes(*pixel);
-            let run = same_pixels(row, value);
+            let run = same_pixels(&row[..row.len().min(4096)], *pixel);
             if run != 0 {
                 row = &row[run..];
                 let n = (run - 1) as u16;
@@ -114,26 +113,34 @@ pub fn encode_webp(view: View<'_>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[cfg(target_arch = "x86_64")]
+use winshot_kernels::pixel_run as same_pixels;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+use winshot_kernels::pixel_run as same_pixels;
+
+#[cfg(not(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_feature = "neon")
+)))]
 #[inline]
-fn same_pixels(row: &[[u8; 4]], pixel: u32) -> usize {
-    let row = &row[..row.len().min(4096)];
-    let pixel = u64::from(pixel) * 0x1_0000_0001;
+fn same_pixels(row: &[[u8; 4]], pixel: [u8; 4]) -> usize {
+    let pattern = u64::from(u32::from_ne_bytes(pixel)) * 0x1_0000_0001;
+    let pair = |a, b| u64::from(u32::from_ne_bytes(a)) | (u64::from(u32::from_ne_bytes(b)) << 32);
     let (groups, _) = row.as_chunks::<4>();
-    let groups = groups
+    let matching = groups
         .iter()
         .take_while(|group| {
             let [a, b, c, d] = **group;
-            let pair =
-                |x, y| u64::from(u32::from_ne_bytes(x)) | (u64::from(u32::from_ne_bytes(y)) << 32);
-            pair(a, b) == pixel && pair(c, d) == pixel
+            pair(a, b) == pattern && pair(c, d) == pattern
         })
-        .count();
-    let offset = groups * 4;
-    offset
-        + row[offset..]
+        .count()
+        * 4;
+    matching
+        + row[matching..]
             .iter()
             .take(3)
-            .take_while(|p| u32::from_ne_bytes(**p) == pixel as u32)
+            .take_while(|p| **p == pixel)
             .count()
 }
 

@@ -58,7 +58,7 @@ impl Mean {
     }
 }
 
-pub(super) fn across(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
+pub(super) fn across(src: &[u8], dst: &mut [u8], scale: &Reciprocals, mean: &Mean) {
     let r = scale.radius;
     let width = src.len() / 4;
     let mut sum = src[..(r + 1) * 4].chunks_exact(4).map(expand).sum();
@@ -76,15 +76,15 @@ pub(super) fn across(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
     }
     let mut x = r;
     if r != 0 && x + r + 2 < width {
-        let mean = Mean::new(2 * r + 1);
         let mut running = m128i::from([sum; 2]);
         let pairs = (width - 2 * r - 1) / 2;
         let (adds, _) = src[4 * (2 * r + 1)..].as_chunks::<8>();
         let (removes, _) = src.as_chunks::<8>();
-        let (add_blocks, _) = src[4 * (2 * r + 1)..].as_chunks::<64>();
-        let (remove_blocks, _) = src.as_chunks::<64>();
-        let (output_blocks, _) = dst[4 * x..].as_chunks_mut::<64>();
-        let blocks = pairs / 8;
+        const BLOCK: usize = 128;
+        let (add_blocks, _) = src[4 * (2 * r + 1)..].as_chunks::<BLOCK>();
+        let (remove_blocks, _) = src.as_chunks::<BLOCK>();
+        let (output_blocks, _) = dst[4 * x..].as_chunks_mut::<BLOCK>();
+        let blocks = pairs / (BLOCK / 8);
         for ((target, add), remove) in output_blocks
             .iter_mut()
             .zip(add_blocks)
@@ -106,7 +106,7 @@ pub(super) fn across(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
                 running = unpack_high_i64_m128i(next, next);
             }
         }
-        let done = blocks * 8;
+        let done = blocks * (BLOCK / 8);
         let (outputs, _) = dst[4 * x..].as_chunks_mut::<8>();
         for ((target, add), remove) in outputs[done..]
             .iter_mut()
@@ -147,7 +147,7 @@ pub(super) fn vertical_row(
     sums.len() * 2
 }
 
-/// Process four BGRA pixels per iteration. The caller checks AVX2 once per band.
+/// Process eight BGRA pixels per iteration. The caller checks AVX2 once per band.
 #[target_feature(enable = "avx2")]
 pub(super) fn vertical_row_avx2(
     sums: &mut [u64],
@@ -157,38 +157,49 @@ pub(super) fn vertical_row_avx2(
     mean: &Mean,
 ) -> usize {
     use std::arch::x86_64::*;
-    let (sums, _) = sums.as_chunks_mut::<4>();
-    let (outputs, _) = output.as_chunks_mut::<16>();
-    let (adds, _) = add.as_chunks::<16>();
-    let (removes, _) = remove.as_chunks::<16>();
+    let (sums, _) = sums.as_chunks_mut::<8>();
+    let (outputs, _) = output.as_chunks_mut::<32>();
+    let (adds, _) = add.as_chunks::<32>();
+    let (removes, _) = remove.as_chunks::<32>();
     let inverse = _mm256_broadcastsi128_si256(mean.inverse.0);
     let count = _mm256_broadcastsi128_si256(mean.count.0);
     let remainder = _mm256_broadcastsi128_si256(mean.shift_or_remainder.0);
-    for (((sum, target), add), remove) in sums.iter_mut().zip(outputs).zip(adds).zip(removes) {
-        // Every load and store fits inside its fixed-size array. They use unaligned instructions.
+    let update = |sum: &mut [u64; 4], add: &[u8; 16], remove: &[u8; 16]| {
+        // Unaligned loads and stores each fit within their fixed-size array.
         unsafe {
             let value = _mm256_loadu_si256(sum.as_ptr().cast());
-            let quotient = _mm256_mulhi_epu16(value, inverse);
-            let average = if mean.identity {
-                value
-            } else if mean.exact {
-                _mm256_srl_epi16(quotient, mean.shift_or_remainder.0)
-            } else {
-                let left = _mm256_sub_epi16(value, _mm256_mullo_epi16(quotient, count));
-                _mm256_sub_epi16(quotient, _mm256_cmpgt_epi16(left, remainder))
-            };
-            let packed = _mm_packus_epi16(
-                _mm256_castsi256_si128(average),
-                _mm256_extracti128_si256::<1>(average),
-            );
-            _mm_storeu_si128(target.as_mut_ptr().cast(), packed);
             let a = _mm256_cvtepu8_epi16(_mm_loadu_si128(add.as_ptr().cast()));
             let b = _mm256_cvtepu8_epi16(_mm_loadu_si128(remove.as_ptr().cast()));
             _mm256_storeu_si256(
                 sum.as_mut_ptr().cast(),
                 _mm256_add_epi16(value, _mm256_sub_epi16(a, b)),
             );
+            if mean.identity {
+                return value;
+            }
+            let quotient = _mm256_mulhi_epu16(value, inverse);
+            if mean.exact {
+                _mm256_srl_epi16(quotient, mean.shift_or_remainder.0)
+            } else {
+                let left = _mm256_sub_epi16(value, _mm256_mullo_epi16(quotient, count));
+                _mm256_sub_epi16(quotient, _mm256_cmpgt_epi16(left, remainder))
+            }
         }
+    };
+    for (((sum, target), add), remove) in sums.iter_mut().zip(outputs).zip(adds).zip(removes) {
+        let ([first, last], []) = sum.as_chunks_mut::<4>() else {
+            unreachable!()
+        };
+        let ([a0, a1], []) = add.as_chunks::<16>() else {
+            unreachable!()
+        };
+        let ([b0, b1], []) = remove.as_chunks::<16>() else {
+            unreachable!()
+        };
+        let packed = _mm256_packus_epi16(update(first, a0, b0), update(last, a1, b1));
+        let ordered = _mm256_permute4x64_epi64::<0xd8>(packed);
+        // The output contains exactly 32 bytes.
+        unsafe { _mm256_storeu_si256(target.as_mut_ptr().cast(), ordered) };
     }
-    sums.len() * 4
+    sums.len() * 8
 }

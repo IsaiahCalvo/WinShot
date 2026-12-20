@@ -52,10 +52,11 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::Ocr,L"Capture text (OCR)", '4'}, {Action::Color,L"Pick screen color", '5'},
     {Action::Scroll,L"Scrolling capture", '6'},
     {Action::All,L"All-in-one\u2026", '7'}, {Action::Window,L"Capture window", '8'},
-    {Action::History,L"History\u2026", 0}, {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0}};
+    {Action::History,L"History\u2026", 0}, {Action::Previous,L"Capture previous region",0},
+    {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0}};
 
 constexpr UINT MenuTitle=40;
-constexpr UINT MenuOrder[]{1,8,2,7,5,0,3,4,6,0,9,10,0,11};
+constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,0,12};
 struct UserAcl {
     std::wstring sid;
     SECURITY_ATTRIBUTES attributes{sizeof(attributes)};
@@ -63,13 +64,12 @@ struct UserAcl {
         HANDLE raw{};
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) Check(HRESULT_FROM_WIN32(GetLastError()));
         Handle token(raw);
+        alignas(TOKEN_USER) BYTE storage[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]{};
         DWORD bytes{};
-        GetTokenInformation(token.value, TokenUser, nullptr, 0, &bytes);
-        std::vector<std::uint8_t> storage(bytes);
-        if (!GetTokenInformation(token.value, TokenUser, storage.data(), bytes, &bytes))
+        if (!GetTokenInformation(token.value,TokenUser,storage,sizeof(storage),&bytes))
             Check(HRESULT_FROM_WIN32(GetLastError()));
         PWSTR str{};
-        if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(storage.data())->User.Sid, &str))
+        if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(storage)->User.Sid, &str))
             Check(HRESULT_FROM_WIN32(GetLastError()));
         struct Local { HLOCAL value; ~Local() { LocalFree(value); } } cleanup{str};
         sid = str;
@@ -127,6 +127,7 @@ struct Tray {
     std::unique_ptr<Desktop> desktop;
     bool hotkeys[std::size(Commands)]{};
     NativeSettings options;
+    RECT previous{};
     HMENU menu{};
     ~Tray() {
         for (UINT i = 0; i < std::size(Commands); ++i)
@@ -184,10 +185,14 @@ struct Tray {
         }
         for (UINT i = 0; i < proposed.shortcuts.size(); ++i) {
             const auto key = proposed.shortcuts[i];
+            if (!key.key) continue;
             hotkeys[i] = RegisterHotKey(nullptr,i+1,key.modifiers|MOD_NOREPEAT,key.key) != FALSE;
             if (!hotkeys[i]) ++failed;
         }
         return failed;
+    }
+    Action HotkeyAction(WPARAM id) const {
+        return id>0 && id<=options.shortcuts.size() && hotkeys[id-1] ? Commands[id-1].action : Action::None;
     }
     void Error(const wchar_t* message) {
         if (!iconAdded) { pendingError = message; return; }
@@ -255,7 +260,16 @@ struct Tray {
                 desktop->Initialize();
                 desktop->Freeze(200, true);
             }
-            auto selection = action == Action::Fullscreen ? Selection{desktop->bounds, action} : Select(*desktop, action);
+            Selection selection;
+            if (action==Action::Fullscreen) selection={desktop->bounds,action};
+            else if (action==Action::Previous) {
+                const auto region=PreviousRegion(previous,desktop->bounds);
+                if (!IsRectEmpty(&region)) selection={region,Action::Region};
+                else Error(L"No previous capture region is available on this desktop.");
+            } else {
+                selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds));
+                if (selection.action!=Action::None && action!=Action::Color) previous=selection.area;
+            }
             switch (selection.action) {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
@@ -267,7 +281,7 @@ struct Tray {
             }
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
-                const auto text = Recognize(desktop->Crop(selection.area));
+                const auto text = RecognizeCapture(desktop->Crop(selection.area));
                 if (text.empty()) Error(L"No text found in the selection.");
                 else CopyText(window, text);
                 break;
@@ -449,7 +463,7 @@ struct PipeServer {
             DWORD read{};
             const bool received = GetOverlappedResult(pipe.value, &operation, &read, FALSE) &&
                 read == sizeof(command) && (command <= static_cast<DWORD>(Action::History) ||
-                command == static_cast<DWORD>(Action::Settings));
+                command == static_cast<DWORD>(Action::Settings) || command == static_cast<DWORD>(Action::Previous));
             DisconnectNamedPipe(pipe.value);
             BeginConnect();
             return received ? static_cast<Action>(command) : Action::None;
@@ -461,6 +475,37 @@ struct PipeServer {
 };
 }
 
+void TestShortcutBinding(PCWSTR base,UINT index,Action expected) {
+    const auto path=std::wstring(base)+L".shortcut.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    auto settings=DefaultSettings();
+    settings.shortcuts.fill({});
+    const Shortcut shortcut{MOD_CONTROL|MOD_ALT|MOD_SHIFT,VK_F13+index};
+    settings.shortcuts[index]=shortcut;
+    WriteSettingsFile(path,settings);
+    Tray tray;
+    tray.options=ReadSettingsFile(path);
+    const auto id=index+1;
+    if (tray.options.shortcuts!=settings.shortcuts || tray.RegisterShortcuts(tray.options) ||
+        tray.HotkeyAction(id)!=expected) Check(E_FAIL);
+    // Windows denies this chord to a second registration while the tray owns it.
+    struct Conflict {
+        HWND window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+        ~Conflict() { if (window) DestroyWindow(window); }
+    } other;
+    if (!other.window) Check(E_FAIL);
+    if (RegisterHotKey(other.window,1,shortcut.modifiers,shortcut.key)) Check(E_FAIL);
+    settings.shortcuts[index]={};
+    WriteSettingsFile(path,settings);
+    tray.options=ReadSettingsFile(path);
+    if (tray.options.shortcuts[index].key || tray.RegisterShortcuts(tray.options) ||
+        tray.HotkeyAction(id)!=Action::None || !RegisterHotKey(other.window,1,shortcut.modifiers,shortcut.key)) Check(E_FAIL);
+    settings.shortcuts[index]=shortcut;
+    WriteSettingsFile(path,settings);
+    tray.options=ReadSettingsFile(path);
+    if (tray.RegisterShortcuts(tray.options)!=1 || tray.HotkeyAction(id)!=Action::None) Check(E_FAIL);
+    if (!UnregisterHotKey(other.window,1)) Check(E_FAIL);
+}
 Action ParseAction(std::wstring command) {
     if (_wcsnicmp(command.c_str(), L"winshot://", 10) == 0) command.erase(0, 10);
     if (command.starts_with(L"--")) command.erase(0, 2);
@@ -469,7 +514,7 @@ Action ParseAction(std::wstring command) {
         {L"region",Action::Region},{L"window",Action::Window},{L"fullscreen",Action::Fullscreen},
         {L"all",Action::All},{L"all-in-one",Action::All},{L"ocr",Action::Ocr},
         {L"record",Action::Record},{L"color",Action::Color},{L"scroll",Action::Scroll},
-        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"settings",Action::Settings}};
+        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"previous",Action::Previous},{L"settings",Action::Settings}};
     for (const auto& [name, action] : actions) if (_wcsicmp(command.c_str(), name.data()) == 0) return action;
     if (!command.empty()) Check(E_INVALIDARG);
     return Action::None;
@@ -546,9 +591,8 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
             MSG message{};
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
                 if (message.message == WM_QUIT) return 0;
-                if (message.message == WM_HOTKEY && !message.hwnd && message.wParam > 0 &&
-                    message.wParam <= std::size(Commands)) {
-                    tray.Dispatch(Commands[message.wParam-1].action);
+                if (message.message == WM_HOTKEY && !message.hwnd) {
+                    tray.Dispatch(tray.HotkeyAction(message.wParam));
                     continue;
                 }
                 TranslateMessage(&message);

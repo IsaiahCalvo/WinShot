@@ -8,7 +8,17 @@ public func openFeatures(_ context: UnsafeMutableRawPointer) -> UnsafeMutableRaw
     let address = UInt(bitPattern: context)
     let result = MainActor.assumeIsolated {
         let startup = Unmanaged<StartupContext>.fromOpaque(UnsafeMutableRawPointer(bitPattern: address)!).takeUnretainedValue()
-        return UInt(bitPattern: Unmanaged.passRetained(WinShotApp(startup: startup)).toOpaque())
+        let arguments = ProcessInfo.processInfo.arguments
+        let store: LocalStore
+        if arguments.contains("--benchmark-no-hotkeys"), let index = arguments.firstIndex(of: "--ready-file"),
+           arguments.indices.contains(index + 1) {
+            let directory = URL(fileURLWithPath: arguments[index + 1]).deletingLastPathComponent()
+                .appendingPathComponent("benchmark-settings", isDirectory: true)
+            store = LocalStore(directory: directory)
+        } else {
+            store = LocalStore()
+        }
+        return UInt(bitPattern: Unmanaged.passRetained(WinShotApp(startup: startup, store: store)).toOpaque())
     }
     return UnsafeMutableRawPointer(bitPattern: result)!
 }

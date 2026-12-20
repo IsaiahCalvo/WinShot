@@ -167,6 +167,23 @@ void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pi
     WriteLocalFile(path, bytes.data(), bytes.size());
 }
 
+void TestGifLoops() {
+    const Image frame{1,1,{0,0,255,255}};
+    constexpr BYTE signature[]{0x21,0xFF,11,'N','E','T','S','C','A','P','E','2','.','0'};
+    for (const UINT plays : {1u,0u,4u,514u}) {
+        const auto bytes = EncodeGif({{0,3}},plays,[&](UINT) -> const Image& { return frame; });
+        const auto block = std::search(bytes.begin(),bytes.end(),std::begin(signature),std::end(signature));
+        if (plays == 1) {
+            if (block != bytes.end()) Check(E_FAIL);
+            continue;
+        }
+        if (bytes.end()-block < 19) Check(E_FAIL);
+        const UINT repeats = plays ? plays-1 : 0;
+        const BYTE expected[]{3,1,BYTE(repeats),BYTE(repeats>>8),0};
+        if (!std::equal(std::begin(expected),std::end(expected),block+std::size(signature))) Check(E_FAIL);
+    }
+}
+
 void TestGifEdit(const wchar_t* base) {
     const auto sequence = Timeline(2, 5, 24, true);
     const UINT expected[]{2, 3, 4, 5, 4, 3};

@@ -243,7 +243,7 @@ pub(super) fn paint_mosaic(image: &mut Image, area: Rect, small: &mut Image) -> 
     let small_area = small.view().bounds();
     let source = Bitmap::new(small_area.width, small_area.height, Some(&mut small.data))?;
     let (width, height) = (image.width as i32, image.height as i32);
-    let mut destination = Bitmap::new(width, height, Some(&mut image.data))?;
+    let mut destination = Bitmap::new(width, height, Some(image.as_bytes_mut()))?;
     draw(&mut destination, area, &source, small_area, 5, false, true) // NearestNeighbor
 }
 

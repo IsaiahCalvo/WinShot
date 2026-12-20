@@ -16,6 +16,7 @@
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <commdlg.h>
+#include <wincodec.h>
 #include <wrl/implements.h>
 #include <algorithm>
 #include <array>
@@ -47,11 +48,11 @@ struct MediaFoundation {
     ~MediaFoundation() { MFShutdown(); }
 };
 
-void VideoType(IMFMediaType* type, const GUID& format, UINT width, UINT height) {
+void VideoType(IMFMediaType* type, const GUID& format, UINT width, UINT height, UINT rate) {
     Check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
     Check(type->SetGUID(MF_MT_SUBTYPE, format));
     Check(MFSetAttributeSize(type, MF_MT_FRAME_SIZE, width, height));
-    Check(MFSetAttributeRatio(type, MF_MT_FRAME_RATE, Rate, 1));
+    Check(MFSetAttributeRatio(type, MF_MT_FRAME_RATE, rate, 1));
     Check(MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
     Check(type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
 }
@@ -171,13 +172,13 @@ struct Encoder {
     std::vector<OutputView> outputViews;
     ComPtr<IMFSinkWriter> writer;
     DWORD stream{}, audioStream{MAXDWORD};
-    UINT width{}, height{};
+    UINT width{}, height{}, rate{};
     UINT64 audioFrames{};
     bool hardware{};
     EncodeResult* profile{};
 
-    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio)
-        : gpu(device), width(w), height(h) {
+    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate)
+        : gpu(device), width(w), height(h), rate(fps) {
         ComPtr<ID3D11DeviceContext> immediate;
         gpu->GetImmediateContext(&immediate);
         Check(gpu.As(&video));
@@ -186,7 +187,7 @@ struct Encoder {
         Check(immediate.As(&threads));
         threads->SetMultithreadProtected(TRUE);
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            {Rate, 1}, w, h, {Rate, 1}, w, h, D3D11_VIDEO_USAGE_OPTIMAL_SPEED};
+            {rate, 1}, w, h, {rate, 1}, w, h, D3D11_VIDEO_USAGE_OPTIMAL_SPEED};
         Check(video->CreateVideoProcessorEnumerator(&desc, &enumerator));
         Check(video->CreateVideoProcessor(enumerator.Get(), 0, &processor));
         context->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
@@ -207,9 +208,9 @@ struct Encoder {
         ComPtr<IMFMediaType> output, input;
         Check(MFCreateMediaType(&output));
         Check(MFCreateMediaType(&input));
-        VideoType(output.Get(), MFVideoFormat_H264, w, h);
+        VideoType(output.Get(), MFVideoFormat_H264, w, h,rate);
         Check(output->SetUINT32(MF_MT_AVG_BITRATE, w * h * 3));
-        VideoType(input.Get(), MFVideoFormat_NV12, w, h);
+        VideoType(input.Get(), MFVideoFormat_NV12, w, h,rate);
         Check(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&allocator)));
         Check(allocator->SetDirectXManager(manager.Get()));
         ComPtr<IMFAttributes> pool;
@@ -297,8 +298,8 @@ struct Encoder {
         Check(context->VideoProcessorBlt(processor.Get(), outputView->view.Get(), static_cast<UINT>(index), 1, &source));
         if (profile) profile->gpuConversionSubmitMs += Milliseconds(blit);
         Check(buffer->SetCurrentLength(width * height * 3 / 2));
-        Check(sample->SetSampleTime(TimeAt(index, Rate)));
-        Check(sample->SetSampleDuration(TimeAt(index + 1, Rate) - TimeAt(index, Rate)));
+        Check(sample->SetSampleTime(TimeAt(index, rate)));
+        Check(sample->SetSampleDuration(TimeAt(index + 1, rate) - TimeAt(index, rate)));
         const auto write = profile ? Now() : Clock{};
         Check(writer->WriteSample(stream, sample.Get()));
         if (profile) profile->videoWriterMs += Milliseconds(write);
@@ -805,6 +806,58 @@ EncodeResult TestRecorder(const wchar_t* path, unsigned frames) {
     return result;
 }
 
+void TestConfiguredRecording(ID3D11Device* device,PCWSTR base,bool gif) {
+    const auto stem=std::wstring(base)+L".cadence";
+    const auto config=stem+L".ini", video=stem+L".mp4", output=stem+L".gif";
+    struct Delete {
+        const std::wstring &config,&video,&output;
+        ~Delete() { DeleteFileW(config.c_str()); DeleteFileW(video.c_str()); DeleteFileW(output.c_str()); }
+    } remove{config,video,output};
+    auto settings=DefaultSettings();
+    const auto texture=Texture(device,128,96,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_RENDER_TARGET);
+    for (const auto option : {0u,1u}) {
+        if (gif) settings.gifRate=option;
+        else settings.recordingRate=option;
+        WriteSettingsFile(config,settings);
+        const auto rate=RecordingFps(ReadSettingsFile(config),gif);
+        const UINT expected=gif ? (option ? 6u : 12u) : (option ? 30u : 60u);
+        if (rate!=expected) Check(E_FAIL);
+        DeleteFileW(video.c_str());
+        {
+            const auto sourceRate=gif ? Rate : rate;
+            Encoder encoder(device,video.c_str(),128,96,false,sourceRate);
+            const auto frame=encoder.InputView(texture.Get());
+            for (UINT i=0;i<sourceRate;++i) encoder.Frame(frame.Get(),i);
+            encoder.Finish();
+        }
+        const auto info=InspectVideo(video.c_str());
+        if (!gif) {
+            if (info.fps!=expected*info.denominator || std::abs(info.duration-MediaSecond)>10000)
+                Check(HRESULT_FROM_WIN32(ERROR_INVALID_TIME));
+            continue;
+        }
+        ConvertVideoToGif(video.c_str(),output.c_str(),rate,rate);
+        if (GifFile(output.c_str()).Count()!=expected) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmapDecoder> decoder;
+        Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+        Check(factory->CreateDecoderFromFilename(output.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+        unsigned duration{};
+        for (UINT i=0;i<expected;++i) {
+            ComPtr<IWICBitmapFrameDecode> frame;
+            ComPtr<IWICMetadataQueryReader> metadata;
+            PROPVARIANT delay{};
+            Check(decoder->GetFrame(i,&frame));
+            Check(frame->GetMetadataQueryReader(&metadata));
+            Check(metadata->GetMetadataByName(L"/grctlext/Delay",&delay));
+            const unsigned ticks=delay.vt==VT_UI2 ? delay.uiVal : 0;
+            PropVariantClear(&delay);
+            if (!ticks) Check(E_FAIL);
+            duration+=ticks;
+        }
+        if (duration!=100) Check(HRESULT_FROM_WIN32(ERROR_INVALID_TIME));
+    }
+}
 void TestRecordingAspects() {
     static_assert(std::size(AspectNames) == 14 && std::size(Ratios) == std::size(AspectNames));
     const RECT bounds{-1920, -200, 0, 880}, selected{-1400, -150, -435, 610};
@@ -853,12 +906,16 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     dialog.lpstrDefExt = hud.gif ? L"gif" : L"mp4";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
+    const auto& options=Settings();
+    const auto rate=hud.gif ? Rate : RecordingFps(options,false);
+    const auto gifRate=RecordingFps(options,true);
+    const auto gifFrameLimit=std::min(833ULL*rate,10000ULL*rate/gifRate);
     do {
     hud.restart = hud.paused = false;
     std::unique_ptr<Loopback> audio;
     if (!hud.gif && (hud.options[0] || hud.options[1])) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
     RecordingFile output(path);
-    Encoder encoder(base->device.Get(), output.temporary.c_str(), Width(area), Height(area), bool(audio));
+    Encoder encoder(base->device.Get(), output.temporary.c_str(), Width(area), Height(area), bool(audio),rate);
     auto frame = Texture(base->device.Get(), Width(area), Height(area), DXGI_FORMAT_B8G8R8A8_UNORM,
         D3D11_BIND_RENDER_TARGET);
     auto frameInput = encoder.InputView(frame.Get());
@@ -899,7 +956,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     UINT64 index{};
     Clock epoch = Now();
     auto queue = [&] {
-        const double due = 1000.0 * double(index) / Rate;
+        const double due = 1000.0 * double(index) / rate;
         LARGE_INTEGER delay{};
         delay.QuadPart = -std::max(1LL, static_cast<LONGLONG>((due - Milliseconds(epoch)) * 10000));
         if (!SetWaitableTimer(timer.value, &delay, 0, nullptr, nullptr, FALSE))
@@ -963,28 +1020,31 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
             labels.draw->SetTarget(nullptr);
             Check(drawn);
         }
-        const auto dueIndex = static_cast<UINT64>(Milliseconds(epoch) * Rate / 1000);
+        const auto dueIndex = static_cast<UINT64>(Milliseconds(epoch) * rate / 1000);
         if (dueIndex > index + 2) index = dueIndex;
         encoder.Frame(frameInput.Get(), index++);
-        const auto seconds=unsigned(index/Rate);
+        const auto seconds=unsigned(index/rate);
         if (seconds!=hud.seconds) { hud.seconds=seconds; RefreshHud(hud); }
-        if (hud.gif && index>=833ULL*Rate) hud.closed=true;
-        if (audio) audio->Drain(encoder, index * AudioRate / Rate);
+        if (hud.gif && index>=gifFrameLimit) hud.closed=true;
+        if (audio) audio->Drain(encoder, index * AudioRate / rate);
     }
     if (audio && !paused) {
-        if (!hud.restart) audio->Drain(encoder, index * AudioRate / Rate, true);
+        if (!hud.restart) audio->Drain(encoder, index * AudioRate / rate, true);
         audio->Stop();
     }
     encoder.Finish();
     if (index && !hud.restart && !hud.discard) {
         ShowWindow(hud.window,SW_HIDE);
-        if (hud.gif) ConvertVideoToGif(output.temporary.c_str(),path,UINT((index+4)/5),12);
+        if (hud.gif) {
+            const auto count=UINT(std::min(10000ULL,(index*gifRate+rate-1)/rate));
+            ConvertVideoToGif(output.temporary.c_str(),path,count,gifRate);
+        }
         else output.Commit(path);
         RememberLocalFile(path);
         const auto& actions=Settings().recording;
         if (actions[1]) CopyFileList(owner,{path});
         if (actions[0]) {
-            auto preview=hud.gif ? GifFile(path).Frame(0) : VideoFrame(path,0);
+            auto preview=VideoFrame(hud.gif ? output.temporary.c_str() : path,0);
             RecordingCard(std::move(preview),path);
         }
         if (actions[3]) EditMediaFile(path,false);

@@ -112,61 +112,12 @@ impl<'a> View<'a> {
 
     pub fn resize(self, width: u32, height: u32) -> Result<Image> {
         let mut output = Image::new(width, height)?;
-        let coord = |i: usize, length: usize, dest: u32| {
-            let x = ((i as f64 + 0.5) * length as f64 / f64::from(dest) - 0.5)
-                .clamp(0.0, (length - 1) as f64);
-            (x as usize, (x as usize + 1).min(length - 1), x.fract())
-        };
-        // Keep coefficient storage bounded for extremely wide, short images.
-        let columns: Vec<_> = (0..(width as usize).min(65_536))
-            .map(|i| coord(i, self.width, width))
-            .collect();
-        for y in 0..height as usize {
-            let (y0, y1, fy) = coord(y, self.height, height);
-            let (row0, row1) = (self.row(y0), self.row(y1));
-            let read =
-                |row: &[u8], x: usize| -> [u8; 4] { row[4 * x..4 * x + 4].try_into().unwrap() };
-            let remaining = columns.len()..width as usize;
-            let coordinates = columns
-                .iter()
-                .copied()
-                .chain(remaining.map(|x| coord(x, self.width, width)));
-            for (out, (x0, x1, fx)) in output.row_mut(y).chunks_exact_mut(4).zip(coordinates) {
-                let samples = [
-                    read(row0, x0),
-                    read(row0, x1),
-                    read(row1, x0),
-                    read(row1, x1),
-                ];
-                let [a, b, c, d] = samples;
-                if a == b && a == c && a == d {
-                    out.copy_from_slice(if a[3] == 0 { &[0; 4] } else { &a });
-                    continue;
-                }
-                let [wa, wb, wc, wd] = [
-                    (1.0 - fx) * (1.0 - fy),
-                    fx * (1.0 - fy),
-                    (1.0 - fx) * fy,
-                    fx * fy,
-                ];
-                let [aa, ab, ac, ad] = [a[3], b[3], c[3], d[3]].map(f64::from);
-                let alpha = aa * wa + ab * wb + ac * wc + ad * wd;
-                let channel = |i: usize| {
-                    ((f64::from(a[i]) * aa * wa
-                        + f64::from(b[i]) * ab * wb
-                        + f64::from(c[i]) * ac * wc
-                        + f64::from(d[i]) * ad * wd)
-                        / alpha)
-                        .round() as u8
-                };
-                let pixel = if alpha > 0.0 {
-                    [channel(0), channel(1), channel(2), alpha.round() as u8]
-                } else {
-                    [0; 4]
-                };
-                out.copy_from_slice(&pixel);
-            }
-        }
+        winshot_kernels::resize_bilinear(
+            self.data,
+            [self.width, self.height, self.stride],
+            &mut output.data,
+            [width as usize, height as usize],
+        );
         Ok(output)
     }
 
@@ -228,11 +179,51 @@ fn image_len(width: u32, height: u32) -> Result<usize> {
     Ok(bytes as usize)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Image {
     width: u32,
     height: u32,
     data: Vec<u8>,
+    project_png: std::sync::OnceLock<Box<[u8]>>,
+}
+
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.data == other.data
+    }
+}
+impl Eq for Image {}
+
+impl std::fmt::Debug for Image {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Image")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("data", &self.data)
+            .finish()
+    }
+}
+
+impl Clone for Image {
+    fn clone(&self) -> Self {
+        #[cfg(windows)]
+        let data = winshot_kernels::clone_pixels(
+            &self.data,
+            workers_for(self.data.len(), self.height as usize, 4 * 1024 * 1024, 6),
+        );
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let data = winshot_kernels::clone_pixels(
+            &self.data,
+            workers_for(self.data.len(), self.height as usize, 8 * 1024 * 1024, 2),
+        );
+        #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+        let data = self.data.clone();
+        Self {
+            width: self.width,
+            height: self.height,
+            data,
+            project_png: Default::default(),
+        }
+    }
 }
 
 impl Image {
@@ -241,6 +232,7 @@ impl Image {
             width,
             height,
             data: vec![0; image_len(width, height)?],
+            project_png: Default::default(),
         })
     }
 
@@ -252,6 +244,7 @@ impl Image {
             width,
             height,
             data,
+            project_png: Default::default(),
         })
     }
 
@@ -266,7 +259,7 @@ impl Image {
 
     pub fn row_mut(&mut self, y: usize) -> &mut [u8] {
         let stride = self.width as usize * 4;
-        &mut self.data[y * stride..(y + 1) * stride]
+        &mut self.as_bytes_mut()[y * stride..(y + 1) * stride]
     }
 
     pub fn set(&mut self, x: usize, y: usize, pixel: [u8; 4]) {
@@ -274,7 +267,20 @@ impl Image {
     }
 
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
+        self.project_png.take();
         &mut self.data
+    }
+
+    pub(crate) fn cached_project_png(&self) -> Option<&[u8]> {
+        self.project_png.get().map(Box::as_ref)
+    }
+
+    pub(crate) fn cache_project_png(&self, png: &[u8]) {
+        // Annotation-only edits share their source images. Retain small encodings
+        // without doubling storage for poorly compressible or large images.
+        if png.len() <= (self.data.len() / 8).clamp(512, 256 * 1024) {
+            let _ = self.project_png.get_or_init(|| png.into());
+        }
     }
 
     pub(crate) fn append_rows(&mut self, rows: View<'_>) -> Result<()> {
@@ -286,6 +292,7 @@ impl Image {
             .checked_add(rows.height as u32)
             .ok_or(Error::Limit)?;
         image_len(self.width, height)?;
+        self.project_png.take();
         if let Some(packed) = rows.packed_bytes() {
             self.data.extend_from_slice(packed);
         } else {
@@ -332,10 +339,16 @@ impl Image {
 
     fn fast_blur(&mut self, rect: Rect, radius: usize, passes: usize) -> Result<()> {
         let (width, height) = (rect.width as usize, rect.height as usize);
-        let workers = workers_for(width * height * 4, height, 512 * 1024, 12);
+        let workers = workers_for(
+            width * height * 4,
+            height,
+            512 * 1024,
+            if cfg!(windows) { 6 } else { 12 },
+        );
+        let stride = self.width as usize * 4;
         winshot_kernels::blur(
-            &mut self.data,
-            self.width as usize * 4,
+            self.as_bytes_mut(),
+            stride,
             [rect.x as usize, rect.y as usize, width, height],
             radius,
             passes,
@@ -486,9 +499,10 @@ impl Image {
             let stride = self.width as usize * 4;
             let y0 = r.y as usize;
             let height = r.height as usize;
-            let target = &mut self.data[y0 * stride..(y0 + height) * stride];
-            let workers = workers_for(span * height * 4, height, 2 * 1024 * 1024, 6);
+            let target = &mut self.as_bytes_mut()[y0 * stride..(y0 + height) * stride];
+            let workers = workers_for(span * height * 4, height, 2 * 1024 * 1024, 4);
             let rows = height.div_ceil(workers);
+            let small = small.view();
             let paint = |part: &mut [u8], top| {
                 let mut previous = usize::MAX;
                 let mut expanded = &[][..];
@@ -500,7 +514,7 @@ impl Image {
                         dst.copy_from_slice(expanded);
                         continue;
                     }
-                    let (src, _) = small.view().row(sy).as_chunks::<4>();
+                    let (src, _) = small.row(sy).as_chunks::<4>();
                     let (pixels, _) = dst.as_chunks_mut::<4>();
                     let mut start = 0;
                     for (&pixel, &end) in src.iter().zip(&columns) {
@@ -701,6 +715,28 @@ mod tests {
         let decoded = winshot_kernels::read_project_png(&encoded, width as usize, height as usize);
         assert_eq!(decoded.as_deref(), Some(image.data.as_slice()));
         assert_eq!(decode_other_png(&encoded).unwrap(), image);
+    }
+
+    #[test]
+    fn project_png_up_filter_handles_nonzero_overlapping_rows() {
+        let (width, height) = (19, 41);
+        let rgba: Vec<_> = (0..width * height * 4)
+            .map(|i| (i * 137 + i / 7) as u8)
+            .collect();
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_filter(png::Filter::Up);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&rgba)
+                .unwrap();
+        }
+        let expected = decode_other_png(&encoded).unwrap();
+        let decoded = winshot_kernels::read_project_png(&encoded, width as usize, height as usize);
+        assert_eq!(decoded.as_deref(), Some(expected.data.as_slice()));
     }
 
     #[test]

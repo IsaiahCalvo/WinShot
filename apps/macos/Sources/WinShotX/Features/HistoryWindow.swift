@@ -216,7 +216,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) { updateStatus() }
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        updateStatus()
+        if previewPanel?.isVisible == true { previewSelection(activate: false) }
+    }
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateStatus() }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
         let card = collectionView.makeItem(withIdentifier: HistoryCard.identifier, for: path) as! HistoryCard
@@ -256,21 +259,27 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private func openSelection() {
         if let first = selection.first { open(store.url(for: first)) }
     }
-    private func previewSelection() {
+    private func previewSelection(activate: Bool = true) {
         guard let item = selection.first else { return }
         let url = store.url(for: item)
-        guard let image = NSImage(contentsOf: url) else { open(url); return }
+        guard let image = NSImage(contentsOf: url) else {
+            if activate { open(url) } else { previewPanel?.orderOut(nil) }
+            return
+        }
         let size = image.size
         let scale = min(1, 760 / max(1, size.width), 540 / max(1, size.height))
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale),
-                            styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        let rect = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        let panel = previewPanel ?? NSPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
+                                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.setContentSize(rect.size)
         panel.title = Self.label(item)
         let preview = NSImageView(image: image)
         preview.imageScaling = .scaleProportionallyUpOrDown
         panel.contentView = preview
         panel.center()
         previewPanel = panel
-        panel.makeKeyAndOrderFront(nil)
+        if activate { panel.makeKeyAndOrderFront(nil) }
     }
     private var previewPanel: NSPanel?
 

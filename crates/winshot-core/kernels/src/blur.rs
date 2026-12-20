@@ -5,6 +5,13 @@ mod neon;
 #[path = "fast_blur_x86.rs"]
 mod x86;
 
+use std::sync::RwLock;
+
+// Retain one set of bands for repeated large editor previews on Windows.
+// Concurrent calls take separate scratch and hold the mutex only to swap it.
+#[cfg(windows)]
+static SCRATCH: std::sync::Mutex<Vec<RwLock<Band>>> = std::sync::Mutex::new(Vec::new());
+
 #[derive(Clone, Copy)]
 struct View<'a> {
     data: &'a [u8],
@@ -37,9 +44,14 @@ pub fn blur(
     let horizontal = Reciprocals::new(width, radius);
     let vertical = Reciprocals::new(height, radius);
     let count = height.div_ceil(rows);
-    let bands: Vec<_> = (0..count)
-        .map(|_| std::sync::RwLock::new(Band::default()))
-        .collect();
+    let mut bands: Vec<RwLock<Band>> = Vec::new();
+    #[cfg(windows)]
+    let reuse = (8 * 1024 * 1024..=32 * 1024 * 1024).contains(&(row_bytes * height));
+    #[cfg(windows)]
+    if reuse {
+        bands = std::mem::take(&mut *SCRATCH.lock().unwrap());
+    }
+    bands.resize_with(count, RwLock::default);
     let ready = std::sync::Barrier::new(count);
     let target = &mut image[top * stride..(top + height) * stride];
     let run = |part: &mut [u8], index: usize| {
@@ -49,7 +61,7 @@ pub fn blur(
         let halo_end = (start + part_rows + vertical.radius).min(height);
         let needed = &bands[halo_start / rows..halo_end.div_ceil(rows)];
         let mut guards = Vec::with_capacity(needed.len());
-        let mut repeats = Vec::with_capacity(part_rows);
+        let mut repeats = Vec::with_capacity(part_rows + 1);
         let mut row_pointers = Vec::with_capacity(needed.len() * rows);
         #[cfg(target_arch = "x86_64")]
         let avx2 = std::arch::is_x86_feature_detected!("avx2");
@@ -63,16 +75,23 @@ pub fn blur(
             );
             ready.wait();
             guards.extend(needed.iter().map(|band| band.read().unwrap()));
+            if pass + 1 != passes {
+                // Readers pin this pass before any worker can publish the next one.
+                // After that, each writer waits only for readers of its own band.
+                ready.wait();
+            }
             {
                 for band in &guards {
                     row_pointers.extend(
                         band.indices
                             .iter()
-                            .map(|&i| std::ptr::from_ref(&band.data[i..i + row_bytes])),
+                            .map(|&i| band.data[i..i + row_bytes].as_ptr()),
                     );
                 }
                 // Every referenced band is read-locked until down_rows returns.
-                let source = |y: usize| unsafe { &*row_pointers[y] };
+                let source = |y: usize| unsafe {
+                    std::slice::from_raw_parts(row_pointers[y], row_bytes)
+                };
                 down_rows(
                     source,
                     halo_start / rows * rows,
@@ -89,12 +108,25 @@ pub fn blur(
             }
             row_pointers.clear();
             guards.clear();
-            if pass + 1 != passes {
-                ready.wait();
-            }
         }
     };
     crate::run_stripes(target, rows * stride, &run);
+    #[cfg(windows)]
+    if reuse {
+        let capacity: usize = bands
+            .iter_mut()
+            .map(|band| {
+                let band = band.get_mut().unwrap();
+                band.data.capacity() + band.indices.capacity() * size_of::<usize>()
+            })
+            .sum();
+        if capacity <= 34 * 1024 * 1024 {
+            let mut cached = SCRATCH.lock().unwrap();
+            if cached.is_empty() {
+                *cached = bands;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -118,23 +150,27 @@ impl Band {
         self.indices.clear();
         self.indices.reserve(rows);
         let mut previous = &[][..];
-        let mut index = 0;
+        let mut end = 0;
+        #[cfg(target_arch = "x86_64")]
+        let mean = x86::Mean::new(2 * scale.radius + 1);
         for y in top..top + rows {
             let row = &source.row(y)[offset..offset + bytes];
             if row != previous {
-                index = self.indices.last().map_or(0, |i| i + bytes);
-                let end = index + bytes;
+                let start = end;
+                end += bytes;
                 if end > self.data.len() {
                     self.data.resize(end, 0);
                 }
                 across_row(
                     row,
-                    &mut self.data[index..end],
+                    &mut self.data[start..end],
                     scale,
+                    #[cfg(target_arch = "x86_64")]
+                    &mean,
                 );
                 previous = row;
             }
-            self.indices.push(index);
+            self.indices.push(end - bytes);
         }
     }
 }
@@ -176,9 +212,10 @@ fn across_row(
     src: &[u8],
     dst: &mut [u8],
     scale: &Reciprocals,
+    #[cfg(target_arch = "x86_64")] mean: &x86::Mean,
 ) {
     #[cfg(target_arch = "x86_64")]
-    x86::across(src, dst, scale);
+    x86::across(src, dst, scale, mean);
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     unsafe {
         neon::across(src, dst, scale)
@@ -218,6 +255,9 @@ fn down_rows<'a>(
     let r = scale.radius;
     let height = scale.values.len();
     // Keep the running sums and the three hot row segments in L1.
+    #[cfg(target_arch = "x86_64")]
+    const TILE: usize = 512 * 4;
+    #[cfg(not(target_arch = "x86_64"))]
     const TILE: usize = 256 * 4;
     let rows = target.len() / stride;
     #[cfg(target_arch = "x86_64")]
@@ -232,6 +272,9 @@ fn down_rows<'a>(
             && scale.values[y] == scale.values[y - 1]
             && source(y + r - source_top).as_ptr() == source(y - r - 1 - source_top).as_ptr()
     }));
+    // An identical window on both sides of a row needs neither an output
+    // nor a sum update. A single sentinel covers the final row of each band.
+    repeats.push(false);
     for left in (0..bytes).step_by(TILE) {
         let span = TILE.min(bytes - left);
         let mut sums = [0u64; TILE / 4];
@@ -242,19 +285,25 @@ fn down_rows<'a>(
                 *sum += expand(input);
             }
         }
-        let mut remaining = &mut *target;
         let mut previous: &[u8] = &[];
         let mut reusable = false;
-        for (y, &repeat) in (top..top + rows).zip(repeats.iter()) {
+        for (index, (out, pair)) in target
+            .chunks_exact_mut(stride)
+            .zip(repeats.windows(2))
+            .enumerate()
+        {
+            let repeat = pair[0];
+            if repeat && pair[1] {
+                continue;
+            }
+            let y = top + index;
             let factor = scale.values[y];
-            let (out, tail) = remaining.split_at_mut(stride);
-            remaining = tail;
             let start = offset + left;
             let outputs = &mut out[start..start + span];
             let add = (y + 1 < top + rows && y + r + 1 < height).then(|| row(y + r + 1));
             let remove = (y + 1 < top + rows && y >= r).then(|| row(y - r));
-            let unchanged =
-                matches!((add, remove), (Some(a), Some(b)) if a.as_ptr() == b.as_ptr() || a == b);
+            let unchanged = pair[1]
+                || matches!((add, remove), (Some(a), Some(b)) if a.as_ptr() == b.as_ptr() || a == b);
             if unchanged && repeat {
                 continue;
             }

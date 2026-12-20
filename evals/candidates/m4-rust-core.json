@@ -2,84 +2,84 @@
   "schema_version": 1,
   "platform": "rust",
   "comparison_track": "rust-m4",
-  "version": "WinShot X shared Rust core Round 5 on Apple M4",
+  "version": "WinShot X shared Rust core Round 6 on Apple M4",
   "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
   "limitations": [
-    "Round 5 timings use the median of three run medians on this Mac. Round 3 values come from the earlier M4 handoff, which does not specify its OS build or source revision.",
+    "Round 6 timings use the median of three run medians on this Mac. Round 3 values come from the earlier M4 handoff, which does not specify its OS build or source revision.",
     "The Dell XPS uses separate workloads and runs. Two Windows-only GDI+ tests are excluded on macOS."
   ],
   "observations": {
     "qr_decode": {
-      "value": 0.249,
+      "value": 0.142,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "qr-decode",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "seeded_mosaic_4k": {
-      "value": 1.613,
+      "value": 1.378,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-mosaic",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "scroll_stitch": {
-      "value": 0.13,
+      "value": 0.11,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "scroll-stitch",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "webp_4k": {
-      "value": 0.764,
+      "value": 0.617,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-webp",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "project_1080p_save": {
-      "value": 1.105,
+      "value": 0.01,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p-project-save",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "project_save_reload": {
-      "value": 1.875,
+      "value": 0.684,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project-save-and-reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "blur_4k": {
-      "value": 6.689,
+      "value": 5.86,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-blur",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "arm64_dylib_size": {
-      "value": 654.375,
+      "value": 654.28125,
       "unit": "KiB",
       "statistic": "total",
       "profile": "arm64-dynamic-library-size",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "shared_fixtures_passed": {
       "value": 86,
@@ -88,7 +88,7 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "shared_fixtures_total": {
       "value": 86,
@@ -97,88 +97,88 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "seeded_mosaic_4k_in_place": {
-      "value": 0.937,
+      "value": 0.808,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-mosaic-in-place",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "project_1080p_reload": {
-      "value": 0.764,
+      "value": 0.669,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p-project-reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "blur_4k_in_place": {
-      "value": 7.031,
+      "value": 6.434,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-blur-in-place",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "clone_4k": {
-      "value": 0.806,
+      "value": 0.677,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4k-clone",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "project_8x7": {
-      "value": 0.013,
+      "value": 0.011,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "8x7-project-save-and-reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "rust_release_tests_passed": {
-      "value": 79,
+      "value": 117,
       "unit": "tests",
       "statistic": "count",
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "rust_release_tests_total": {
-      "value": 79,
+      "value": 117,
       "unit": "tests",
       "statistic": "count",
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "xctests_passed": {
-      "value": 80,
+      "value": 121,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "xctests_total": {
-      "value": 80,
+      "value": 121,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     },
     "rust_check_warnings": {
       "value": 0,
@@ -187,69 +187,74 @@
       "profile": "rust-core-release-test-suite",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 5 Mac mini M4 benchmark and native test handoff"
+      "evidence": "Round 6 Mac mini M4 benchmark and native test handoff"
     }
   },
   "os_build": "25D125",
   "rustc": "1.100.1",
   "swift": "6.3.3",
-  "base_commit": "05dcdaea",
-  "patch_sha256": "780a8cd5e3281277304e0f71ed4109ae16bc3447e6518c37982c4396893ee728",
+  "base_commit": "74003c4d",
+  "patch_sha256": "c41c7fbdaf0c4bf2273bcb2e906bb77e25e004cb955e12a71d6959f856f1ccd6",
   "run_medians_ms": {
     "qr_decode": [
-      0.241,
-      0.25,
-      0.249
+      0.137,
+      0.142,
+      0.142
     ],
     "seeded_mosaic_4k": [
-      1.613,
-      1.729,
-      1.592
+      1.378,
+      1.37,
+      1.392
     ],
     "seeded_mosaic_4k_in_place": [
-      0.937,
-      0.944,
-      0.923
+      0.807,
+      0.816,
+      0.808
     ],
     "scroll_stitch": [
-      0.13,
-      0.133,
-      0.13
+      0.109,
+      0.11,
+      0.11
     ],
     "webp_4k": [
-      0.764,
-      0.767,
-      0.764
+      0.617,
+      0.62,
+      0.615
     ],
     "project_1080p_save": [
-      1.104,
-      1.106,
-      1.105
+      0.01,
+      0.01,
+      0.009
     ],
     "project_1080p_reload": [
-      0.762,
-      0.77,
-      0.764
+      0.661,
+      0.674,
+      0.669
     ],
     "project_save_reload": [
-      1.875,
-      1.892,
-      1.873
+      0.673,
+      0.689,
+      0.684
     ],
     "blur_4k": [
-      6.672,
-      7.505,
-      6.689
+      5.808,
+      6.012,
+      5.86
     ],
     "blur_4k_in_place": [
-      7.031,
-      7.079,
-      7.014
+      5.746,
+      6.434,
+      6.767
     ],
     "clone_4k": [
-      0.806,
-      0.801,
-      0.864
+      0.677,
+      0.672,
+      0.737
+    ],
+    "project_8x7": [
+      0.011,
+      0.011,
+      0.012
     ]
   },
   "comparison_medians_ms": {
@@ -269,9 +274,22 @@
     }
   },
   "verification": {
-    "arm64_dylib_bytes": 670080,
+    "arm64_dylib_bytes": 669984,
     "live_scroll_env": "WINSHOT_TEST_LIVE_SCROLL=1",
     "neon_blur_matches_scalar": true,
-    "imageio_jpeg_round_trip": "passed"
+    "imageio_jpeg_round_trip": "passed",
+    "rust_release_warnings": 0,
+    "swift_xctests": {
+      "debug": {
+        "passed": 121,
+        "total": 121,
+        "compiler_warnings": 0
+      },
+      "release": {
+        "passed": 121,
+        "total": 121,
+        "compiler_warnings": 0
+      }
+    }
   }
 }

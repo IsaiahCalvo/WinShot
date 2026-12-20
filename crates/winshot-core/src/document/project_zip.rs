@@ -1,16 +1,15 @@
-use miniz_oxide::inflate::{
-    TINFLStatus,
-    core::{
-        DecompressorOxide, decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-    },
+use std::{
+    io::{self, Write},
+    ops::Range,
 };
-use std::io::{self, Write};
 
-use crate::{Error, Result, pixels::IMAGE_BUDGET};
+use crate::{
+    Error, Result,
+    pixels::{self, IMAGE_BUDGET, Image},
+};
 
 /// The v1 writer emits stored ZIP entries. The reader still accepts compressed
-/// legacy entries through the ZIP library. PNG entries already carry compression.
-#[derive(Default)]
+/// legacy entries. PNG entries already carry compression.
 pub(super) struct ProjectZip {
     bytes: Vec<u8>,
     directory: Vec<u8>,
@@ -25,7 +24,7 @@ struct Entry<'a> {
 impl Write for Entry<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > IMAGE_BUDGET.saturating_sub(self.bytes.len()) {
-            return Err(io::Error::other("project byte budget exceeded"));
+            return Err(io::ErrorKind::FileTooLarge.into());
         }
         self.crc.update(bytes);
         self.bytes.extend_from_slice(bytes);
@@ -38,11 +37,31 @@ impl Write for Entry<'_> {
 }
 
 impl ProjectZip {
+    pub(super) fn new(entries: usize, json_bytes: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(json_bytes + 512),
+            directory: Vec::with_capacity(entries * 64),
+            count: 0,
+        }
+    }
+
+    pub(super) fn image(&mut self, name: &str, image: &Image) -> Result<()> {
+        if let Some(png) = image.cached_project_png() {
+            self.entry(name, &mut |output| {
+                output.write_all(png).map_err(|_| Error::InvalidData)
+            })?;
+        } else {
+            let data = self.entry(name, &mut |output| pixels::write_png(image.view(), output))?;
+            image.cache_project_png(&self.bytes[data]);
+        }
+        Ok(())
+    }
+
     pub(super) fn entry(
         &mut self,
         name: &str,
         write: &mut dyn FnMut(&mut dyn Write) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<Range<usize>> {
         let name = name.as_bytes();
         let name_len = u16::try_from(name.len()).map_err(|_| Error::Limit)?;
         let local_start = self.bytes.len();
@@ -76,7 +95,7 @@ impl ProjectZip {
             .extend_from_slice(&(local_start as u32).to_le_bytes());
         self.directory.extend_from_slice(name);
         self.count = self.count.checked_add(1).ok_or(Error::Limit)?;
-        Ok(())
+        Ok(data_start..self.bytes.len())
     }
 
     pub(super) fn finish(mut self) -> Result<Vec<u8>> {
@@ -97,21 +116,31 @@ impl ProjectZip {
     }
 }
 
-use std::{borrow::Cow, collections::HashMap};
+use std::borrow::Cow;
 
 pub(super) struct Archive<'a> {
     bytes: &'a [u8],
-    files: HashMap<&'a [u8], File>,
+    source: Option<File<'a>>,
+    annotations: Option<File<'a>>,
+    images: Vec<Option<File<'a>>>,
     directory_start: usize,
 }
 
-struct File {
+#[derive(Clone, Copy)]
+struct File<'a> {
+    name: &'a [u8],
     offset: usize,
     compressed: usize,
     size: usize,
     crc: u32,
     flags: u16,
     method: u16,
+}
+
+pub(super) enum Asset {
+    Source,
+    Annotations,
+    Image(usize),
 }
 
 fn slice(bytes: &[u8], start: usize, len: usize) -> Result<&[u8]> {
@@ -180,7 +209,9 @@ impl<'a> Archive<'a> {
             .checked_sub(dir_offset)
             .ok_or(Error::InvalidData)?;
         let directory = &bytes[directory_start..dir_end];
-        let mut files = HashMap::with_capacity(count);
+        let mut source = None;
+        let mut annotations = None;
+        let mut images = Vec::new();
         let mut at = 0;
         for _ in 0..count {
             let header = slice(directory, at, 46)?;
@@ -218,44 +249,70 @@ impl<'a> Archive<'a> {
                     }
                 }
             }
-            files.insert(
+            let file = File {
                 name,
-                File {
-                    size,
-                    compressed,
-                    offset: base.checked_add(offset).ok_or(Error::InvalidData)?,
-                    crc: word(header, 16)?,
-                    flags: short(header, 8)?,
-                    method: short(header, 10)?,
-                },
-            );
+                size,
+                compressed,
+                offset: base.checked_add(offset).ok_or(Error::InvalidData)?,
+                crc: word(header, 16)?,
+                flags: short(header, 8)?,
+                method: short(header, 10)?,
+            };
+            match name {
+                b"source.png" => source = Some(file),
+                b"annotations.json" => annotations = Some(file),
+                _ => {
+                    let Some(digits) = name
+                        .strip_prefix(b"images/")
+                        .and_then(|n| n.strip_suffix(b".png"))
+                    else {
+                        continue;
+                    };
+                    let Some(index) = std::str::from_utf8(digits)
+                        .ok()
+                        .and_then(|n| n.parse::<usize>().ok())
+                    else {
+                        continue;
+                    };
+                    if index >= entry_limit - 2 {
+                        return Err(Error::Limit);
+                    }
+                    if index >= images.len() {
+                        images.resize(index + 1, None);
+                    }
+                    // Count noncanonical names toward the archive length, but
+                    // only an exact decimal filename identifies an asset.
+                    if digits == b"0" || matches!(digits.first(), Some(b'1'..=b'9')) {
+                        images[index] = Some(file);
+                    }
+                }
+            }
         }
         Ok(Self {
             bytes,
-            files,
+            source,
+            annotations,
+            images,
             directory_start,
         })
     }
 
     pub(super) fn image_count(&self) -> usize {
-        self.files
-            .keys()
-            .filter_map(|name| {
-                let index = name.strip_prefix(b"images/")?.strip_suffix(b".png")?;
-                let index = std::str::from_utf8(index).ok()?.parse::<usize>().ok()?;
-                Some(index.saturating_add(1))
-            })
-            .max()
-            .unwrap_or(0)
+        self.images.len()
     }
 
     pub(super) fn read(
         &self,
-        name: &[u8],
+        asset: Asset,
         cap: usize,
         remaining: &mut usize,
     ) -> Result<Cow<'a, [u8]>> {
-        let file = self.files.get(name).ok_or(Error::InvalidData)?;
+        let file = match asset {
+            Asset::Source => self.source,
+            Asset::Annotations => self.annotations,
+            Asset::Image(index) => self.images.get(index).copied().flatten(),
+        }
+        .ok_or(Error::InvalidData)?;
         if file.size > cap.min(*remaining) {
             return Err(Error::Limit);
         }
@@ -268,27 +325,14 @@ impl<'a> Archive<'a> {
         let start = file.offset + 30 + name_len + extra_len;
         if local[..4] != *b"PK\x03\x04"
             || short(local, 8)? != file.method
-            || slice(self.bytes, file.offset + 30, name_len)? != name
+            || slice(self.bytes, file.offset + 30, name_len)? != file.name
         {
             return Err(Error::InvalidData);
         }
         let entry = slice(&self.bytes[..self.directory_start], start, file.compressed)?;
         let data = match file.method {
             0 if entry.len() == file.size => Cow::Borrowed(entry),
-            8 => {
-                let mut bytes = vec![0; file.size];
-                let (status, consumed, written) = decompress(
-                    &mut DecompressorOxide::new(),
-                    entry,
-                    &mut bytes,
-                    0,
-                    TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-                );
-                if status != TINFLStatus::Done || consumed != entry.len() || written != file.size {
-                    return Err(Error::InvalidData);
-                }
-                Cow::Owned(bytes)
-            }
+            8 => Cow::Owned(inflate_entry(entry, file.size)?),
             _ => return Err(Error::InvalidData),
         };
         if data.len() != file.size || crc32fast::hash(&data) != file.crc {
@@ -297,4 +341,32 @@ impl<'a> Archive<'a> {
         *remaining -= file.size;
         Ok(data)
     }
+}
+
+#[cold]
+fn inflate_entry(entry: &[u8], size: usize) -> Result<Vec<u8>> {
+    // ZIP stores raw DEFLATE. Supply the zlib framing expected by the same
+    // decoder used for PNG. The caller checks the ZIP CRC on the output.
+    let mut decoder = fdeflate::Decompressor::new();
+    decoder.ignore_adler32();
+    let mut bytes = vec![0; size];
+    let mut read = |input, at| {
+        decoder
+            .read(input, &mut bytes, at, false)
+            .map_err(|_| Error::InvalidData)
+    };
+    if read(&[0x78, 0x01], 0)? != (2, 0) || read(entry, 0)? != (entry.len(), size) {
+        return Err(Error::InvalidData);
+    }
+    // Requiring the decoder to consume all four trailer bytes individually
+    // catches any extra bytes after the DEFLATE stream despite read-ahead.
+    for _ in 0..4 {
+        if read(&[0], size)? != (1, 0) {
+            return Err(Error::InvalidData);
+        }
+    }
+    if !decoder.is_done() {
+        return Err(Error::InvalidData);
+    }
+    Ok(bytes)
 }

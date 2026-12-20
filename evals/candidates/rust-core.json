@@ -1,13 +1,23 @@
 {
   "schema_version": 1,
   "platform": "rust",
-  "version": "0.1.0-rust-core-round-5",
+  "version": "0.1.0-rust-core-round-6",
   "environment": "Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1",
   "features": {
+    "CAP-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_005_previous_physical_region; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
     "CAP-016": {
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "CAP-017": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_017_all_region_edges_cross_and_clamp; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "CAP-022": {
       "status": "pass",
@@ -23,6 +33,16 @@
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "MSR-001": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_001_distance_readouts_and_units; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "MSR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_004_wcag_and_apca_measured_polarities; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "SCR-001": {
       "status": "pass",
@@ -59,6 +79,11 @@
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
     },
+    "SCR-012": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::scr_012_revisit_deduplicates_rows_and_columns; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
     "SCR-013": {
       "status": "pass",
       "eval_type": "deterministic-fixture",
@@ -68,6 +93,21 @@
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/scroll-vectors/vectors.json"
+    },
+    "OCR-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_003_orders_words_and_lines_in_four_orientations; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OCR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_004_clipboard_preserves_lines_and_payloads; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OCR-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_005_link_ranges_leave_source_text_intact; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "OCR-006": {
       "status": "pass",
@@ -99,10 +139,285 @@
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/color-vectors.json"
     },
+    "EDT-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_003_pen_smoothing_preserves_endpoints_and_changes_ink"
+    },
+    "EDT-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_004_bezier_highlighter_multiplies_once_per_mark"
+    },
+    "EDT-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_005_and_006_whole_and_partial_erasers_preserve_other_ink"
+    },
+    "EDT-006": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_005_and_006_whole_and_partial_erasers_preserve_other_ink"
+    },
+    "EDT-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_007_and_017_line_style_width_and_cloud_pixels"
+    },
+    "EDT-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_008_and_010_bending_crosses_grip_and_snaps_to_straight"
+    },
+    "EDT-009": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_009_arrow_heads_follow_preferences"
+    },
+    "EDT-010": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_008_and_010_bending_crosses_grip_and_snaps_to_straight"
+    },
+    "EDT-011": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_011_rectangle_hollow_center_clicks_through"
+    },
+    "EDT-012": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_012_ellipse_resizes_with_fill_and_stroke"
+    },
+    "EDT-013": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_013_and_014_vertex_edits_keep_ring_closed_and_polyline_open"
+    },
+    "EDT-014": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_013_and_014_vertex_edits_keep_ring_closed_and_polyline_open"
+    },
+    "EDT-015": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_015_split_curves_preserves_path_and_undoes_tangents"
+    },
+    "EDT-016": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_016_cloud_intensity_round_trips_and_changes_fit"
+    },
+    "EDT-017": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_007_and_017_line_style_width_and_cloud_pixels"
+    },
+    "EDT-018": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_018_stroke_width_and_opacity_change_export_blends"
+    },
+    "EDT-019": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_019_transparent_solid_and_quarter_fills_change_hit_policy"
+    },
+    "EDT-020": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_020_text_wraps_after_resizing_and_reloads_with_fill; target/round6-combined/workspace.log"
+    },
+    "EDT-021": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_021_text_style_and_alignment_change_export_pixels_and_round_trip; target/round6-combined/workspace.log"
+    },
+    "EDT-022": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_022_callout_keeps_leader_on_moved_and_resized_box"
+    },
+    "EDT-023": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_023_editable_emoji_moves_and_exports_a_visible_glyph; target/round6-combined/workspace.log"
+    },
+    "EDT-024": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_024_numbered_badge_pointer_moves_without_the_label"
+    },
+    "EDT-025": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_025_counter_series_order_start_and_undo"
+    },
+    "EDT-026": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_026_to_029_redaction_presets_preserve_outside_pixels"
+    },
+    "EDT-027": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_026_to_029_redaction_presets_preserve_outside_pixels"
+    },
+    "EDT-028": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_026_to_029_redaction_presets_preserve_outside_pixels"
+    },
+    "EDT-029": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_026_to_029_redaction_presets_preserve_outside_pixels"
+    },
+    "EDT-031": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_031_spotlight_leaves_open_hole"
+    },
+    "EDT-032": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_032_magnifier_lens_and_sample_can_move_independently"
+    },
+    "EDT-033": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_033_crop_edges_and_aspect_request_flatten_confirmation"
+    },
+    "EDT-034": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_034_and_035_source_and_marks_rotate_and_mirror_together"
+    },
+    "EDT-035": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_034_and_035_source_and_marks_rotate_and_mirror_together"
+    },
+    "EDT-036": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_036_resize_scales_mark_bounds_with_source"
+    },
+    "EDT-037": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_037_imported_layer_retains_resolution_and_alpha"
+    },
+    "EDT-040": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_040_and_041_canvas_growth_white_margins_shrink_and_export"
+    },
+    "EDT-041": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_040_and_041_canvas_growth_white_margins_shrink_and_export"
+    },
+    "EDT-042": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_042_to_044_backdrop_fills_padding_frame_shadow_and_preset"
+    },
+    "EDT-043": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_042_to_044_backdrop_fills_padding_frame_shadow_and_preset"
+    },
+    "EDT-044": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_042_to_044_backdrop_fills_padding_frame_shadow_and_preset"
+    },
+    "EDT-045": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_045_selects_top_hit_and_toggles_without_mutating_marks"
+    },
+    "EDT-046": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_046_and_047_directional_marquee_and_lasso_keep_expected_hits"
+    },
+    "EDT-047": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_046_and_047_directional_marquee_and_lasso_keep_expected_hits"
+    },
+    "EDT-048": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_048_selection_handles_use_screen_pixels_with_overflow"
+    },
+    "EDT-049": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_049_and_050_move_nudge_and_crossed_resize_keep_anchors"
+    },
+    "EDT-050": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_049_and_050_move_nudge_and_crossed_resize_keep_anchors"
+    },
+    "EDT-051": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_051_angle_snaps_rotates_group_without_drift_and_undoes"
+    },
+    "EDT-052": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_052_and_053_groups_and_locks_preserve_stacking_styles_and_pointer_eligibility"
+    },
+    "EDT-053": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_052_and_053_groups_and_locks_preserve_stacking_styles_and_pointer_eligibility"
+    },
+    "EDT-054": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_054_reorders_selected_layers_stably; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-056": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_056_duplicates_independent_marks_and_deletes_editable_selection; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-057": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_057_snapping_targets_and_guides_share_the_same_delta"
+    },
+    "EDT-059": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_059_undo_redo_page_styles_and_source_transforms; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-060": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_060_and_061_anchored_zoom_pan_actual_and_fit_modes"
+    },
+    "EDT-061": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_060_and_061_anchored_zoom_pan_actual_and_fit_modes"
+    },
     "EDT-065": {
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/project-v1-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
+    },
+    "EDT-066": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_066_flatten_exports_source_and_marks_at_page_bounds_without_guides; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "EDT-067": {
       "status": "pass",
@@ -113,6 +428,21 @@
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/geometry-vectors.json"
+    },
+    "VID-002": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_002_thumbnail_slots_cover_width_and_sample_known_times"
+    },
+    "VID-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_003_trim_clamps_to_ordered_timestamps; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "VID-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_007_video_duration_and_bitrate_estimates; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "GIF-002": {
       "status": "pass",
@@ -144,61 +474,6 @@
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/gif-timing-vectors.json; crates/winshot-ffi/tests/conformance_evals/mod.rs"
     },
-    "SET-008": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/filename-template-vectors.json"
-    },
-    "CAP-005": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_005_previous_physical_region; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "CAP-017": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_017_all_region_edges_cross_and_clamp; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "MSR-001": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_001_distance_readouts_and_units; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "MSR-004": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_004_wcag_and_apca_measured_polarities; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "SCR-012": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::scr_012_revisit_deduplicates_rows_and_columns; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "OCR-003": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_003_orders_words_and_lines_in_four_orientations; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "OCR-004": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_004_clipboard_preserves_lines_and_payloads; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "OCR-005": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_005_link_ranges_leave_source_text_intact; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "VID-003": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_003_trim_clamps_to_ordered_timestamps; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "VID-007": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_007_video_duration_and_bitrate_estimates; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
     "GIF-008": {
       "status": "pass",
       "eval_type": "deterministic-fixture",
@@ -229,30 +504,15 @@
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs::set_001_persists_and_migrates_legacy_settings; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
+    "SET-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/filename-template-vectors.json"
+    },
     "SET-009": {
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs::set_009_formats_preserve_alpha_or_flatten_opaque; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "EDT-054": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_054_reorders_selected_layers_stably; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "EDT-056": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_056_duplicates_independent_marks_and_deletes_editable_selection; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "EDT-059": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_059_undo_redo_page_styles_and_source_transforms; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
-    },
-    "EDT-066": {
-      "status": "pass",
-      "eval_type": "deterministic-fixture",
-      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_066_flatten_exports_source_and_marks_at_page_bounds_without_guides; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     }
   },
   "metrics": {
@@ -273,7 +533,7 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/rust-core.json#/conformance/passed"
+      "evidence": "target/round6-combined/fixtures.log"
     },
     "shared_fixtures_total": {
       "value": 86,
@@ -285,13 +545,13 @@
       "evidence": "evals/candidates/rust-core.json#/conformance/required"
     },
     "rust_release_tests_passed": {
-      "value": 81,
+      "value": 119,
       "unit": "tests",
       "statistic": "count",
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+      "evidence": "target/round6-combined/workspace.log"
     },
     "rust_check_warnings": {
       "value": 0,
@@ -300,86 +560,86 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+      "evidence": "target/round6-combined/check.log"
     },
     "blur_4k": {
-      "value": 31.689,
+      "value": 21.57,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "seeded_mosaic_4k": {
-      "value": 23.963,
+      "value": 11.181,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "scroll_960x720": {
-      "value": 3.279,
+      "value": 2.283,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "qr_424x424": {
-      "value": 0.903,
+      "value": 0.651,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "424x424 QR version 7, fast",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "project_8x7": {
-      "value": 0.039,
+      "value": 0.037,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (8x7 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "project_1080p": {
-      "value": 8.266,
+      "value": 5.051,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "webp_4k": {
-      "value": 3.638,
+      "value": 3.061,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K screenshot-like lossless WebP encode",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "winshot_ffi.dll": {
       "value": 581120,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll",
+      "evidence": "target/release/winshot_ffi.dll",
       "direction": "lower",
       "valid": true
     },
     "winshot_ffi.lib": {
-      "value": 4734422,
+      "value": 4727492,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.lib",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.lib",
+      "evidence": "target/release/winshot_ffi.lib",
       "direction": "lower",
       "valid": true
     },
@@ -388,54 +648,54 @@
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll.lib",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll.lib",
+      "evidence": "target/release/winshot_ffi.dll.lib",
       "direction": "lower",
       "valid": true
     },
     "blur_4k_in_place": {
-      "value": 17.528,
+      "value": 13.33,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "seeded_mosaic_4k_in_place": {
-      "value": 3.837,
+      "value": 3.49,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "clone_4k": {
-      "value": 13.924,
+      "value": 7.736,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K source clone (allocation and drop included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "project_1080p_save": {
-      "value": 2.669,
+      "value": 0.016,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project save",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     },
     "project_1080p_reload": {
-      "value": 5.564,
+      "value": 5.054,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
+      "evidence": "target/round6-combined/benchmark-final/microbench-{1,2,3}.log"
     }
   },
   "conformance": {
@@ -452,7 +712,7 @@
       "gif-timing-vectors.json": 15,
       "filename-template-vectors.json": 10
     },
-    "release_test_functions_passed": 81,
+    "release_test_functions_passed": 119,
     "ffi_release_test_functions_passed": 12,
     "fixture_cases_rechecked_through_ffi": 26,
     "native_abi_smoke": [
@@ -462,17 +722,18 @@
       "C# P/Invoke"
     ],
     "evidence": [
-      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log",
-      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/arm-tests.log",
-      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/native-report.json"
+      "target/round6-combined/workspace.log",
+      "target/round6-combined/arm.log",
+      "target/round6-combined/fixtures.log",
+      "target/round6-combined/native-self-test.json"
     ],
     "platforms": {
       "x86_64-pc-windows-msvc": {
         "fixtures_passed": 86,
-        "rust_tests_passed": 81,
+        "rust_tests_passed": 119,
         "warnings": 0,
-        "rust_linked_native_checks_passed": 33,
-        "rust_linked_native_checks_total": 33
+        "rust_linked_native_checks_passed": 51,
+        "rust_linked_native_checks_total": 51
       },
       "aarch64-apple-darwin": {
         "release_test_targets_cargo_check": "passed",
@@ -513,6 +774,17 @@
       "native_report": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/native-report.json",
       "base_commit": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",
       "native_self_test_failures": []
+    },
+    "round_6_windows_verification": {
+      "command": "cargo test --workspace --release",
+      "fixtures_passed": 86,
+      "fixtures_total": 86,
+      "test_functions_passed": 119,
+      "failures": 0,
+      "warnings": 0,
+      "native_self_tests_passed": 51,
+      "native_self_tests_total": 51,
+      "native_report": "target/round6-combined/native-self-test.json"
     }
   },
   "benchmarks": {
@@ -520,29 +792,29 @@
       "profile": "4K radius-12 three-pass blur (clone included)",
       "supplied_before_median_ms": 80.98,
       "local_before_median_ms": 47.332,
-      "after_median_ms": 31.689,
+      "after_median_ms": 21.57,
       "target_lt_ms": 10,
       "meets_target": false,
-      "speedup_vs_supplied": 2.555,
-      "speedup_vs_local_before": 1.494,
+      "speedup_vs_supplied": 3.754,
+      "speedup_vs_local_before": 2.194,
       "after_runs": [
         {
           "iterations": 9,
-          "median_ms": 29.557,
-          "min_ms": 26.09,
-          "max_ms": 33.45
+          "median_ms": 19.172,
+          "min_ms": 18.132,
+          "max_ms": 20.575
         },
         {
           "iterations": 9,
-          "median_ms": 31.689,
-          "min_ms": 25.769,
-          "max_ms": 38.898
+          "median_ms": 21.57,
+          "min_ms": 18.662,
+          "max_ms": 33.786
         },
         {
           "iterations": 9,
-          "median_ms": 36.021,
-          "min_ms": 30.823,
-          "max_ms": 44.156
+          "median_ms": 22.572,
+          "min_ms": 19.062,
+          "max_ms": 35.619
         }
       ],
       "round_1_median_ms": 36.025,
@@ -615,7 +887,7 @@
         28.829
       ],
       "local_round_3_median_ms": 36.58,
-      "speedup_vs_local_round_3": 1.154,
+      "speedup_vs_local_round_3": 1.696,
       "round_4_median_ms": 22.591,
       "round_4_runs": [
         {
@@ -638,35 +910,56 @@
         }
       ],
       "round_5_target_lt_ms": 16.239,
-      "round_5_meets_target": false
+      "round_5_meets_target": false,
+      "round_5_median_ms": 31.689,
+      "round_5_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 29.557,
+          "min_ms": 26.09,
+          "max_ms": 33.45
+        },
+        {
+          "iterations": 9,
+          "median_ms": 31.689,
+          "min_ms": 25.769,
+          "max_ms": 38.898
+        },
+        {
+          "iterations": 9,
+          "median_ms": 36.021,
+          "min_ms": 30.823,
+          "max_ms": 44.156
+        }
+      ]
     },
     "seeded_mosaic_4k": {
       "profile": "4K seeded mosaic (clone included)",
       "supplied_before_median_ms": 45.05,
       "local_before_median_ms": 24.009,
-      "after_median_ms": 23.963,
+      "after_median_ms": 11.181,
       "target_lt_ms": 4,
       "meets_target": false,
-      "speedup_vs_supplied": 1.88,
-      "speedup_vs_local_before": 1.002,
+      "speedup_vs_supplied": 4.029,
+      "speedup_vs_local_before": 2.147,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 15.949,
-          "min_ms": 14.852,
-          "max_ms": 22.127
+          "median_ms": 11.181,
+          "min_ms": 9.625,
+          "max_ms": 12.649
         },
         {
           "iterations": 11,
-          "median_ms": 23.963,
-          "min_ms": 20.65,
-          "max_ms": 30.885
+          "median_ms": 10.816,
+          "min_ms": 9.943,
+          "max_ms": 14.445
         },
         {
           "iterations": 11,
-          "median_ms": 25.279,
-          "min_ms": 23.081,
-          "max_ms": 28.406
+          "median_ms": 12.479,
+          "min_ms": 9.894,
+          "max_ms": 16.818
         }
       ],
       "round_1_median_ms": 14.71,
@@ -739,7 +1032,7 @@
         15.656
       ],
       "local_round_3_median_ms": 23.144,
-      "speedup_vs_local_round_3": 0.966,
+      "speedup_vs_local_round_3": 2.07,
       "round_4_median_ms": 11.539,
       "round_4_runs": [
         {
@@ -760,35 +1053,56 @@
           "min_ms": 10.624,
           "max_ms": 22.615
         }
+      ],
+      "round_5_median_ms": 23.963,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 15.949,
+          "min_ms": 14.852,
+          "max_ms": 22.127
+        },
+        {
+          "iterations": 11,
+          "median_ms": 23.963,
+          "min_ms": 20.65,
+          "max_ms": 30.885
+        },
+        {
+          "iterations": 11,
+          "median_ms": 25.279,
+          "min_ms": 23.081,
+          "max_ms": 28.406
+        }
       ]
     },
     "scroll_960x720": {
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "supplied_before_median_ms": 13.14,
       "local_before_median_ms": 6.76,
-      "after_median_ms": 3.279,
+      "after_median_ms": 2.283,
       "target_lt_ms": 2.0,
       "meets_target": false,
-      "speedup_vs_supplied": 4.007,
-      "speedup_vs_local_before": 2.062,
+      "speedup_vs_supplied": 5.756,
+      "speedup_vs_local_before": 2.961,
       "after_runs": [
         {
           "iterations": 13,
-          "median_ms": 2.328,
-          "min_ms": 2.037,
-          "max_ms": 2.647
+          "median_ms": 3.117,
+          "min_ms": 2.019,
+          "max_ms": 3.32
         },
         {
           "iterations": 13,
-          "median_ms": 3.279,
-          "min_ms": 2.261,
-          "max_ms": 4.112
+          "median_ms": 1.94,
+          "min_ms": 1.879,
+          "max_ms": 3.196
         },
         {
           "iterations": 13,
-          "median_ms": 3.551,
-          "min_ms": 2.421,
-          "max_ms": 5.441
+          "median_ms": 2.283,
+          "min_ms": 1.861,
+          "max_ms": 3.224
         }
       ],
       "round_1_median_ms": 5.712,
@@ -861,7 +1175,7 @@
         5.124
       ],
       "local_round_3_median_ms": 6.63,
-      "speedup_vs_local_round_3": 2.022,
+      "speedup_vs_local_round_3": 2.904,
       "round_4_median_ms": 2.731,
       "round_4_runs": [
         {
@@ -884,35 +1198,56 @@
         }
       ],
       "round_5_target_lt_ms": 2.0,
-      "round_5_meets_target": false
+      "round_5_meets_target": false,
+      "round_5_median_ms": 3.279,
+      "round_5_runs": [
+        {
+          "iterations": 13,
+          "median_ms": 2.328,
+          "min_ms": 2.037,
+          "max_ms": 2.647
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.279,
+          "min_ms": 2.261,
+          "max_ms": 4.112
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.551,
+          "min_ms": 2.421,
+          "max_ms": 5.441
+        }
+      ]
     },
     "qr_424x424": {
       "profile": "424x424 QR version 7, fast",
       "supplied_before_median_ms": 1.72,
       "local_before_median_ms": 0.83,
-      "after_median_ms": 0.903,
+      "after_median_ms": 0.651,
       "target_lt_ms": 1,
       "meets_target": true,
-      "speedup_vs_supplied": 1.905,
-      "speedup_vs_local_before": 0.919,
+      "speedup_vs_supplied": 2.642,
+      "speedup_vs_local_before": 1.275,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 1.191,
-          "min_ms": 0.875,
-          "max_ms": 1.35
+          "median_ms": 0.651,
+          "min_ms": 0.365,
+          "max_ms": 0.692
         },
         {
           "iterations": 31,
-          "median_ms": 0.873,
-          "min_ms": 0.856,
-          "max_ms": 1.048
+          "median_ms": 0.493,
+          "min_ms": 0.48,
+          "max_ms": 0.515
         },
         {
           "iterations": 31,
-          "median_ms": 0.903,
-          "min_ms": 0.862,
-          "max_ms": 1.728
+          "median_ms": 0.651,
+          "min_ms": 0.531,
+          "max_ms": 0.766
         }
       ],
       "round_1_median_ms": 1.563,
@@ -985,7 +1320,7 @@
         0.887
       ],
       "local_round_3_median_ms": 0.942,
-      "speedup_vs_local_round_3": 1.043,
+      "speedup_vs_local_round_3": 1.447,
       "round_4_median_ms": 0.859,
       "round_4_runs": [
         {
@@ -1007,35 +1342,56 @@
           "max_ms": 0.925
         }
       ],
-      "round_5_no_regression_vs_round_3_and_4": false
+      "round_5_no_regression_vs_round_3_and_4": false,
+      "round_5_median_ms": 0.903,
+      "round_5_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 1.191,
+          "min_ms": 0.875,
+          "max_ms": 1.35
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.873,
+          "min_ms": 0.856,
+          "max_ms": 1.048
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.903,
+          "min_ms": 0.862,
+          "max_ms": 1.728
+        }
+      ]
     },
     "project_8x7": {
       "profile": "project load/save (8x7 source, three marks, one image)",
       "supplied_before_median_ms": null,
       "local_before_median_ms": 0.806,
-      "after_median_ms": 0.039,
+      "after_median_ms": 0.037,
       "target_lt_ms": null,
       "meets_target": null,
       "speedup_vs_supplied": null,
-      "speedup_vs_local_before": 20.667,
+      "speedup_vs_local_before": 21.784,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 0.043,
-          "min_ms": 0.042,
-          "max_ms": 0.055
+          "median_ms": 0.037,
+          "min_ms": 0.018,
+          "max_ms": 0.046
         },
         {
           "iterations": 31,
-          "median_ms": 0.039,
-          "min_ms": 0.037,
-          "max_ms": 0.052
+          "median_ms": 0.034,
+          "min_ms": 0.032,
+          "max_ms": 0.098
         },
         {
           "iterations": 31,
-          "median_ms": 0.039,
-          "min_ms": 0.037,
-          "max_ms": 0.055
+          "median_ms": 0.037,
+          "min_ms": 0.018,
+          "max_ms": 0.049
         }
       ],
       "round_1_median_ms": 0.055,
@@ -1108,7 +1464,7 @@
         0.049
       ],
       "local_round_3_median_ms": 0.049,
-      "speedup_vs_local_round_3": 1.256,
+      "speedup_vs_local_round_3": 1.324,
       "round_4_median_ms": 0.033,
       "round_4_runs": [
         {
@@ -1129,35 +1485,56 @@
           "min_ms": 0.032,
           "max_ms": 0.061
         }
+      ],
+      "round_5_median_ms": 0.039,
+      "round_5_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.043,
+          "min_ms": 0.042,
+          "max_ms": 0.055
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.039,
+          "min_ms": 0.037,
+          "max_ms": 0.052
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.039,
+          "min_ms": 0.037,
+          "max_ms": 0.055
+        }
       ]
     },
     "project_1080p": {
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "supplied_before_median_ms": 106.84,
       "local_before_median_ms": 74.106,
-      "after_median_ms": 8.266,
+      "after_median_ms": 5.051,
       "target_lt_ms": 8.0,
-      "meets_target": false,
-      "speedup_vs_supplied": 12.925,
-      "speedup_vs_local_before": 8.965,
+      "meets_target": true,
+      "speedup_vs_supplied": 21.152,
+      "speedup_vs_local_before": 14.672,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 8.114,
-          "min_ms": 7.821,
-          "max_ms": 8.711
+          "median_ms": 5.046,
+          "min_ms": 4.882,
+          "max_ms": 6.307
         },
         {
           "iterations": 11,
-          "median_ms": 8.266,
-          "min_ms": 7.634,
-          "max_ms": 9.959
+          "median_ms": 5.232,
+          "min_ms": 4.991,
+          "max_ms": 6.378
         },
         {
           "iterations": 11,
-          "median_ms": 9.266,
-          "min_ms": 8.147,
-          "max_ms": 12.507
+          "median_ms": 5.051,
+          "min_ms": 4.49,
+          "max_ms": 6.607
         }
       ],
       "round_1_median_ms": 31.034,
@@ -1230,7 +1607,7 @@
         20.118
       ],
       "local_round_3_median_ms": 22.356,
-      "speedup_vs_local_round_3": 2.705,
+      "speedup_vs_local_round_3": 4.426,
       "round_4_median_ms": 6.351,
       "round_4_runs": [
         {
@@ -1252,35 +1629,56 @@
           "max_ms": 6.584
         }
       ],
-      "round_5_no_regression_vs_round_3_and_4": false
+      "round_5_no_regression_vs_round_3_and_4": false,
+      "round_5_median_ms": 8.266,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 8.114,
+          "min_ms": 7.821,
+          "max_ms": 8.711
+        },
+        {
+          "iterations": 11,
+          "median_ms": 8.266,
+          "min_ms": 7.634,
+          "max_ms": 9.959
+        },
+        {
+          "iterations": 11,
+          "median_ms": 9.266,
+          "min_ms": 8.147,
+          "max_ms": 12.507
+        }
+      ]
     },
     "webp_4k": {
       "profile": "4K screenshot-like lossless WebP encode",
       "supplied_before_median_ms": 7.86,
       "local_before_median_ms": 5.237,
-      "after_median_ms": 3.638,
+      "after_median_ms": 3.061,
       "target_lt_ms": 5.5,
       "meets_target": true,
-      "speedup_vs_supplied": 2.161,
-      "speedup_vs_local_before": 1.44,
+      "speedup_vs_supplied": 2.568,
+      "speedup_vs_local_before": 1.711,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 3.638,
-          "min_ms": 3.273,
-          "max_ms": 5.126
+          "median_ms": 3.197,
+          "min_ms": 2.818,
+          "max_ms": 3.986
         },
         {
           "iterations": 11,
-          "median_ms": 3.794,
-          "min_ms": 3.402,
-          "max_ms": 5.079
+          "median_ms": 3.061,
+          "min_ms": 2.757,
+          "max_ms": 3.467
         },
         {
           "iterations": 11,
-          "median_ms": 3.453,
-          "min_ms": 3.351,
-          "max_ms": 3.737
+          "median_ms": 3.041,
+          "min_ms": 2.725,
+          "max_ms": 3.498
         }
       ],
       "round_1_median_ms": 6.804,
@@ -1353,7 +1751,7 @@
         4.077
       ],
       "local_round_3_median_ms": 4.077,
-      "speedup_vs_local_round_3": 1.121,
+      "speedup_vs_local_round_3": 1.332,
       "round_4_median_ms": 3.478,
       "round_4_runs": [
         {
@@ -1375,29 +1773,50 @@
           "max_ms": 3.607
         }
       ],
-      "round_5_no_regression_vs_round_3_and_4": false
+      "round_5_no_regression_vs_round_3_and_4": false,
+      "round_5_median_ms": 3.638,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 3.638,
+          "min_ms": 3.273,
+          "max_ms": 5.126
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.794,
+          "min_ms": 3.402,
+          "max_ms": 5.079
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.453,
+          "min_ms": 3.351,
+          "max_ms": 3.737
+        }
+      ]
     },
     "blur_4k_in_place": {
       "profile": "4K radius-12 three-pass blur (in place)",
-      "after_median_ms": 17.528,
+      "after_median_ms": 13.33,
       "after_runs": [
         {
           "iterations": 9,
-          "median_ms": 17.528,
-          "min_ms": 16.941,
-          "max_ms": 24.193
+          "median_ms": 13.33,
+          "min_ms": 11.462,
+          "max_ms": 16.185
         },
         {
           "iterations": 9,
-          "median_ms": 15.977,
-          "min_ms": 13.903,
-          "max_ms": 17.796
+          "median_ms": 12.42,
+          "min_ms": 11.535,
+          "max_ms": 16.18
         },
         {
           "iterations": 9,
-          "median_ms": 19.214,
-          "min_ms": 17.072,
-          "max_ms": 26.521
+          "median_ms": 13.409,
+          "min_ms": 12.003,
+          "max_ms": 16.903
         }
       ],
       "target_lt_ms": 5.0,
@@ -1451,7 +1870,7 @@
         18.31
       ],
       "local_round_3_median_ms": 20.164,
-      "speedup_vs_local_round_3": 1.15,
+      "speedup_vs_local_round_3": 1.513,
       "round_3_stretch_target_lt_ms": 6,
       "round_4_median_ms": 13.072,
       "round_4_runs": [
@@ -1475,29 +1894,50 @@
         }
       ],
       "round_5_target_lt_ms": 7.974,
-      "round_5_meets_target": false
+      "round_5_meets_target": false,
+      "round_5_median_ms": 17.528,
+      "round_5_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 17.528,
+          "min_ms": 16.941,
+          "max_ms": 24.193
+        },
+        {
+          "iterations": 9,
+          "median_ms": 15.977,
+          "min_ms": 13.903,
+          "max_ms": 17.796
+        },
+        {
+          "iterations": 9,
+          "median_ms": 19.214,
+          "min_ms": 17.072,
+          "max_ms": 26.521
+        }
+      ]
     },
     "seeded_mosaic_4k_in_place": {
       "profile": "4K seeded mosaic (in place)",
-      "after_median_ms": 3.837,
+      "after_median_ms": 3.49,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 3.706,
-          "min_ms": 3.486,
-          "max_ms": 4.279
+          "median_ms": 3.49,
+          "min_ms": 3.043,
+          "max_ms": 4.132
         },
         {
           "iterations": 11,
-          "median_ms": 3.865,
-          "min_ms": 3.415,
-          "max_ms": 4.922
+          "median_ms": 3.261,
+          "min_ms": 2.766,
+          "max_ms": 3.901
         },
         {
           "iterations": 11,
-          "median_ms": 3.837,
-          "min_ms": 3.205,
-          "max_ms": 4.858
+          "median_ms": 4.011,
+          "min_ms": 3.139,
+          "max_ms": 5.263
         }
       ],
       "target_lt_ms": 2.5,
@@ -1553,7 +1993,7 @@
         3.645
       ],
       "local_round_3_median_ms": 4.097,
-      "speedup_vs_local_round_3": 1.068,
+      "speedup_vs_local_round_3": 1.174,
       "round_4_median_ms": 2.997,
       "round_4_runs": [
         {
@@ -1575,29 +2015,50 @@
           "max_ms": 3.467
         }
       ],
-      "round_5_no_regression_vs_round_3_and_4": false
+      "round_5_no_regression_vs_round_3_and_4": false,
+      "round_5_median_ms": 3.837,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 3.706,
+          "min_ms": 3.486,
+          "max_ms": 4.279
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.865,
+          "min_ms": 3.415,
+          "max_ms": 4.922
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.837,
+          "min_ms": 3.205,
+          "max_ms": 4.858
+        }
+      ]
     },
     "clone_4k": {
       "profile": "4K source clone (allocation and drop included)",
-      "after_median_ms": 13.924,
+      "after_median_ms": 7.736,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 13.924,
-          "min_ms": 10.993,
-          "max_ms": 23.034
+          "median_ms": 7.515,
+          "min_ms": 6.692,
+          "max_ms": 7.957
         },
         {
           "iterations": 11,
-          "median_ms": 11.029,
-          "min_ms": 10.743,
-          "max_ms": 19.518
+          "median_ms": 7.736,
+          "min_ms": 6.285,
+          "max_ms": 10.874
         },
         {
           "iterations": 11,
-          "median_ms": 18.722,
-          "min_ms": 10.774,
-          "max_ms": 22.164
+          "median_ms": 7.767,
+          "min_ms": 6.541,
+          "max_ms": 10.405
         }
       ],
       "target_lt_ms": null,
@@ -1651,7 +2112,7 @@
         16.811
       ],
       "local_round_3_median_ms": 16.811,
-      "speedup_vs_local_round_3": 1.207,
+      "speedup_vs_local_round_3": 2.173,
       "round_4_median_ms": 8.519,
       "round_4_runs": [
         {
@@ -1672,29 +2133,50 @@
           "min_ms": 8.047,
           "max_ms": 16.042
         }
+      ],
+      "round_5_median_ms": 13.924,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 13.924,
+          "min_ms": 10.993,
+          "max_ms": 23.034
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.029,
+          "min_ms": 10.743,
+          "max_ms": 19.518
+        },
+        {
+          "iterations": 11,
+          "median_ms": 18.722,
+          "min_ms": 10.774,
+          "max_ms": 22.164
+        }
       ]
     },
     "project_1080p_save": {
       "profile": "1080p project save",
-      "after_median_ms": 2.669,
+      "after_median_ms": 0.016,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 2.605,
-          "min_ms": 2.201,
-          "max_ms": 4.199
+          "median_ms": 0.013,
+          "min_ms": 0.012,
+          "max_ms": 0.015
         },
         {
           "iterations": 11,
-          "median_ms": 2.669,
-          "min_ms": 2.613,
-          "max_ms": 3.264
+          "median_ms": 0.02,
+          "min_ms": 0.019,
+          "max_ms": 0.025
         },
         {
           "iterations": 11,
-          "median_ms": 3.077,
-          "min_ms": 2.442,
-          "max_ms": 4.203
+          "median_ms": 0.016,
+          "min_ms": 0.016,
+          "max_ms": 0.017
         }
       ],
       "target_lt_ms": null,
@@ -1748,7 +2230,7 @@
         2.967
       ],
       "local_round_3_median_ms": 2.967,
-      "speedup_vs_local_round_3": 1.112,
+      "speedup_vs_local_round_3": 185.438,
       "round_4_median_ms": 1.976,
       "round_4_runs": [
         {
@@ -1769,33 +2251,54 @@
           "min_ms": 1.826,
           "max_ms": 1.998
         }
+      ],
+      "round_5_median_ms": 2.669,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 2.605,
+          "min_ms": 2.201,
+          "max_ms": 4.199
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.669,
+          "min_ms": 2.613,
+          "max_ms": 3.264
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.077,
+          "min_ms": 2.442,
+          "max_ms": 4.203
+        }
       ]
     },
     "project_1080p_reload": {
       "profile": "1080p project reload",
-      "after_median_ms": 5.564,
+      "after_median_ms": 5.054,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 5.296,
-          "min_ms": 5.01,
-          "max_ms": 7.441
+          "median_ms": 5.045,
+          "min_ms": 4.594,
+          "max_ms": 5.934
         },
         {
           "iterations": 11,
-          "median_ms": 5.564,
-          "min_ms": 4.495,
-          "max_ms": 6.659
+          "median_ms": 5.054,
+          "min_ms": 4.694,
+          "max_ms": 6.746
         },
         {
           "iterations": 11,
-          "median_ms": 5.956,
-          "min_ms": 5.348,
-          "max_ms": 7.685
+          "median_ms": 5.387,
+          "min_ms": 4.252,
+          "max_ms": 7.062
         }
       ],
       "target_lt_ms": 5.5,
-      "meets_target": false,
+      "meets_target": true,
       "round_2_median_ms": 10.584,
       "round_2_runs": [
         {
@@ -1845,7 +2348,7 @@
         17.312
       ],
       "local_round_3_median_ms": 18.179,
-      "speedup_vs_local_round_3": 3.267,
+      "speedup_vs_local_round_3": 3.597,
       "round_4_median_ms": 4.359,
       "round_4_runs": [
         {
@@ -1866,6 +2369,27 @@
           "min_ms": 4.137,
           "max_ms": 4.627
         }
+      ],
+      "round_5_median_ms": 5.564,
+      "round_5_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 5.296,
+          "min_ms": 5.01,
+          "max_ms": 7.441
+        },
+        {
+          "iterations": 11,
+          "median_ms": 5.564,
+          "min_ms": 4.495,
+          "max_ms": 6.659
+        },
+        {
+          "iterations": 11,
+          "median_ms": 5.956,
+          "min_ms": 5.348,
+          "max_ms": 7.685
+        }
       ]
     }
   },
@@ -1875,8 +2399,8 @@
       "after_bytes": 581120,
       "before_kib": 700.5,
       "after_kib": 567.5,
-      "sha256": "68a7ebb004ed2abb547841b2475d71eb4a59caf1d0902be9676dc9e7a35f0aac",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll",
+      "sha256": "1cfe330ab4ed0d444edc8e10ee8be80debe8b67b5cd321cda37f033059c73901",
+      "evidence": "target/release/winshot_ffi.dll",
       "meets_target": false,
       "round_1_bytes": 597504,
       "round_1_kib": 583.5,
@@ -1888,15 +2412,16 @@
       "round_4_bytes": 573952,
       "round_4_kib": 560.5,
       "round_5_no_regression_vs_round_3_and_4": false,
-      "round_5_meets_round_4_size_cap": false
+      "round_5_meets_round_4_size_cap": false,
+      "round_5_bytes": 581120
     },
     "winshot_ffi.lib": {
       "before_bytes": 5169748,
-      "after_bytes": 4734422,
+      "after_bytes": 4727492,
       "before_kib": 5048.582031,
-      "after_kib": 4623.458984,
-      "sha256": "a04c63ac40fcd34d25e0ad7035c5fb4b8fabbe70357e2f32f9e5564d8a17d20f",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.lib",
+      "after_kib": 4616.69140625,
+      "sha256": "6931df2a795a209abe63e02d734a4a3dabf4b9354dd3b5a778528b74e87a31c7",
+      "evidence": "target/release/winshot_ffi.lib",
       "round_1_bytes": 4978772,
       "round_1_kib": 4862.082031,
       "round_2_bytes": 4556128,
@@ -1904,15 +2429,16 @@
       "round_3_bytes": 4705562,
       "round_3_kib": 4595.275391,
       "round_4_bytes": 4716816,
-      "round_4_kib": 4606.265625
+      "round_4_kib": 4606.265625,
+      "round_5_bytes": 4734422
     },
     "winshot_ffi.dll.lib": {
       "before_bytes": 7790,
       "after_bytes": 8888,
       "before_kib": 7.607422,
-      "after_kib": 8.679688,
+      "after_kib": 8.6796875,
       "sha256": "cd4000e525518fa2e448574a535208395f20a14177233773231607aa877b2486",
-      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll.lib",
+      "evidence": "target/release/winshot_ffi.dll.lib",
       "round_1_bytes": 7790,
       "round_1_kib": 7.607422,
       "round_2_bytes": 7790,
@@ -1920,14 +2446,15 @@
       "round_3_bytes": 8334,
       "round_3_kib": 8.138672,
       "round_4_bytes": 8888,
-      "round_4_kib": 8.679688
+      "round_4_kib": 8.679688,
+      "round_5_bytes": 8888
     }
   },
   "build": {
-    "git_parent": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",
+    "git_parent": "74003c4d",
     "profile": "release; opt-level=z; fdeflate and winshot-kernels opt-level=3; fat LTO; panic=abort; strip=true",
     "target": "x86_64-pc-windows-msvc",
-    "source_state": "uncommitted Round 5 changes"
+    "source_state": "Round 6 final Windows build"
   },
   "fullGoalComplete": false,
   "remaining_native_parity": [
@@ -1936,6 +2463,8 @@
     "Cloud geometry matches the sampled C# command lists at five decimal places. Exact WPF antialiasing equivalence remains unverified."
   ],
   "measurement_notes": [
+    "Pre-run total CPU samples were [37.2, 34.1, 32.7] percent.",
+    "Round 6 uses three consecutive runs of the unchanged, prebuilt release microbenchmark. Each result is the unadjusted median of its run medians. Evidence is in target/round6-combined/benchmark-final.",
     "Round 5 runs the unchanged microbenchmark three times sequentially after building it, with no concurrent compiler processes. Results are medians of the three run medians.",
     "Total CPU use before each final run was 30.0%, 23.9%, 63.7%. The copy-only control measured 13.924 ms. Timings are unadjusted.",
     "Round 4 uses three runs of the unchanged microbench workload. Each reported time is the median of the three run medians.",
@@ -1944,10 +2473,11 @@
     "In-place timings exclude the source clone and its drop. Clone-inclusive timings include both."
   ],
   "scorecard_validation": {
-    "rust_candidate": "passed",
-    "mapped_fixture_feature_ids": 50,
+    "rust_candidate": "schema validated",
+    "mapped_fixture_feature_ids": 102,
     "scope": "Candidate schema validation against the repository contract through scorecard.validate_report.",
-    "rust_required_feature_ids": 102
+    "rust_required_feature_ids": 102,
+    "outstanding_rust_feature_ids": []
   },
   "native_parity_verified": {
     "revision_cloud": {
@@ -1992,7 +2522,8 @@
     "round_4_changes": "Share stripe dispatch, BGRA conversion and project ZIP entry generation. Drop the separate pretty JSON serializer and stream unknown schema keys directly into the existing map.",
     "round_4_profile_probe": "Thin LTO produced a 635392-byte DLL on an intermediate Round 4 build. The final build retains fat LTO.",
     "attribution_limit": "The source comparison identifies major additions. It does not assign a byte count to each Round 3 change.",
-    "round_5_changes": "The retained build is 581120 bytes, 7168 above the 573952-byte Round 4 ceiling. Horizontal AVX2 accounted for 2560 bytes in the controlled comparison. Restoring all three benchmarked files reduced another 2560 bytes and left 4608 bytes above the ceiling with other Round 5 code present. The no-inline probe grew the original DLL another 512 bytes and was discarded."
+    "round_5_changes": "The retained build is 581120 bytes, 7168 above the 573952-byte Round 4 ceiling. Horizontal AVX2 accounted for 2560 bytes in the controlled comparison. Restoring all three benchmarked files reduced another 2560 bytes and left 4608 bytes above the ceiling with other Round 5 code present. The no-inline probe grew the original DLL another 512 bytes and was discarded.",
+    "round_6_changes": "The renderer shares polygon scan conversion and retains the existing native callback ABI. The project reader shares the PNG DEFLATE implementation and indexes required project entries directly. Large Windows pixel copies and image filters share one band scheduler. Windows caps blur and mosaic worker counts and uses more copy bands for large buffers. Windows reuses one bounded set of large blur scratch buffers between edits. The blur pins horizontal bands before each vertical pass and skips interior rows with unchanged vertical windows. The AVX2 vertical loop packs eight pixels at a time. The PNG decoder fuses Up reconstruction, compaction and BGRA conversion on AVX2. Portable bilinear sampling uses the optimized kernels crate, WebP checks pixel runs with SSE2 on x86-64, and vertical scrolling reuses the exact overlap proof. Project saves reuse compact PNGs for unchanged images, with invalidation on pixel edits."
   },
   "round_5_windows_ab": {
     "base_commit": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",

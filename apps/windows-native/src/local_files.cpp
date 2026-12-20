@@ -15,6 +15,8 @@ namespace {
 constexpr size_t HistoryLimit=20;
 constexpr UINT HistorySearch=101;
 constexpr float Top=116, CardWidth=262, CardHeight=218, Gap=14, Footer=52;
+enum HistorySort : unsigned { Added, Name, Size };
+constexpr PCWSTR SortLabels[]{L"Date",L"Name",L"Size"};
 struct HistoryPanel {
     std::vector<std::wstring> paths;
     std::vector<ComPtr<ID2D1Bitmap1>> thumbs;
@@ -23,6 +25,7 @@ struct HistoryPanel {
     INT_PTR choice{-1};
     size_t focused{SIZE_MAX};
     int filter{}, scroll{};
+    HistorySort sort=Added;
     bool reverse{}, selecting{};
     Graphics graphics;
     ComPtr<ID3D11Device> device;
@@ -56,7 +59,21 @@ void FilterHistory(HistoryPanel& panel) {
     for (size_t i=0;i<panel.paths.size();++i)
         if ((!panel.filter || FileKind(panel.paths[i])==panel.filter) &&
             Lowercase(panel.paths[i]).find(term)!=std::wstring::npos) panel.shown.push_back(i);
-    if (panel.reverse) std::reverse(panel.shown.begin(),panel.shown.end());
+    if (panel.sort==Added) {
+        if (panel.reverse) std::reverse(panel.shown.begin(),panel.shown.end());
+    } else {
+        std::vector<ULONGLONG> sizes(panel.paths.size());
+        if (panel.sort==Size) for (const auto index : panel.shown) {
+            WIN32_FILE_ATTRIBUTE_DATA info{};
+            if (GetFileAttributesExW(panel.paths[index].c_str(),GetFileExInfoStandard,&info))
+                sizes[index]=(ULONGLONG(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
+        }
+        std::stable_sort(panel.shown.begin(),panel.shown.end(),[&](size_t a,size_t b) {
+            if (panel.reverse) std::swap(a,b);
+            return panel.sort==Name ? _wcsicmp(Filename(panel.paths[a]).data(),Filename(panel.paths[b]).data())<0 :
+                sizes[a]>sizes[b];
+        });
+    }
     panel.scroll=0;
     panel.focused=SIZE_MAX;
 }
@@ -168,7 +185,7 @@ Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false)
             ui::Text(g,L"Sort by:",{w-220,65,w-167,95},caption.Get(),ui::Muted);
             g.Round({w-167,65,w-88,95},8,ui::Raised);
             ui::Outline(g,{w-167,65,w-88,95},8);
-            ui::Text(g,L"Date",{w-151,65,w-111,95},label.Get());
+            ui::Text(g,SortLabels[panel.sort],{w-151,65,w-111,95},label.Get());
             ui::Glyph(g,ui::Icon::ChevronDown,{w-113,65,w-96,95},10,ui::Muted);
             g.Round({w-80,65,w-34,95},8,ui::Raised);
             if (panel.reverse) ui::Text(g,L"\u2191",{w-80,65,w-34,95},center.Get());
@@ -266,7 +283,25 @@ int Hex(wchar_t c) {
     return -1;
 }
 
-void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>& removed,std::wstring added={}) {
+ULONGLONG HistoryNow() {
+    FILETIME time{};
+    GetSystemTimeAsFileTime(&time);
+    return (ULONGLONG(time.dwHighDateTime)<<32)|time.dwLowDateTime;
+}
+void PruneHistory(std::vector<std::wstring>& paths,unsigned age,ULONGLONG now) {
+    constexpr unsigned days[]{0,7,30,90};
+    if (!age) return;
+    const auto span=days[age]*864000000000ULL;
+    if (now<span) return;
+    std::erase_if(paths,[&](const auto& entry) {
+        WIN32_FILE_ATTRIBUTE_DATA attrs{};
+        if (!GetFileAttributesExW(entry.c_str(),GetFileExInfoStandard,&attrs)) return true;
+        const auto modified=(ULONGLONG(attrs.ftLastWriteTime.dwHighDateTime)<<32)|attrs.ftLastWriteTime.dwLowDateTime;
+        return modified<now-span;
+    });
+}
+void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>& removed,std::wstring added={},
+    unsigned age=0,ULONGLONG now=0) {
     if (directory.empty()) return;
     Handle lock(CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History"));
     if (!lock) Check(E_FAIL);
@@ -280,6 +315,7 @@ void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>&
         });
     });
     if (!added.empty()) AddRecent(current,std::move(added));
+    PruneHistory(current,age,now);
     std::wstring text=L"\uFEFF";
     for (const auto& entry : current) { text+=entry; text+=L'\n'; }
     if (!CreateDirectoryW(directory.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
@@ -288,7 +324,10 @@ void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>&
         reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
 }
 void Reload(HistoryPanel& panel) {
-    panel.paths=ReadHistory(HistoryDirectory());
+    const auto& settings=Settings();
+    const auto path=HistoryDirectory();
+    if (settings.historyAge) StoreHistory(path,{},L"",settings.historyAge,HistoryNow());
+    panel.paths=ReadHistory(path);
     LoadThumbnails(panel);
 }
 void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
@@ -407,7 +446,17 @@ LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
         if (ui::Contains(SelectBox,point)) { panel->selecting=!panel->selecting; panel->bulk.clear(); }
         else if (!panel->selecting && ui::Contains(OpenBox,point)) {
             panel->choice=INT_PTR(panel->paths.size()); DestroyWindow(window); return 0;
-        } else if ((!panel->selecting || w>=990) && ui::Contains({w-167,65,w-34,95},point)) {
+        } else if ((!panel->selecting || w>=990) && ui::Contains({w-167,65,w-88,95},point)) {
+            if (const auto menu=CreatePopupMenu()) {
+                for (UINT i=0;i<std::size(SortLabels);++i)
+                    AppendMenuW(menu,MF_STRING|(i==panel->sort ? MF_CHECKED : 0),i+1,SortLabels[i]);
+                POINT corner{LONG(w-167),95};
+                ClientToScreen(window,&corner);
+                const auto chosen=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,corner.x,corner.y,0,window,nullptr);
+                DestroyMenu(menu);
+                if (chosen) { panel->sort=HistorySort(chosen-1); FilterHistory(*panel); }
+            }
+        } else if ((!panel->selecting || w>=990) && ui::Contains({w-80,65,w-34,95},point)) {
             panel->reverse=!panel->reverse; FilterHistory(*panel);
         } else if (ui::Contains({w-131,h-40,w-34,h-10},point)) Reload(*panel);
         else if (panel->selecting && point.y>=65 && point.y<95) {
@@ -521,9 +570,55 @@ void CopyFileList(HWND owner,const std::vector<std::wstring>& paths) {
     CloseClipboard();
     if (!copied) { GlobalFree(memory); Check(E_FAIL); }
 }
+static void RememberFile(const NativeSettings& settings,const std::wstring& directory,std::wstring path,ULONGLONG now) {
+    if (!settings.historyEnabled || path.find_first_of(L"\r\n")!=std::wstring::npos) return;
+    StoreHistory(directory,{},std::move(path),settings.historyAge,now);
+}
 void RememberLocalFile(std::wstring path) {
-    if (path.find_first_of(L"\r\n")!=std::wstring::npos) return;
-    try { StoreHistory(HistoryDirectory(),{},std::move(path)); } catch (...) {}
+    try { RememberFile(Settings(),HistoryDirectory(),std::move(path),HistoryNow()); } catch (...) {}
+}
+void TestHistorySettings(PCWSTR base,unsigned control) {
+    const std::wstring dir=std::wstring(base)+L".history";
+    if (!CreateDirectoryW(dir.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    const auto ini=dir+L"\\settings.ini", recent=dir+L"\\new.png", expired=dir+L"\\old.mp4",
+        other=dir+L"\\other.png", index=dir+L"\\NativeHistory.txt";
+    struct Cleanup {
+        const std::wstring &dir,&ini,&recent,&expired,&other,&index;
+        ~Cleanup() {
+            for (const auto* file : {&ini,&recent,&expired,&other,&index}) DeleteFileW(file->c_str());
+            RemoveDirectoryW(dir.c_str());
+        }
+    } cleanup{dir,ini,recent,expired,other,index};
+    const BYTE payload=73;
+    for (const auto* path : {&recent,&expired,&other}) WriteLocalFile(path->c_str(),&payload,1);
+    auto settings=DefaultSettings();
+    const auto now=HistoryNow();
+    RememberFile(settings,dir,expired,now);
+    RememberFile(settings,dir,recent,now);
+    if (ReadHistory(dir)!=std::vector{recent,expired}) Check(E_FAIL);
+    if (control==44 || control==2) {
+        settings.historyEnabled=0;
+        WriteSettingsFile(ini,settings);
+        const auto reopened=ReadSettingsFile(ini);
+        RememberFile(reopened,dir,other,now);
+        if (reopened.historyEnabled || ReadHistory(dir)!=std::vector{recent,expired}) Check(E_FAIL);
+    }
+    if (control==45 || control==2) {
+        settings.historyEnabled=1;
+        settings.historyAge=1;
+        const auto old=now-8*864000000000ULL;
+        const FILETIME stamp{DWORD(old),DWORD(old>>32)};
+        {
+            Handle file(CreateFileW(expired.c_str(),FILE_WRITE_ATTRIBUTES,0,nullptr,OPEN_EXISTING,0,nullptr));
+            if (!file || !SetFileTime(file.value,nullptr,nullptr,&stamp)) Check(E_FAIL);
+        }
+        WriteSettingsFile(ini,settings);
+        const auto reopened=ReadSettingsFile(ini);
+        RememberFile(reopened,dir,recent,now);
+        if (reopened.historyAge!=1 || ReadHistory(dir)!=std::vector{recent} ||
+            GetFileAttributesW(other.c_str())==INVALID_FILE_ATTRIBUTES ||
+            GetFileAttributesW(expired.c_str())==INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
+    }
 }
 void ShowHistory(HWND owner) {
     HistoryPanel panel{};
@@ -634,6 +729,36 @@ void TestEditRoute() {
     }
 }
 
+void TestHistorySort(PCWSTR base) {
+    const auto folder=std::wstring(base)+L".sort";
+    if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    HistoryPanel panel;
+    panel.paths={folder+L"\\Charlie.png",folder+L"\\Beta.png",folder+L"\\ALPHA.png"};
+    struct Cleanup {
+        const std::wstring& folder;
+        const std::vector<std::wstring>& paths;
+        HWND edit{};
+        ~Cleanup() {
+            if (edit) DestroyWindow(edit);
+            for (const auto& path : paths) DeleteFileW(path.c_str());
+            RemoveDirectoryW(folder.c_str());
+        }
+    } cleanup{folder,panel.paths};
+    const BYTE bytes[]{3,7};
+    for (size_t i=0;i<panel.paths.size();++i) WriteLocalFile(panel.paths[i].c_str(),bytes,i==1 ? 2 : 1);
+    FilterHistory(panel);
+    if (panel.shown!=std::vector<size_t>{0,1,2}) Check(E_FAIL);
+    panel.sort=Size;
+    FilterHistory(panel);
+    if (panel.shown!=std::vector<size_t>{1,0,2}) Check(E_FAIL);
+    panel.sort=Name;
+    FilterHistory(panel);
+    if (panel.shown!=std::vector<size_t>{2,1,0}) Check(E_FAIL);
+    cleanup.edit=panel.search=CreateWindowExW(0,L"EDIT",L"ALPHA.png",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+    if (!panel.search) Check(E_FAIL);
+    FilterHistory(panel);
+    if (panel.shown!=std::vector<size_t>{2}) Check(E_FAIL);
+}
 void TestHistoryModel() {
     std::vector<std::wstring> paths;
     for (size_t i = 0; i <= HistoryLimit; ++i) AddRecent(paths, L"Capture " + std::to_wstring(i));

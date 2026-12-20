@@ -47,6 +47,7 @@ const EMPTY: Buffer = Buffer {
     len: 0,
 };
 
+#[inline(never)]
 fn buffer(bytes: Vec<u8>) -> Buffer {
     if bytes.is_empty() {
         return EMPTY;
@@ -56,6 +57,7 @@ fn buffer(bytes: Vec<u8>) -> Buffer {
     Buffer { data, len }
 }
 
+#[inline(never)]
 fn raster(image: Image) -> Raster {
     let view = image.view();
     let (width, height) = (view.width() as u32, view.height() as u32);
@@ -90,6 +92,7 @@ unsafe fn input<'a, T>(data: *const T, len: usize) -> Result<&'a [T]> {
     Ok(unsafe { slice::from_raw_parts(data, len) })
 }
 
+#[inline(never)]
 unsafe fn view<'a>(image: Bgra) -> Result<View<'a>> {
     View::new(
         unsafe { input(image.data, image.len)? },
@@ -160,24 +163,14 @@ pub unsafe extern "C" fn winshot_geometry_crop_aspect(
             width,
             height,
         } = region;
-        if ![x, y, width, height, ratio].into_iter().all(f64::is_finite)
-            || width <= 0.0
-            || height <= 0.0
-            || ratio <= 0.0
-        {
-            return Err(Error::InvalidInput);
-        }
-        let w = width.min(height * ratio);
-        let h = height.min(width / ratio);
+        let [x, y, width, height] =
+            geometry::crop_aspect([x, y, width, height], ratio).ok_or(Error::InvalidInput)?;
         let result = RectF64 {
-            x: x + (width - w) / 2.0,
-            y: y + (height - h) / 2.0,
-            width: w,
-            height: h,
+            x,
+            y,
+            width,
+            height,
         };
-        if !result.x.is_finite() || !result.y.is_finite() || w <= 0.0 || h <= 0.0 {
-            return Err(Error::InvalidInput);
-        }
         unsafe {
             write(out, result);
         }

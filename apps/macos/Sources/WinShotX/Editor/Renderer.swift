@@ -93,10 +93,10 @@ enum Renderer {
 
     static func draw(_ project: Project, draft: Mark? = nil) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
-        let radius = min(min(project.sourceBounds.width, project.sourceBounds.height) / 2,
-                         max(0, (project.backdrop?["radius"] as? NSNumber)?.doubleValue ?? 0))
-        let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
         if let backdrop = project.backdrop {
+            let radius = min(min(project.sourceBounds.width, project.sourceBounds.height) / 2,
+                             max(0, (backdrop["radius"] as? NSNumber)?.doubleValue ?? 0))
+            let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
             let rect = canvasBounds(project)
             let stops = backdrop["stops"] as? [String]
             let colors = stops?.map { color($0) } ?? [color(backdrop["start"] as? String, fallback: .systemIndigo),
@@ -112,13 +112,21 @@ enum Renderer {
                 sourceShape.fill()
                 cg.restoreGState()
             }
+            cg.saveGState()
+            if radius > 0 { sourceShape.addClip() }
+            drawImage(project.source, in: project.sourceBounds)
+            cg.restoreGState()
+        } else {
+            drawImage(project.source, in: project.sourceBounds)
         }
-        cg.saveGState()
-        if radius > 0 { sourceShape.addClip() }
-        drawImage(project.source, in: project.sourceBounds)
-        cg.restoreGState()
         for mark in project.marks { draw(mark, on: project, cg: cg) }
         if let draft { draw(draft, on: project, cg: cg) }
+    }
+
+    static func exportImage(_ project: Project, to url: URL) throws {
+        let image = try flattened(project)
+        let data = try url.pathExtension.lowercased() == "webp" ? RustCore.encodeWebP(image) : Images.png(image)
+        try data.write(to: url, options: .atomic)
     }
 
     private static func drawImage(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1) {

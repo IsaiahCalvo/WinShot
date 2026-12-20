@@ -396,11 +396,22 @@ fn project_archive_compatibility_and_irreversible_flatten() {
     );
     assert_eq!(project.schema.extra["futureField"]["retained"], true);
     assert_eq!(project.images.len(), 1);
-    let restored = document::Project::load(&project.save().unwrap()).unwrap();
+    let saved = project.save().unwrap();
+    assert_eq!(project.save().unwrap(), saved);
+    let restored = document::Project::load(&saved).unwrap();
     assert_eq!(restored.schema, project.schema);
     assert_eq!(restored.source, project.source);
     assert_eq!(restored.images, project.images);
-    assert!(project.canvas_bounds().unwrap().x < 0);
+    let mut edited = project.clone();
+    drop(project);
+    let changed = [3, 19, 50, 255];
+    Arc::get_mut(&mut edited.source).unwrap().set(0, 0, changed);
+    Arc::get_mut(&mut edited.images[0]).unwrap().as_bytes_mut()[..4]
+        .copy_from_slice(&changed);
+    let roundtrip = document::Project::load(&edited.save().unwrap()).unwrap();
+    assert_eq!(roundtrip.source.view().pixel(0, 0), changed);
+    assert_eq!(roundtrip.images[0].view().pixel(0, 0), changed);
+    assert!(restored.canvas_bounds().unwrap().x < 0);
     let mut history = document::History::new(restored, 12);
     history
         .apply(|p| p.append_below(pattern(6, 4, 17).view()))

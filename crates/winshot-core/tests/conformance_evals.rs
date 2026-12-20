@@ -1502,3 +1502,993 @@ fn simd_blur_matches_scalar_box_passes_at_edges_and_interior() {
         );
     }
 }
+
+fn editor_pattern(width: u32, height: u32, seed: u32) -> Image {
+    let mut image = Image::new(width, height).unwrap();
+    let mut state = seed;
+    for pixel in image.as_bytes_mut().chunks_exact_mut(4) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let [b, g, r, _] = state.to_le_bytes();
+        pixel.copy_from_slice(&[b, g, r, 255]);
+    }
+    image
+}
+
+fn sample_project() -> Project {
+    let mut source = Image::new(64, 48).unwrap();
+    source.fill(source.view().bounds(), [200, 200, 200, 255]);
+    Project::new(source)
+}
+
+fn annotation(value: Value) -> winshot_core::document::Annotation {
+    serde_json::from_value(value).unwrap()
+}
+
+fn mark_project(value: Value) -> Project {
+    let mut project = sample_project();
+    project.schema.annotations.push(annotation(value));
+    project
+}
+
+fn rendered(project: &Project, x: usize, y: usize) -> [u8; 4] {
+    project.flatten(false).unwrap().view().pixel(x, y)
+}
+
+fn round_trip(project: &Project) -> Project {
+    Project::load(&project.save().unwrap()).unwrap()
+}
+
+fn set_mark(project: &mut Project, key: &str, value: Value) {
+    project.schema.annotations[0].0.insert(key.into(), value);
+}
+
+#[test]
+fn edt_020_text_wraps_after_resizing_and_reloads_with_fill() {
+    let mut project = mark_project(serde_json::json!({
+        "type": "text", "rect": [4, 4, 60, 40], "text": "HI HI",
+        "fontSize": 18, "fillColor": "#FF204060", "fontColor": "#FFFFFFFF"
+    }));
+    let wide = project.flatten(false).unwrap();
+    assert_eq!(wide.view().pixel(5, 23), [96, 64, 32, 255]);
+    project.resize_marks(&[0], [4.0, 4.0], [64.0, 44.0], [32.0, 44.0], false).unwrap();
+    let narrow = project.flatten(false).unwrap();
+    assert_eq!(narrow.view().pixel(5, 23), [255; 4]);
+    assert_eq!(narrow.view().pixel(25, 40), [96, 64, 32, 255]);
+    assert_eq!(narrow.view().pixel(32, 23), [200, 200, 200, 255]);
+    let reopened = round_trip(&project);
+    assert_eq!(reopened.schema, project.schema);
+    assert_eq!(reopened.flatten(false).unwrap(), narrow);
+}
+
+#[test]
+fn edt_021_text_style_and_alignment_change_export_pixels_and_round_trip() {
+    let style = serde_json::json!({
+        "type": "text", "rect": [4, 4, 48, 36], "text": "H", "fontSize": 18,
+        "fontFamily": "Georgia", "fontColor": "#FF00A020", "align": "right",
+        "verticalAlign": "bottom", "bold": true, "italic": true,
+        "underline": true, "strike": true
+    });
+    let project = mark_project(style);
+    let output = project.flatten(false).unwrap();
+    assert_eq!(output.view().pixel(40, 39), [32, 160, 0, 255]);
+    assert_eq!(output.view().pixel(4, 4), [200, 200, 200, 255]);
+    for (key, alternative) in [
+        ("fontFamily", serde_json::json!("Segoe UI")),
+        ("fontColor", serde_json::json!("#FF001080")),
+        ("align", serde_json::json!("center")),
+        ("verticalAlign", serde_json::json!("middle")),
+        ("bold", Value::Bool(false)),
+        ("italic", Value::Bool(false)),
+        ("underline", Value::Bool(false)),
+        ("strike", Value::Bool(false)),
+    ] {
+        let mut changed = project.clone();
+        set_mark(&mut changed, key, alternative);
+        assert_ne!(changed.flatten(false).unwrap(), output, "{key}");
+    }
+    let reopened = round_trip(&project);
+    assert_eq!(reopened.schema, project.schema);
+    assert_eq!(reopened.flatten(false).unwrap(), output);
+}
+
+#[test]
+fn edt_023_editable_emoji_moves_and_exports_a_visible_glyph() {
+    let mut project = mark_project(serde_json::json!({
+        "type": "emoji", "points": [[4, 4]], "text": "❤️", "fontSize": 20
+    }));
+    let red = [72, 49, 225, 255];
+    assert_eq!(rendered(&project, 6, 6), red);
+    assert_eq!(rendered(&project, 4, 4), [200, 200, 200, 255]);
+    project.move_marks(&[0], [28.0, 14.0]).unwrap();
+    let reopened = round_trip(&project);
+    assert_eq!(reopened.schema, project.schema);
+    let png = reopened.export(false, pixels::ImageFormat::Png, [255; 3]).unwrap();
+    let output = pixels::decode_png(&png).unwrap();
+    assert_eq!(output.view().pixel(34, 20), red);
+    assert_eq!(output.view().pixel(6, 6), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_003_pen_smoothing_preserves_endpoints_and_changes_ink() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"freehand","points":[[4,10],[14,24],[24,10],[34,14],[44,10]],"thickness":3}),
+    );
+    let original = project.flatten(false).unwrap();
+    set_mark(&mut project, "smooth", Value::Bool(true));
+    let smooth = project.flatten(false).unwrap();
+    assert_eq!(original.view().pixel(14, 23), [0, 0, 255, 255]);
+    assert_eq!(smooth.view().pixel(14, 23), [200, 200, 200, 255]);
+    for x in [4, 43] {
+        assert_eq!(original.view().pixel(x, 10), smooth.view().pixel(x, 10));
+        assert_eq!(smooth.view().pixel(x, 10), [0, 0, 255, 255]);
+    }
+    assert_eq!(smooth, round_trip(&project).flatten(false).unwrap());
+}
+
+#[test]
+fn edt_004_bezier_highlighter_multiplies_once_per_mark() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"highlighter","points":[[4,12],[12,12],[20,12],[30,12]],"thickness":5,"color":"#80FF8000"}),
+    );
+    assert_eq!(rendered(&project, 12, 12), [100, 150, 200, 255]);
+    project
+        .schema
+        .annotations
+        .push(project.schema.annotations[0].clone());
+    let reopened = round_trip(&project);
+    assert_eq!(rendered(&reopened, 12, 12), [50, 112, 200, 255]);
+    assert_eq!(rendered(&reopened, 12, 4), [200, 200, 200, 255]);
+    set_mark(
+        &mut project,
+        "points",
+        serde_json::json!([[4, 10], [20, 10], [20, 30], [40, 30]]),
+    );
+    let controls =
+        winshot_core::document::bezier(&[[4.0, 10.0], [20.0, 10.0], [20.0, 30.0], [40.0, 30.0]]);
+    let [x, y] = controls[0].at(0.5);
+    assert_ne!(
+        rendered(&project, x as usize, y as usize),
+        [200, 200, 200, 255]
+    );
+}
+
+#[test]
+fn edt_005_and_006_whole_and_partial_erasers_preserve_other_ink() {
+    use winshot_core::document::History;
+    let mut project = mark_project(
+        serde_json::json!({"type":"freehand","points":[[5,12],[35,12]],"thickness":6,"color":"#1234ED"}),
+    );
+    project.schema.annotations.push(annotation(
+        serde_json::json!({"type":"freehand","points":[[5,30],[35,30]],"thickness":2}),
+    ));
+    let baseline = project.flatten(false).unwrap();
+    let mut history = History::new(project, 4);
+    history
+        .apply(|p| {
+            assert!(p.erase_ink([15.0, 12.0], 0.0)?);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rendered(history.current(), 15, 12), [200, 200, 200, 255]);
+    assert_eq!(rendered(history.current(), 15, 30), [0, 0, 255, 255]);
+    assert!(history.undo());
+    assert_eq!(history.current().flatten(false).unwrap(), baseline);
+    history
+        .apply(|p| p.schema.annotations[0].cut_ink(&[[20.0, 10.0], [20.0, 14.0]], [8.0, 6.0]))
+        .unwrap();
+    let reopened = round_trip(history.current());
+    for x in [10, 30] {
+        assert_eq!(rendered(&reopened, x, 12), baseline.view().pixel(x, 12));
+    }
+    assert_eq!(rendered(&reopened, 20, 12), [200, 200, 200, 255]);
+    assert!(history.undo());
+    assert_eq!(history.current().flatten(false).unwrap(), baseline);
+    assert!(history.redo());
+    assert_eq!(history.current().schema, reopened.schema);
+}
+
+#[test]
+fn edt_007_and_017_line_style_width_and_cloud_pixels() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"line","points":[[4,12],[42,12]],"thickness":2,"color":"#00FF00","lineStyle":"dashed"}),
+    );
+    assert_eq!(rendered(&project, 6, 11), [0, 255, 0, 255]);
+    assert_eq!(rendered(&project, 13, 12), [200, 200, 200, 255]);
+    assert_eq!(rendered(&project, 6, 10), [200, 200, 200, 255]);
+    set_mark(&mut project, "lineStyle", Value::from("dotted"));
+    assert_eq!(rendered(&project, 7, 12), [200, 200, 200, 255]);
+    set_mark(&mut project, "lineStyle", Value::from("solid"));
+    assert_eq!(rendered(&project, 13, 12), [0, 255, 0, 255]);
+    assert_eq!(rendered(&project, 43, 12), [200, 200, 200, 255]);
+    project.schema.annotations[0] = annotation(
+        serde_json::json!({"type":"rectangle","rect":[12,10,31,25],"thickness":2,"fill":"Quarter","lineStyle":"cloud"}),
+    );
+    assert_ne!(rendered(&project, 24, 23), [200, 200, 200, 255]);
+    let scalloped = project.flatten(false).unwrap();
+    set_mark(&mut project, "lineStyle", Value::from("solid"));
+    assert_ne!(scalloped, project.flatten(false).unwrap());
+}
+
+#[test]
+fn edt_008_and_010_bending_crosses_grip_and_snaps_to_straight() {
+    for kind in ["line", "arrow"] {
+        let mut project = mark_project(
+            serde_json::json!({"type":kind,"points":[[4,10],[44,10]],"mid":[24,32],"head":"none","thickness":2}),
+        );
+        project = round_trip(&project);
+        assert_eq!(rendered(&project, 24, 31), [0, 0, 255, 255]);
+        project.schema.annotations[0]
+            .bend([24.0, 24.0], 1.0)
+            .unwrap();
+        assert_eq!(rendered(&project, 24, 23), [0, 0, 255, 255]);
+        assert_eq!(rendered(&project, 24, 31), [200, 200, 200, 255]);
+        project.schema.annotations[0]
+            .bend([24.0, 10.5], 1.0)
+            .unwrap();
+        assert_eq!(rendered(&project, 24, 9), [0, 0, 255, 255]);
+        assert_eq!(rendered(&project, 24, 23), [200, 200, 200, 255]);
+    }
+}
+
+#[test]
+fn edt_009_arrow_heads_follow_preferences() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"arrow","points":[[8,20],[52,20]],"thickness":4,"head":"none"}),
+    );
+    assert_eq!(rendered(&project, 50, 20), [0, 0, 255, 255]);
+    assert_eq!(rendered(&project, 43, 16), [200, 200, 200, 255]);
+    set_mark(&mut project, "head", Value::from("solidTriangle"));
+    assert_eq!(rendered(&project, 43, 16), [0, 0, 255, 255]);
+    assert_eq!(rendered(&project, 17, 16), [200, 200, 200, 255]);
+    set_mark(&mut project, "startHead", Value::from("solidTriangle"));
+    assert_eq!(rendered(&project, 17, 16), [0, 0, 255, 255]);
+    set_mark(&mut project, "head", Value::from("vShape"));
+    assert_eq!(rendered(&project, 41, 15), [0, 0, 255, 255]);
+    assert_eq!(rendered(&project, 41, 17), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_011_rectangle_hollow_center_clicks_through() {
+    let mut project =
+        mark_project(serde_json::json!({"type":"rectangle","rect":[8,8,26,24],"thickness":2}));
+    let p = [18.0, 18.0];
+    assert!(!project.schema.annotations[0].hit(p, 0.0).unwrap());
+    assert!(project.schema.annotations[0].hit([8.0, 18.0], 0.0).unwrap());
+    assert_eq!(rendered(&project, 18, 18), [200, 200, 200, 255]);
+    set_mark(&mut project, "fill", Value::from("Solid"));
+    assert_eq!(project.pick(p, 0.0).unwrap(), Some(0));
+    assert_eq!(rendered(&project, 18, 18), [0, 0, 255, 255]);
+}
+
+#[test]
+fn edt_012_ellipse_resizes_with_fill_and_stroke() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"ellipse","rect":[10,10,20,20],"thickness":2,"color":"#0000FF","fillColor":"#00FF00"}),
+    );
+    project
+        .resize_marks(&[0], [10.0, 10.0], [30.0, 30.0], [50.0, 40.0], true)
+        .unwrap();
+    let [_, _, w, h] = project.schema.annotations[0].bounds().unwrap().unwrap();
+    assert!((w - h).abs() < 1e-8);
+    project
+        .resize_marks(&[0], [10.0, 10.0], [40.0, 40.0], [50.0, 32.0], false)
+        .unwrap();
+    let [_, _, w, h] = project.schema.annotations[0].bounds().unwrap().unwrap();
+    assert!(w > h);
+    assert_eq!(rendered(&project, 30, 20), [0, 255, 0, 255]);
+    assert_eq!(rendered(&project, 10, 20), [255, 0, 0, 255]);
+    assert_eq!(rendered(&project, 11, 11), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_013_and_014_vertex_edits_keep_ring_closed_and_polyline_open() {
+    for kind in ["polygon", "polyline"] {
+        let mut project = mark_project(
+            serde_json::json!({"type":kind,"points":[[8,8],[42,8],[42,36],[8,36]],"thickness":2,"fill":"Solid"}),
+        );
+        project.schema.annotations[0]
+            .splice_vertices(1..2, &[[38.0, 9.0], [45.0, 19.0]])
+            .unwrap();
+        project.schema.annotations[0]
+            .splice_vertices(2..3, &[])
+            .unwrap();
+        let reopened = round_trip(&project);
+        assert_eq!(reopened.schema, project.schema);
+        let expected = if kind == "polygon" {
+            [0, 0, 255, 255]
+        } else {
+            [200, 200, 200, 255]
+        };
+        assert_eq!(rendered(&reopened, 24, 20), expected);
+        assert_eq!(rendered(&reopened, 8, 20), expected);
+        assert_eq!(rendered(&reopened, 20, 35), [0, 0, 255, 255]);
+    }
+}
+
+#[test]
+fn edt_015_split_curves_preserves_path_and_undoes_tangents() {
+    use winshot_core::document::{Cubic, History};
+    let mut project = mark_project(
+        serde_json::json!({"type":"polyline","points":[[4,20],[52,20]],"polylineCurved":true,"polylineCurveControls":[{"outX":10,"outY":-12,"inX":-10,"inY":12}],"thickness":2}),
+    );
+    let old = Cubic {
+        start: [4.0, 20.0],
+        first: [14.0, 8.0],
+        second: [42.0, 32.0],
+        end: [52.0, 20.0],
+    };
+    project.schema.annotations[0].split_curve(0, 0.5).unwrap();
+    let [x, y] = old.at(0.5);
+    assert_eq!(
+        project.schema.annotations[0].field("points").unwrap()[1],
+        serde_json::json!([x, y])
+    );
+    let controls = project.schema.annotations[0]
+        .field("polylineCurveControls")
+        .unwrap();
+    let points = [[4.0, 20.0], [x, y], [52.0, 20.0]];
+    for i in 0..2 {
+        let entry = &controls[i];
+        let segment = Cubic {
+            start: points[i],
+            end: points[i + 1],
+            first: [
+                points[i][0] + entry["outX"].as_f64().unwrap(),
+                points[i][1] + entry["outY"].as_f64().unwrap(),
+            ],
+            second: [
+                points[i + 1][0] + entry["inX"].as_f64().unwrap(),
+                points[i + 1][1] + entry["inY"].as_f64().unwrap(),
+            ],
+        };
+        for n in 0..=20 {
+            let t = f64::from(n) / 20.0;
+            let expected = old.at((i as f64 + t) / 2.0);
+            assert!(
+                segment
+                    .at(t)
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() < 1e-10)
+            );
+        }
+    }
+    let original = project.flatten(false).unwrap();
+    let mut history = History::new(project, 3);
+    history
+        .apply(|p| p.schema.annotations[0].set_curve_handles(0, [4.0, 25.0], [-6.0, 20.0]))
+        .unwrap();
+    assert_ne!(history.current().flatten(false).unwrap(), original);
+    assert!(history.undo());
+    assert_eq!(history.current().flatten(false).unwrap(), original);
+}
+
+#[test]
+fn edt_016_cloud_intensity_round_trips_and_changes_fit() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"rectangle","rect":[7,8,51,34],"lineStyle":"cloud","cloudIntensity":1,"fill":"Quarter"}),
+    );
+    let baseline = project.flatten(false).unwrap();
+    set_mark(&mut project, "cloudIntensity", Value::from(8));
+    let changed = project.flatten(false).unwrap();
+    assert!(baseline != changed);
+    let reopened = round_trip(&project);
+    assert_eq!(changed, reopened.flatten(false).unwrap());
+    assert_eq!(
+        reopened.schema.annotations[0].field("cloudIntensity"),
+        Some(&Value::from(8))
+    );
+}
+
+#[test]
+fn edt_018_stroke_width_and_opacity_change_export_blends() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"line","points":[[5,12],[30,12]],"thickness":2,"opacity":0.5,"color":"#0000FF"}),
+    );
+    project.schema.annotations.push(annotation(serde_json::json!({"type":"line","points":[[5,24],[30,24]],"thickness":4,"opacity":0.25,"color":"#0000FF"})));
+    assert_eq!(rendered(&project, 14, 11), [228, 100, 100, 255]);
+    assert_eq!(rendered(&project, 14, 13), [200, 200, 200, 255]);
+    assert_eq!(rendered(&project, 14, 25), [214, 150, 150, 255]);
+}
+
+#[test]
+fn edt_019_transparent_solid_and_quarter_fills_change_hit_policy() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"rectangle","rect":[4,4,30,24],"fillColor":"#0000FF00","fill":"Solid"}),
+    );
+    assert_eq!(project.pick([12.0, 12.0], 0.0).unwrap(), None);
+    assert_eq!(rendered(&project, 12, 12), [200, 200, 200, 255]);
+    set_mark(&mut project, "fillColor", Value::Null);
+    assert_eq!(rendered(&project, 12, 12), [0, 0, 255, 255]);
+    set_mark(&mut project, "fill", Value::from("Quarter"));
+    assert_eq!(project.pick([12.0, 12.0], 0.0).unwrap(), Some(0));
+    assert_eq!(rendered(&project, 12, 12), [151, 151, 214, 255]);
+}
+
+#[test]
+fn edt_025_counter_series_order_start_and_undo() {
+    use winshot_core::document::History;
+    let mut project = mark_project(
+        serde_json::json!({"type":"step","seriesId":"one","number":1,"createdAt":30,"z":1}),
+    );
+    for (series, created, z) in [("one", 10, 2), ("two", 20, 3), ("one", 20, 4)] {
+        project.schema.annotations.push(annotation(serde_json::json!({"type":"step","seriesId":series,"number":1,"createdAt":created,"z":z})));
+    }
+    let mut history = History::new(project, 4);
+    history
+        .apply(|p| {
+            p.renumber_counters("one", 25, true)?;
+            p.renumber_counters("two", 8, false)
+        })
+        .unwrap();
+    let reopened = round_trip(history.current());
+    let marks = &reopened.schema.annotations;
+    let labels: Vec<_> = marks
+        .iter()
+        .map(|m| m.field("counterLabel").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["AA", "Y", "8", "Z"]);
+    assert_eq!(marks[0].field("seriesStart"), Some(&Value::from(25)));
+    assert_eq!(marks[0].field("z"), Some(&Value::from(1)));
+    assert!(history.undo());
+    assert!(
+        history
+            .current()
+            .schema
+            .annotations
+            .iter()
+            .all(|m| m.field("number") == Some(&Value::from(1)))
+    );
+}
+
+#[test]
+fn edt_026_to_029_redaction_presets_preserve_outside_pixels() {
+    let area = region(15, 10, 24, 21);
+    let mut project = Project::new(editor_pattern(64, 48, 21));
+    project.schema.annotations.push(annotation(serde_json::json!({"type":"redact","rect":[15,10,24,21],"style":"Pixelate","strength":45,"seed":42})));
+    let original = project.source.as_ref().clone();
+    let mut mosaic = original.clone();
+    mosaic.pixelate(area, 15, Some(42)).unwrap();
+    assert_eq!(project.flatten(false).unwrap(), mosaic);
+    project.move_marks(&[0], [-4.0, 2.0]).unwrap();
+    project
+        .resize_marks(&[0], [11.0, 12.0], [35.0, 33.0], [41.0, 33.0], false)
+        .unwrap();
+    let reopened = round_trip(&project);
+    assert_eq!(project.schema, reopened.schema);
+    assert_eq!(
+        reopened.schema.annotations[0].bounds().unwrap(),
+        Some([11.0, 12.0, 30.0, 21.0])
+    );
+    assert_eq!(
+        project.flatten(false).unwrap(),
+        reopened.flatten(false).unwrap()
+    );
+    let area = region(11, 12, 30, 21);
+
+    let mut secure = original.clone();
+    secure.pixelate(area, 15, Some(42)).unwrap();
+    secure.gaussian_blur(area, 6).unwrap();
+    set_mark(&mut project, "style", Value::from("BlurSecure"));
+    assert_eq!(project.flatten(false).unwrap(), secure);
+
+    let mut smooth = original.clone();
+    smooth.gaussian_blur(area, 12).unwrap();
+    set_mark(&mut project, "style", Value::from("BlurSmooth"));
+    assert_eq!(project.flatten(false).unwrap(), smooth);
+    assert!(
+        round_trip(&project).schema.annotations[0]
+            .redaction_style()
+            .unwrap()
+            .is_visual_effect()
+    );
+    assert_ne!(secure, smooth);
+
+    let mut black = original.clone();
+    black.fill(area, [0, 0, 0, 255]);
+    set_mark(&mut project, "style", Value::from("BlackOut"));
+    assert_eq!(project.flatten(false).unwrap(), black);
+    assert!(
+        !project.schema.annotations[0]
+            .redaction_style()
+            .unwrap()
+            .is_visual_effect()
+    );
+    assert_eq!(project.source.as_ref(), &original);
+}
+
+#[test]
+fn edt_031_spotlight_leaves_open_hole() {
+    let project = mark_project(serde_json::json!({"type":"spotlight","rect":[8,10,12,15],"tx":1}));
+    assert_eq!(rendered(&project, 9, 10), [200, 200, 200, 255]);
+    assert_eq!(rendered(&project, 20, 24), [200, 200, 200, 255]);
+    assert_eq!(rendered(&project, 21, 24), [80, 80, 80, 255]);
+    assert_eq!(rendered(&project, 8, 11), [80, 80, 80, 255]);
+}
+
+#[test]
+fn edt_032_magnifier_lens_and_sample_can_move_independently() {
+    let mut project = Project::new(editor_pattern(64, 48, 19));
+    project.schema.annotations.push(annotation(serde_json::json!({"type":"magnifier","rect":[29,19,11,11],"points":[[8.5,6.5]],"magnification":2})));
+    assert_eq!(
+        rendered(&project, 34, 24),
+        project.source.view().pixel(8, 6)
+    );
+    set_mark(&mut project, "rect", serde_json::json!([39, 19, 11, 11]));
+    assert_eq!(
+        rendered(&project, 44, 24),
+        project.source.view().pixel(8, 6)
+    );
+    assert_eq!(
+        rendered(&project, 34, 24),
+        project.source.view().pixel(34, 24)
+    );
+    set_mark(&mut project, "points", serde_json::json!([[18.5, 8.5]]));
+    assert_eq!(
+        rendered(&round_trip(&project), 44, 24),
+        project.source.view().pixel(18, 8)
+    );
+    // A redaction later in z-order must still keep its pixels out of the lens.
+    project.schema.annotations.push(annotation(
+        serde_json::json!({"type":"redact","z":5,"style":"BlackOut","rect":[17,7,3,3]}),
+    ));
+    assert_eq!(rendered(&project, 44, 24), [0, 0, 0, 255]);
+}
+
+#[test]
+fn edt_033_crop_edges_and_aspect_request_flatten_confirmation() {
+    use winshot_core::document::CropOutcome;
+    let mut project = Project::new(editor_pattern(8, 6, 19));
+    let original = project.source.clone();
+    assert_eq!(
+        project.crop(region(1, 0, 6, 6), Some(2.0), false).unwrap(),
+        CropOutcome::Applied
+    );
+    assert_eq!(project.source.view().bounds(), region(0, 0, 6, 2));
+    assert_eq!(
+        project.source.view().pixel(5, 1),
+        original.view().pixel(6, 3)
+    );
+    let mut project =
+        mark_project(serde_json::json!({"type":"rectangle","rect":[10,10,30,10],"fill":"Solid"}));
+    let before = project.schema.clone();
+    assert_eq!(
+        project.crop(region(15, 0, 25, 25), None, false).unwrap(),
+        CropOutcome::RequiresFlatten
+    );
+    assert_eq!(project.schema, before);
+    assert_eq!(
+        project.crop(region(15, 0, 25, 25), None, true).unwrap(),
+        CropOutcome::Applied
+    );
+    assert!(project.schema.annotations.is_empty());
+    assert_eq!(project.source.view().pixel(0, 14), [0, 0, 255, 255]);
+    assert_eq!(project.source.view().pixel(0, 0), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_034_and_035_source_and_marks_rotate_and_mirror_together() {
+    use winshot_core::document::SourceTransform;
+    let mut project = Project::new(editor_pattern(17, 13, 8));
+    project.schema.annotations.push(annotation(
+        serde_json::json!({"type":"redact","style":"BlackOut","rect":[3,4,6,5]}),
+    ));
+    let original = project.flatten(false).unwrap();
+    project
+        .transform_with_marks(SourceTransform::Clockwise)
+        .unwrap();
+    let expected = original.view().transform(1, false, false).unwrap();
+    assert_eq!(project.flatten(false).unwrap(), expected);
+    project
+        .transform_with_marks(SourceTransform::FlipHorizontal)
+        .unwrap();
+    assert_eq!(
+        round_trip(&project).flatten(false).unwrap(),
+        expected.view().transform(0, true, false).unwrap()
+    );
+    project
+        .transform_with_marks(SourceTransform::FlipVertical)
+        .unwrap();
+    assert_eq!(
+        project.flatten(false).unwrap(),
+        expected.view().transform(0, true, true).unwrap()
+    );
+}
+
+#[test]
+fn edt_036_resize_scales_mark_bounds_with_source() {
+    let mut project =
+        mark_project(serde_json::json!({"type":"redact","style":"BlackOut","rect":[10,12,20,18]}));
+    project.resize_with_marks(32, None).unwrap();
+    assert_eq!(project.source.view().bounds(), region(0, 0, 32, 24));
+    assert_eq!(
+        project.schema.annotations[0].bounds().unwrap(),
+        Some([5.0, 6.0, 10.0, 9.0])
+    );
+    project.resize_with_marks(32, Some(48)).unwrap();
+    assert_eq!(project.source.view().bounds(), region(0, 0, 32, 48));
+    assert_eq!(rendered(&project, 14, 29), [0, 0, 0, 255]);
+    assert_eq!(rendered(&project, 15, 29), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_037_imported_layer_retains_resolution_and_alpha() {
+    let mut project = sample_project();
+    let mut layer = Image::new(3, 2).unwrap();
+    layer.fill(layer.view().bounds(), [255, 0, 0, 255]);
+    let file = pixels::encode_png(layer.view()).unwrap();
+    assert_eq!(project.insert_image(&file, [12.0, 10.0]).unwrap(), 0);
+    project.move_marks(&[0], [8.0, 10.0]).unwrap();
+    project
+        .resize_marks(&[0], [20.0, 20.0], [23.0, 22.0], [26.0, 24.0], true)
+        .unwrap();
+    set_mark(&mut project, "alpha", serde_json::json!(0.5));
+    let reopened = round_trip(&project);
+    assert_eq!(reopened.images[0].as_ref(), &layer);
+    assert_eq!(
+        reopened.schema.annotations[0].bounds().unwrap(),
+        Some([20.0, 20.0, 6.0, 4.0])
+    );
+    assert_eq!(rendered(&reopened, 20, 20), [228, 100, 100, 255]);
+    assert_eq!(rendered(&reopened, 25, 23), [228, 100, 100, 255]);
+    assert_eq!(rendered(&reopened, 26, 23), [200, 200, 200, 255]);
+}
+
+#[test]
+fn edt_040_and_041_canvas_growth_white_margins_shrink_and_export() {
+    use winshot_core::document::{Fit, History, Viewport};
+    let mut project = mark_project(
+        serde_json::json!({"type":"rectangle","rect":[-8,-12,12,20],"thickness":2,"fill":"Solid"}),
+    );
+    project.schema.annotations.push(annotation(
+        serde_json::json!({"type":"image","rect":[62,44,8,12],"image":0}),
+    ));
+    project.add_image(Image::new(1, 1).unwrap()).unwrap();
+    let mut history = History::new(project, 4);
+    let area = region(-26, -30, 112, 102);
+    assert_eq!(history.current().canvas_bounds().unwrap(), area);
+    let flattened = history.current().flatten(true).unwrap();
+    assert_eq!(
+        flattened.view().bounds(),
+        region(0, 0, area.width, area.height)
+    );
+    assert_eq!(flattened.view().pixel(0, 0), [255; 4]);
+    assert_eq!(flattened.view().pixel(18, 20), [0, 0, 255, 255]);
+    let png = history
+        .current()
+        .export(true, pixels::ImageFormat::Png, [255; 3])
+        .unwrap();
+    assert_eq!(pixels::decode_png(&png).unwrap(), flattened);
+    for window in [[100.0, 120.0], [500.0, 210.0]] {
+        let view = Viewport::fit(area, window, Fit::Page).unwrap();
+        let left = view.to_screen([f64::from(area.x), f64::from(area.y)]);
+        let end = view.to_screen([86.0, 72.0]);
+        assert!(((end[0] - left[0]) / view.scale() - 112.0).abs() < 1e-10);
+        assert!(((end[1] - left[1]) / view.scale() - 102.0).abs() < 1e-10);
+    }
+    history
+        .apply(|p| {
+            p.delete_selected(&[0, 1]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        history.current().canvas_bounds().unwrap(),
+        region(0, 0, 64, 48)
+    );
+    assert!(history.undo());
+    assert_eq!(history.current().canvas_bounds().unwrap(), area);
+}
+
+#[test]
+fn edt_042_to_044_backdrop_fills_padding_frame_shadow_and_preset() {
+    use winshot_core::document::{Backdrop, BackdropFill};
+    let mut project = sample_project();
+    let mut wallpaper = Image::new(2, 1).unwrap();
+    wallpaper.set(0, 0, [100, 0, 9, 255]);
+    wallpaper.set(1, 0, [241, 0, 9, 255]);
+    let image = project.add_image(wallpaper).unwrap();
+    let original = project.source.clone();
+    let mut backdrop = Backdrop {
+        fill: BackdropFill::Solid([22, 50, 100, 255]),
+        padding: 5,
+        inset: 3,
+        frame: [10, 30, 210, 255],
+        shadow_radius: 4,
+    };
+    let flat = project.compose_backdrop(backdrop, false).unwrap();
+    assert_eq!(flat.view().bounds(), region(0, 0, 80, 64));
+    assert_eq!(flat.view().pixel(0, 0), [22, 50, 100, 255]);
+    assert!(flat.view().pixel(4, 20)[2] < 100);
+    assert_eq!(flat.view().pixel(5, 20), [10, 30, 210, 255]);
+    assert_eq!(flat.view().pixel(8, 20), [200, 200, 200, 255]);
+    backdrop.fill = BackdropFill::Gradient {
+        top: [1, 2, 3, 255],
+        bottom: [200, 80, 50, 255],
+    };
+    let gradient = project.compose_backdrop(backdrop, false).unwrap();
+    assert_eq!(gradient.view().pixel(0, 0), [1, 2, 3, 255]);
+    assert_eq!(gradient.view().pixel(0, 63), [200, 80, 50, 255]);
+    backdrop.fill = BackdropFill::Wallpaper { image };
+    project.set_backdrop(backdrop).unwrap();
+    let reopened = round_trip(&project);
+    assert_eq!(reopened.backdrop().unwrap(), Some(backdrop));
+    assert_eq!(reopened.source.as_ref(), original.as_ref());
+    let composed = reopened
+        .compose_backdrop(reopened.backdrop().unwrap().unwrap(), false)
+        .unwrap();
+    assert_eq!(composed.view().pixel(0, 0), [100, 0, 9, 255]);
+    assert_eq!(composed.view().pixel(79, 0), [241, 0, 9, 255]);
+}
+
+fn layered_editor() -> Project {
+    let mut project = mark_project(
+        serde_json::json!({"type":"rectangle","rect":[4,6,12,12],"fill":"Solid","z":1,"color":"#123456","thickness":0}),
+    );
+    for (x, y, z) in [(10, 10, 2), (36, 24, 3)] {
+        project.schema.annotations.push(annotation(serde_json::json!({"type":"rectangle","rect":[x,y,14,12],"fill":"Solid","z":z,"thickness":0})));
+    }
+    project
+}
+
+#[test]
+fn edt_045_selects_top_hit_and_toggles_without_mutating_marks() {
+    let project = layered_editor();
+    let both = project.select(
+        &[2],
+        &[project.pick([12.0, 12.0], 0.0).unwrap().unwrap()],
+        true,
+    );
+    assert_eq!(both, vec![1, 2]);
+    assert_eq!(project.select(&both, &[2], true), vec![1]);
+    assert_eq!(project.select(&both, &[0], false), vec![0]);
+    assert_eq!(
+        project.schema.annotations[0].field("color"),
+        Some(&Value::from("#123456"))
+    );
+}
+
+#[test]
+fn edt_046_and_047_directional_marquee_and_lasso_keep_expected_hits() {
+    let project = layered_editor();
+    assert_eq!(project.marquee([2.0, 3.0], [19.0, 20.0]).unwrap(), vec![0]);
+    assert_eq!(
+        project.marquee([19.0, 20.0], [2.0, 3.0]).unwrap(),
+        vec![0, 1]
+    );
+    let concave = [
+        [2.0, 3.0],
+        [18.0, 3.0],
+        [18.0, 11.0],
+        [13.0, 11.0],
+        [13.0, 21.0],
+        [2.0, 21.0],
+    ];
+    let hits = project.lasso(&concave).unwrap();
+    assert_eq!(hits, vec![0]);
+    assert_eq!(project.select(&[2], &hits, true), vec![0, 2]);
+}
+
+#[test]
+fn edt_048_selection_handles_use_screen_pixels_with_overflow() {
+    use winshot_core::document::{Fit, Viewport, selection_handles};
+    let view = Viewport::fit(region(0, 0, 100, 100), [100.0, 100.0], Fit::Actual).unwrap();
+    let handles = selection_handles(view, [20.0, 5.0, 30.0, 38.0], [100.0, 100.0]);
+    assert_eq!(handles[0].center, [20.0, 5.0]);
+    assert!(handles[0].hit([25.0, 10.0]));
+    assert!(!handles[0].hit([25.1, 5.0]));
+    assert_eq!(handles[8].center, [35.0, 67.0]);
+}
+
+#[test]
+fn edt_049_and_050_move_nudge_and_crossed_resize_keep_anchors() {
+    let mut project = layered_editor();
+    project.move_marks(&[0, 1], [-12.0, -7.0]).unwrap();
+    project.move_marks(&[0], [1.0, 0.0]).unwrap();
+    assert_eq!(
+        project.schema.annotations[0].bounds().unwrap(),
+        Some([-7.0, -1.0, 12.0, 12.0])
+    );
+    assert_eq!(
+        project.schema.annotations[1].bounds().unwrap(),
+        Some([-2.0, 3.0, 14.0, 12.0])
+    );
+    project
+        .resize_marks(&[0, 1], [-7.0, -1.0], [12.0, 15.0], [-45.0, 31.0], true)
+        .unwrap();
+    assert_eq!(
+        project.schema.annotations[0].bounds().unwrap(),
+        Some([-31.0, -1.0, 24.0, 24.0])
+    );
+    assert_eq!(
+        project.schema.annotations[1].bounds().unwrap(),
+        Some([-45.0, 7.0, 28.0, 24.0])
+    );
+    assert_eq!(
+        project.schema.annotations[2].bounds().unwrap(),
+        Some([36.0, 24.0, 14.0, 12.0])
+    );
+}
+
+#[test]
+fn edt_051_angle_snaps_rotates_group_without_drift_and_undoes() {
+    use winshot_core::document::History;
+    let project = layered_editor();
+    let before = project.flatten(false).unwrap();
+    let mut history = History::new(project, 4);
+    history
+        .apply(|p| p.rotate_marks(&[0, 1], [0.0, 0.0], 88.0, Some(15.0)))
+        .unwrap();
+    assert!(history.current().pick([-12.0, 8.0], 0.0).unwrap().is_some());
+    for _ in 0..3 {
+        history
+            .apply(|p| p.rotate_marks(&[0, 1], [0.0, 0.0], 90.0, None))
+            .unwrap();
+    }
+    assert_eq!(history.current().flatten(false).unwrap(), before);
+    for _ in 0..4 {
+        assert!(history.undo());
+    }
+    assert_eq!(history.current().flatten(false).unwrap(), before);
+}
+
+#[test]
+fn edt_052_and_053_groups_and_locks_preserve_stacking_styles_and_pointer_eligibility() {
+    let mut project = layered_editor();
+    let pixels = project.flatten(false).unwrap();
+    project.group(&[0, 1], true).unwrap();
+    project = round_trip(&project);
+    assert_eq!(project.select(&[], &[0], true), vec![0, 1]);
+    project.set_locked(&[1], true);
+    assert_eq!(project.pick([12.0, 12.0], 0.0).unwrap(), Some(0));
+    let before = project.schema.annotations[1].clone();
+    project.move_marks(&[1], [8.0, 0.0]).unwrap();
+    assert_eq!(project.schema.annotations[1], before);
+    project.set_locked(&[1], false);
+    assert_eq!(project.pick([12.0, 12.0], 0.0).unwrap(), Some(1));
+    project.group(&[0], false).unwrap();
+    assert_eq!(project.select(&[], &[0], true), vec![0]);
+    assert_eq!(project.flatten(false).unwrap(), pixels);
+}
+
+#[test]
+fn edt_057_snapping_targets_and_guides_share_the_same_delta() {
+    use winshot_core::document::snap_bounds;
+    let targets = [[0.0, 0.0, 100.0, 80.0], [22.0, 13.0, 14.0, 15.0]];
+    let selected = [-2.0, 34.0, 12.0, 10.0];
+    let result = snap_bounds(selected, &targets, Some(2.0));
+    assert_eq!(result.delta, [2.0, 1.0]);
+    assert_eq!(result.guides, [Some(0.0), Some(40.0)]);
+    assert_eq!(
+        snap_bounds([35.0, 17.0, 12.0, 10.0], &targets, Some(1.0)).guides[0],
+        Some(36.0)
+    );
+    let disabled = snap_bounds(selected, &targets, None);
+    assert_eq!(disabled.delta, [0.0; 2]);
+    assert_eq!(disabled.guides, [None; 2]);
+}
+
+#[test]
+fn edt_060_and_061_anchored_zoom_pan_actual_and_fit_modes() {
+    use winshot_core::document::{Fit, Viewport};
+    let page = region(-5, -12, 80, 200);
+    let window = [160.0, 100.0];
+    let mut view = Viewport::fit(page, window, Fit::Page).unwrap();
+    assert_eq!(view.scale(), 0.5);
+    let cursor = [72.0, 43.0];
+    let anchor = view.to_page(cursor);
+    view.zoom_at(cursor, 1.75).unwrap();
+    assert_eq!(view.to_screen(anchor), cursor);
+    view.pan([15.0, -12.0]).unwrap();
+    assert_eq!(view.to_screen(anchor), [87.0, 31.0]);
+    let wide = region(0, 0, 320, 50);
+    for (fit, tall, short) in [
+        (Fit::Actual, 1.0, 1.0),
+        (Fit::Page, 0.5, 0.5),
+        (Fit::Width, 2.0, 0.5),
+        (Fit::Height, 0.5, 2.0),
+    ] {
+        assert_eq!(Viewport::fit(page, window, fit).unwrap().scale(), tall);
+        assert_eq!(Viewport::fit(wide, window, fit).unwrap().scale(), short);
+    }
+}
+
+#[test]
+fn vid_002_thumbnail_slots_cover_width_and_sample_known_times() {
+    use winshot_core::timeline::thumbnail_strip;
+    let strip = thumbnail_strip(125_600, 253, 80).unwrap();
+    let geometry: Vec<_> = strip
+        .iter()
+        .map(|slot| (slot.x, slot.width, slot.timestamp_ms, slot.label.as_str()))
+        .collect();
+    assert_eq!(
+        geometry,
+        [
+            (0, 84, 0, "0:00"),
+            (84, 84, 62_800, "1:02"),
+            (168, 85, 125_600, "2:05")
+        ]
+    );
+    let narrow = thumbnail_strip(12_000, 39, 80).unwrap();
+    assert_eq!(
+        (
+            narrow[0].x,
+            narrow[0].width,
+            narrow[0].timestamp_ms,
+            narrow[0].label.as_str()
+        ),
+        (0, 39, 6000, "0:06")
+    );
+    let mut samples = Vec::new();
+    let frames = timeline::thumbnail_frames(12_000, 253, 80, 24, |timestamp| {
+        samples.push(timestamp);
+        let mut image = Image::new(32, 16)?;
+        image.fill(
+            image.view().bounds(),
+            [(timestamp / 1000) as u8, 72, 128, 255],
+        );
+        Ok(image)
+    })
+    .unwrap();
+    assert_eq!(samples, [0, 6000, 12000]);
+    for ((slot, frame), sample) in frames.iter().zip([0, 6, 12]) {
+        assert_eq!(slot.label, format!("0:{sample:02}"));
+        assert_eq!(frame.view().bounds(), region(0, 0, 48, 24));
+        assert_eq!(frame.view().pixel(12, 8), [sample, 72, 128, 255]);
+    }
+    let narrow = timeline::thumbnail_frames(12_000, 39, 80, 24, |timestamp| {
+        assert_eq!(timestamp, 6000);
+        Image::new(32, 16)
+    })
+    .unwrap();
+    assert_eq!(narrow[0].1.view().bounds(), region(0, 0, 39, 19));
+    assert!(thumbnail_strip(12_000, 0, 80).unwrap().is_empty());
+}
+
+#[test]
+fn edt_022_callout_keeps_leader_on_moved_and_resized_box() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"callout","points":[[5,20],[24,20],[44,12]],"rect":[44,12,30,22],"text":"Check"}),
+    );
+    let mark = &mut project.schema.annotations[0];
+    let layout = mark.callout().unwrap();
+    assert_eq!(layout.tip, [5.0, 20.0]);
+    assert_eq!(layout.knee, [24.0, 20.0]);
+    assert_eq!(layout.join, [44.0, 20.0]);
+    let moved = mark
+        .update_callout([5.0, 20.0], [26.0, 29.0], [47.0, 27.0, 36.0, 22.0])
+        .unwrap();
+    assert_eq!(moved.join, [47.0, 29.0]);
+    let crossing = mark
+        .update_callout([5.0, 20.0], [50.0, 32.0], [47.0, 27.0, 36.0, 22.0])
+        .unwrap();
+    assert_eq!(crossing.join, [47.0, 27.0]);
+    assert!(crossing.knee[0] < 47.0);
+    assert_eq!(
+        round_trip(&project).schema.annotations[0]
+            .callout()
+            .unwrap(),
+        crossing
+    );
+}
+
+#[test]
+fn edt_024_numbered_badge_pointer_moves_without_the_label() {
+    let mut project = mark_project(
+        serde_json::json!({"type":"step","points":[[20,20]],"thickness":8,"number":7,"pointerAngle":0}),
+    );
+    let mark = &mut project.schema.annotations[0];
+    let badge = mark.counter_badge().unwrap();
+    assert_eq!(badge.center, [28.0, 28.0]);
+    assert_eq!(badge.tip, [40.0, 28.0]);
+    assert_eq!(badge.label, "7");
+    mark.aim_counter([28.0, 53.0]).unwrap();
+    let new = round_trip(&project).schema.annotations[0]
+        .counter_badge()
+        .unwrap();
+    assert_eq!(new.center, badge.center);
+    assert_eq!(new.tip, [28.0, 40.0]);
+    assert_eq!(new.label, badge.label);
+}

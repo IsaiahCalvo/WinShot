@@ -8,6 +8,8 @@
 #include <string_view>
 #include <cstring>
 #include <utility>
+#include <cmath>
+#include <initializer_list>
 
 namespace ws {
 namespace {
@@ -51,6 +53,318 @@ void CropFixture(ID3D11Device* device, ID3D11DeviceContext* context) {
     if (png.size() < signature.size() || !std::equal(signature.begin(), signature.end(), png.begin())) Check(E_FAIL);
 }
 #ifdef WINSHOT_USE_RUST_CORE
+struct FixtureRaster {
+    winshot_raster value{};
+    ~FixtureRaster() { winshot_buffer_free(value.buffer); }
+    FixtureRaster() = default;
+    FixtureRaster(const FixtureRaster&) = delete;
+    winshot_bgra View() const {
+        return {value.buffer.data, value.buffer.len, value.width, value.height, value.stride};
+    }
+};
+
+std::vector<uint8_t> FixtureBytes(const std::wstring& relative) {
+    wchar_t module[MAX_PATH]{};
+    const auto length = GetModuleFileNameW(nullptr, module, MAX_PATH);
+    if (!length || length >= MAX_PATH) Check(E_FAIL);
+    const std::wstring executable(module, length);
+    auto end = executable.size();
+    // <root>/apps/windows-native/out/<configuration>/<executable>.
+    for (int i = 0; i < 5; ++i) {
+        if (!end) Check(E_FAIL);
+        end = executable.rfind(L'\\', end - 1);
+        if (end == std::wstring::npos) Check(E_FAIL);
+    }
+    const auto path = executable.substr(0, end) + L"\\evals\\fixtures\\" + relative;
+    FILE* file{};
+    if (_wfopen_s(&file, path.c_str(), L"rb")) Check(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+    std::unique_ptr<FILE, decltype(&fclose)> input(file, fclose);
+    if (fseek(file, 0, SEEK_END)) Check(E_FAIL);
+    const auto bytes = ftell(file);
+    if (bytes <= 0 || bytes > 1024 * 1024 || fseek(file, 0, SEEK_SET)) Check(E_FAIL);
+    std::vector<uint8_t> data(static_cast<size_t>(bytes));
+    if (fread(data.data(), 1, data.size(), file) != data.size()) Check(E_FAIL);
+    return data;
+}
+
+void ReadFixture(const std::wstring& relative, FixtureRaster& raster) {
+    const auto png = FixtureBytes(relative);
+    if (winshot_pixels_decode(png.data(), png.size(), WINSHOT_PNG, &raster.value) != WINSHOT_OK) Check(E_FAIL);
+}
+
+void CheckRaster(winshot_bgra actual, winshot_bgra expected) {
+    if (actual.width != expected.width || actual.height != expected.height) Check(E_FAIL);
+    for (uint32_t y = 0; y < actual.height; ++y) {
+        if (memcmp(actual.data + y * actual.stride, expected.data + y * expected.stride,
+            static_cast<size_t>(actual.width) * 4)) Check(E_FAIL);
+    }
+}
+
+void CheckScroll(PCWSTR name, std::initializer_list<int32_t> shifts,
+    winshot_scroll_axis axis = WINSHOT_VERTICAL, uint32_t paneWidth = 0, int failure = WINSHOT_OK) {
+    struct Scroll {
+        winshot_scroll_handle* value{};
+        ~Scroll() { winshot_scroll_free(value); }
+    } session;
+    const auto frame = [name](unsigned index, FixtureRaster& raster) {
+        const std::wstring path = std::wstring(L"scroll-vectors\\") + name + L"\\frame-0" +
+            static_cast<wchar_t>(L'0' + index) + L".png";
+        ReadFixture(path, raster);
+    };
+    const auto pane = [paneWidth](const FixtureRaster& raster) {
+        auto view = raster.View();
+        if (paneWidth) view.width = paneWidth;
+        return view;
+    };
+    FixtureRaster first, output;
+    frame(0, first);
+    const size_t budget = failure == WINSHOT_LIMIT ? first.value.buffer.len : 1024 * 1024;
+    if (winshot_scroll_begin(pane(first), axis, budget, &session.value) != WINSHOT_OK) Check(E_FAIL);
+    size_t index{};
+    int status{};
+    for (const auto expected : shifts) {
+        FixtureRaster next;
+        frame(static_cast<unsigned>(++index), next);
+        int32_t displacement = INT32_MIN;
+        status = winshot_scroll_feed(session.value, pane(next), &displacement);
+        if (status != WINSHOT_OK) {
+            if (status != failure || displacement != INT32_MIN) Check(E_FAIL);
+            break;
+        }
+        if (displacement != expected) Check(E_FAIL);
+    }
+    if (status != failure ||
+        winshot_scroll_finish(std::exchange(session.value, nullptr), &output.value) != failure) Check(E_FAIL);
+    if (failure != WINSHOT_OK) {
+        if (output.value.buffer.data || output.value.width || output.value.height) Check(E_FAIL);
+        return;
+    }
+    FixtureRaster expected;
+    ReadFixture(std::wstring(L"scroll-vectors\\") + name + L"\\stitched.png", expected);
+    CheckRaster(output.View(), expected.View());
+}
+
+void CheckQr() {
+    for (const auto name : {L"qr-000.png", L"qr-090.png", L"qr-180.png", L"qr-270.png", L"blank.png"}) {
+        FixtureRaster image;
+        ReadFixture(std::wstring(L"qr-vectors\\") + name, image);
+        for (uint32_t deep : {0u, 1u}) {
+            CoreBuffer text;
+            winshot_rect bounds{};
+            const auto status = winshot_qr_decode(image.View(), deep, &text.value, &bounds);
+            if (name[0] == L'b') {
+                if (status != WINSHOT_NOT_FOUND || text.value.data) Check(E_FAIL);
+            } else {
+                constexpr std::string_view expected = "WINSHOT-X-QR-01";
+                if (status != WINSHOT_OK || text.value.len != expected.size() ||
+                    memcmp(text.value.data, expected.data(), expected.size()) ||
+                    bounds.x < 0 || bounds.y < 0 || bounds.width <= 0 || bounds.height <= 0 ||
+                    bounds.x + bounds.width > 174 || bounds.y + bounds.height > 174) Check(E_FAIL);
+            }
+        }
+    }
+    FixtureRaster image, corner;
+    ReadFixture(L"qr-vectors\\qr-000.png", image);
+    if (winshot_pixels_transform(image.View(), {0,0,30,30}, 0,0,0,0, &corner.value) != WINSHOT_OK) Check(E_FAIL);
+    CoreBuffer text;
+    winshot_rect bounds{};
+    if (winshot_qr_decode(corner.View(), 1, &text.value, &bounds) != WINSHOT_NOT_FOUND || text.value.data) Check(E_FAIL);
+}
+
+void CheckGif(uint32_t first, uint32_t last, bool pingPong, std::initializer_list<uint32_t> expected) {
+    constexpr uint16_t delays[]{3, 7, 11, 13, 17};
+    CoreBuffer plan;
+    if (winshot_gif_timeline(delays, std::size(delays), first, last, {0, 1, 1, pingPong},
+        &plan.value) != WINSHOT_OK || plan.value.len != expected.size() * 6) Check(E_FAIL);
+    const auto* row = plan.value.data;
+    for (auto index : expected) {
+        uint32_t actualIndex{};
+        uint16_t actualDelay{};
+        memcpy(&actualIndex, row, sizeof(actualIndex));
+        memcpy(&actualDelay, row + sizeof(actualIndex), sizeof(actualDelay));
+        if (actualIndex != index || actualDelay != delays[index]) Check(E_FAIL);
+        row += 6;
+    }
+}
+
+void CheckCrop() {
+    const Image source{3, 2, {1,2,3,255, 4,5,6,255, 7,8,9,255,
+        10,11,12,255, 13,14,15,255, 16,17,18,255}};
+    FixtureRaster edge, last;
+    if (winshot_pixels_transform(CoreImage(source), {1,0,2,2}, 0,0,0,0, &edge.value) != WINSHOT_OK ||
+        winshot_pixels_transform(CoreImage(source), {2,1,1,1}, 0,0,0,0, &last.value) != WINSHOT_OK) Check(E_FAIL);
+    const Image expected{2, 2, {4,5,6,255, 7,8,9,255, 13,14,15,255, 16,17,18,255}};
+    CheckRaster(edge.View(), CoreImage(expected));
+    CheckRaster(last.View(), {source.pixels.data() + 20, 4, 1, 1, 4});
+}
+
+void CheckNativeSampling() {
+    const BYTE color[]{67,45,23,255};
+    Image source{8,8,std::vector<BYTE>(8*8*4)};
+    for (size_t offset=0;offset<source.pixels.size();offset+=4)
+        memcpy(source.pixels.data()+offset,color,4);
+    FixtureRaster scaled;
+    if (winshot_pixels_transform_with(CoreImage(source),{0,0,8,8},4,4,0,0,
+        WINSHOT_RESAMPLE_WINDOWS_BILINEAR,&scaled.value)!=WINSHOT_OK) Check(E_FAIL);
+    const auto sample=scaled.View();
+    if (sample.width!=4 || sample.height!=4 || !GetModuleHandleW(L"gdiplus.dll")) Check(E_FAIL);
+    // GDI+ blends with transparent pixels beyond the border. Check the opaque interior.
+    for (size_t y=1;y<=2;++y) for (size_t x=1;x<=2;++x)
+        if (memcmp(sample.data+y*sample.stride+x*4,color,4)) Check(E_FAIL);
+}
+
+void CheckColorRow(size_t format) {
+    struct Case { BYTE r, g, b; PCWSTR rows[4]; };
+    // RGB8 inputs include the clipped Display-P3 results from color-vectors.json.
+    constexpr Case cases[]{
+        {0,0,0, {L"#000000", L"rgb(0, 0, 0)", L"hsl(0, 0%, 0%)", L"cmyk(0%, 0%, 0%, 100%)"}},
+        {255,255,255, {L"#FFFFFF", L"rgb(255, 255, 255)", L"hsl(0, 0%, 100%)", L"cmyk(0%, 0%, 0%, 0%)"}},
+        {255,0,0, {L"#FF0000", L"rgb(255, 0, 0)", L"hsl(0, 100%, 50%)", L"cmyk(0%, 100%, 100%, 0%)"}},
+        {0,255,0, {L"#00FF00", L"rgb(0, 255, 0)", L"hsl(120, 100%, 50%)", L"cmyk(100%, 0%, 100%, 0%)"}},
+        {0,0,255, {L"#0000FF", L"rgb(0, 0, 255)", L"hsl(240, 100%, 50%)", L"cmyk(100%, 100%, 0%, 0%)"}},
+        {128,128,128, {L"#808080", L"rgb(128, 128, 128)", L"hsl(0, 0%, 50%)", L"cmyk(0%, 0%, 0%, 50%)"}},
+        {51,102,153, {L"#336699", L"rgb(51, 102, 153)", L"hsl(210, 50%, 40%)", L"cmyk(67%, 33%, 0%, 40%)"}},
+        {255,0,1, {L"#FF0001", L"rgb(255, 0, 1)", L"hsl(0, 100%, 50%)", L"cmyk(0%, 100%, 100%, 0%)"}},
+        {255,0,0, {L"#FF0000", L"rgb(255, 0, 0)", L"hsl(0, 100%, 50%)", L"cmyk(0%, 100%, 100%, 0%)"}},
+        {255,118,0, {L"#FF7600", L"rgb(255, 118, 0)", L"hsl(28, 100%, 50%)", L"cmyk(0%, 54%, 100%, 0%)"}},
+        {176,98,55, {L"#B06237", L"rgb(176, 98, 55)", L"hsl(21, 52%, 45%)", L"cmyk(0%, 44%, 69%, 31%)"}},
+        {128,128,128, {L"#808080", L"rgb(128, 128, 128)", L"hsl(0, 0%, 50%)", L"cmyk(0%, 0%, 0%, 50%)"}},
+    };
+    for (const auto& item : cases) {
+        if (ColorRows({1, 1, {item.b,item.g,item.r,255}})[format] != item.rows[format]) Check(E_FAIL);
+    }
+}
+
+void CheckGifDelays(const uint16_t* delays, size_t count, winshot_gif_config options,
+                    std::initializer_list<uint16_t> expected) {
+    CoreBuffer plan;
+    if (winshot_gif_timeline(delays, count, 0, uint32_t(count-1), options, &plan.value) != WINSHOT_OK ||
+        plan.value.len != expected.size()*6) Check(E_FAIL);
+    size_t i{};
+    for (const auto delay : expected) {
+        const auto row = plan.value.data + i++*6;
+        if ((uint16_t(row[4]) | uint16_t(row[5])<<8) != delay) Check(E_FAIL);
+    }
+}
+
+void CheckGifSpeed() {
+    const uint16_t source[]{5,11,23,5,11,23};
+    CheckGifDelays(source, 6, {30,1,2,0}, {7,6,7,7,6,7});
+    CheckGifDelays(source, 3, {0,2,1,1}, {3,5,12,5});
+    const uint16_t maximum[]{65535,65535};
+    CheckGifDelays(maximum, 2, {0,1,2,0}, {65535,65535});
+    CheckGifDelays(source, 3, {100,1,1,0}, {2,2,2});
+}
+
+void CheckGifTiming() {
+    const uint16_t source[12]{};
+    CheckGifDelays(source, 12, {30,1,1,0}, {3,4,3,3,4,3,3,4,3,3,4,3});
+    CheckGifDelays(source, 12, {60,1,1,0}, {2,2,2,2,2,2,2,2,2,2,2,2});
+}
+
+void CheckImageExports() {
+    const Image source{3, 1, {29,31,33,0, 87,99,121,128, 2,3,5,255}};
+    const auto png = EncodePng(source);
+    CoreBuffer webp;
+    FixtureRaster fromPng, fromWebp;
+    if (winshot_pixels_encode(CoreImage(source), WINSHOT_LOSSLESS_WEBP, &webp.value) != WINSHOT_OK ||
+        winshot_pixels_decode(png.data(),png.size(),WINSHOT_PNG,&fromPng.value) != WINSHOT_OK ||
+        winshot_pixels_decode(webp.value.data,webp.value.len,WINSHOT_LOSSLESS_WEBP,&fromWebp.value) != WINSHOT_OK)
+        Check(E_FAIL);
+    CheckRaster(fromPng.View(), CoreImage(source));
+    CheckRaster(fromWebp.View(), CoreImage(source));
+}
+
+void CheckAspects() {
+    constexpr winshot_rect bounds{-240,-100,480,260};
+    constexpr winshot_rect region{-80,15,160,100};
+    constexpr winshot_rect expected[]{
+        {-80,15,160,100},
+        {-80,-15,160,160},
+        {-80,1,160,128},
+        {-80,5,160,120},
+        {-80,8,160,114},
+        {-80,12,160,107},
+        {-80,15,160,100},
+        {-80,20,160,90},
+        {-80,22,160,86},
+        {-80,31,160,68},
+        {-80,-40,160,200},
+        {-80,-53,160,213},
+        {-80,-80,160,240},
+        {-28,15,56,100},
+    };
+    for (uint32_t i = 0; i < std::size(expected); ++i) {
+        winshot_rect actual{};
+        const auto want = expected[i];
+        if (winshot_geometry_recording_aspect(region,bounds,i,&actual) != WINSHOT_OK ||
+            actual.x != want.x || actual.y != want.y ||
+            actual.width != want.width || actual.height != want.height) Check(E_FAIL);
+    }
+}
+
+void CheckProjectArchive() {
+    struct Project {
+        winshot_project_handle* value{};
+        ~Project() { winshot_project_free(value); }
+    } original, reopened;
+    const auto fixture = FixtureBytes(L"project-v1-sample\\annotation-suite.winshot");
+    CoreBuffer saved, originalSchema, reopenedSchema;
+    if (winshot_project_load(fixture.data(),fixture.size(),&original.value) != WINSHOT_OK ||
+        winshot_project_save(original.value,&saved.value) != WINSHOT_OK ||
+        winshot_project_load(saved.value.data,saved.value.len,&reopened.value) != WINSHOT_OK ||
+        winshot_project_schema(original.value,&originalSchema.value) != WINSHOT_OK ||
+        winshot_project_schema(reopened.value,&reopenedSchema.value) != WINSHOT_OK ||
+        originalSchema.value.len != reopenedSchema.value.len ||
+        memcmp(originalSchema.value.data,reopenedSchema.value.data,originalSchema.value.len)) Check(E_FAIL);
+    const std::string_view schema(reinterpret_cast<PCSTR>(reopenedSchema.value.data),reopenedSchema.value.len);
+    if (schema.find("\"annotations\"") == schema.npos || schema.find("\"BlackOut\"") == schema.npos ||
+        schema.find("\"image\":0") == schema.npos) Check(E_FAIL);
+    for (const auto index : {-1,0}) {
+        FixtureRaster actual, expected;
+        ReadFixture(index < 0 ? L"project-v1-sample\\source.png" : L"project-v1-sample\\images\\0.png",expected);
+        if (winshot_project_image(reopened.value,index,&actual.value) != WINSHOT_OK) Check(E_FAIL);
+        CheckRaster(actual.View(),expected.View());
+    }
+}
+
+void CheckBlackout() {
+    struct Project {
+        winshot_project_handle* value{};
+        ~Project() { winshot_project_free(value); }
+    } project;
+    const Image source{3, 2, {1,2,3,255, 4,5,6,255, 7,8,9,255,
+        10,11,12,255, 13,14,15,126, 16,17,18,255}};
+    constexpr std::string_view schema = R"({"version":1,"annotations":[{"type":"redact","rect":[1,1,1,1],"style":"BlackOut"}]})";
+    CoreBuffer exported;
+    FixtureRaster flattened, privateSource;
+    if (winshot_project_new(CoreImage(source), &project.value) != WINSHOT_OK ||
+        winshot_project_set_schema(project.value, reinterpret_cast<const uint8_t*>(schema.data()), schema.size()) != WINSHOT_OK ||
+        winshot_project_flatten(project.value, 0, &exported.value) != WINSHOT_OK ||
+        winshot_pixels_decode(exported.value.data, exported.value.len, WINSHOT_PNG, &flattened.value) != WINSHOT_OK ||
+        winshot_project_image(project.value, -1, &privateSource.value) != WINSHOT_OK) Check(E_FAIL);
+    CheckRaster(privateSource.View(), CoreImage(source));
+    auto expected = source;
+    std::fill_n(expected.pixels.begin() + 16, 3, uint8_t{0});
+    expected.pixels[19] = 255;
+    CheckRaster(flattened.View(), CoreImage(expected));
+    const auto* png = exported.value.data;
+    bool ended{};
+    for (size_t i = 8; i + 12 <= exported.value.len;) {
+        const auto len = (uint32_t(png[i]) << 24) | (uint32_t(png[i+1]) << 16) |
+            (uint32_t(png[i+2]) << 8) | png[i+3];
+        if (len > exported.value.len - i - 12) Check(E_FAIL);
+        const std::string_view type(reinterpret_cast<const char*>(png + i + 4), 4);
+        i += 12 + len;
+        if (type == "IEND") {
+            ended = i == exported.value.len && len == 0;
+            break;
+        }
+        if (type != "IHDR" && type != "IDAT") Check(E_FAIL);
+    }
+    if (!ended) Check(E_FAIL);
+}
+
 void TestCoreBridge() {
     constexpr UINT w = 192, h = 110, offset = 40;
     Image first{w, h, std::vector<BYTE>(w * h * 4)}, next = first;
@@ -244,10 +558,96 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         expectPixel(image,43,245,0x1959A8);
     });
 #ifdef WINSHOT_USE_RUST_CORE
-    Result core, editableProject;
+    Result core, editableProject, blackout, spotlight, wholeErase, rotate, flatExport, settingsPersistence, recordedMp4, trimOnly, partialErase, revisions, pinLock, arrowHeads, importedLayer;
+    blackout.Run([&] { requireDevice(); TestEditorPixels(gpu.Get(),true); });
+    spotlight.Run([&] { requireDevice(); TestEditorPixels(gpu.Get(),false); });
+    wholeErase.Run([&] { requireDevice(); TestWholeInkErase(gpu.Get()); });
+    rotate.Run([&] { requireDevice(); TestEditorExport(gpu.Get(),true); });
+    flatExport.Run([&] { requireDevice(); TestEditorExport(gpu.Get(),false); });
+    settingsPersistence.Run([&] { TestSettingsPersistence(report); });
+    recordedMp4.Run([&] { Check(recording.error); TestRecordedMp4(video); });
+    trimOnly.Run([&] { Check(recording.error); TestVideoTrim(video); });
+    partialErase.Run([&] { requireDevice(); TestEditorHistory(gpu.Get()); });
+    revisions.Run([&] { requireDevice(); TestEditorRevisions(gpu.Get()); });
+    pinLock.Run(TestPinLock);
+    arrowHeads.Run([&] { requireDevice(); TestArrowHeads(gpu.Get()); });
+    importedLayer.Run([&] { requireDevice(); TestImportedLayer(gpu.Get(),report); });
+    struct ContractCheck { const char* id; void (*test)(); Result result{}; };
+    ContractCheck contract[]{
+        {"rust_gdiplus_bilinear_sampling", CheckNativeSampling},
+        {"CAP-016", TestSelectorNudge},
+        {"CAP-017", TestSelectorEdges},
+        {"CAP-024", CheckCrop},
+        {"CLR-003", [] { CheckColorRow(0); }},
+        {"CLR-004", [] { CheckColorRow(1); }},
+        {"CLR-005", [] { CheckColorRow(2); }},
+        {"CLR-006", [] { CheckColorRow(3); }},
+        {"REC-003", CheckAspects},
+        {"SCR-001", [] { CheckScroll(L"vertical", {29, 29, 26}); }},
+        {"SCR-002", [] { CheckScroll(L"upward", {-27, -30, -27}); }},
+        {"SCR-003", [] { CheckScroll(L"horizontal", {32, 35, 28}, WINSHOT_HORIZONTAL); }},
+        {"SCR-004", [] { CheckScroll(L"sticky-header", {27, 26, 27}); }},
+        {"SCR-005", [] { CheckScroll(L"animated-sidebar", {31, 29, 26}, WINSHOT_VERTICAL, 84); }},
+        {"SCR-006", [] { CheckScroll(L"lazy-load", {30, 0, 0, 26, 26}); }},
+        {"SCR-007", [] { CheckScroll(L"ambiguous-refusal", {0, 0}, WINSHOT_VERTICAL, 0, WINSHOT_AMBIGUOUS); }},
+        {"SCR-012", [] {
+            CheckScroll(L"reversal", {28, 28, -28, 28, 28});
+            CheckScroll(L"horizontal-reversal", {32, 32, -32, 32, 32}, WINSHOT_HORIZONTAL);
+        }},
+        {"SCR-013", [] { CheckScroll(L"vertical", {29}, WINSHOT_VERTICAL, 0, WINSHOT_LIMIT); }},
+        {"SCR-015", [] {
+            CheckScroll(L"sticky-header", {27, 26, 27});
+            CheckScroll(L"animated-sidebar", {31, 29, 26}, WINSHOT_VERTICAL, 84);
+            CheckScroll(L"ambiguous-refusal", {0, 0}, WINSHOT_VERTICAL, 0, WINSHOT_AMBIGUOUS);
+        }},
+        {"OCR-006", CheckQr},
+        {"EDT-065", CheckProjectArchive},
+        {"EDT-067", CheckBlackout},
+        {"GIF-002", [] { CheckGif(1, 3, false, {1,2,3}); CheckGif(3, 3, false, {3}); }},
+        {"GIF-004", CheckGifSpeed},
+        {"GIF-005", TestGifLoops},
+        {"GIF-007", CheckGifTiming},
+        {"SET-009", CheckImageExports},
+        {"GIF-006", [] { CheckGif(1, 4, true, {1,2,3,4,3,2}); CheckGif(2, 2, true, {2}); }},
+    };
+    for (auto& item : contract) item.result.Run(item.test);
     core.Run(TestCoreBridge);
     editableProject.Run([&] { requireDevice(); TestEditableProject(gpu.Get()); });
 #endif
+    struct NativeCheck { const char* id; std::function<void()> test; Result result{}; };
+    NativeCheck nativeChecks[]{
+        {"CFG-001",[&]{ TestConfiguredExport(report,1); }},
+        {"CFG-002",[&]{ TestConfiguredExport(report,2); }},
+        {"CFG-003",[&]{ TestShortcutBinding(report,0,Action::Region); }},
+        {"CFG-004",[&]{ TestShortcutBinding(report,7,Action::Window); }},
+        {"CFG-005",[&]{ TestShortcutBinding(report,1,Action::Fullscreen); }},
+        {"CFG-006",[&]{ TestShortcutBinding(report,2,Action::Record); }},
+        {"CFG-007",[&]{ TestShortcutBinding(report,3,Action::Ocr); }},
+        {"CFG-008",[&]{ TestShortcutBinding(report,5,Action::Scroll); }},
+        {"CFG-009",[&]{ TestShortcutBinding(report,9,Action::Previous); TestPreviousRegion(); }},
+        {"CFG-010",[&]{ TestShortcutBinding(report,6,Action::All); }},
+        {"CFG-011",[&]{ TestShortcutBinding(report,8,Action::History); }},
+        {"CFG-015",[&]{ TestShortcutBinding(report,4,Action::Color); }},
+        {"CFG-017",[&]{ requireDevice(); TestConfiguredRecording(gpu.Get(),report,false); }},
+        {"CFG-018",[&]{ requireDevice(); TestConfiguredRecording(gpu.Get(),report,true); }},
+        {"CFG-021",[&]{ TestConfiguredExport(report,21); }},
+        {"CFG-039",[&]{ requireDevice(); TestOcr(gpu.Get(),report,39); }},
+        {"CFG-040",[&]{ TestEditorTopmost(report); }},
+        {"CFG-044",[&]{ TestHistorySettings(report,44); }},
+        {"CFG-045",[&]{ TestHistorySettings(report,45); }},
+        {"CFG-059",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,59); }},
+        {"CFG-060",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,60); }},
+        {"CFG-061",[&]{ requireDevice(); TestSelectorSettings(gpu.Get(),report,61); }},
+        {"CFG-062",[&]{ TestSelectorSettings(gpu.Get(),report,62); }},
+        {"CFG-065",[&]{ TestSelectorSettings(gpu.Get(),report,65); }},
+        {"CFG-072",[&]{ TestScreenshotPin(report); }},
+        {"CAP-005",TestPreviousRegion},
+        {"CFG-100",[&]{ requireDevice(); TestOcr(gpu.Get(),report,100); }},
+        {"HIS-002",[&]{ TestHistorySettings(report,2); TestHistoryModel(); }},
+        {"HIS-003",[&]{ TestHistorySort(report); }},
+        {"OCR-002",[&]{ requireDevice(); TestOcr(gpu.Get(),report,2); }},
+    };
+    for (auto& item : nativeChecks) item.result.Run(item.test);
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n  \"checks\": {\n    ", monitorCount, CoreVersion());
     nativeDevice.Print(out, "hardware_d3d11");
     fprintf(out, ",\n    "); crop.Print(out, "negative_origin_crop_hex_and_png");
@@ -283,7 +683,23 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
 #ifdef WINSHOT_USE_RUST_CORE
     fprintf(out, ",\n    "); core.Print(out, "rust_scroll_document_webp_gif_bridge");
     fprintf(out, ",\n    "); editableProject.Print(out, "rust_v1_project_editable_round_trip");
+    for (const auto& [id,result] : {std::pair{"EDT-005",&wholeErase}, {"EDT-029",&blackout},
+         {"EDT-031",&spotlight}, {"EDT-034",&rotate}, {"EDT-066",&flatExport},
+         {"EDT-044",&editableProject}, {"OCR-003",&ocr}, {"SET-001",&settingsPersistence},
+         {"REC-004",&recordedMp4}, {"VID-004",&trimOnly}, {"EDT-006",&partialErase},
+         {"EDT-059",&revisions}, {"EDT-009",&arrowHeads}, {"EDT-037",&importedLayer}, {"PIN-003",&pinLock}}) {
+        fprintf(out, ",\n    ");
+        result->Print(out, id);
+    }
+    for (const auto& item : contract) {
+        fprintf(out, ",\n    ");
+        item.result.Print(out, item.id);
+    }
 #endif
+    for (const auto& item : nativeChecks) {
+        fprintf(out, ",\n    ");
+        item.result.Print(out,item.id);
+    }
     fprintf(out, "\n  },\n  ");
     Samples(out, "fresh_dxgi_capture_ms", captureSamples);
     fprintf(out, ",\n  "); Samples(out, "reopen_dxgi_duplication_ms", reconnectSamples);
@@ -305,8 +721,14 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         encode.sampleAllocateMs, encode.gpuConversionSubmitMs, encode.videoWriterMs);
     fclose(out);
 #ifdef WINSHOT_USE_RUST_CORE
-    if (FAILED(core.error) || FAILED(editableProject.error)) return 11;
+    if (FAILED(core.error) || FAILED(editableProject.error) || FAILED(blackout.error) ||
+        FAILED(spotlight.error) || FAILED(wholeErase.error) || FAILED(rotate.error) || FAILED(flatExport.error) ||
+        FAILED(settingsPersistence.error) || FAILED(recordedMp4.error) || FAILED(trimOnly.error) ||
+        FAILED(partialErase.error) || FAILED(revisions.error) || FAILED(pinLock.error) ||
+        FAILED(arrowHeads.error) || FAILED(importedLayer.error)) return 11;
+    for (const auto& item : contract) if (FAILED(item.result.error)) return 11;
 #endif
+    for (const auto& item : nativeChecks) if (FAILED(item.result.error)) return 11;
     return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||
         FAILED(editor.error) || FAILED(ocr.error) || FAILED(recording.error) ||

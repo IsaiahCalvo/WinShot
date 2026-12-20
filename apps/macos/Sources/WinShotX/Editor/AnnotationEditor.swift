@@ -54,10 +54,21 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var projectURL: URL?
     private let report: (Error) -> Void
 
-    static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil) -> NSWindow {
+    final class EditorWindow: NSWindow {
+        let scroller = NSScrollView()
+    }
+
+    static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil, prepared: Bool = false) -> EditorWindow {
         profile?.mark("window_begin")
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1080, height: 680),
-                              styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable]
+        var content = CGRect(x: 0, y: 0, width: 1080, height: 680)
+        let screen = NSScreen.main
+        if let visible = screen?.visibleFrame {
+            let frame = NSWindow.frameRect(forContentRect: content, styleMask: style)
+            content.origin.x = (visible.midX - frame.width / 2).rounded()
+            content.origin.y = (visible.midY - frame.height / 2).rounded()
+        }
+        let window = EditorWindow(contentRect: content, styleMask: style, backing: .buffered, defer: !prepared)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
         window.contentMinSize = CGSize(width: 980, height: 520)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -65,36 +76,37 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
-        window.center()
+        if let root = window.contentView {
+            let scroller = window.scroller
+            scroller.frame = CGRect(x: 0, y: footerHeight, width: root.bounds.width - railWidth,
+                                    height: root.bounds.height - footerHeight - toolbarHeight - 40)
+            scroller.autoresizingMask = [.width, .height]
+            scroller.contentView = CenteredEditorClip(frame: scroller.bounds)
+            scroller.backgroundColor = ShippedChrome.canvas
+            scroller.drawsBackground = true
+            scroller.contentView.backgroundColor = ShippedChrome.canvas
+            scroller.scrollerStyle = .overlay
+            scroller.hasHorizontalScroller = true
+            scroller.hasVerticalScroller = true
+            scroller.autohidesScrollers = true
+            root.addSubview(scroller)
+        }
         profile?.mark("window_created")
         return window
     }
 
-    init(project: Project, url: URL? = nil, window: NSWindow, profile: EditorProfile? = nil,
+    init(project: Project, url: URL? = nil, window: EditorWindow, profile: EditorProfile? = nil,
+         inverseArrow: Bool = false,
          pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
-        canvas = EditorCanvas(project: project)
+        canvas = EditorCanvas(project: project, inverseArrow: inverseArrow)
         projectURL = url
         self.report = report
         super.init(window: window)
-        let root = window.contentView!
-        let scroller = NSScrollView(frame: CGRect(x: 0, y: Self.footerHeight,
-                                                  width: root.bounds.width - Self.railWidth,
-                                                  height: root.bounds.height - Self.footerHeight - Self.toolbarHeight - 40))
-        scroller.autoresizingMask = [.width, .height]
-        scroller.contentView = CenteredEditorClip(frame: scroller.bounds)
-        scroller.backgroundColor = ShippedChrome.canvas
-        scroller.drawsBackground = true
-        scroller.contentView.backgroundColor = ShippedChrome.canvas
-        scroller.scrollerStyle = .overlay
-        scroller.hasHorizontalScroller = true
-        scroller.hasVerticalScroller = true
-        scroller.autohidesScrollers = true
         self.pin = pin
-        root.addSubview(scroller)
         canvas.refresh()
-        scroller.documentView = canvas
-        window.makeFirstResponder(canvas)
+        window.scroller.documentView = canvas
+        window.initialFirstResponder = canvas
         canvas.showShortcuts = { [weak self] in self?.shortcuts() }
         profile?.mark("canvas_ready")
         canvas.firstDraw = { [weak self] in
@@ -110,6 +122,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 profile?.mark("toolbar_end")
             }
         }
+    }
+
+    func displayCanvas() {
+        canvas.displayIfNeeded()
     }
 
     func installToolbar() {
@@ -363,7 +379,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                                 ("Rotate Right", #selector(rotateRight)), ("Flip Horizontally", #selector(flipHorizontal)),
                                 ("Flip Vertically", #selector(flipVertical)), ("Resize…", #selector(resize)),
                                 ("Group", #selector(group)), ("Ungroup", #selector(ungroup)),
-                                ("Bring to Front", #selector(front)), ("Send to Back", #selector(back)),
+                                ("Bring Forward", #selector(forward)), ("Bring to Front", #selector(front)),
+                                ("Send Backward", #selector(backward)), ("Send to Back", #selector(back)),
                                 ("Keyboard Shortcuts…", #selector(shortcuts))] {
             commands.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
@@ -550,11 +567,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Capture.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let image = try Renderer.flattened(canvas.project)
-            let data = try url.pathExtension.lowercased() == "webp" ? RustCore.encodeWebP(image) : Images.png(image)
-            try data.write(to: url, options: .atomic)
-        }
+        do { try Renderer.exportImage(canvas.project, to: url) }
         catch { report(error) }
     }
 
@@ -696,6 +709,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func ungroup() { canvas.groupSelection(clear: true) }
     @objc private func front() { canvas.arrangeSelection(front: true) }
     @objc private func back() { canvas.arrangeSelection(front: false) }
+    @objc private func forward() { canvas.arrangeSelection(front: true, toEdge: false) }
+    @objc private func backward() { canvas.arrangeSelection(front: false, toEdge: false) }
     @objc private func rotateRight() { transform(.rotation(.pi / 2)) }
     @objc private func flipHorizontal() { transform(.flip(horizontal: true)) }
     @objc private func flipVertical() { transform(.flip(horizontal: false)) }

@@ -331,6 +331,14 @@ struct Editor {
         history.push_back(std::move(next));
         ++revision;
     }
+    void StepRevision(bool redo, float width, float height) {
+        if ((redo && revision+1==history.size()) || (!redo && !revision)) return;
+        if (!redo) { draft.reset(); editingText=SIZE_MAX; }
+        const auto turn=Current().rotation;
+        if (redo) ++revision; else --revision;
+        picked=SIZE_MAX;
+        if (turn!=Current().rotation) FitView(width,height);
+    }
     IDWriteTextFormat* Font(int size) {
         if (size == 20) return annotation.Get();
         if (size != customSize) {
@@ -1031,7 +1039,7 @@ void SaveProject(HWND hwnd, Editor& editor) {
     RememberLocalFile(path);
 }
 #endif
-Editor* OpenEditor(Image image, bool pin);
+Editor* OpenEditor(Image image, bool pin, bool show = true, bool topmost=false);
 
 void ComposeBackground(HWND hwnd, Editor& e) {
     const auto bg = e.Current().background;
@@ -1131,7 +1139,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             for (UINT row=0;row<h;++row)
                 memcpy(crop.pixels.data()+size_t(row)*w*4,
                     flattened.pixels.data()+(size_t(y+row)*flattened.width+x)*4,size_t(w)*4);
-            if (const auto text=Recognize(crop); !text.empty()) CopyText(hwnd,text);
+            if (const auto text=RecognizeCapture(crop); !text.empty()) CopyText(hwnd,text);
         } else {
             for (auto& vertex : path) vertex=e->ToDocument(vertex);
             const auto inside=[&](D2D1_POINT_2F at) {
@@ -1244,17 +1252,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     DestroyWindow(entry);
                 }
             } else if (id == CopyId) { finish(); CopyImage(hwnd, e->Flatten()); }
-            else if (id == UndoId && e->revision) {
-                e->draft.reset(); e->editingText = SIZE_MAX;
-                const auto turn = e->Current().rotation;
-                --e->revision; e->picked = SIZE_MAX;
-                if (turn != e->Current().rotation) e->FitView(width,height);
-            }
-            else if (id == RedoId && e->revision + 1 < e->history.size()) {
-                const auto turn = e->Current().rotation;
-                ++e->revision; e->picked = SIZE_MAX;
-                if (turn != e->Current().rotation) e->FitView(width,height);
-            }
+            else if (id == UndoId || id == RedoId) e->StepRevision(id==RedoId,width,height);
             else if (id == PinId) { finish(); OpenEditor(e->Flatten(), true); }
             else if (id == PreviewId) { finish(); QuickAccess(e->Flatten()); }
             else if (id == SaveId) { finish(); SaveFlatImage(hwnd, e->Flatten()); }
@@ -1658,7 +1656,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-Editor* OpenEditor(Image image, bool pin) {
+Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     const auto instance = GetModuleHandleW(nullptr);
     const WNDCLASSW cls{CS_DBLCLKS, EditorProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, EditorClass};
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
@@ -1690,7 +1688,8 @@ Editor* OpenEditor(Image image, bool pin) {
     }
     const int w = std::clamp(int(e->image.width) + 30, pin ? 300 : 980, pin ? 620 : 1303);
     const int h = std::clamp(int(e->image.height) + 65, pin ? 240 : 520, pin ? 520 : 850);
-    auto window = CreateWindowExW(pin ? WS_EX_TOPMOST | WS_EX_TOOLWINDOW : 0, EditorClass,
+    const DWORD style=(pin ? WS_EX_TOOLWINDOW : 0)|((pin || topmost) ? WS_EX_TOPMOST : 0);
+    auto window = CreateWindowExW(style, EditorClass,
         pin ? L"Pinned capture" : L"WinShot X Editor", WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, w, h, nullptr, nullptr, instance, nullptr);
     if (!window) {
@@ -1708,12 +1707,33 @@ Editor* OpenEditor(Image image, bool pin) {
     if (!pin) e->FitView(float(client.right),float(client.bottom));
     auto result = e.release();
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(result));
-    ShowWindow(window, SW_SHOW);
+    if (show) ShowWindow(window, SW_SHOW);
     return result;
 }
 }
-void Edit(Image image) { OpenEditor(std::move(image), false); }
+void Edit(Image image) { OpenEditor(std::move(image),false,true,Settings().editorTopmost!=0); }
 void Pin(Image image) { OpenEditor(std::move(image), true); }
+HWND PinScreenshot(const Image& image,bool enabled,bool show) {
+    return enabled ? OpenEditor(image,true,show)->window : nullptr;
+}
+void TestScreenshotPin(PCWSTR base) {
+    const auto path=std::wstring(base)+L".pin.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    const Image image{2,1,{3,10,20,255,4,12,25,255}};
+    auto settings=DefaultSettings();
+    for (const auto enabled : {0u,1u}) {
+        settings.screenshotPin=enabled;
+        WriteSettingsFile(path,settings);
+        const auto reopened=ReadSettingsFile(path);
+        const auto window=PinScreenshot(image,reopened.screenshotPin!=0,false);
+        struct Close { HWND value; ~Close() { if (value) DestroyWindow(value); } } close{window};
+        if (bool(window)!=bool(enabled) || reopened.screenshotPin!=enabled) Check(E_FAIL);
+        if (!window) continue;
+        const auto pin=reinterpret_cast<Editor*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if (!(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST) || !pin || !pin->pinned ||
+            pin->image.pixels!=image.pixels) Check(E_FAIL);
+    }
+}
 HWND OpenImageFile(const wchar_t* path) {
 #ifdef WINSHOT_USE_RUST_CORE
     const std::wstring_view value(path);
@@ -1727,7 +1747,7 @@ HWND OpenImageFile(const wchar_t* path) {
         if (!ReadFile(file.value,bytes.data(),DWORD(bytes.size()),&got,nullptr) || got != bytes.size()) Check(E_FAIL);
         Project project;
         if (winshot_project_load(bytes.data(),bytes.size(),&project.value) != WINSHOT_OK) Check(E_FAIL);
-        auto editor = OpenEditor(ProjectImage(project,-1),false);
+        auto editor = OpenEditor(ProjectImage(project,-1),false,true,Settings().editorTopmost!=0);
         try { LoadProject(*editor,project); }
         catch (...) { DestroyWindow(editor->window); throw; }
         editor->history.erase(editor->history.begin());
@@ -1736,7 +1756,7 @@ HWND OpenImageFile(const wchar_t* path) {
         return editor->window;
     }
 #endif
-    return OpenEditor(DecodeLocalImage(path),false)->window;
+    return OpenEditor(DecodeLocalImage(path),false,true,Settings().editorTopmost!=0)->window;
 }
 int RunFileEditor(const wchar_t* path) {
     try {
@@ -1757,23 +1777,86 @@ int RunFileEditor(const wchar_t* path) {
     }
 }
 
-void TestOcr(ID3D11Device* device) {
+void TestEditorTopmost(PCWSTR base) {
+    const auto path=std::wstring(base)+L".editor.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    auto settings=DefaultSettings();
+    for (const auto enabled : {1u,0u}) {
+        settings.editorTopmost=enabled;
+        WriteSettingsFile(path,settings);
+        const auto reopened=ReadSettingsFile(path);
+        const auto editor=OpenEditor({16,12,std::vector<BYTE>(16*12*4,255)},false,false,reopened.editorTopmost!=0);
+        const auto styles=GetWindowLongPtrW(editor->window,GWL_EXSTYLE);
+        DestroyWindow(editor->window);
+        if (bool(styles&WS_EX_TOPMOST)!=bool(enabled) || reopened.editorTopmost!=enabled) Check(E_FAIL);
+    }
+}
+void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
     if (!CheckOcr()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-    Image input{420, 125, std::vector<std::uint8_t>(420 * 125 * 4, 255)};
+    Image input{420, 168, std::vector<BYTE>(420 * 168 * 4, 255)};
     Editor editor(std::move(input));
     editor.Device(device);
     Document fixture;
-    fixture.marks = {{Text, {{20,20},{400,72}}, L"WINSHOT NATIVE TEST", 0, {}, 0, 0, 28}};
+    fixture.marks = {{Text, {{20,20},{400,68}}, L"WINSHOT NATIVE TEST", 0, {}, 0, 0, 28},
+        {Text, {{20,92},{400,140}}, L"READ THE SECOND LINE", 0, {}, 0, 0, 28}};
     editor.Save(std::move(fixture));
-    const auto horizontal = editor.Flatten();
-    Image vertical{horizontal.height, horizontal.width, std::vector<std::uint8_t>(horizontal.pixels.size())};
-    for (UINT y = 0; y < horizontal.height; ++y) for (UINT x = 0; x < horizontal.width; ++x) {
-        auto original = horizontal.pixels.data() + (y * horizontal.width + x) * 4;
-        auto rotated = vertical.pixels.data() + (x * vertical.width + vertical.width - 1 - y) * 4;
-        memcpy(rotated, original, 4);
+    auto oriented = editor.Flatten();
+    if (control) {
+        const auto path=std::wstring(base)+L".ocr.ini";
+        struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+        auto settings=DefaultSettings();
+        auto languages=OcrLanguages();
+        if (languages.empty()) Check(E_FAIL);
+        const auto english=std::find_if(languages.begin(),languages.end(),[](const auto& tag) { return tag.starts_with(L"en"); });
+        settings.ocrLanguage=english==languages.end() ? languages.front() : *english;
+        constexpr auto lines=L"WINSHOT NATIVE TEST\nREAD THE SECOND LINE";
+        constexpr auto joined=L"WINSHOT NATIVE TEST READ THE SECOND LINE";
+        if (control==39) {
+            for (const auto join : {0u,1u}) {
+                settings.ocrJoin=join;
+                WriteSettingsFile(path,settings);
+                const auto reopened=ReadSettingsFile(path);
+                if (reopened.ocrJoin!=join || Recognize(oriented,reopened.ocrLanguage,reopened.ocrJoin!=0)!=
+                    (join ? joined : lines)) Check(E_FAIL);
+            }
+        } else {
+            WriteSettingsFile(path,settings);
+            const auto chosen=ReadSettingsFile(path);
+            if (chosen.ocrLanguage!=settings.ocrLanguage || Recognize(oriented,chosen.ocrLanguage)!=lines) Check(E_FAIL);
+            settings.ocrLanguage.clear();
+            WriteSettingsFile(path,settings);
+            const auto automatic=ReadSettingsFile(path);
+            if (!automatic.ocrLanguage.empty() || Recognize(oriented,automatic.ocrLanguage)!=lines) Check(E_FAIL);
+            if (control==2) {
+                try { Recognize(oriented,L"qaa"); }
+                catch (HRESULT hr) {
+                    if (hr==HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) return;
+                    throw;
+                }
+                Check(E_FAIL);
+            }
+        }
+        return;
     }
-    for (const auto* image : {&horizontal, static_cast<const Image*>(&vertical)})
-        if (Recognize(*image).find(L"NATIVE TEST") == std::wstring::npos) Check(E_FAIL);
+    for (unsigned turn = 0; turn < 4; ++turn) {
+        if (Recognize(oriented) != L"WINSHOT NATIVE TEST\nREAD THE SECOND LINE")
+            Check(HRESULT_FROM_WIN32(ERROR_BAD_FORMAT+turn));
+        if (turn == 3) break;
+#ifdef WINSHOT_USE_RUST_CORE
+        winshot_raster raster{};
+        if (winshot_pixels_transform(CoreImage(oriented),{0,0,int(oriented.width),int(oriented.height)},
+            0,0,1,0,&raster) != WINSHOT_OK) Check(E_FAIL);
+        CoreBuffer rotated;
+        rotated.value = raster.buffer;
+        oriented = {raster.width,raster.height,{rotated.value.data,rotated.value.data+rotated.value.len}};
+#else
+        Image rotated{oriented.height,oriented.width,std::vector<BYTE>(oriented.pixels.size())};
+        for (UINT y = 0; y < oriented.height; ++y) for (UINT x = 0; x < oriented.width; ++x)
+            memcpy(rotated.pixels.data()+(size_t(x)*rotated.width+rotated.width-1-y)*4,
+                oriented.pixels.data()+(size_t(y)*oriented.width+x)*4,4);
+        oriented = std::move(rotated);
+#endif
+    }
 }
 
 void TestRedactions(ID3D11Device* device) {
@@ -1860,6 +1943,86 @@ void TestEditorComposition(ID3D11Device* device) {
         pixel(65, 55)[0] > 120 || pixel(1, 1)[0] == 255) Check(E_FAIL);
 }
 
+void TestEditorPixels(ID3D11Device* device, bool blackout) {
+    const Image source{32,24,std::vector<BYTE>(32*24*4,255)};
+    Editor editor(source);
+    editor.Device(device);
+    Document doc;
+    doc.crop = D2D1::RectF(0,0,32,24);
+    doc.marks = {{blackout ? Opaque : Spotlight, {{4,6},{15,17}}}};
+    editor.Save(doc);
+    const auto result = editor.Flatten();
+    if (result.width != 32 || result.height != 24) Check(E_FAIL);
+    for (UINT y = 0; y < result.height; ++y) for (UINT x = 0; x < result.width; ++x) {
+        const bool inside = x>=4 && x<15 && y>=6 && y<17;
+        const BYTE level = blackout ? (inside ? 0 : 255) : (inside ? 255 : 102);
+        const BYTE expected[]{level,level,level,255};
+        if (memcmp(result.pixels.data()+(size_t(y)*32+x)*4,expected,4)) Check(E_FAIL);
+    }
+}
+
+void TestWholeInkErase(ID3D11Device* device) {
+    Editor editor({64,48,std::vector<BYTE>(64*48*4,255)});
+    editor.Device(device);
+    Document doc;
+    doc.crop = D2D1::RectF(0,0,64,48);
+    doc.marks = {{Pen,{{5,13},{50,13}},L"",0,{},0x1639C0,6},
+        {Pen,{{5,30},{50,30}},L"",0,{},0xB02017,4}};
+    editor.Save(doc);
+    const auto before = editor.Flatten();
+    const BYTE blue[]{192,57,22,255}, red[]{23,32,176,255}, white[]{255,255,255,255};
+    const auto different = [](const Image& image, UINT y, const BYTE* color) {
+        return memcmp(image.pixels.data() + (size_t(y)*image.width+26)*4,color,4) != 0;
+    };
+    if (different(before,13,blue) || different(before,30,red)) Check(E_FAIL);
+    if (!EraseAt(doc,{26,13},3,false) || doc.marks.size() != 1) Check(E_FAIL);
+    editor.Save(std::move(doc));
+    const auto erased = editor.Flatten();
+    if (different(erased,13,white) || different(erased,30,red)) Check(E_FAIL);
+    editor.StepRevision(false,980,520);
+    if (editor.Flatten().pixels != before.pixels) Check(E_FAIL);
+}
+
+void TestPinLock() {
+    const auto pin=OpenEditor({16,12,std::vector<BYTE>(16*12*4,255)},true,false);
+    const auto window=pin->window;
+    struct Close { HWND value; ~Close() { DestroyWindow(value); } } close{window};
+    if (IsWindowVisible(window) || !(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)) Check(E_FAIL);
+    RECT frame{};
+    if (!GetWindowRect(window,&frame)) Check(E_FAIL);
+    const auto point=MAKELPARAM(frame.left+1,(frame.top+frame.bottom)/2);
+    const auto unlocked=SendMessageW(window,WM_NCHITTEST,0,point);
+    const auto zoom=pin->zoom;
+    SendMessageW(window,WM_COMMAND,LockId,0);
+    if (!pin->locked || SendMessageW(window,WM_NCHITTEST,0,point)!=HTCLIENT) Check(E_FAIL);
+    SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),point);
+    if (pin->zoom!=zoom) Check(E_FAIL);
+    SendMessageW(window,WM_COMMAND,LockId,0);
+    SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),point);
+    if (pin->locked || pin->zoom<=zoom || SendMessageW(window,WM_NCHITTEST,0,point)!=unlocked) Check(E_FAIL);
+}
+
+void TestArrowHeads(ID3D11Device* device) {
+    Editor editor({80,48,std::vector<BYTE>(80*48*4,255)});
+    editor.Device(device);
+    Document doc;
+    doc.crop=D2D1::RectF(0,0,80,48);
+    doc.marks={{Arrow,{{12,24},{68,24}},L"",0,{},0x1234AF,4}};
+    for (int heads=0;heads<=2;++heads) {
+        doc.marks.front().head=heads;
+        editor.Save(doc);
+        const auto image=editor.Flatten();
+        const auto pen=[&](UINT x,UINT y) {
+            const auto* p=image.pixels.data()+(size_t(y)*image.width+x)*4;
+            return p[0]==175 && p[1]==52 && p[2]==18 && p[3]==255;
+        };
+        if (!pen(40,22) || !pen(40,25) || pen(40,21) || pen(40,26) ||
+            pen(8,24) || pen(71,24)) Check(E_FAIL);
+        for (UINT y : {17u,31u})
+            if (pen(56,y)!=(heads>=1) || pen(24,y)!=(heads==2)) Check(E_FAIL);
+    }
+}
+
 void TestEditorPrivacy(ID3D11Device* device) {
     Image input{80, 60, std::vector<BYTE>(80 * 60 * 4, 255)};
     for (UINT y = 26; y < 35; ++y) for (UINT x = 36; x < 45; ++x) {
@@ -1922,6 +2085,144 @@ void TestEditorHandles() {
     if (moved.Bounds().right != 50 || moved.Bounds().bottom != 70 || moved.Bounds().left != 10) Check(E_FAIL);
 }
 #ifdef WINSHOT_USE_RUST_CORE
+void TestImportedLayer(ID3D11Device* device, PCWSTR base) {
+    const Image pixels{2,2,{0,0,255,128, 0,255,0,255, 255,0,0,255, 0,0,0,0}};
+    const auto png=EncodePng(pixels);
+    const auto path=std::wstring(base)+L".layer.png";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    WriteLocalFile(path.c_str(),png.data(),png.size());
+    auto decoded=std::make_shared<Image>(DecodeLocalImage(path.c_str()));
+    if (decoded->width!=2 || decoded->height!=2 || decoded->pixels[2]!=128 || decoded->pixels[3]!=128) Check(E_FAIL);
+    Editor editor({48,36,std::vector<BYTE>(48*36*4,255)});
+    editor.Device(device);
+    Document doc;
+    doc.crop=D2D1::RectF(0,0,48,36);
+    Mark mark{ImageLayer,{{6,6},{8,8}},L"",0,editor.MakeBitmap(*decoded)};
+    mark.layer=decoded;
+    doc.marks={mark};
+    editor.Save(doc);
+    const auto first=editor.Flatten();
+    const auto match=[](const Image& image,UINT x,UINT y, BYTE r, BYTE g, BYTE b) {
+        const auto* p=image.pixels.data()+(size_t(y)*image.width+x)*4;
+        return p[0]==b && p[1]==g && p[2]==r && p[3]==255;
+    };
+    if (!match(first,6,6,255,127,127) || !match(first,7,6,0,255,0) || !match(first,7,7,255,255,255))
+        Check(E_FAIL);
+    for (auto& point : mark.points) { point.x+=12; point.y+=8; }
+    ResizeMark(doc.marks.front(),mark,4,{30,26});
+    if (doc.marks.front().layer!=decoded) Check(E_FAIL);
+    editor.Save(doc);
+    const auto moved=editor.Flatten();
+    if (!match(moved,6,6,255,255,255) || !match(moved,19,15,255,127,127) ||
+        !match(moved,28,15,0,255,0) || !match(moved,28,24,255,255,255)) Check(E_FAIL);
+}
+void TestEditorExport(ID3D11Device* device, bool rotate) {
+    Image source{24,16,std::vector<BYTE>(24*16*4,255)};
+    for (UINT y = 0; y < source.height; ++y) for (UINT x = 0; x < source.width; ++x) {
+        auto* pixel = source.pixels.data()+(size_t(y)*source.width+x)*4;
+        pixel[0] = BYTE(x*7); pixel[1] = BYTE(y*11); pixel[2] = 187;
+    }
+    Editor editor(source);
+    editor.Device(device);
+    Document doc;
+    doc.crop = D2D1::RectF(2,3,20,13);
+    doc.marks = {{Opaque,{{9,6},{13,10}}}};
+    editor.Save(doc);
+    const auto flat = editor.Flatten();
+    if (flat.width != 18 || flat.height != 10) Check(E_FAIL);
+    const BYTE black[]{0,0,0,255};
+    for (UINT y=0;y<flat.height;++y) for (UINT x=0;x<flat.width;++x) {
+        const auto* expected = x>=7 && x<11 && y>=3 && y<7 ? black :
+            source.pixels.data()+(size_t(y+3)*source.width+x+2)*4;
+        if (memcmp(flat.pixels.data()+(size_t(y)*flat.width+x)*4,expected,4)) Check(E_FAIL);
+    }
+    if (rotate) {
+        for (unsigned turn=1;turn<=4;++turn) {
+            doc.rotation=turn%4;
+            editor.Save(doc);
+            const auto actual=editor.Flatten();
+            winshot_raster expected{};
+            if (winshot_pixels_transform(CoreImage(flat),{0,0,18,10},0,0,turn%4,0,&expected) != WINSHOT_OK)
+                Check(E_FAIL);
+            CoreBuffer owner;
+            owner.value=expected.buffer;
+            if (actual.width!=expected.width || actual.height!=expected.height ||
+                actual.pixels.size()!=expected.buffer.len ||
+                memcmp(actual.pixels.data(),expected.buffer.data,actual.pixels.size())) Check(E_FAIL);
+        }
+        return;
+    }
+    // A picked mark has selection handles in the interactive scene only.
+    editor.picked=0;
+    const auto selected=editor.Flatten();
+    if (selected.pixels!=flat.pixels) Check(E_FAIL);
+    const auto png=EncodePng(selected);
+    CoreBuffer webp;
+    if (winshot_pixels_encode(CoreImage(selected),WINSHOT_LOSSLESS_WEBP,&webp.value)!=WINSHOT_OK) Check(E_FAIL);
+    for (const auto [data,len,format] : {std::tuple{png.data(),png.size(),WINSHOT_PNG},
+         std::tuple{static_cast<const BYTE*>(webp.value.data),webp.value.len,WINSHOT_LOSSLESS_WEBP}}) {
+        winshot_raster decoded{};
+        if (winshot_pixels_decode(data,len,format,&decoded)!=WINSHOT_OK) Check(E_FAIL);
+        CoreBuffer owner;
+        owner.value=decoded.buffer;
+        if (decoded.width!=flat.width || decoded.height!=flat.height || decoded.buffer.len!=flat.pixels.size() ||
+            memcmp(decoded.buffer.data,flat.pixels.data(),flat.pixels.size())) Check(E_FAIL);
+    }
+}
+
+void TestEditorHistory(ID3D11Device* device) {
+    Editor editor({64,48,std::vector<BYTE>(64*48*4,255)});
+    editor.Device(device);
+    Document doc;
+    doc.crop = D2D1::RectF(0,0,64,48);
+    doc.marks = {{Pen,{{5,20},{55,20}},L"",0,{},0x1639C0,6}};
+    editor.Save(doc);
+    const auto before=editor.Flatten();
+    if (!EraseAt(doc,{28,20},6,true) || doc.marks.size()!=2) Check(E_FAIL);
+    editor.Save(doc);
+    const auto partial=editor.Flatten();
+    const auto pixel=[&](const Image& image,UINT x) { return image.pixels[(size_t(20)*image.width+x)*4+2]; };
+    if (pixel(before,28)!=22 || pixel(partial,28)!=255 || pixel(partial,12)!=22 || pixel(partial,48)!=22)
+        Check(E_FAIL);
+    const auto bytes=ProjectBytes(editor);
+    Project project;
+    if (winshot_project_load(bytes.data(),bytes.size(),&project.value)!=WINSHOT_OK) Check(E_FAIL);
+    Editor reopened(ProjectImage(project,-1));
+    reopened.Device(device);
+    LoadProject(reopened,project);
+    if (reopened.Current().marks.size()!=2 || reopened.Flatten().pixels!=partial.pixels) Check(E_FAIL);
+}
+
+void TestEditorRevisions(ID3D11Device* device) {
+    Editor editor({64,48,std::vector<BYTE>(64*48*4,255)});
+    editor.Device(device);
+    Document doc;
+    doc.marks={{Pen,{{16,20},{44,20}},L"",0,{},0x1639C0,4}};
+    std::array<Image,4> snapshots;
+    editor.Save(doc); snapshots[0]=editor.Flatten();
+    doc.crop=D2D1::RectF(6,8,55,34);
+    editor.Save(doc); snapshots[1]=editor.Flatten();
+    doc.marks.front().stroke=8;
+    doc.marks.front().color=0xB47632;
+    editor.Save(doc); snapshots[2]=editor.Flatten();
+    doc.rotation=1;
+    editor.Save(doc); snapshots[3]=editor.Flatten();
+    const auto expect=[&](const Image& expected) {
+        const auto image=editor.Flatten();
+        if (image.width!=expected.width || image.height!=expected.height || image.pixels!=expected.pixels) Check(E_FAIL);
+    };
+    if (snapshots[0].width!=64 || snapshots[1].width!=49 || snapshots[2].pixels==snapshots[1].pixels ||
+        snapshots[3].width!=26 || snapshots[3].height!=49) Check(E_FAIL);
+    for (int index=2;index>=0;--index) {
+        editor.StepRevision(false,980,520);
+        expect(snapshots[index]);
+    }
+    for (int index=1;index<=3;++index) {
+        editor.StepRevision(true,980,520);
+        expect(snapshots[index]);
+    }
+}
+
 void TestEditableProject(ID3D11Device* device) {
     const Image original{24,24,std::vector<BYTE>(24*24*4,255)};
     Editor source(original);
@@ -1951,7 +2252,9 @@ void TestEditableProject(ID3D11Device* device) {
     if (reopened.marks.size() != 4 || reopened.marks[0].points.size() != 3 ||
         reopened.marks[0].color != 0x2926FE || reopened.marks[0].stroke != 6 ||
         reopened.marks[1].text != L"Example" || reopened.marks[2].tool != Opaque ||
-        !reopened.marks[3].bitmap || reopened.background.padding != 4) Check(E_UNEXPECTED);
+        !reopened.marks[3].bitmap || reopened.background.padding != 4 || reopened.background.aspect != 1 ||
+        !reopened.background.shadow || !reopened.background.gradient ||
+        target.Flatten().pixels != source.Flatten().pixels) Check(E_UNEXPECTED);
 }
 #endif
 Image EditorVisual(ID3D11Device* device) {

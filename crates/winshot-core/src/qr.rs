@@ -17,8 +17,13 @@ pub fn decode_fast(view: View<'_>) -> Option<Detection> {
     }
     let stride = (view.width().min(view.height()) / 300).max(1);
     if stride < 2 {
-        // Try every second row first. The original full scan remains the
-        // fallback for small, skewed or partially obscured finder patterns.
+        // Wider symbols can resolve finder centers from a sparser first pass.
+        // Retain the denser search for small modules and unlucky row alignment.
+        if view.width().min(view.height()) >= 300
+            && let Some(hit) = scan(raster, 4).0
+        {
+            return Some(hit);
+        }
         return scan(raster, 2).0.or_else(|| scan(raster, 1).0);
     }
     let (hit, count) = scan(raster, (stride * 2).min(6));

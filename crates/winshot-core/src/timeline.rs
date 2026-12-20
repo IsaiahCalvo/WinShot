@@ -186,3 +186,81 @@ pub struct VideoEstimate {
     pub seconds: f64,
     pub bytes: u64,
 }
+
+/// One slot in a thumbnail strip. The decoder can request a frame at timestamp_ms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThumbnailSlot {
+    pub x: u32,
+    pub width: u32,
+    pub timestamp_ms: u64,
+    pub label: String,
+}
+
+/// Distribute samples over the visible strip, including both ends when space permits.
+pub fn thumbnail_strip(
+    duration_ms: u64,
+    width: u32,
+    minimum_width: u32,
+) -> Result<Vec<ThumbnailSlot>> {
+    if minimum_width == 0 {
+        return Err(crate::Error::InvalidInput);
+    }
+    if width == 0 {
+        return Ok(Vec::new());
+    }
+    let count = (width / minimum_width).clamp(1, 512);
+    let edge = |index| (u64::from(width) * u64::from(index) / u64::from(count)) as u32;
+    Ok((0..count)
+        .map(|index| {
+            let timestamp_ms = if count == 1 {
+                duration_ms / 2
+            } else {
+                (u128::from(duration_ms) * u128::from(index) / u128::from(count - 1)) as u64
+            };
+            let seconds = timestamp_ms / 1000;
+            let label = if seconds >= 3600 {
+                format!(
+                    "{}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                )
+            } else {
+                format!("{}:{:02}", seconds / 60, seconds % 60)
+            };
+            ThumbnailSlot {
+                x: edge(index),
+                width: edge(index + 1) - edge(index),
+                timestamp_ms,
+                label,
+            }
+        })
+        .collect())
+}
+
+/// Populate the visible slots using the platform decoder for the requested timestamps.
+/// Frames are resized only after seeking, so changing the strip width cannot alter
+/// the source timing or the video file.
+pub fn thumbnail_frames(
+    duration_ms: u64,
+    width: u32,
+    minimum_width: u32,
+    height: u32,
+    mut frame_at: impl FnMut(u64) -> Result<crate::pixels::Image>,
+) -> Result<Vec<(ThumbnailSlot, crate::pixels::Image)>> {
+    if height == 0 {
+        return Err(Error::InvalidInput);
+    }
+    thumbnail_strip(duration_ms, width, minimum_width)?
+        .into_iter()
+        .map(|slot| {
+            let frame = frame_at(slot.timestamp_ms)?;
+            let view = frame.view();
+            let w = view.width() as u64;
+            let h = view.height() as u64;
+            let out_w = u64::from(slot.width).min(w * u64::from(height) / h).max(1) as u32;
+            let out_h = u64::from(height).min(h * u64::from(slot.width) / w).max(1) as u32;
+            Ok((slot, view.resize(out_w, out_h)?))
+        })
+        .collect()
+}

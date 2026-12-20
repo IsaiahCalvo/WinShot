@@ -19,12 +19,39 @@ fn set_number(mark: &mut Annotation, field: &str, value: f64) {
     mark.0.insert(key, serde_json::Value::from(value));
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RedactionStyle {
+    Blackout,
+    Pixelate,
+    SecureBlur,
+    SmoothBlur,
+}
+
+impl RedactionStyle {
+    pub fn is_visual_effect(self) -> bool {
+        self == Self::SmoothBlur
+    }
+}
+
 impl Annotation {
+    pub fn redaction_style(&self) -> Result<RedactionStyle> {
+        if self.string("type") != "redact" {
+            return Err(Error::InvalidInput);
+        }
+        match self.string("style") {
+            "BlackOut" => Ok(RedactionStyle::Blackout),
+            "Pixelate" | "" => Ok(RedactionStyle::Pixelate),
+            "BlurSecure" => Ok(RedactionStyle::SecureBlur),
+            "BlurSmooth" => Ok(RedactionStyle::SmoothBlur),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
     pub(super) fn is_guide(&self) -> bool {
         self.string("type").eq_ignore_ascii_case("guide")
     }
 
-    fn editable(&self) -> bool {
+    pub(super) fn editable(&self) -> bool {
         !self.is_guide()
             && !self
                 .field("locked")
@@ -102,8 +129,15 @@ impl Project {
             {
                 return Err(Error::Limit);
             }
-            set_number(&mut mark, "tx", x);
-            set_number(&mut mark, "ty", y);
+            if mark.field("pageTransform").is_some() {
+                use super::transform::Affine;
+                Affine::of(&mark)
+                    .then(Affine([1.0, 0.0, 0.0, 1.0, offset[0], offset[1]]))
+                    .put(&mut mark)?;
+            } else {
+                set_number(&mut mark, "tx", x);
+                set_number(&mut mark, "ty", y);
+            }
             copies.push(mark);
         }
         if !copies.is_empty() {

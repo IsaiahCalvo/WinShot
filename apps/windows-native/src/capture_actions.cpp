@@ -183,7 +183,7 @@ struct Card {
         else if (id == PinId) { Pin(image); DestroyWindow(window); }
         else if (id == SaveId) SaveFlatImage(window, image);
         else if (id == OcrId) {
-            const auto text = Recognize(image);
+            const auto text = RecognizeCapture(image);
             if (text.empty()) MessageBoxW(window, L"No text found in this capture.", L"WinShot X", MB_OK);
             else CopyText(window, text);
         } else if (id >= ColorId && id < ColorId+4) CopyText(window, ColorRows(image)[id-ColorId]);
@@ -370,7 +370,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     if (isColor) ShowWindow(window,SW_SHOWNOACTIVATE);
     else ArrangeCaptures(display);
 }
-void WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t size) {
+bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t size, bool replace=true) {
     GUID id{};
     Check(CoCreateGuid(&id));
     wchar_t nonce[39]{};
@@ -394,9 +394,14 @@ void WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t s
         }
         if (!FlushFileBuffers(handle.value)) Check(HRESULT_FROM_WIN32(GetLastError()));
     }
-    if (!MoveFileExW(temporary.path.c_str(), path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        Check(HRESULT_FROM_WIN32(GetLastError()));
+    const DWORD flags=MOVEFILE_WRITE_THROUGH|(replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (!MoveFileExW(temporary.path.c_str(),path,flags)) {
+        const auto error=GetLastError();
+        if (!replace && (error==ERROR_ALREADY_EXISTS || error==ERROR_FILE_EXISTS)) return false;
+        Check(HRESULT_FROM_WIN32(error));
+    }
     temporary.owned = false;
+    return true;
 }
 
 #ifdef WINSHOT_USE_RUST_CORE
@@ -422,6 +427,31 @@ LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 
 void QuickAccess(Image image) { OpenCard(std::move(image)); }
 void RecordingCard(Image preview,const std::wstring& path) { OpenCard(std::move(preview),false,nullptr,path); }
+static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time) {
+    const bool bmp=settings.imageFormat==unsigned(ImageFormat::Bmp);
+    const auto extension=bmp ? L".bmp" : L".png";
+    const auto name=CaptureFilename(settings.name,L"capture",L"",time);
+    std::vector<std::uint8_t> bytes;
+    if (bmp) {
+        const auto size=image.pixels.size();
+        constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);
+        if (size>MAXDWORD-offset) Check(E_INVALIDARG);
+        const BITMAPFILEHEADER header{0x4d42,DWORD(offset+size),0,0,offset};
+        const BITMAPINFOHEADER info{sizeof(BITMAPINFOHEADER),LONG(image.width),-LONG(image.height),
+            1,32,BI_RGB,DWORD(size)};
+        bytes.resize(offset+size);
+        memcpy(bytes.data(),&header,sizeof(header));
+        memcpy(bytes.data()+sizeof(header),&info,sizeof(info));
+        memcpy(bytes.data()+offset,image.pixels.data(),size);
+    } else bytes=EncodePng(image);
+    for (unsigned suffix=0;suffix<100;++suffix) {
+        const auto stem=suffix ? name+L" ("+std::to_wstring(suffix)+L")" : name;
+        const auto path=settings.folder+L"\\"+stem+extension;
+        if (WriteFileAtomically(path.c_str(),bytes.data(),bytes.size(),false)) return path;
+    }
+    Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    return {};
+}
 void FinishScreenshot(HWND owner,Image image) {
     const auto& options=Settings();
     constexpr UINT sounds[]{MB_ICONASTERISK,MB_ICONEXCLAMATION,MB_OK};
@@ -430,31 +460,15 @@ void FinishScreenshot(HWND owner,Image image) {
     const auto run=[&](auto&& action) { try { action(); } catch (...) { failed=true; } };
     if (options.screenshot[1]) run([&] { CopyImage(owner,image); });
     if (options.screenshot[2]) run([&] {
-        auto folder=options.folder;
+        auto exportOptions=options;
+        auto& folder=exportOptions.folder;
         if (folder.empty()) folder=PickFolder(owner,L"Choose an export folder in Settings to save captures automatically");
         if (folder.empty()) return;
         SYSTEMTIME time{};
         GetLocalTime(&time);
-        const auto name=CaptureFilename(options.name,L"capture",L".png",time);
-        const auto png=EncodePng(image);
-        for (unsigned suffix=0;suffix<100;++suffix) {
-            const auto filename=suffix ? name.substr(0,name.size()-4)+L" ("+std::to_wstring(suffix)+L").png" : name;
-            const auto path=folder+L"\\"+filename;
-            Handle file(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr));
-            if (!file) {
-                if (GetLastError()==ERROR_FILE_EXISTS) continue;
-                Check(HRESULT_FROM_WIN32(GetLastError()));
-            }
-            DWORD written{};
-            const bool saved=WriteFile(file.value,png.data(),DWORD(png.size()),&written,nullptr) && written==png.size();
-            CloseHandle(file.value);
-            file.value=nullptr;
-            if (!saved) { DeleteFileW(path.c_str()); Check(E_FAIL); }
-            RememberLocalFile(path);
-            return;
-        }
-        Check(E_FAIL);
+        RememberLocalFile(ExportScreenshot(exportOptions,image,time));
     });
+    run([&] { PinScreenshot(image,options.screenshotPin!=0); });
     if (options.screenshot[3]) run([&] { Edit(image); });
     if (options.screenshot[0]) run([&] { QuickAccess(std::move(image)); });
     if (failed) MessageBoxW(owner,L"One or more after-capture actions could not finish.",L"WinShot X",MB_ICONWARNING);
@@ -566,10 +580,49 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
 #endif
 }
 
+void TestConfiguredExport(PCWSTR base, unsigned control) {
+    const std::wstring folder=std::wstring(base)+L".export";
+    if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    const auto ini=folder+L"\\settings.ini";
+    const auto png=folder+L"\\capture 03.04.05.png";
+    const auto collision=folder+L"\\capture 03.04.05 (1).png";
+    const auto bmp=folder+L"\\capture 03.04.05.bmp";
+    struct Cleanup {
+        const std::wstring &dir,&config,&first,&second,&third;
+        ~Cleanup() {
+            for (const auto* file : {&config,&first,&second,&third}) DeleteFileW(file->c_str());
+            RemoveDirectoryW(dir.c_str());
+        }
+    } cleanup{folder,ini,png,collision,bmp};
+    auto settings=DefaultSettings();
+    settings.folder=folder;
+    settings.name=L"{KIND} {TIME}";
+    settings.imageFormat=control==2 ? unsigned(ImageFormat::Bmp) : unsigned(ImageFormat::Png);
+    WriteSettingsFile(ini,settings);
+    const auto reopened=ReadSettingsFile(ini);
+    const SYSTEMTIME time{2026,12,0,19,3,4,5,0};
+    const Image scene{2,1,{70,80,90,255,1,2,3,255}};
+    const auto expected=control==2 ? bmp : png;
+    const auto path=ExportScreenshot(reopened,scene,time);
+    if (path!=expected || reopened.folder!=folder || reopened.name!=settings.name ||
+        reopened.imageFormat!=settings.imageFormat || DecodeLocalImage(path.c_str()).pixels!=scene.pixels) Check(E_FAIL);
+    if (control==2) {
+        Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
+        char magic[2]{};
+        DWORD read{};
+        if (!file || !ReadFile(file.value,magic,sizeof(magic),&read,nullptr) || read!=2 ||
+            magic[0]!='B' || magic[1]!='M') Check(E_FAIL);
+    } else {
+        const Image second{2,1,{2,4,8,255,1,2,3,255}};
+        if (ExportScreenshot(reopened,second,time)!=collision ||
+            DecodeLocalImage(path.c_str()).pixels!=scene.pixels ||
+            DecodeLocalImage(collision.c_str()).pixels!=second.pixels) Check(E_FAIL);
+    }
+}
 void TestCaptureActions() {
     const auto rows = ColorRows({1, 1, {0, 0, 255, 255}});
-    if (rows[0] != L"#FF0000" || rows[1] != L"RGB(255, 0, 0)" ||
-        rows[2] != L"HSL(0.0, 100.0%, 50.0%)" || rows[3] != L"CMYK(0.0%, 100.0%, 100.0%, 0.0%)") Check(E_FAIL);
+    if (rows[0] != L"#FF0000" || rows[1] != L"rgb(255, 0, 0)" ||
+        rows[2] != L"hsl(0, 100%, 50%)" || rows[3] != L"cmyk(0%, 100%, 100%, 0%)") Check(E_FAIL);
 }
 void TestCardLayout() {
     if (CardHit({96,60},false,0)!=CopyId || CardHit({172,21},false,0)!=CloseId ||

@@ -148,6 +148,15 @@ final class SettingsWindow: NSWindowController {
         behavior.addArrangedSubview(hideIcons)
         hideIcons.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -28).isActive = true
 
+        let pins = card("Pinned images", in: stack)
+        pins.addArrangedSubview(toggle("Round pin corners", \.pinRoundedCorners, fallback: true))
+        pins.addArrangedSubview(toggle("Show pin shadow", \.pinShadow, fallback: true))
+        pins.addArrangedSubview(toggle("Show pin border", \.pinBorder))
+
+        let ocr = card("Text capture", in: stack)
+        ocr.addArrangedSubview(toggle("Join recognized lines", \.ocrJoinLines))
+        ocr.addArrangedSubview(toggle("Detect links in recognized text", \.ocrDetectLinks, fallback: true))
+
         let after = card("After capture", in: stack)
         after.addArrangedSubview(ShippedChrome.label("Choose any combination of actions for each capture type.", size: 11,
                                                      color: ShippedChrome.muted))
@@ -220,6 +229,20 @@ final class SettingsWindow: NSWindowController {
         quickPage.addArrangedSubview(timeoutHelp)
 
         let timer = NSTextField(string: String(settings.timer))
+        let preview = NSTextField(labelWithString: Self.preview(settings))
+        let format = NSPopUpButton()
+        format.setAccessibilityLabel("Screenshot file format")
+        for choice in ImageExportFormat.allCases {
+            let title = choice == .png ? "PNG" : "WebP"
+            format.menu?.addItem(PropertyMenuItem(title: title) { [weak self, weak preview] in
+                guard let self else { return }
+                value.imageExportFormat = choice
+                preview?.stringValue = Self.preview(value)
+                apply()
+            })
+        }
+        format.selectItem(at: (settings.imageExportFormat ?? .png) == .png ? 0 : 1)
+        files.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "File format"), format]))
         timer.widthAnchor.constraint(equalToConstant: 45).isActive = true
         files.addArrangedSubview(ToggleButton("Keep local history", isOn: settings.keepHistory) { [weak self] in
             self?.value.keepHistory = $0
@@ -227,12 +250,19 @@ final class SettingsWindow: NSWindowController {
         })
         let historyLimit = NSTextField(string: String(settings.historyLimit))
         historyLimit.widthAnchor.constraint(equalToConstant: 55).isActive = true
+        let retention = NSTextField(string: String(settings.historyRetentionDays ?? 0))
+        retention.setAccessibilityLabel("History retention days")
+        retention.widthAnchor.constraint(equalToConstant: 55).isActive = true
+        files.addArrangedSubview(NSStackView(views: [
+            NSTextField(labelWithString: "Keep history for (days, 0 for no age limit)"), retention
+        ]))
         files.addArrangedSubview(NSStackView(views: [
             NSTextField(labelWithString: "Timer (seconds)"), timer, NSTextField(labelWithString: "History limit"), historyLimit,
-            ActionButton("Apply") { [weak self, weak timer, weak historyLimit] in
-                guard let self, let timer, let historyLimit else { return }
+            ActionButton("Apply") { [weak self, weak timer, weak historyLimit, weak retention] in
+                guard let self, let timer, let historyLimit, let retention else { return }
                 self.value.timer = min(60, max(1, timer.integerValue))
                 self.value.historyLimit = min(10_000, max(1, historyLimit.integerValue))
+                self.value.historyRetentionDays = min(3650, max(0, retention.integerValue))
                 timer.integerValue = self.value.timer
                 historyLimit.integerValue = self.value.historyLimit
                 self.apply()
@@ -240,7 +270,6 @@ final class SettingsWindow: NSWindowController {
         ]))
         let template = NSTextField(string: settings.filenameTemplate ?? "WinShot {date}-{id}")
         template.widthAnchor.constraint(equalToConstant: 250).isActive = true
-        let preview = NSTextField(labelWithString: Self.preview(settings))
         preview.lineBreakMode = .byTruncatingTail
         files.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "File name"), template,
             ActionButton("Apply") { [weak self, weak template, weak preview] in
@@ -249,10 +278,11 @@ final class SettingsWindow: NSWindowController {
                 preview?.stringValue = Self.preview(self.value)
                 self.apply()
             }]))
-        commitFields["Screenshots"] = { [weak self, weak timer, weak historyLimit, weak template] in
-            guard let self, let timer, let historyLimit, let template else { return }
+        commitFields["Screenshots"] = { [weak self, weak timer, weak historyLimit, weak template, weak retention] in
+            guard let self, let timer, let historyLimit, let template, let retention else { return }
             value.timer = min(60, max(1, timer.integerValue))
             value.historyLimit = min(10_000, max(1, historyLimit.integerValue))
+            value.historyRetentionDays = min(3650, max(0, retention.integerValue))
             value.filenameTemplate = template.stringValue
         }
         files.addArrangedSubview(preview)
@@ -299,6 +329,8 @@ final class SettingsWindow: NSWindowController {
 
         recGIF.addArrangedSubview(ShippedChrome.label("Recordings export to GIF at up to 30 FPS."))
         annotate.addArrangedSubview(ActionButton("Restore annotation shortcuts") { UserDefaults.standard.removeObject(forKey: "editorToolShortcuts") })
+        annotate.addArrangedSubview(toggle("Keep new editors above other windows", \.editorAlwaysOnTop))
+        annotate.addArrangedSubview(toggle("Draw arrows toward the start of the drag", \.inverseArrow))
         about.addArrangedSubview(ShippedChrome.label(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
 
         for kind in CapturePermissions.Kind.allCases {
@@ -449,6 +481,11 @@ final class SettingsWindow: NSWindowController {
             value.shutterSound = nil
             value.showMenuBar = nil
             value.hideDesktopIcons = nil
+            value.pinRoundedCorners = nil
+            value.pinShadow = nil
+            value.pinBorder = nil
+            value.ocrJoinLines = nil
+            value.ocrDetectLinks = nil
             let login = SMAppService.mainApp
             if login.status == .enabled || login.status == .requiresApproval {
                 do { try login.unregister() } catch { NSApp.presentError(error) }
@@ -461,8 +498,13 @@ final class SettingsWindow: NSWindowController {
             value.keepHistory = baseline.keepHistory
             value.timer = baseline.timer
             value.historyLimit = baseline.historyLimit
+            value.historyRetentionDays = nil
+            value.imageExportFormat = nil
             value.filenameTemplate = baseline.filenameTemplate
-        case "Annotate": UserDefaults.standard.removeObject(forKey: "editorToolShortcuts")
+        case "Annotate":
+            value.editorAlwaysOnTop = nil
+            value.inverseArrow = nil
+            UserDefaults.standard.removeObject(forKey: "editorToolShortcuts")
         default: return
         }
         guard let window else { return }

@@ -1,5 +1,5 @@
 #include <unknwn.h>
-#include "native.hpp"
+#include "settings.hpp"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Ocr.h>
@@ -14,8 +14,20 @@ using namespace winrt::Windows::Media::Ocr;
 using namespace winrt::Windows::Graphics::Imaging;
 }
 bool CheckOcr() { return OcrEngine::AvailableRecognizerLanguages().Size() > 0; }
-std::wstring Recognize(const Image& image) {
-    auto engine = OcrEngine::TryCreateFromUserProfileLanguages();
+std::vector<std::wstring> OcrLanguages() {
+    std::vector<std::wstring> tags;
+    for (const auto& language : OcrEngine::AvailableRecognizerLanguages())
+        tags.emplace_back(language.LanguageTag().c_str());
+    return tags;
+}
+std::wstring RecognizeCapture(const Image& image) {
+    const auto& options=Settings();
+    return Recognize(image,options.ocrLanguage,options.ocrJoin!=0);
+}
+std::wstring Recognize(const Image& image, std::wstring_view language, bool join) {
+    auto engine = language.empty() ? OcrEngine::TryCreateFromUserProfileLanguages() :
+        OcrEngine::TryCreateFromLanguage(winrt::Windows::Globalization::Language(language));
+    if (!engine && !language.empty()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
     if (!engine) {
         auto languages = OcrEngine::AvailableRecognizerLanguages();
         if (!languages.Size()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
@@ -45,7 +57,7 @@ std::wstring Recognize(const Image& image) {
         size_t score{};
         std::wstring text;
         for (auto&& line : result.Lines()) {
-            if (!text.empty()) text += L'\n';
+            if (!text.empty()) text += join ? L' ' : L'\n';
             text += line.Text().c_str();
             for (auto&& word : line.Words()) {
                 const auto length = word.Text().size();

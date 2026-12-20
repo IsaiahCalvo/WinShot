@@ -1,5 +1,5 @@
 use super::{
-    Annotation, CloudVertexFit, Project, array,
+    Annotation, CloudVertexFit, Project, RedactionStyle, array,
     cloud::{CloudGeometry, ellipse_geometry, rectangle_geometry, vertex_geometry},
     paths::{cloud_arc, polyline_spline},
 };
@@ -23,6 +23,29 @@ fn distance(a: Point, b: Point) -> f64 {
 }
 
 impl Cubic {
+    pub fn split(self, t: f64) -> (Self, Self) {
+        let a = interpolate(self.start, self.first, t);
+        let b = interpolate(self.first, self.second, t);
+        let c = interpolate(self.second, self.end, t);
+        let d = interpolate(a, b, t);
+        let e = interpolate(b, c, t);
+        let through = interpolate(d, e, t);
+        (
+            Self {
+                start: self.start,
+                first: a,
+                second: d,
+                end: through,
+            },
+            Self {
+                start: through,
+                first: e,
+                second: c,
+                end: self.end,
+            },
+        )
+    }
+
     pub fn at(self, t: f64) -> Point {
         let a = interpolate(self.start, self.first, t);
         let b = interpolate(self.first, self.second, t);
@@ -108,7 +131,8 @@ fn edges(points: &[Point]) -> impl Iterator<Item = (Point, Point)> {
         .zip(points.iter().copied().cycle().skip(1))
 }
 
-fn points(mark: &Annotation) -> Result<Vec<Point>> {
+#[inline(never)]
+pub(super) fn points(mark: &Annotation) -> Result<Vec<Point>> {
     let Some(raw) = mark.field("points").filter(|v| !v.is_null()) else {
         return Ok(Vec::new());
     };
@@ -121,10 +145,17 @@ fn points(mark: &Annotation) -> Result<Vec<Point>> {
         .collect()
 }
 
+#[inline(never)]
 fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
     let stored = points(mark)?;
-    let rect = mark.array::<4>("rect");
     let shape = mark.string("type");
+    let rect = mark.array::<4>("rect").or_else(|| {
+        if matches!(shape, "text" | "emoji") {
+            super::text::natural_box(mark, *stored.first()?)
+        } else {
+            None
+        }
+    });
     let mut closed = false;
     let path = match (shape, rect) {
         ("ellipse", Some([x, y, w, h])) => {
@@ -152,6 +183,12 @@ fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
                 mark.array("mid").unwrap(),
                 stored[1],
             )])
+        }
+        ("highlighter", _) if stored.len() > 2 => sample(&bezier(&stored)),
+        ("freehand", _)
+            if mark.field("smooth").and_then(serde_json::Value::as_bool) == Some(true) =>
+        {
+            super::smooth_freehand(&stored)
         }
         ("freehand" | "highlighter", _) => stored,
         ("polyline", _)
@@ -207,6 +244,7 @@ pub(super) fn cloud_fit(value: &serde_json::Value) -> Option<CloudVertexFit> {
     })
 }
 
+#[inline(never)]
 fn cloud(mark: &Annotation) -> Result<Option<(CloudGeometry, Vec<Point>)>> {
     if !mark.string("lineStyle").eq_ignore_ascii_case("cloud") {
         return Ok(None);
@@ -283,7 +321,8 @@ fn extents(path: &[Point]) -> Option<[f64; 4]> {
     )
 }
 
-fn placement(
+#[inline(never)]
+pub(super) fn placement(
     mark: &Annotation,
     path: &[Point],
     origin: Point,
@@ -292,8 +331,9 @@ fn placement(
     let [cx, cy] = [(left + right) / 2.0, (top + bottom) / 2.0];
     let angle = mark.number("angle", 0.0).to_radians();
     let (sin, cos) = angle.sin_cos();
-    let tx = mark.number("tx", 0.0) - origin[0];
-    let ty = mark.number("ty", 0.0) - origin[1];
+    let tx = mark.number("tx", 0.0);
+    let ty = mark.number("ty", 0.0);
+    let transform = super::transform::Affine::of(mark);
     if [tx, ty, angle]
         .into_iter()
         .any(|v| !v.is_finite() || v.abs() > f64::from(i32::MAX) / 2.0)
@@ -301,11 +341,71 @@ fn placement(
         return Err(Error::Limit);
     }
     Ok(move |[x, y]: Point| {
-        [
+        let [x, y] = transform.at([
             cx + tx + (x - cx) * cos - (y - cy) * sin,
             cy + ty + (x - cx) * sin + (y - cy) * cos,
-        ]
+        ]);
+        [x - origin[0], y - origin[1]]
     })
+}
+
+fn projection([px, py]: Point, [x, y]: Point, [u, v]: Point) -> f64 {
+    let [dx, dy] = [u - x, v - y];
+    let length = dx * dx + dy * dy;
+    if length == 0.0 {
+        0.0
+    } else {
+        (((px - x) * dx + (py - y) * dy) / length).clamp(0.0, 1.0)
+    }
+}
+
+pub(super) fn contains(path: &[Point], [x, y]: Point) -> bool {
+    edges(path)
+        .filter(|(a, b)| {
+            (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+        })
+        .count()
+        % 2
+        != 0
+}
+
+pub(super) fn hit(mark: &Annotation, point: Point, tolerance: f64) -> Result<bool> {
+    if !point.into_iter().all(f64::is_finite) || !tolerance.is_finite() || tolerance < 0.0 {
+        return Err(Error::InvalidInput);
+    }
+    let (path, closed) = outline(mark)?;
+    let place = placement(mark, &path, [0.0; 2])?;
+    let path: Vec<_> = path.into_iter().map(place).collect();
+    let filled = match Rgba::parse(mark.string("fillColor")) {
+        Some(color) => color.bgra()[3] != 0,
+        None => matches!(mark.string("fill"), "Solid" | "Quarter"),
+    };
+    if closed
+        && (filled
+            || matches!(
+                mark.string("type"),
+                "image"
+                    | "redact"
+                    | "spotlight"
+                    | "magnifier"
+                    | "text"
+                    | "callout"
+                    | "emoji"
+                    | "step"
+            ))
+        && contains(&path, point)
+    {
+        return Ok(true);
+    }
+    let segments = if closed || path.len() == 1 {
+        path.len()
+    } else {
+        path.len().saturating_sub(1)
+    };
+    let radius = mark.number("thickness", 2.0).clamp(0.0, 512.0) / 2.0 + tolerance;
+    Ok(edges(&path)
+        .take(segments)
+        .any(|(a, b)| distance(point, interpolate(a, b, projection(point, a, b))) <= radius))
 }
 
 pub(super) fn bounds(mark: &Annotation) -> Result<Option<[f64; 4]>> {
@@ -326,7 +426,16 @@ pub(super) fn bounds(mark: &Annotation) -> Result<Option<[f64; 4]>> {
         let padding = if matches!(mark.string("type"), "redact" | "image") {
             0.0
         } else {
-            mark.number("thickness", 2.0).clamp(0.0, 512.0)
+            let width = mark.number("thickness", 2.0).clamp(0.0, 512.0);
+            if matches!(mark.string("type"), "arrow" | "curvedArrow")
+                && width > 0.0
+                && (mark.string("head") != "none"
+                    || !matches!(mark.string("startHead"), "" | "none"))
+            {
+                (width * 3.0).max(5.0)
+            } else {
+                width
+            }
         };
         [
             x - padding,
@@ -349,14 +458,21 @@ pub(super) fn draw(
     let place = placement(mark, &path, origin)?;
     let path: Vec<_> = path.into_iter().map(&place).collect();
     let color = |key| Rgba::parse(mark.string(key)).map(Rgba::bgra);
-    let stroke = color("color").unwrap_or([0, 0, 255, 255]);
+    let opacity = mark.number("opacity", 1.0).clamp(0.0, 1.0);
+    let apply_opacity = |mut pixel: [u8; 4]| {
+        pixel[3] = (f64::from(pixel[3]) * opacity).round() as u8;
+        pixel
+    };
+    let stroke = apply_opacity(color("color").unwrap_or([0, 0, 255, 255]));
     let width = mark.number("thickness", 2.0).clamp(0.0, 512.0);
     let fill = || {
-        color("fillColor").or_else(|| match mark.string("fill") {
-            "Solid" => Some(stroke),
-            "Quarter" => Some([stroke[0], stroke[1], stroke[2], stroke[3] / 4]),
-            _ => None,
-        })
+        color("fillColor")
+            .map(apply_opacity)
+            .or_else(|| match mark.string("fill") {
+                "Solid" => Some(stroke),
+                "Quarter" => Some([stroke[0], stroke[1], stroke[2], stroke[3] / 4]),
+                _ => None,
+            })
     };
     if let Some((geometry, ring)) = cloud(mark)? {
         if closed && let Some(fill) = fill().filter(|p| p[3] != 0) {
@@ -390,26 +506,28 @@ pub(super) fn draw(
             let cell = 2 + (strength * 0.28).round_ties_even() as u32;
             let radius = 1 + (strength * 0.24).round_ties_even() as u32;
             let seed = mark.number("seed", 0.0) as i32;
-            match mark.string("style") {
-                "BlackOut" => {
-                    if mark.number("angle", 0.0) == 0.0 {
+            let axis_aligned =
+                edges(&path).all(|(a, b)| (a[0] - b[0]).abs() < 1e-7 || (a[1] - b[1]).abs() < 1e-7);
+            match mark.redaction_style()? {
+                RedactionStyle::Blackout => {
+                    if axis_aligned {
                         image.fill(area, [0, 0, 0, 255]);
                     } else {
                         polygon(image, &path, [0, 0, 0, 255]);
                     }
                 }
                 style => {
-                    if mark.number("angle", 0.0) != 0.0 {
+                    if !axis_aligned {
                         return Err(Error::Unsupported);
                     }
                     match style {
-                        "BlurSecure" => {
+                        RedactionStyle::SecureBlur => {
                             image.pixelate(area, cell.max(3), Some(seed))?;
                             image.gaussian_blur(area, (radius / 2).max(2))?;
                         }
-                        "BlurSmooth" => image.gaussian_blur(area, radius)?,
-                        "Pixelate" | "" => image.pixelate(area, cell, Some(seed))?,
-                        _ => return Err(Error::Unsupported),
+                        RedactionStyle::SmoothBlur => image.gaussian_blur(area, radius)?,
+                        RedactionStyle::Pixelate => image.pixelate(area, cell, Some(seed))?,
+                        RedactionStyle::Blackout => unreachable!(),
                     }
                     for yy in area.y..area.y + area.height {
                         for rgba in image.row_mut(yy as usize)
@@ -423,9 +541,20 @@ pub(super) fn draw(
             }
         }
         "image" => {
-            if mark.number("angle", 0.0) != 0.0 {
-                return Err(Error::Unsupported);
+            let [left, top, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
+            if w <= 0.0 || h <= 0.0 {
+                return Err(Error::InvalidData);
             }
+            let [x0, y0] = place([left, top]);
+            let [x1, y1] = place([left + w, top]);
+            let [x2, y2] = place([left, top + h]);
+            let (a, b, c, d) = (x1 - x0, y1 - y0, x2 - x0, y2 - y0);
+            let determinant = a * d - b * c;
+            if determinant.abs() < 1e-10 {
+                return Err(Error::InvalidData);
+            }
+            let flip_x = mark.field("flipX").and_then(serde_json::Value::as_bool) == Some(true);
+            let flip_y = mark.field("flipY").and_then(serde_json::Value::as_bool) == Some(true);
             let index = mark
                 .field("image")
                 .and_then(serde_json::Value::as_u64)
@@ -435,20 +564,31 @@ pub(super) fn draw(
                 .get(usize::try_from(index).map_err(|_| Error::InvalidData)?)
                 .ok_or(Error::InvalidData)?
                 .view();
-            let [x, y, r, b] = extents(&path).ok_or(Error::InvalidData)?;
-            let Some(area) = integer_bounds(image, [x, y, r, b]) else {
+            let [x, y, right, bottom] = extents(&path).ok_or(Error::InvalidData)?;
+            let Some(area) = integer_bounds(image, [x, y, right, bottom]) else {
                 return Ok(());
             };
-            if r <= x || b <= y {
+            if right <= x || bottom <= y {
                 return Err(Error::InvalidData);
             }
             let alpha = mark.number("alpha", 1.0).clamp(0.0, 1.0);
             for yy in area.y..area.y + area.height {
                 for xx in area.x..area.x + area.width {
-                    let sx =
-                        (((f64::from(xx) + 0.5 - x) / (r - x)) * source.width() as f64) as usize;
-                    let sy =
-                        (((f64::from(yy) + 0.5 - y) / (b - y)) * source.height() as f64) as usize;
+                    let x = f64::from(xx) + 0.5 - x0;
+                    let y = f64::from(yy) + 0.5 - y0;
+                    let mut u = (x * d - y * c) / determinant;
+                    let mut v = (y * a - x * b) / determinant;
+                    if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                        continue;
+                    }
+                    if flip_x {
+                        u = 1.0 - u;
+                    }
+                    if flip_y {
+                        v = 1.0 - v;
+                    }
+                    let sx = (u * source.width() as f64) as usize;
+                    let sy = (v * source.height() as f64) as usize;
                     let mut pixel =
                         source.pixel(sx.min(source.width() - 1), sy.min(source.height() - 1));
                     pixel[3] = (f64::from(pixel[3]) * alpha).round() as u8;
@@ -457,21 +597,66 @@ pub(super) fn draw(
             }
         }
         "spotlight" => {
-            let [x, y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
-            let [x, y] = [
-                x + mark.number("tx", 0.0) - origin[0],
-                y + mark.number("ty", 0.0) - origin[1],
-            ];
             let bounds = image.view().bounds();
             for py in 0..bounds.height {
                 for px in 0..bounds.width {
-                    if f64::from(px) < x
-                        || f64::from(px) >= x + w
-                        || f64::from(py) < y
-                        || f64::from(py) >= y + h
-                    {
+                    if !contains(&path, [f64::from(px) + 0.5, f64::from(py) + 0.5]) {
                         blend(image, px, py, [0, 0, 0, 153]);
                     }
+                }
+            }
+        }
+        "magnifier" => {
+            let sample = points(mark)?.first().copied().ok_or(Error::InvalidData)?;
+            let [x, y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
+            let center = place([x + w / 2.0, y + h / 2.0]);
+            let sample = place(sample);
+            let zoom = mark.number("magnification", 2.0).clamp(1.0, 16.0);
+            let [left, top, right, bottom] = extents(&path).ok_or(Error::InvalidData)?;
+            let Some(area) = integer_bounds(image, [left, top, right, bottom]) else {
+                return Ok(());
+            };
+            let mut lens = Image::new(area.width as u32, area.height as u32)?;
+            let [rx, ry] = [(right - left) / 2.0, (bottom - top) / 2.0];
+            if rx <= 0.0 || ry <= 0.0 {
+                return Err(Error::InvalidData);
+            }
+            let mut protected = Vec::new();
+            for redaction in &project.schema.annotations {
+                if redaction.string("type") == "redact" {
+                    let (path, _) = outline(redaction)?;
+                    let place = placement(redaction, &path, origin)?;
+                    protected.push(path.into_iter().map(place).collect::<Vec<_>>());
+                }
+            }
+            let source = image.view();
+            for yy in 0..area.height {
+                for xx in 0..area.width {
+                    let dx = f64::from(xx + area.x) + 0.5 - center[0];
+                    let dy = f64::from(yy + area.y) + 0.5 - center[1];
+                    if (dx / rx).hypot(dy / ry) > 1.0 {
+                        continue;
+                    }
+                    let sx = ((sample[0] + dx / zoom).floor() as i32)
+                        .clamp(0, source.width() as i32 - 1);
+                    let sy = ((sample[1] + dy / zoom).floor() as i32)
+                        .clamp(0, source.height() as i32 - 1);
+                    let position = [f64::from(sx) + 0.5, f64::from(sy) + 0.5];
+                    let mut pixel = source.pixel(sx as usize, sy as usize);
+                    if protected.iter().any(|path| contains(path, position)) {
+                        pixel = [0, 0, 0, 255];
+                    }
+                    lens.set(xx as usize, yy as usize, pixel);
+                }
+            }
+            for y in 0..area.height {
+                for x in 0..area.width {
+                    blend(
+                        image,
+                        x + area.x,
+                        y + area.y,
+                        lens.view().pixel(x as usize, y as usize),
+                    );
                 }
             }
         }
@@ -480,10 +665,16 @@ pub(super) fn draw(
             if path.is_empty() {
                 return Err(Error::InvalidData);
             }
-            if mark.field("inkCuts").is_some_and(|v| !v.is_null())
-                || (mark.number("penAspect", 1.0) - 1.0).abs() > f64::EPSILON
-            {
-                return Err(Error::Unsupported);
+            if matches!(kind, "freehand" | "highlighter") && width > 0.0 {
+                return ink(
+                    image,
+                    mark,
+                    &path,
+                    &place,
+                    width,
+                    stroke,
+                    kind == "highlighter",
+                );
             }
             if closed && let Some(fill) = fill() {
                 polygon(image, &path, fill);
@@ -522,6 +713,110 @@ pub(super) fn draw(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn ink(
+    image: &mut Image,
+    mark: &Annotation,
+    path: &[Point],
+    place: &impl Fn(Point) -> Point,
+    width: f64,
+    color: [u8; 4],
+    multiply: bool,
+) -> Result<()> {
+    let [x, y, r, b] = extents(path).ok_or(Error::InvalidData)?;
+    let pen_aspect = mark.number("penAspect", 1.0).clamp(0.125, 8.0);
+    let a = width / 2.0;
+    let Some(area) = integer_bounds(
+        image,
+        [x - a, y - a * pen_aspect, r + a, b + a * pen_aspect],
+    ) else {
+        return Ok(());
+    };
+    let mut mask = Image::new(area.width as u32, area.height as u32)?;
+    let offset = |[x, y]: Point| [x - f64::from(area.x), y - f64::from(area.y)];
+    let local: Vec<_> = path.iter().copied().map(offset).collect();
+    if pen_aspect == 1.0 {
+        stroke_path(
+            &mut mask,
+            &local,
+            false,
+            width,
+            [255; 4],
+            mark.string("lineStyle"),
+        );
+    } else {
+        let transformed: Vec<_> = local.iter().map(|&[x, y]| [x, y / pen_aspect]).collect();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                if touches(
+                    &transformed,
+                    [f64::from(x) + 0.5, (f64::from(y) + 0.5) / pen_aspect],
+                    a,
+                ) {
+                    mask.set(x as usize, y as usize, [255; 4]);
+                }
+            }
+        }
+    }
+    if let Some(cuts) = mark.field("inkCuts").and_then(serde_json::Value::as_array) {
+        for cut in cuts {
+            let fields = Annotation(cut.as_object().ok_or(Error::InvalidData)?.clone());
+            let rx = fields.number("width", 0.0) / 2.0;
+            let ry = fields.number("height", 0.0) / 2.0;
+            if rx <= 0.0 || ry <= 0.0 {
+                return Err(Error::InvalidData);
+            }
+            let points: Vec<_> = points(&fields)?
+                .into_iter()
+                .map(place)
+                .map(offset)
+                .collect();
+            let Some([x, y, r, b]) = extents(&points) else {
+                continue;
+            };
+            let Some(cut_area) = integer_bounds(&mask, [x - rx, y - ry, r + rx, b + ry]) else {
+                continue;
+            };
+            let normalized: Vec<_> = points.iter().map(|&[x, y]| [x / rx, y / ry]).collect();
+            for y in cut_area.y..cut_area.y + cut_area.height {
+                for x in cut_area.x..cut_area.x + cut_area.width {
+                    if touches(
+                        &normalized,
+                        [(f64::from(x) + 0.5) / rx, (f64::from(y) + 0.5) / ry],
+                        1.0,
+                    ) {
+                        mask.set(x as usize, y as usize, [0; 4]);
+                    }
+                }
+            }
+        }
+    }
+    for y in 0..area.height {
+        for x in 0..area.width {
+            if mask.view().pixel(x as usize, y as usize)[3] == 0 {
+                continue;
+            }
+            let [x, y] = [x + area.x, y + area.y];
+            let mut pixel = color;
+            if multiply {
+                let dst = image.view().pixel(x as usize, y as usize);
+                for channel in 0..3 {
+                    let mixed = 255 * 255 - u32::from(dst[3]) * (255 - u32::from(dst[channel]));
+                    pixel[channel] = ((u32::from(pixel[channel]) * mixed + 32512) / 65025) as u8;
+                }
+            }
+            blend(image, x, y, pixel);
+        }
+    }
+    Ok(())
+}
+
+fn touches(path: &[Point], p: Point, radius: f64) -> bool {
+    edges(path)
+        .take(path.len().saturating_sub(1).max(1))
+        .any(|(a, b)| distance(p, interpolate(a, b, projection(p, a, b))) <= radius)
+}
+
 fn integer_bounds(image: &Image, [x, y, r, b]: [f64; 4]) -> Option<Rect> {
     let bounds = image.view().bounds();
     let x = (x.floor() as i32).clamp(0, bounds.width);
@@ -536,7 +831,8 @@ fn integer_bounds(image: &Image, [x, y, r, b]: [f64; 4]) -> Option<Rect> {
     })
 }
 
-fn blend(image: &mut Image, x: i32, y: i32, p: [u8; 4]) {
+#[inline(never)]
+pub(super) fn blend(image: &mut Image, x: i32, y: i32, p: [u8; 4]) {
     if p[3] == 255 {
         image.set(x as usize, y as usize, p);
         return;
@@ -556,26 +852,8 @@ fn blend(image: &mut Image, x: i32, y: i32, p: [u8; 4]) {
     image.set(x as usize, y as usize, out);
 }
 
-fn polygon(image: &mut Image, points: &[Point], color: [u8; 4]) {
-    let Some(area) = extents(points).and_then(|b| integer_bounds(image, b)) else {
-        return;
-    };
-    let mut hits = Vec::new();
-    for y in area.y..area.y + area.height {
-        let py = f64::from(y) + 0.5;
-        hits.clear();
-        hits.extend(edges(points).filter_map(|(a, b)| {
-            ((a[1] > py) != (b[1] > py)).then(|| a[0] + (py - a[1]) * (b[0] - a[0]) / (b[1] - a[1]))
-        }));
-        hits.sort_by(f64::total_cmp);
-        for pair in hits.chunks_exact(2) {
-            let start = ((pair[0] - 0.5).ceil() as i32).max(area.x);
-            let end = ((pair[1] - 0.5).ceil() as i32).min(area.x + area.width);
-            for x in start..end {
-                blend(image, x, y, color);
-            }
-        }
-    }
+pub(super) fn polygon(image: &mut Image, points: &[Point], color: [u8; 4]) {
+    scan_fill(image, &[points], extents(points), color, true);
 }
 
 fn fill_paths(image: &mut Image, paths: &[Vec<Point>], color: [u8; 4]) -> Result<()> {
@@ -583,8 +861,21 @@ fn fill_paths(image: &mut Image, paths: &[Vec<Point>], color: [u8; 4]) -> Result
     if all.len() > 200_000 {
         return Err(Error::Limit);
     }
-    let Some(area) = extents(&all).and_then(|b| integer_bounds(image, b)) else {
-        return Ok(());
+    let contours: Vec<_> = paths.iter().map(Vec::as_slice).collect();
+    scan_fill(image, &contours, extents(&all), color, false);
+    Ok(())
+}
+
+#[inline(never)]
+fn scan_fill(
+    image: &mut Image,
+    paths: &[&[Point]],
+    bounds: Option<[f64; 4]>,
+    color: [u8; 4],
+    even_odd: bool,
+) {
+    let Some(area) = bounds.and_then(|b| integer_bounds(image, b)) else {
+        return;
     };
     let mut hits = Vec::new();
     for y in area.y..area.y + area.height {
@@ -604,11 +895,11 @@ fn fill_paths(image: &mut Image, paths: &[Vec<Point>], color: [u8; 4]) -> Result
                 }),
         );
         hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let mut winding = 0;
+        let mut winding = 0i32;
         let mut start = area.x;
         for (hit, direction) in hits.iter().copied() {
             let x = ((hit - 0.5).ceil() as i32).clamp(area.x, area.x + area.width);
-            if winding != 0 {
+            if (if even_odd { winding & 1 } else { winding }) != 0 {
                 for x in start..x {
                     blend(image, x, y, color);
                 }
@@ -617,7 +908,6 @@ fn fill_paths(image: &mut Image, paths: &[Vec<Point>], color: [u8; 4]) -> Result
             winding += direction;
         }
     }
-    Ok(())
 }
 
 fn stroke_path(

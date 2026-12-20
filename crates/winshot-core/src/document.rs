@@ -7,15 +7,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+mod canvas;
 mod cloud;
 mod edit;
-pub use edit::{LayerMove, SourceTransform};
+pub use edit::{LayerMove, RedactionStyle, SourceTransform};
+mod labels;
+pub use labels::{Callout, CounterBadge};
 mod paths;
 mod project_zip;
 mod render;
+mod selection;
+mod text;
+mod transform;
+pub use canvas::{
+    Backdrop, BackdropFill, Fit, Handle, Snap, Viewport, selection_handles, snap_bounds,
+};
 pub use cloud::{CloudVertexFit, ellipse_cloud, rectangle_cloud, vertex_cloud};
 pub use paths::{cloud_arc, smooth_freehand};
 pub use render::{Cubic, Point, arrow_curve, bezier, revision_cloud};
+pub use transform::CropOutcome;
 
 const JSON_LIMIT: usize = 16 * 1024 * 1024;
 const ENTRY_LIMIT: usize = 10_000;
@@ -32,6 +42,7 @@ impl Annotation {
         )]))
     }
 
+    #[inline(never)]
     pub fn field(&self, key: &str) -> Option<&Value> {
         self.0.get(key).or_else(|| {
             self.0
@@ -41,9 +52,11 @@ impl Annotation {
         })
     }
 
+    #[inline(never)]
     fn number(&self, key: &str, default: f64) -> f64 {
         self.field(key).and_then(Value::as_f64).unwrap_or(default)
     }
+    #[inline(never)]
     fn string(&self, key: &str) -> &str {
         self.field(key).and_then(Value::as_str).unwrap_or_default()
     }
@@ -53,6 +66,7 @@ impl Annotation {
     }
 }
 
+#[inline(never)]
 fn array<const N: usize>(value: &Value) -> Option<[f64; N]> {
     let values = value.as_array()?;
     let mut out = [0.0; N];
@@ -65,13 +79,25 @@ fn array<const N: usize>(value: &Value) -> Option<[f64; N]> {
     Some(out)
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Schema {
     pub version: u32,
     pub annotations: Vec<Annotation>,
-    #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+impl Serialize for Schema {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2 + self.extra.len()))?;
+        map.serialize_entry("version", &self.version)?;
+        map.serialize_entry("annotations", &self.annotations)?;
+        for (key, value) in &self.extra {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
 impl<'de> Deserialize<'de> for Schema {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -157,22 +183,26 @@ impl Project {
         }
         let archive = project_zip::Archive::open(bytes, ENTRY_LIMIT)?;
         let mut remaining = IMAGE_BUDGET;
-        let mut entry = |name: &str, cap: usize| archive.read(name.as_bytes(), cap, &mut remaining);
-        let mut schema: Schema = serde_json::from_slice(&entry("annotations.json", JSON_LIMIT)?)
+        use project_zip::Asset;
+        let mut entry = |asset, cap| archive.read(asset, cap, &mut remaining);
+        let mut schema: Schema = serde_json::from_slice(&entry(Asset::Annotations, JSON_LIMIT)?)
             .map_err(|_| Error::InvalidData)?;
         for mark in &mut schema.annotations {
-            let old = mark
-                .0
-                .keys()
-                .find(|key| key.eq_ignore_ascii_case("dash"))
-                .cloned();
-            if let Some(old) = old {
-                let dash = mark.0.remove(&old);
-                let line = match dash.as_ref().and_then(Value::as_str) {
+            let mut line = None;
+            let mut removed_dash = false;
+            mark.0.retain(|key, value| {
+                if removed_dash || !key.eq_ignore_ascii_case("dash") {
+                    return true;
+                }
+                removed_dash = true;
+                line = match value.as_str() {
                     Some("Dashed") => Some("dashed"),
                     Some("Dotted") => Some("dotted"),
                     _ => None,
                 };
+                false
+            });
+            if removed_dash {
                 if let Some(line) =
                     line.filter(|_| mark.field("lineStyle").is_none_or(Value::is_null))
                 {
@@ -180,10 +210,11 @@ impl Project {
                 }
             }
             if mark.string("type") == "text" {
-                if mark.string("style") == "Bold" {
+                let bold = mark.string("style") == "Bold";
+                if bold {
                     mark.0.insert("bold".into(), Value::Bool(true));
                 }
-                if matches!(mark.string("style"), "Bold" | "Huge") {
+                if bold || mark.string("style") == "Huge" {
                     mark.0.insert("style".into(), Value::from("Plain"));
                 }
             }
@@ -193,8 +224,8 @@ impl Project {
             return Err(Error::Limit);
         }
         let mut decoded_budget = IMAGE_BUDGET;
-        let mut read_image = |name: &str| -> Result<Arc<Image>> {
-            let bytes = entry(name, IMAGE_BUDGET)?;
+        let mut read_image = |asset| -> Result<Arc<Image>> {
+            let bytes = entry(asset, IMAGE_BUDGET)?;
             let shape = bytes.get(16..24).ok_or(Error::InvalidData)?;
             let w = u32::from_be_bytes(shape[..4].try_into().unwrap());
             let h = u32::from_be_bytes(shape[4..].try_into().unwrap());
@@ -209,10 +240,10 @@ impl Project {
             decoded_budget -= image.view().width() * image.view().height() * 4;
             Ok(Arc::new(image))
         };
-        let source = read_image("source.png")?;
+        let source = read_image(Asset::Source)?;
         let mut images = Vec::with_capacity(count);
         for index in 0..count {
-            images.push(read_image(&format!("images/{index}.png"))?);
+            images.push(read_image(Asset::Image(index))?);
         }
         Ok(Self {
             source,
@@ -242,17 +273,13 @@ impl Project {
         if json.len() > JSON_LIMIT {
             return Err(Error::Limit);
         }
-        let mut archive = project_zip::ProjectZip::default();
-        archive.entry("source.png", &mut |output| {
-            pixels::write_png(self.source.view(), output)
-        })?;
+        let mut archive = project_zip::ProjectZip::new(self.images.len() + 2, json.len());
+        archive.image("source.png", &self.source)?;
         archive.entry("annotations.json", &mut |output| {
             output.write_all(&json).map_err(|_| Error::InvalidData)
         })?;
         for (i, image) in self.images.iter().enumerate() {
-            archive.entry(&format!("images/{i}.png"), &mut |output| {
-                pixels::write_png(image.view(), output)
-            })?;
+            archive.image(&format!("images/{i}.png"), image)?;
         }
         archive.finish()
     }
@@ -375,7 +402,7 @@ impl Project {
 
     /// Rasterize onto an independent image. Unsupported marks fail the entire export.
     pub fn flatten(&self, expand: bool) -> Result<Image> {
-        self.flatten_with(expand, |_, _, _| Err(Error::Unsupported))
+        self.flatten_with(expand, text::draw)
     }
 
     pub fn export(
@@ -394,7 +421,17 @@ impl Project {
         expand: bool,
         mut native: impl FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
     ) -> Result<Image> {
-        let area = if let Some(bounds) = self.page_bounds()? {
+        self.flatten_using(expand, &mut native)
+    }
+
+    #[inline(never)]
+    fn flatten_using(
+        &self,
+        expand: bool,
+        native: &mut dyn FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
+    ) -> Result<Image> {
+        let page = self.page_bounds()?;
+        let area = if let Some(bounds) = page {
             bounds
         } else if expand {
             self.canvas_bounds()?
@@ -403,6 +440,9 @@ impl Project {
         };
         let mut output = Image::new(area.width as u32, area.height as u32)?;
         let source = self.source.view();
+        if expand && page.is_none() && area != source.bounds() {
+            output.fill(output.view().bounds(), [255; 4]);
+        }
         if let Some(overlap) = source.bounds().intersect(area) {
             output.blit(
                 source.subview(overlap)?,
@@ -414,10 +454,13 @@ impl Project {
             .schema
             .annotations
             .iter()
-            .filter(|mark| !mark.is_guide())
+            .enumerate()
+            .filter(|(_, mark)| !mark.is_guide())
+            .map(|(index, mark)| (mark.number("z", 0.0), index))
             .collect();
-        marks.sort_by(|a, b| a.number("z", 0.0).total_cmp(&b.number("z", 0.0)));
-        for mark in marks {
+        marks.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, index) in marks {
+            let mark = &self.schema.annotations[index];
             match render::draw(&mut output, mark, area, self) {
                 Err(Error::Unsupported) if mark.string("type") != "redact" => {
                     native(&mut output, mark, area)?

@@ -8,7 +8,9 @@ import Carbon
 
 @MainActor
 final class WinShotApp: NSObject, FeatureDelegate {
-    private lazy var store = LocalStore()
+    private let store: LocalStore
+    private let pasteboardOverride: NSPasteboard?
+    private var pasteboard: NSPasteboard { pasteboardOverride ?? .general }
     private lazy var settings = store.load("settings.json", fallback: Settings())
     private let startup: StartupContext
     private var menuNeedsItems = true
@@ -18,12 +20,15 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private var colorPicker: ColorPickerPanel?
     private var last: CGImage?
     private var windows: [NSWindowController] = []
+    private var spareEditorWindow: AnnotationEditor.EditorWindow?
     private var recorder: ScreenRecorder?
     private var hud: NSPanel?
     private var quitPending = false
     private var stoppingRecord = false
-    init(startup: StartupContext) {
+    init(startup: StartupContext, store: LocalStore = LocalStore(), pasteboard: NSPasteboard? = nil) {
         self.startup = startup
+        self.store = store
+        self.pasteboardOverride = pasteboard
         super.init()
     }
 
@@ -207,6 +212,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 return conflicts
             })
         case .history:
+            try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
             show(HistoryWindow(store: store, pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
         case .open:
             NSApp.activate(ignoringOtherApps: true)
@@ -445,16 +451,19 @@ final class WinShotApp: NSObject, FeatureDelegate {
         recorder.endShortcutMonitor()
         try await recorder.stop(discard: discard)
         guard !discard else { return }
+        try await deliverRecording(recorder.url, gif: gif)
+    }
+
+    func deliverRecording(_ url: URL, gif: Bool) async throws {
         if settings.keepHistory {
             do {
-                try store.addToHistory("mp4", limit: settings.historyLimit) {
-                    try FileManager.default.copyItem(at: recorder.url, to: $0)
+                try store.addToHistory("mp4", limit: settings.historyLimit, retentionDays: settings.historyRetentionDays) {
+                    try FileManager.default.copyItem(at: url, to: $0)
                 }
             } catch { report(error) }
         }
         menuNeedsItems = true
         let actions = settings.recordingAfter ?? Settings.defaultRecordingActions
-        let url = recorder.url
         if actions.contains(.copy) { copyRecording(url) }
         if actions.contains(.edit), !quitPending { show(MediaEditor(url: url, gif: gif, report: report)) }
         if actions.contains(.thumbnail), !quitPending {
@@ -475,8 +484,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func copyRecording(_ url: URL) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([url as NSURL])
+        pasteboard.clearContents()
+        pasteboard.writeObjects([url as NSURL])
     }
 
     private func saveRecording(_ url: URL) {
@@ -507,22 +516,28 @@ final class WinShotApp: NSObject, FeatureDelegate {
         return .terminateLater
     }
 
-    private func deliver(_ image: CGImage, actions: Set<AfterCapture>, kind: String? = nil) {
+    func deliver(_ image: CGImage, actions override: Set<AfterCapture>? = nil, kind: String? = nil) {
+        let actions = override ?? settings.after
+        let savePNG = actions.contains(.save) && (settings.imageExportFormat ?? .png) == .png
         last = image
         if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
         menuNeedsItems = true
-        if settings.keepHistory || actions.contains(.copy) || actions.contains(.save) {
+        if settings.keepHistory || actions.contains(.copy) || savePNG {
             do {
-                let png = try Images.png(image)
+                let png = try FastPNGEncoder.capturePNG(image)
                 if settings.keepHistory {
-                    do { try store.addToHistory("png", limit: settings.historyLimit, kind: kind) { try png.write(to: $0, options: .atomic) } }
+                    do {
+                        try store.addToHistory("png", limit: settings.historyLimit, kind: kind,
+                                               retentionDays: settings.historyRetentionDays) { try png.write(to: $0, options: .atomic) }
+                    }
                     catch { report(error) }
                 }
-                if actions.contains(.copy) { Images.copyPNG(png) }
-                if actions.contains(.save) { try savePNG(png) }
+                if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
+                if savePNG { try saveImageData(png) }
             }
             catch { report(error) }
         }
+        if actions.contains(.save), !savePNG { save(image) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
@@ -535,30 +550,37 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func copy(_ image: CGImage) {
-        do { try Images.copy(image) } catch { report(error) }
+        do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
     }
 
     private func save(_ image: CGImage) {
-        do { try savePNG(Images.png(image)) } catch { report(error) }
+        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image)) } catch { report(error) }
     }
 
-    private func savePNG(_ png: Data) throws {
+    private func saveImageData(_ data: Data) throws {
         let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
         try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
-        try png.write(to: url, options: .atomic)
+        try data.write(to: url, options: .atomic)
     }
 
     private func pin(_ image: CGImage) {
         let manager = pins ?? Pins()
         pins = manager
-        manager.add(image, edit: { [weak self] in self?.showEditor(Project(source: image)) },
+        manager.add(image, rounded: settings.pinRoundedCorners ?? true, shadow: settings.pinShadow ?? true,
+                    border: settings.pinBorder ?? false, edit: { [weak self] in self?.showEditor(Project(source: image)) },
                     copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) })
+    }
+
+    func recognizedText(_ image: CGImage) async throws -> TextResult {
+        let joined = settings.ocrJoinLines ?? false
+        let links = settings.ocrDetectLinks ?? true
+        return try await Task.detached { try TextRecognition.read(image, joined: joined, detectLinks: links) }.value
     }
 
     private func recognize(_ image: CGImage) {
         Task {
             do {
-                let result = try await Task.detached { try TextRecognition.read(image) }.value
+                let result = try await recognizedText(image)
                 let string = ([result.text].filter { !$0.isEmpty } + result.codes).joined(separator: "\n")
                 guard !string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
                 putString(string)
@@ -567,8 +589,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 220))
                 text.string = string
                 text.isEditable = false
-                text.isAutomaticLinkDetectionEnabled = true
-                text.checkTextInDocument(nil)
+                text.isAutomaticLinkDetectionEnabled = settings.ocrDetectLinks ?? true
+                if text.isAutomaticLinkDetectionEnabled { text.checkTextInDocument(nil) }
                 let scroll = NSScrollView(frame: text.frame)
                 scroll.hasVerticalScroller = true
                 scroll.documentView = text
@@ -597,8 +619,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func putString(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString(string, forType: .string)
     }
 
     private func persist() {
@@ -623,7 +645,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     loaded.withLockUnchecked { $0 = (project, timings) }
                 }
                 DispatchQueue.global(qos: .userInitiated).async(execute: load)
-                let window = AnnotationEditor.makeWindow(url: url, profile: profile)
+                let window = takeEditorWindow(url: url, profile: profile)
                 load.wait()
                 let (project, timings) = loaded.withLockUnchecked { $0! }
                 for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
@@ -638,15 +660,41 @@ final class WinShotApp: NSObject, FeatureDelegate {
         } catch { report(error) }
     }
 
-    private func showEditor(_ project: Project, url: URL? = nil, window: NSWindow? = nil, profile: EditorProfile? = nil) {
-        let window = window ?? AnnotationEditor.makeWindow(url: url, profile: profile)
+    private func takeEditorWindow(url: URL?, profile: EditorProfile?) -> AnnotationEditor.EditorWindow {
+        guard let window = spareEditorWindow else { return AnnotationEditor.makeWindow(url: url, profile: profile) }
+        spareEditorWindow = nil
+        profile?.mark("window_begin")
+        window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
+        profile?.mark("window_created")
+        return window
+    }
+
+    @objc private func editorWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow else { return }
+        if !windows.contains(where: { $0 is AnnotationEditor && $0.window !== closing && $0.window?.isVisible == true }) {
+            spareEditorWindow = nil
+        }
+    }
+
+    private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil, profile: EditorProfile? = nil) {
+        let window = window ?? takeEditorWindow(url: url, profile: profile)
+        if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
+                                      inverseArrow: settings.inverseArrow ?? false,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         windows.removeAll { $0.window?.isVisible != true }
         windows.append(editor)
+        NotificationCenter.default.addObserver(self, selector: #selector(editorWillClose(_:)),
+                                               name: NSWindow.willCloseNotification, object: window)
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         profile?.mark("window_ordered")
+        editor.displayCanvas()
+        if !NSApp.isActive { NSApp.activate() }
+        // Prepare one empty window after the current editor has had a chance to paint.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, window?.isVisible == true, spareEditorWindow == nil else { return }
+            spareEditorWindow = AnnotationEditor.makeWindow(prepared: true)
+        }
     }
 
     private func show(_ controller: NSWindowController) {
