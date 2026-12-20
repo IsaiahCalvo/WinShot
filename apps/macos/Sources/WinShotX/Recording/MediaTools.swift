@@ -262,7 +262,7 @@ final class MediaEditor: NSWindowController {
     private var exportTask: Task<Void, Never>?
     private var timeObserver: Any?
 
-    init(url: URL, gif: Bool, proofImage: CGImage? = nil, saveFolder: URL? = nil, report: @escaping (Error) -> Void) {
+    init(url: URL, gif: Bool, proofImage: CGImage? = nil, saveFolder: URL? = nil, gifFPS: Int32? = nil, report: @escaping (Error) -> Void) {
         self.saveFolder = saveFolder
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
@@ -341,7 +341,7 @@ final class MediaEditor: NSWindowController {
             input.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
         if gif {
-            fps.stringValue = "20"
+            fps.integerValue = min(30, max(1, Int(gifFPS ?? 20)))
             width.stringValue = "640"
             controls.addArrangedSubview(ShippedChrome.label("Crop", size: 11))
             controls.addArrangedSubview(ratio)

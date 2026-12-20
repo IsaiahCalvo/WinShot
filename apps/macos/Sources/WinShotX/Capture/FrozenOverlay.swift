@@ -18,7 +18,8 @@ final class FrozenOverlay {
     private var panels: [OverlayPanel] = []
     private var continuation: CheckedContinuation<Selection, Never>?
 
-    func pick(_ displays: [FrozenDisplay], color: Bool = false, measure: Bool = false, windows: [CaptureWindow] = [], windowOnly: Bool = false, allInOne: Bool = false) async -> Selection {
+    func pick(_ displays: [FrozenDisplay], color: Bool = false, measure: Bool = false, windows: [CaptureWindow] = [], windowOnly: Bool = false, allInOne: Bool = false,
+              preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil) async -> Selection {
         await withCheckedContinuation { continuation in
             self.continuation = continuation
             for display in displays {
@@ -31,7 +32,8 @@ final class FrozenOverlay {
                 panel.isReleasedWhenClosed = false
                 let view = SelectorView(frame: NSRect(origin: .zero, size: display.screen.frame.size),
                                         display: display, color: color, measure: measure,
-                                        windows: windows, windowOnly: windowOnly, allInOne: allInOne) { [weak self] in self?.finish($0) }
+                                        windows: windows, windowOnly: windowOnly, allInOne: allInOne,
+                                        preferences: preferences, previousRegion: previousRegion) { [weak self] in self?.finish($0) }
                 panel.contentView = view
                 panels.append(panel)
                 panel.orderFrontRegardless()
@@ -58,14 +60,15 @@ final class SelectorView: NSView {
     let windows: [CaptureWindow]
     let windowOnly: Bool
     private var hovered: CaptureWindow?
-    private var showsCrosshair = false
-    private var showsLoupe = false
+    private let preferences: SelectorPreferences
+    private var modifiers: NSEvent.ModifierFlags = []
     private let allInOne: Bool
     private var mode: Command = .region
     private var dockButtons: [ChromeButton] = []
     private var sizeFields: [NSTextField] = []
     private var aspect: Double?
     private var resizing = false
+    private var moving: CGRect?
     let finish: (Selection) -> Void
     private var cursor: CGPoint?
     private var anchor: CGPoint?
@@ -76,7 +79,8 @@ final class SelectorView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     init(frame: CGRect, display: FrozenDisplay, color: Bool, measure: Bool,
-         windows: [CaptureWindow], windowOnly: Bool, allInOne: Bool = false, finish: @escaping (Selection) -> Void) {
+         windows: [CaptureWindow], windowOnly: Bool, allInOne: Bool = false,
+         preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, finish: @escaping (Selection) -> Void) {
         self.display = display
         self.color = color
         self.measure = measure
@@ -84,10 +88,20 @@ final class SelectorView: NSView {
         self.windowOnly = windowOnly
         self.finish = finish
         self.allInOne = allInOne
+        self.preferences = preferences
         super.init(frame: frame)
         wantsLayer = true
         layer?.drawsAsynchronously = true
-        if allInOne { installDock() }
+        if allInOne {
+            installDock()
+            if preferences.rememberAllInOne == true, let previousRegion, previousRegion.displayID == display.id,
+               CGRect(origin: .zero, size: display.size).contains(previousRegion.pixels) {
+                let pixels = previousRegion.pixels
+                selection = pixels.applying(CGAffineTransform(scaleX: bounds.width / display.size.width,
+                                                              y: bounds.height / display.size.height))
+                refreshSize()
+            }
+        }
     }
 
     private func installDock() {
@@ -211,16 +225,14 @@ final class SelectorView: NSView {
     override func mouseEntered(with event: NSEvent) { update(event) }
 
     override func flagsChanged(with event: NSEvent) {
-        showsCrosshair = event.modifierFlags.contains(.control)
-        showsLoupe = event.modifierFlags.contains(.option)
+        modifiers = event.modifierFlags
         needsDisplay = true
     }
 
     func updatePointer() {
         guard let window else { return }
         cursor = clamped(convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
-        showsCrosshair = NSEvent.modifierFlags.contains(.control)
-        showsLoupe = NSEvent.modifierFlags.contains(.option)
+        modifiers = NSEvent.modifierFlags
         updateHover()
     }
 
@@ -246,10 +258,17 @@ final class SelectorView: NSView {
         update(event)
         if color { confirm(); return }
         if windowOnly { confirm(); return }
-        if let selection, let cursor, let opposite = oppositeCorner(near: cursor, in: selection) {
-            resizing = true
-            anchor = opposite
-            return
+        if let selection, let cursor {
+            if let opposite = oppositeCorner(near: cursor, in: selection) {
+                resizing = true
+                anchor = opposite
+                return
+            }
+            if selection.contains(cursor) {
+                moving = selection
+                anchor = cursor
+                return
+            }
         }
         anchor = cursor
         selection = nil
@@ -258,6 +277,13 @@ final class SelectorView: NSView {
     override func mouseDragged(with event: NSEvent) {
         update(event)
         guard let start = anchor, let end = cursor else { return }
+        if let moving {
+            selection = CGRect(x: min(bounds.maxX - moving.width, max(bounds.minX, moving.minX + end.x - start.x)),
+                               y: min(bounds.maxY - moving.height, max(bounds.minY, moving.minY + end.y - start.y)),
+                               width: moving.width, height: moving.height)
+            refreshSize()
+            return
+        }
         let frame = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                            width: abs(end.x - start.x), height: abs(end.y - start.y))
         selection = AspectPreset.crop(frame, ratio: aspect)
@@ -270,8 +296,10 @@ final class SelectorView: NSView {
         mouseDragged(with: event)
         anchor = nil
         if selection?.isEmpty == true { selection = nil; updateHover() }
-        if !measure && !allInOne && !resizing && !event.modifierFlags.contains(.shift) { confirm() }
+        if !measure && !allInOne && preferences.adjustSelection != true && !resizing && moving == nil
+            && !event.modifierFlags.contains(.shift) { confirm() }
         resizing = false
+        moving = nil
     }
 
     override func keyDown(with event: NSEvent) {
@@ -300,8 +328,7 @@ final class SelectorView: NSView {
 
     private func update(_ event: NSEvent) {
         cursor = clamped(convert(event.locationInWindow, from: nil))
-        showsCrosshair = event.modifierFlags.contains(.control)
-        showsLoupe = event.modifierFlags.contains(.option)
+        modifiers = event.modifierFlags
         updateHover()
         needsDisplay = true
     }
@@ -376,6 +403,9 @@ final class SelectorView: NSView {
             label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px", at: CGPoint(x: selection.minX, y: max(10, selection.minY - 27)))
         }
         guard let cursor else { return }
+        let mode = preferences.crosshair ?? .modifier
+        let showsCrosshair = preferences.showCrosshair != false
+            && (mode == .always || (mode == .modifier && modifiers.contains(.control)))
         if showsCrosshair {
             let path = NSBezierPath()
             path.move(to: CGPoint(x: 0, y: cursor.y)); path.line(to: CGPoint(x: cursor.x - 5, y: cursor.y))
@@ -389,7 +419,7 @@ final class SelectorView: NSView {
             path.lineWidth = 1
             path.stroke()
         }
-        guard showsLoupe || showsCrosshair else { return }
+        guard preferences.showMagnifier ?? (modifiers.contains(.option) || showsCrosshair) else { return }
         let (x, y) = pixel(at: cursor)
         let sample = CGRect(x: x - 7, y: y - 7, width: 15, height: 15)
         let crop = sampleRect(x, y)

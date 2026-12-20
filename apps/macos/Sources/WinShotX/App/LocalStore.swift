@@ -30,6 +30,13 @@ struct Settings: Codable {
     var ocrDetectLinks: Bool?
     var historyRetentionDays: Int?
     var imageExportFormat: ImageExportFormat?
+    var selector: SelectorPreferences?
+    var ocrLanguage: String?
+    var smoothPencil: Bool?
+    var gifFPS: Int32?
+    var recordingCountdown: Int?
+    var showRecordingControls: Bool?
+    var showRecordingTimer: Bool?
 
     static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
@@ -47,6 +54,20 @@ struct Settings: Codable {
         let stem = String((filled.isEmpty ? "WinShot" : filled).prefix(55))
         return (stem.contains(shortID) ? stem : "\(stem)-\(shortID)") + "." + (imageExportFormat ?? .png).rawValue
     }
+}
+
+enum CrosshairMode: String, Codable, CaseIterable {
+    case always = "Always", modifier = "With Control", never = "Never"
+}
+
+struct SelectorPreferences: Codable {
+    var crosshair: CrosshairMode?
+    var showCrosshair: Bool?
+    var showMagnifier: Bool?
+    var adjustSelection: Bool?
+    var rememberAllInOne: Bool?
+
+    static let standard = Self()
 }
 
 enum ImageExportFormat: String, Codable, CaseIterable {
@@ -87,11 +108,18 @@ enum ScreenCorner: String, Codable, CaseIterable {
     }
 }
 
+enum QuickAccessTimeoutAction: String, Codable, CaseIterable {
+    case close = "Close", copy = "Copy and close", save = "Save and close"
+}
+
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
     var timeout = 15
     var sizePercent: Int?
     var corner: ScreenCorner?
+    var followPointerDisplay: Bool?
+    var timeoutAction: QuickAccessTimeoutAction?
+    var closeAfterDrag: Bool?
 
     var placement: ScreenCorner { corner ?? (onLeft ? .bottomLeft : .bottomRight) }
 

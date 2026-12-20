@@ -260,7 +260,8 @@ enum Renderer {
         case "line", "arrow", "curvedArrow", "freehand", "highlighter", "polygon", "polyline":
             path.move(to: first)
             if mark.kind == "highlighter" { cg.setBlendMode(.multiply) }
-            if (mark.kind == "freehand" || mark.kind == "highlighter") && points.count > 2 {
+            if (mark.kind == "freehand" || mark.kind == "highlighter") && points.count > 2
+                && mark.fields["smooth"] as? Bool != false {
                 var previous = first
                 for point in points.dropFirst() {
                     let middle = CGPoint(x: (previous.x + point.x) / 2, y: (previous.y + point.y) / 2)

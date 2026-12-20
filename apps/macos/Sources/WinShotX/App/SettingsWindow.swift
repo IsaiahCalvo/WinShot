@@ -121,6 +121,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 self?.apply()
             }
         }
+        func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
+                                  in card: NSStackView, update: @escaping (T) -> Void) {
+            let popup = NSPopUpButton()
+            popup.setAccessibilityLabel(label)
+            for (title, value) in entries {
+                popup.menu?.addItem(PropertyMenuItem(title: title) { update(value) })
+                if value == selected { popup.selectItem(withTitle: title) }
+            }
+            row(label, popup, in: card)
+        }
         func rule(in card: NSStackView) {
             let line = ShippedChrome.surface(ShippedChrome.line)
             card.addArrangedSubview(line)
@@ -265,6 +275,56 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let timeoutHelp = ShippedChrome.label("Set to 0 to keep Quick Access open.", size: 11, color: ShippedChrome.muted)
         quickBehavior.addArrangedSubview(timeoutHelp)
 
+        let quickPreference: ((inout QuickAccessPreferences) -> Void) -> Void = { [weak self] change in
+            guard let self else { return }
+            var preferences = value.quickAccess ?? .standard
+            change(&preferences)
+            value.quickAccess = preferences
+            apply()
+        }
+        switchRow(ToggleButton("Follow the pointer display", isOn: quick.followPointerDisplay ?? true) { enabled in
+            quickPreference { $0.followPointerDisplay = enabled }
+        }, in: quickPage)
+        switchRow(ToggleButton("Close card after a successful drag", isOn: quick.closeAfterDrag ?? false) { enabled in
+            quickPreference { $0.closeAfterDrag = enabled }
+        }, in: quickBehavior)
+        choices("When Quick Access times out", QuickAccessTimeoutAction.allCases.map { ($0.rawValue, $0) },
+                selected: quick.timeoutAction ?? .close, in: quickBehavior) { action in
+            quickPreference { $0.timeoutAction = action }
+        }
+
+        let selection = card("Region selection", in: screenshotTab)
+        let selector = settings.selector ?? .standard
+        let selectorPreference: ((inout SelectorPreferences) -> Void) -> Void = { [weak self] change in
+            guard let self else { return }
+            var preferences = value.selector ?? .standard
+            change(&preferences)
+            value.selector = preferences
+            apply()
+        }
+        choices("Crosshair mode", CrosshairMode.allCases.map { ($0.rawValue, $0) },
+                selected: selector.crosshair ?? .modifier, in: selection) { mode in
+            selectorPreference { $0.crosshair = mode }
+        }
+        let selectorSwitches: [(String, WritableKeyPath<SelectorPreferences, Bool?>, Bool)] = [
+            ("Show crosshair", \.showCrosshair, true), ("Keep magnifier visible", \.showMagnifier, false),
+            ("Adjust the region before capture", \.adjustSelection, false),
+            ("Remember the last All-in-One selection", \.rememberAllInOne, false)
+        ]
+        for (title, key, initialOn) in selectorSwitches {
+            switchRow(ToggleButton(title, isOn: selector[keyPath: key] ?? initialOn) { enabled in
+                selectorPreference { $0[keyPath: key] = enabled }
+            }, in: selection)
+        }
+
+        let languages = [("English (default)", ""), ("Auto", "auto")] + TextRecognition.availableLanguages.map { language in
+            (Locale.current.localizedString(forIdentifier: language) ?? language, language)
+        }
+        choices("OCR language", languages, selected: settings.ocrLanguage ?? "", in: ocr) { [weak self] language in
+            self?.value.ocrLanguage = language.isEmpty ? nil : language
+            self?.apply()
+        }
+
         let timer = NSTextField(string: String(settings.timer))
         let historyLimit = NSTextField(string: String(settings.historyLimit))
         let retention = NSTextField(string: String(settings.historyRetentionDays ?? 0))
@@ -374,7 +434,18 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         fps.selectItem(withTitle: "\(initial.fps) FPS")
         row("Frame rate", fps, in: recording)
-        recording.addArrangedSubview(ShippedChrome.label("GIF output is capped at 30 FPS.", size: 12, color: ShippedChrome.muted))
+        choices("GIF frame rate", [10, 15, 20, 24, 30].map { ("\($0) FPS", Int32($0)) },
+                selected: settings.gifFPS ?? 20, in: recording) { [weak self] fps in
+            self?.value.gifFPS = fps
+            self?.apply()
+        }
+        choices("Recording countdown", [0, 1, 2, 3, 5, 10].map { ($0 == 0 ? "Off" : "\($0) s", $0) },
+                selected: settings.recordingCountdown ?? 0, in: recordingOverlay) { [weak self] seconds in
+            self?.value.recordingCountdown = seconds
+            self?.apply()
+        }
+        switchRow(toggle("Show recording controls", \.showRecordingControls, fallback: true), in: recordingOverlay)
+        switchRow(toggle("Show recording timer", \.showRecordingTimer, fallback: true), in: recordingOverlay)
         let toggles: [(String, WritableKeyPath<RecordingOptions, Bool>)] = [
             ("System audio", \.systemAudio), ("Microphone", \.microphone), ("Camera", \.camera),
             ("Show cursor", \.cursor), ("Show clicks", \.clicks), ("Show shortcuts", \.shortcutOverlay)
@@ -385,8 +456,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 self?.changeRecording { $0[keyPath: key] = enabled; updateVideoSummary($0) }
             }, in: index < 3 ? recordingInputs : recordingOverlay)
         }
-        switchRow(toggle("Keep new editors above other windows", \.editorAlwaysOnTop), in: annotate)
+        switchRow(toggle("Keep editors above other windows", \.editorAlwaysOnTop), in: annotate)
         switchRow(toggle("Draw arrows toward the start of the drag", \.inverseArrow), in: annotate)
+        switchRow(toggle("Smooth pencil strokes", \.smoothPencil, fallback: true), in: annotate)
         let editorKeys = card("Annotation shortcuts", in: annotateTab)
         editorKeys.addArrangedSubview(ShippedChrome.label("Change tool shortcuts in the annotation editor.", size: 13))
         row("Custom tool shortcuts", ActionButton("Restore annotation shortcuts") {
@@ -600,6 +672,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.pinBorder = nil
             value.ocrJoinLines = nil
             value.ocrDetectLinks = nil
+            value.ocrLanguage = nil
             let login = SMAppService.mainApp
             if login.status == .enabled || login.status == .requiresApproval {
                 do { try login.unregister() } catch { NSApp.presentError(error) }
@@ -607,7 +680,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.saveFolder = baseline.saveFolder
         case "Shortcuts": value.shortcuts = baseline.shortcuts
         case "Quick Access": value.quickAccess = nil
-        case "Recording": value.recording = nil
+        case "Recording":
+            value.recording = nil
+            value.gifFPS = nil
+            value.recordingCountdown = nil
+            value.showRecordingControls = nil
+            value.showRecordingTimer = nil
         case "Screenshots":
             value.keepHistory = baseline.keepHistory
             value.timer = baseline.timer
@@ -615,9 +693,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.historyRetentionDays = nil
             value.imageExportFormat = nil
             value.filenameTemplate = baseline.filenameTemplate
+            value.selector = nil
         case "Annotate":
             value.editorAlwaysOnTop = nil
             value.inverseArrow = nil
+            value.smoothPencil = nil
             UserDefaults.standard.removeObject(forKey: "editorToolShortcuts")
         default: return
         }
