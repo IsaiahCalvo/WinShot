@@ -39,9 +39,11 @@ enum EditorTool: String, CaseIterable {
 
 @MainActor
 final class AnnotationEditor: NSWindowController, NSMenuDelegate {
+    private static let toolbarHeight: CGFloat = 82
+    private var hasToolbar = false
     private let canvas: EditorCanvas
     private lazy var tool = NSPopUpButton()
-    private let properties = NSStackView()
+    private lazy var properties = NSStackView()
     private var projectURL: URL?
     private let report: (Error) -> Void
 
@@ -66,13 +68,15 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         self.report = report
         super.init(window: window)
         let root = window.contentView!
-        let inset: CGFloat = 9
-        let rowHeight: CGFloat = 30
-        let spacing: CGFloat = 8
-        let propertyHeight: CGFloat = 35
+        let inset: CGFloat = 10
         let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
-                                                  height: root.bounds.height - 2 * inset - rowHeight - spacing - propertyHeight))
+                                                  height: root.bounds.height - inset - Self.toolbarHeight))
         scroller.autoresizingMask = [.width, .height]
+        scroller.contentView = CenteredEditorClip(frame: scroller.bounds)
+        scroller.drawsBackground = false
+        scroller.scrollerStyle = .overlay
+        scroller.hasHorizontalScroller = true
+        scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
         self.pin = pin
         root.addSubview(scroller)
@@ -81,31 +85,42 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window.makeFirstResponder(canvas)
         canvas.showShortcuts = { [weak self] in self?.shortcuts() }
         profile?.mark("canvas_ready")
-        canvas.firstDraw = { [weak self, weak root, weak scroller] in
+        canvas.firstDraw = { [weak self] in
             profile?.mark("image_drawn")
             if let profile {
                 DispatchQueue.main.async { profile.mark("display_turn_end") }
             }
-            // Give AppKit a display turn before adding controls and scrollbars.
+            // Leave the first display pass free of toolbar and inspector construction.
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(17)) {
                 defer { profile?.finish() }
-                guard let self, let root else { return }
                 profile?.mark("toolbar_begin")
-                let controls = self.makeControls()
-                scroller?.hasHorizontalScroller = true
-                scroller?.hasVerticalScroller = true
-                controls.frame = CGRect(x: inset, y: root.bounds.height - inset - rowHeight,
-                                        width: controls.fittingSize.width, height: rowHeight)
-                controls.autoresizingMask = [.minYMargin, .maxXMargin]
-                root.addSubview(controls)
-                self.properties.frame = CGRect(x: inset, y: controls.frame.minY - propertyHeight - 2,
-                                               width: root.bounds.width - 2 * inset, height: propertyHeight)
-                self.properties.autoresizingMask = [.minYMargin, .width]
-                root.addSubview(self.properties)
-                self.refreshProperties()
+                self?.installToolbar()
                 profile?.mark("toolbar_end")
             }
         }
+    }
+
+    func installToolbar() {
+        guard !hasToolbar, let root = window?.contentView else { return }
+        hasToolbar = true
+        let controls = makeControls()
+        let height = Self.toolbarHeight
+        let bar = NSVisualEffectView(frame: CGRect(x: 0, y: root.bounds.height - height,
+                                                  width: root.bounds.width, height: height))
+        bar.material = .titlebar
+        bar.blendingMode = .withinWindow
+        bar.autoresizingMask = [.minYMargin, .width]
+        let line = NSBox(frame: CGRect(x: 0, y: 0, width: bar.bounds.width, height: 1))
+        line.boxType = .separator
+        line.autoresizingMask = [.width]
+        controls.frame = CGRect(x: 14, y: 44, width: controls.fittingSize.width, height: 30)
+        properties.frame = CGRect(x: 14, y: 7, width: bar.bounds.width - 28, height: 30)
+        properties.autoresizingMask = [.width]
+        bar.addSubview(line)
+        bar.addSubview(controls)
+        bar.addSubview(properties)
+        root.addSubview(bar)
+        refreshProperties()
     }
 
     private func makeControls() -> NSStackView {
@@ -121,15 +136,22 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         canvas.selectionChanged = { [weak self] in self?.refreshProperties() }
         controls.addArrangedSubview(tool)
-        let well = NSColorWell()
+        let well = NSColorWell(style: .minimal)
         well.color = canvas.color
         well.target = self
         well.action = #selector(pickColor(_:))
         controls.addArrangedSubview(well)
-        for (title, action) in [("Undo", #selector(undo)), ("Redo", #selector(redo)),
-                                ("Add Image", #selector(addImage)), ("Save Project", #selector(saveProject)),
-                                ("Copy", #selector(copyImage))] {
-            controls.addArrangedSubview(NSButton(title: title, target: self, action: action))
+        for (title, symbol, action) in [("Undo", "arrow.uturn.backward", #selector(undo)),
+                                        ("Redo", "arrow.uturn.forward", #selector(redo)),
+                                        ("Add Image", "photo.badge.plus", #selector(addImage)),
+                                        ("Save Project", "square.and.arrow.down", #selector(saveProject)),
+                                        ("Copy", "document.on.document", #selector(copyImage))] {
+            let button = NSButton(title: title, target: self, action: action)
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = title == "Undo" || title == "Redo" ? .imageOnly : .imageLeading
+            button.setAccessibilityLabel(title)
+            button.toolTip = title
+            controls.addArrangedSubview(button)
         }
         let actions = NSPopUpButton(frame: .zero, pullsDown: true)
         let commands = NSMenu()
@@ -549,6 +571,18 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc private func pinImage() {
         do { pin?(try Renderer.flattened(canvas.project)) } catch { report(error) }
+    }
+}
+
+final class CenteredEditorClip: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var bounds = super.constrainBoundsRect(proposedBounds)
+        if let documentView {
+            let document = documentView.frame
+            if document.width < bounds.width { bounds.origin.x = (document.midX - bounds.width / 2).rounded(.down) }
+            if document.height < bounds.height { bounds.origin.y = (document.midY - bounds.height / 2).rounded(.down) }
+        }
+        return bounds
     }
 }
 

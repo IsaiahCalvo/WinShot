@@ -8,6 +8,7 @@ final class SettingsWindow: NSWindowController {
     private var value: Settings
     private var update: ((Settings) -> [Command])?
     private let status = NSTextField(wrappingLabelWithString: "")
+    private let tabs = NSTabView(frame: .zero)
     private var monitor: Any?
 
     init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
@@ -18,10 +19,7 @@ final class SettingsWindow: NSWindowController {
         super.init(window: window)
         window.title = "WinShot X — Settings"
         window.isReleasedWhenClosed = false
-        let tabs = NSTabView(frame: .zero)
         tabs.tabViewType = .noTabsNoBorder
-        let navigation = NSStackView()
-        navigation.spacing = 6
         func tab(_ name: String) -> NSStackView {
             let item = NSTabViewItem(identifier: name)
             item.label = name
@@ -29,22 +27,17 @@ final class SettingsWindow: NSWindowController {
             contents.orientation = .vertical
             contents.alignment = .leading
             contents.spacing = 10
-            contents.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+            contents.edgeInsets = NSEdgeInsets(top: 17, left: 22, bottom: 17, right: 22)
             item.view = contents
             tabs.addTabViewItem(item)
-            let button = ActionButton(name) { [weak tabs, weak navigation, weak item] in
-                guard let item else { return }
-                tabs?.selectTabViewItem(item)
-                for case let button as NSButton in navigation?.arrangedSubviews ?? [] {
-                    button.state = button.title == item.label ? .on : .off
-                }
-            }
-            button.setButtonType(.pushOnPushOff)
-            button.state = navigation.arrangedSubviews.isEmpty ? .on : .off
-            navigation.addArrangedSubview(button)
             return contents
         }
 
+        func heading(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 13, weight: .semibold)
+            return label
+        }
         let stack = tab("General")
         let service = SMAppService.mainApp
         let login = ToggleButton("Launch at login", isOn: service.status == .enabled || service.status == .requiresApproval) { enabled in
@@ -55,10 +48,12 @@ final class SettingsWindow: NSWindowController {
             } catch { NSApp.presentError(error) }
         }
         stack.addArrangedSubview(login)
-        stack.addArrangedSubview(NSTextField(labelWithString: "After a screenshot"))
+        stack.setCustomSpacing(16, after: login)
+        stack.addArrangedSubview(heading("After a screenshot"))
         let actions = NSStackView()
         for action in AfterCapture.allCases {
-            let button = ToggleButton(action.rawValue.capitalized, isOn: settings.after.contains(action)) { [weak self] enabled in
+            let title = action == .thumbnail ? "Show Quick Access" : action.rawValue.capitalized
+            let button = ToggleButton(title, isOn: settings.after.contains(action)) { [weak self] enabled in
                 guard let self else { return }
                 if enabled { self.value.after.insert(action) }
                 else { self.value.after.remove(action) }
@@ -67,6 +62,8 @@ final class SettingsWindow: NSWindowController {
             actions.addArrangedSubview(button)
         }
         stack.addArrangedSubview(actions)
+        stack.setCustomSpacing(16, after: actions)
+        stack.addArrangedSubview(heading("History and Quick Access"))
         stack.addArrangedSubview(ToggleButton("Keep local history", isOn: settings.keepHistory) { [weak self] in
             self?.value.keepHistory = $0
             self?.apply()
@@ -81,7 +78,9 @@ final class SettingsWindow: NSWindowController {
         })
         let timeout = NSTextField(string: String(quick.timeout))
         timeout.widthAnchor.constraint(equalToConstant: 52).isActive = true
-        stack.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Dismiss Quick Access after (0 keeps it open)"), timeout,
+        timeout.setAccessibilityLabel("Quick Access timeout in seconds")
+        stack.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Dismiss after"), timeout,
+            NSTextField(labelWithString: "seconds"),
             ActionButton("Apply") { [weak self, weak timeout] in
                 guard let self, let timeout else { return }
                 var options = self.value.quickAccess ?? .standard
@@ -90,6 +89,10 @@ final class SettingsWindow: NSWindowController {
                 self.value.quickAccess = options
                 self.apply()
             }]))
+        let timeoutHelp = NSTextField(labelWithString: "Set to 0 to keep Quick Access open.")
+        timeoutHelp.textColor = .secondaryLabelColor
+        timeoutHelp.font = .systemFont(ofSize: 11)
+        stack.addArrangedSubview(timeoutHelp)
 
         let files = tab("Files")
         let folder = NSTextField(labelWithString: settings.saveFolder.path)
@@ -189,7 +192,7 @@ final class SettingsWindow: NSWindowController {
         scroll.documentView = entries
         entries.setFrameSize(entries.fittingSize)
         shortcuts.addArrangedSubview(scroll)
-        scroll.widthAnchor.constraint(equalTo: shortcuts.widthAnchor, constant: -32).isActive = true
+        scroll.widthAnchor.constraint(equalTo: shortcuts.widthAnchor, constant: -44).isActive = true
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
         shortcuts.addArrangedSubview(ActionButton("Reset Shortcuts") { [weak self] in
             guard let self else { return }
@@ -198,27 +201,42 @@ final class SettingsWindow: NSWindowController {
             self.apply()
         })
         shortcuts.addArrangedSubview(status)
-        status.widthAnchor.constraint(lessThanOrEqualTo: shortcuts.widthAnchor, constant: -32).isActive = true
+        status.widthAnchor.constraint(lessThanOrEqualTo: shortcuts.widthAnchor, constant: -44).isActive = true
         showConflicts(conflicts)
         let root = NSView(frame: window.contentView?.bounds ?? .zero)
+        let navigation = NSSegmentedControl(labels: tabs.tabViewItems.map(\.label), trackingMode: .selectOne,
+                                           target: self, action: #selector(changeTab(_:)))
+        navigation.selectedSegment = 0
+        navigation.segmentStyle = .rounded
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
         navigation.translatesAutoresizingMaskIntoConstraints = false
         tabs.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(navigation)
         root.addSubview(tabs)
+        root.addSubview(separator)
         NSLayoutConstraint.activate([
-            navigation.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            navigation.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
-            tabs.topAnchor.constraint(equalTo: navigation.bottomAnchor, constant: 9),
+            navigation.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            navigation.topAnchor.constraint(equalTo: root.topAnchor, constant: 15),
+            separator.topAnchor.constraint(equalTo: navigation.bottomAnchor, constant: 13),
+            separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            tabs.topAnchor.constraint(equalTo: separator.bottomAnchor),
             tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             tabs.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             tabs.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
-        window.minSize = CGSize(width: 570, height: 370)
-        window.contentView = root
+        window.minSize = CGSize(width: 570, height: 440)
+        window.contentView = windowMaterial(content: root)
         window.center()
     }
 
     required init?(coder: NSCoder) { nil }
+    @objc private func changeTab(_ sender: NSSegmentedControl) {
+        guard tabs.tabViewItems.indices.contains(sender.selectedSegment) else { return }
+        tabs.selectTabViewItem(at: sender.selectedSegment)
+    }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
     private static func preview(_ value: Settings) -> String {

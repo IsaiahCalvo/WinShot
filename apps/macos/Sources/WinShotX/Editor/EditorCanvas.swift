@@ -101,7 +101,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: CGRect) {
-        NSColor.underPageBackgroundColor.setFill()
+        NSColor.windowBackgroundColor.setFill()
         dirtyRect.fill()
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()

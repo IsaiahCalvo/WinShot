@@ -33,6 +33,16 @@ struct FrozenDisplay {
     var size: CGSize { CGSize(width: image.width, height: image.height) }
 }
 
+struct DesktopLayout {
+    let bounds: CGRect
+    let scale: CGFloat
+
+    func pixelRect(for display: CGRect) -> CGRect {
+        CGRect(x: (display.minX - bounds.minX) * scale, y: (display.minY - bounds.minY) * scale,
+               width: display.width * scale, height: display.height * scale)
+    }
+}
+
 @MainActor
 enum ScreenCapture {
     static func shareable() async throws -> SCShareableContent {
@@ -91,16 +101,14 @@ enum ScreenCapture {
 
     static func composite(_ displays: [FrozenDisplay]) throws -> CGImage {
         if displays.count == 1 { return displays[0].image }
-        let rect = displays.map { $0.screen.frame }.reduce(CGRect.null) { $0.union($1) }
+        let bounds = displays.map { $0.screen.frame }.reduce(CGRect.null) { $0.union($1) }
         let scale = displays.map { CGFloat($0.image.width) / $0.screen.frame.width }.max() ?? 1
-        guard let context = Images.context(Int(ceil(rect.width * scale)), Int(ceil(rect.height * scale))) else {
+        let layout = DesktopLayout(bounds: bounds, scale: scale)
+        guard let context = Images.context(Int(ceil(bounds.width * scale)), Int(ceil(bounds.height * scale))) else {
             throw WinShotError.message("The combined desktop is too large.")
         }
         for display in displays {
-            let frame = display.screen.frame
-            context.draw(display.image, in: CGRect(x: (frame.minX - rect.minX) * scale,
-                                                   y: (frame.minY - rect.minY) * scale,
-                                                   width: frame.width * scale, height: frame.height * scale))
+            context.draw(display.image, in: layout.pixelRect(for: display.screen.frame))
         }
         guard let image = context.makeImage() else { throw WinShotError.message("Could not combine the displays.") }
         return image

@@ -3,6 +3,14 @@ import AppKit
 @MainActor
 enum VisualProof {
     static func write(to folder: URL) throws {
+        let previous = NSApp.appearance
+        defer { NSApp.appearance = previous }
+        try write(to: folder, appearance: .darkAqua)
+        try write(to: folder.appendingPathComponent("Light", isDirectory: true), appearance: .aqua)
+    }
+
+    private static func write(to folder: URL, appearance: NSAppearance.Name) throws {
+        NSApp.appearance = NSAppearance(named: appearance)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let source = try fixture()
         let project = Project(source: source, marks: [
@@ -33,8 +41,25 @@ enum VisualProof {
         var fixtureSettings = Settings()
         fixtureSettings.saveFolder = URL(fileURLWithPath: "/Pictures/Screenshots")
         let settings = SettingsWindow(settings: fixtureSettings, conflicts: [], update: { _ in [] })
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let historyStore = LocalStore(directory: scratch)
+        for _ in 0..<3 {
+            try historyStore.addToHistory("png", limit: 10) { try Images.png(source).write(to: $0) }
+        }
+        let samples = historyStore.load("history.json", fallback: [HistoryItem]()).enumerated().map { offset, item in
+            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext)
+        }
+        try historyStore.write(samples, as: "history.json")
+        let history = HistoryWindow(store: historyStore, open: { _ in })
+        let hud = WinShotApp.makeRecordingHUD(timer: NSTextField(labelWithString: "00:24"), togglePause: {},
+                                              stop: {}, restart: {}, discard: {})
+        let demo = scratch.appendingPathComponent("Preview.mp4")
+        let gif = MediaEditor(url: demo, gif: true, proofImage: source, report: { _ in })
+        let video = MediaEditor(url: demo, gif: false, proofImage: source, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
-                       ("Settings", settings.window)]
+                       ("Settings", settings.window), ("RecordingHUD", hud), ("History", history.window),
+                       ("GifEditor", gif.window), ("VideoTrimmer", video.window)]
         for (name, candidate) in windows {
             guard let window = candidate, let content = window.contentView else {
                 throw WinShotError.message("Could not build the \(name) window.")
@@ -44,13 +69,12 @@ enum VisualProof {
             if name == "Editor" {
                 // The editor adds its controls after the first canvas draw.
                 _ = try bitmap(view)
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.08))
+                editor.installToolbar()
                 view.layoutSubtreeIfNeeded()
             }
-            let png = try bitmap(view)
-            try png.write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
+            try bitmap(view).write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
         }
-        withExtendedLifetime([editor, quick, color, settings] as [AnyObject]) {}
+        withExtendedLifetime([editor, quick, color, settings, history, gif, video] as [AnyObject]) {}
     }
 
     private static func bitmap(_ view: NSView) throws -> Data {

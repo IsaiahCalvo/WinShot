@@ -317,38 +317,23 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func showHUD(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool) {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 380, height: 55),
-                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.title = "Recording"
-        panel.isFloatingPanel = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         var paused = false
         let count = NSTextField(labelWithString: "00:00")
-        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        let pause = ActionButton("Pause") { [weak self] in
+        let panel = Self.makeRecordingHUD(timer: count, togglePause: { [weak self] in
             paused.toggle()
             self?.recorder?.setPaused(paused)
-        }
-        pause.setButtonType(.pushOnPushOff)
-        pause.alternateTitle = "Resume"
-        let stack = NSStackView(views: [
-            count, pause, ActionButton("Stop") { [weak self] in self?.finishRecord(discard: false, gif: gif) },
-            ActionButton("Restart") { [weak self] in
-                Task {
-                    guard let self, !self.stoppingRecord else { return }
-                    do {
-                        try await self.endRecord(discard: true, gif: gif)
-                        try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif)
-                    } catch { self.report(error) }
-                }
-            },
-            ActionButton("Discard") { [weak self] in self?.finishRecord(discard: true, gif: gif) }
-        ])
-        stack.edgeInsets = NSEdgeInsets(top: 7, left: 9, bottom: 7, right: 9)
-        panel.contentView = stack
+        }, stop: { [weak self] in self?.finishRecord(discard: false, gif: gif) }, restart: { [weak self] in
+            Task {
+                guard let self, !self.stoppingRecord else { return }
+                do {
+                    try await self.endRecord(discard: true, gif: gif)
+                    try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif)
+                } catch { self.report(error) }
+            }
+        }, discard: { [weak self] in self?.finishRecord(discard: true, gif: gif) })
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
-            panel.setFrameOrigin(CGPoint(x: frame.midX - 190, y: frame.minY + 18))
+            panel.setFrameOrigin(CGPoint(x: frame.midX - panel.frame.width / 2, y: frame.minY + 18))
         }
         hud = panel
         panel.orderFrontRegardless()
@@ -362,6 +347,32 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
+    static func makeRecordingHUD(timer: NSTextField, togglePause: @escaping () -> Void, stop: @escaping () -> Void,
+                                 restart: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 400, height: 52),
+                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = "Recording"
+        panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        timer.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        timer.alignment = .center
+        timer.widthAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
+        timer.setAccessibilityLabel("Elapsed time")
+        let pause = ActionButton("Pause", symbol: "pause.fill", run: togglePause)
+        pause.setButtonType(.pushOnPushOff)
+        pause.alternateTitle = "Resume"
+        pause.alternateImage = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)
+        pause.widthAnchor.constraint(greaterThanOrEqualToConstant: 86).isActive = true
+        let stack = NSStackView(views: [
+            timer, pause, ActionButton("Stop", symbol: "stop.fill", run: stop),
+            ActionButton("Restart", symbol: "arrow.clockwise", run: restart),
+            ActionButton("Discard", symbol: "trash", run: discard)
+        ])
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        panel.contentView = windowMaterial(content: stack)
+        return panel
+    }
 
     private func finishRecord(discard: Bool, gif: Bool) {
         Task {

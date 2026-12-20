@@ -73,7 +73,6 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: options) }
         return CIContext(options: options)
     }()
-    private let rendersOverlays: Bool
     private var paused = false
     private var resuming = false
     private var lastVideo: CMTime?
@@ -86,7 +85,6 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     let url: URL
 
     init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL, interrupted: @escaping (Error) -> Void) throws {
-        rendersOverlays = options.camera || options.cursor || options.clicks
         self.url = url
         self.interrupted = interrupted
         let scale = CGFloat(filter.pointPixelScale)
@@ -243,7 +241,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             guard video.isReadyForMoreMediaData, lastVideo.map({ time > $0 }) ?? true else { return }
             let appended: Bool
             let shortcut = pts <= shortcutUntil ? shortcutImage : nil
-            let needsRender = rendersOverlays || shortcut != nil
+            // ScreenCaptureKit already draws the cursor and click rings into its frames.
+            let needsRender = cameraImage != nil || shortcut != nil
                 || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             if needsRender {
                 guard let pool = adapter.pixelBufferPool else { return }

@@ -36,8 +36,9 @@ CI generates the release cask from `homebrew/winshot-x.rb` with the tagged versi
 and the final DMG digest. The checked-in digest identifies the local candidate
 build. CI runs the Swift suite without the physical hardware encoder test. Run
 the full suite and the benchmark on an Apple silicon Mac before release.
+See [Publish WinShot X for macOS](RELEASE-MACOS.md) for the release and appcast steps.
 
-Render the four native demo windows offscreen from the signed app:
+Render eight native demo windows offscreen in dark and light appearance:
 
 ```sh
 "dist/WinShot X.app/Contents/MacOS/WinShotX" --visual-proof /path/to/screenshots

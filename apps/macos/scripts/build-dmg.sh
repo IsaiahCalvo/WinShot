@@ -27,6 +27,9 @@ hdiutil create -srcfolder "$stage/volume" -volname "WinShot X" -fs HFS+ -format 
 if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     codesign --sign "$DEVELOPER_ID_APP" --timestamp "$dmg"
     codesign --verify --verbose=2 "$dmg"
+elif [[ -n "${WINSHOT_SIGN_IDENTITY:-}" ]]; then
+    codesign --sign "$WINSHOT_SIGN_IDENTITY" --timestamp=none "$dmg"
+    codesign --verify --verbose=2 "$dmg"
 fi
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     profile=(--keychain-profile "$NOTARY_PROFILE")

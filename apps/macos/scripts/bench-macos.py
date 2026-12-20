@@ -262,6 +262,8 @@ def measure(app, idle_seconds, trials, no_hotkeys, fixture, shottr_app, cleansho
             "idle_cpu_at_most_0_0002_percent": max(cpu_percent, settled_idle["winshot"]["cpu_percent_one_core"]) <= 0.0002,
             "editor_receipt_to_image_drawn_under_45_ms": editor["app_receipt_to_image_drawn_ms"] < 45,
             "editor_request_to_drawn_and_onscreen_under_130_ms": editor["request_to_drawn_and_onscreen_ms"] < 130,
+            "warm_editor_request_to_drawn_and_onscreen_under_45_ms": reopened_editor["request_to_drawn_and_onscreen_ms"] < 45,
+            "warm_editor_receipt_to_image_drawn_under_12_ms": reopened_editor["app_receipt_to_image_drawn_ms"] < 12,
             "hardware_h264_at_least_60_5_fps": (video["hardware"] and video["throughput_fps"] >= 60.5
                                                and video["process_cpu_percent"] < 1.2 and video["dropped_frames"] == 0
                                                and video["encoder_reported_drops"] == 0),

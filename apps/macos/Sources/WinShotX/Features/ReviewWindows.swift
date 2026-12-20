@@ -6,17 +6,37 @@ import AVFoundation
 final class ActionButton: NSButton {
     private let run: () -> Void
 
-    init(_ title: String, run: @escaping () -> Void) {
+    init(_ title: String, symbol: String? = nil, run: @escaping () -> Void) {
         self.run = run
         super.init(frame: .zero)
         self.title = title
         bezelStyle = .rounded
         target = self
         action = #selector(press)
+        if let symbol {
+            image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            imagePosition = .imageLeading
+        }
     }
 
     required init?(coder: NSCoder) { nil }
     @objc private func press() { run() }
+}
+
+@MainActor
+func windowMaterial(content: NSView) -> NSVisualEffectView {
+    let background = NSVisualEffectView()
+    background.material = .windowBackground
+    background.blendingMode = .behindWindow
+    content.translatesAutoresizingMaskIntoConstraints = false
+    background.addSubview(content)
+    NSLayoutConstraint.activate([
+        content.topAnchor.constraint(equalTo: background.topAnchor),
+        content.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+        content.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+        content.trailingAnchor.constraint(equalTo: background.trailingAnchor)
+    ])
+    return background
 }
 
 @MainActor
@@ -28,26 +48,31 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
               pin: @escaping () -> Void, text: @escaping () -> Void) {
         dismiss()
         let imageView = PromiseThumbnail(image: image, delegate: self)
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 310, height: 188),
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 364, height: 227),
                             styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
                             backing: .buffered, defer: false)
         panel.title = "Quick Access"
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
-        let buttons = NSStackView(views: [ActionButton("Copy", run: copy), ActionButton("Save", run: save),
-                                          ActionButton("Edit", run: edit), ActionButton("Pin", run: pin),
-                                          ActionButton("OCR", run: text)])
+        let ocr = ActionButton("OCR", symbol: "text.viewfinder", run: text)
+        ocr.setAccessibilityLabel("Recognize text")
+        let buttons = NSStackView(views: [ActionButton("Copy", symbol: "document.on.document", run: copy),
+                                          ActionButton("Save", symbol: "arrow.down.to.line", run: save),
+                                          ActionButton("Edit", symbol: "pencil", run: edit),
+                                          ActionButton("Pin", symbol: "pin", run: pin), ocr])
+        buttons.spacing = 6
         let stack = NSStackView(views: [imageView, buttons])
         stack.orientation = .vertical
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        panel.contentView = stack
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        panel.contentView = windowMaterial(content: stack)
         imageView.wantsLayer = true
         imageView.layer?.cornerRadius = 7
-        imageView.layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        imageView.layer?.masksToBounds = true
         imageView.setAccessibilityLabel("Capture preview. Drag to save a PNG.")
-        imageView.widthAnchor.constraint(equalToConstant: 292).isActive = true
-        imageView.heightAnchor.constraint(equalToConstant: 136).isActive = true
+        imageView.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        imageView.heightAnchor.constraint(equalToConstant: 169).isActive = true
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main {
             let rect = screen.visibleFrame
             panel.setFrameOrigin(CGPoint(x: preferences.onLeft ? rect.minX + 14 : rect.maxX - panel.frame.width - 14, y: rect.minY + 16))
@@ -210,28 +235,29 @@ final class HistoryWindow: NSWindowController, NSTableViewDataSource, NSTableVie
         table.dataSource = self
         table.delegate = self
         table.rowHeight = 49
-        table.usesAlternatingRowBackgroundColors = true
         table.target = self
         table.doubleAction = #selector(openSelected)
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         let buttons = NSStackView(views: [
-            ActionButton("Open") { [weak self] in self?.openSelected() },
-            ActionButton("Copy") { [weak self] in self?.copySelected() },
-            ActionButton("Show in Finder") { [weak self] in
+            ActionButton("Open", symbol: "arrow.up.forward.app") { [weak self] in self?.openSelected() },
+            ActionButton("Copy", symbol: "document.on.document") { [weak self] in self?.copySelected() },
+            ActionButton("Show in Finder", symbol: "folder") { [weak self] in
                 guard let self, let item = self.selection else { return }
                 NSWorkspace.shared.activateFileViewerSelecting([self.store.url(for: item)])
             },
-            ActionButton("Delete…") { [weak self] in self?.deleteSelected() }, status
+            ActionButton("Delete…", symbol: "trash") { [weak self] in self?.deleteSelected() }, status
         ])
+        status.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [search, scroll, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-        window.contentView = stack
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        window.contentView = windowMaterial(content: stack)
         for view in [search, scroll] {
-            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
         }
         window.center()
         reload()
