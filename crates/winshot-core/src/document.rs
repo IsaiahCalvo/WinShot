@@ -11,7 +11,7 @@ mod cloud;
 mod paths;
 mod project_zip;
 mod render;
-pub use cloud::{ellipse_cloud, rectangle_cloud};
+pub use cloud::{CloudVertexFit, ellipse_cloud, rectangle_cloud, vertex_cloud};
 pub use paths::{cloud_arc, smooth_freehand};
 pub use render::{Cubic, Point, arrow_curve, bezier, revision_cloud};
 

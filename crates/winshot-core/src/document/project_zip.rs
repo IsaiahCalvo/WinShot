@@ -1,3 +1,9 @@
+use miniz_oxide::inflate::{
+    TINFLStatus,
+    core::{
+        DecompressorOxide, decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    },
+};
 use std::io::{self, Write};
 
 use crate::{Error, Result, pixels::IMAGE_BUDGET};
@@ -91,7 +97,7 @@ impl ProjectZip {
     }
 }
 
-use std::{borrow::Cow, collections::HashMap, io::Read};
+use std::{borrow::Cow, collections::HashMap};
 
 pub(super) struct Archive<'a> {
     bytes: &'a [u8],
@@ -258,13 +264,15 @@ impl<'a> Archive<'a> {
         let data = match file.method {
             0 if entry.len() == file.size => Cow::Borrowed(entry),
             8 => {
-                let mut bytes = Vec::with_capacity(file.size);
-                let mut decoder = flate2::read::DeflateDecoder::new(entry);
-                (&mut decoder)
-                    .take(file.size as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| Error::InvalidData)?;
-                if decoder.total_in() != entry.len() as u64 {
+                let mut bytes = vec![0; file.size];
+                let (status, consumed, written) = decompress(
+                    &mut DecompressorOxide::new(),
+                    entry,
+                    &mut bytes,
+                    0,
+                    TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+                );
+                if status != TINFLStatus::Done || consumed != entry.len() || written != file.size {
                     return Err(Error::InvalidData);
                 }
                 Cow::Owned(bytes)

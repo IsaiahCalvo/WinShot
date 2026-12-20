@@ -13,6 +13,21 @@ Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK1
 
 [Download WinShot-Setup.exe](https://github.com/IsaiahCalvo/WinShot/releases/latest/download/WinShot-Setup.exe), get the ZIP from [GitHub Releases](https://github.com/IsaiahCalvo/WinShot/releases/latest), or [build from source](#build--run). These builds are unsigned, so Windows SmartScreen may warn you when you run them. For the top-level Windows 11 right-click command, use the Store-signed build.
 
+## Why WinShot X (Verified Benchmarks)
+
+WinShot X is free and MIT-licensed. The released Windows v1.6.2 portable build used **5.72 MiB of private memory** at idle on the test Dell. The native Windows and macOS builds with a shared Rust core are in development.
+
+| Compared with | WinShot X | What we measured |
+| --- | --- | --- |
+| ShareX 22.5.0 | 151.77 vs 516.67 MiB | Expanded Windows portable ZIPs. WinShot v1.6.2 was 70.6% smaller. |
+| Windows Snipping Tool | 5.72 vs 79.21 MiB | Private memory for the v1.6.2 portable tray and the open Snipping Tool home window, two different idle states. |
+| `winshotx.com` 0.6.4 | 151.77 vs 7.63 MiB | Expanded Windows portable ZIPs. The v0.6.4 ZIP expanded to the smaller footprint. |
+| CleanShot X 5.0.4 | 0.88 vs 73.76 MiB | Allocated Mac app bundle sizes. The WinShot Wave 4 prototype and CleanShot X cover different features. |
+| Shottr 1.10.0 | 9.99 ms in the M4 capture lab | WinShot prototype full-display capture. The saved Shottr baseline has no matching capture time. |
+| Apple Screenshot | 9.99 vs 155.63 ms | 1080p on a Mac mini M4. The WinShot prototype timed capture. Apple’s command also wrote a PNG file. |
+
+[Benchmarks, test methods and reproduction commands](docs/benchmarks.md) · [Saved results and release qualification status](evals/SCORECARD.md)
+
 ## Features
 
 - **Region / window / fullscreen capture** — `Ctrl+Shift+1` opens a frozen-screen

@@ -12,7 +12,7 @@ constexpr UINT TrayId = 1;
 struct StartupTrace {
     // Keep the wire layout in sync with bench-native.ps1.
     struct Phase { double milliseconds; uint64_t modules; };
-    enum Stage { Entry, Pipe, Window, Hotkeys, ShellLoaded, Icon, Ready, EntrySinceProcessCreation, Count };
+    enum Stage { Entry, Pipe, Window, Hotkeys, ShellLoaded, Icon, Ready, EntrySinceProcessCreation, InputsReady, Count };
     Clock entry{};
     Phase phases[Count]{};
     void Mark(Stage stage) {
@@ -80,13 +80,14 @@ struct Tray {
     HWND window{};
     NOTIFYICONDATAW icon{sizeof(NOTIFYICONDATAW)};
     UINT restartMessage{};
-    bool busy{}, probe{}, quit{}, apartment{};
+    bool busy{}, probe{}, quit{}, apartment{}, iconAdded{}, restartPending{};
+    const wchar_t* pendingError{};
     std::unique_ptr<Desktop> desktop;
     bool hotkeys[std::size(Commands)]{};
     HMENU menu{};
     ~Tray() {
         if (window) {
-            Shell_NotifyIconW(NIM_DELETE, &icon);
+            if (iconAdded) Shell_NotifyIconW(NIM_DELETE, &icon);
             for (UINT i = 0; i < std::size(Commands); ++i)
                 if (hotkeys[i]) UnregisterHotKey(window, i + 1);
             DestroyWindow(window);
@@ -95,7 +96,7 @@ struct Tray {
         desktop.reset();
         if (apartment) RoUninitialize();
     }
-    bool AddIcon() {
+    void PrepareIcon() {
         icon.hWnd = window;
         icon.uID = TrayId;
         icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
@@ -106,7 +107,10 @@ struct Tray {
         icon.uCallbackMessage = TrayEvent;
         icon.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         wcscpy_s(icon.szTip, L"WinShot X");
-        return Shell_NotifyIconW(NIM_ADD, &icon) != FALSE;
+    }
+    void RestoreIcon() {
+        if (iconAdded) Shell_NotifyIconW(NIM_ADD, &icon);
+        else restartPending = true;
     }
     HMENU Menu() {
         if (menu) return menu;
@@ -122,6 +126,7 @@ struct Tray {
         return menu;
     }
     void Error(const wchar_t* message) {
+        if (!iconAdded) { pendingError = message; return; }
         auto notice = icon;
         notice.uFlags = NIF_INFO;
         notice.dwInfoFlags = NIIF_WARNING;
@@ -178,6 +183,37 @@ struct Tray {
     }
 };
 
+struct IconStartup {
+    StartupTrace& trace;
+    NOTIFYICONDATAW icon;
+    Handle thread;
+    static DWORD WINAPI Add(void* data) {
+        auto& startup = *static_cast<IconStartup*>(data);
+        // Keep shell loading separate from Explorer IPC in the probe.
+        if (startup.trace.entry.QuadPart) {
+            if (!LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 5;
+            startup.trace.Mark(StartupTrace::ShellLoaded);
+        }
+        if (!Shell_NotifyIconW(NIM_ADD, &startup.icon)) return 5;
+        startup.trace.Mark(StartupTrace::Icon);
+        return 0;
+    }
+    ~IconStartup() {
+        if (!thread) return;
+        // Keep the notification HWND alive until any pending add finishes.
+        // Let sent messages run while Explorer completes the call.
+        while (MsgWaitForMultipleObjectsEx(1, &thread.value, INFINITE, QS_SENDMESSAGE, 0) == WAIT_OBJECT_0 + 1) {
+            MSG message{};
+            PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+        if (Succeeded()) Shell_NotifyIconW(NIM_DELETE, &icon);
+    }
+    bool Succeeded() const {
+        DWORD code{};
+        return GetExitCodeThread(thread.value, &code) && code == 0;
+    }
+};
+
 LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     auto tray = reinterpret_cast<Tray*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_NCCREATE) {
@@ -201,7 +237,7 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         } else if (lp == WM_LBUTTONDBLCLK) tray->Dispatch(Action::All);
         return 0;
     }
-    if (message == tray->restartMessage) { tray->AddIcon(); return 0; }
+    if (message == tray->restartMessage) { tray->RestoreIcon(); return 0; }
     if (message == WM_DISPLAYCHANGE && !tray->busy) tray->desktop.reset();
     if (message == WM_CLOSE) { tray->Dispatch(Action::Exit); return 0; }
     return DefWindowProcW(hwnd, message, wp, lp);
@@ -335,33 +371,43 @@ int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) 
         }
     }
     trace.Mark(StartupTrace::Hotkeys);
-    // Separate the shell loader from Explorer IPC in the startup trace.
-    if (probe && entry.QuadPart) {
-        if (!LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 5;
-        trace.Mark(StartupTrace::ShellLoaded);
-    }
-    if (!tray.AddIcon()) return 5;
-    trace.Mark(StartupTrace::Icon);
     if (registrationFailures) {
         if (probe) return 6;
         tray.Error(L"Some shortcuts are already in use. You can still use the tray menu.");
     }
-    Handle stop;
+    Handle stop, ready, inputsReady;
     if (readyEvent) {
-        auto stopName = std::wstring(readyEvent) + L".Stop";
-        stop.value = OpenEventW(SYNCHRONIZE, FALSE, stopName.c_str());
-        Handle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, readyEvent));
-        trace.Mark(StartupTrace::Ready);
-        trace.Publish(readyEvent);
-        if (!ready || !stop || !SetEvent(ready.value)) return 7;
+        const std::wstring probeName(readyEvent);
+        stop.value = OpenEventW(SYNCHRONIZE, FALSE, (probeName + L".Stop").c_str());
+        inputsReady.value = OpenEventW(EVENT_MODIFY_STATE, FALSE, (probeName + L".Inputs").c_str());
+        ready.value = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyEvent);
+        if (!ready || !stop) return 7;
     }
+    tray.PrepareIcon();
+    IconStartup icon{trace, tray.icon, Handle{}};
+    icon.thread.value = CreateThread(nullptr, 0, IconStartup::Add, &icon, 0, nullptr);
+    if (!icon.thread) return 5;
     tray.Dispatch(initial);
-    const HANDLE handles[]{server.event.value, stop.value};
-    const DWORD count = stop ? 2 : 1;
+    trace.Mark(StartupTrace::InputsReady);
+    if (inputsReady && !SetEvent(inputsReady.value)) return 7;
     while (!tray.quit) {
+        const HANDLE handles[]{server.event.value, icon.thread ? icon.thread.value : stop.value, stop.value};
+        const DWORD count = 1 + static_cast<DWORD>(bool(icon.thread)) + static_cast<DWORD>(bool(stop));
         const auto reason = MsgWaitForMultipleObjectsEx(count, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (reason == WAIT_OBJECT_0) tray.Dispatch(server.Receive());
-        else if (stop && reason == WAIT_OBJECT_0 + 1) break;
+        else if (icon.thread && reason == WAIT_OBJECT_0 + 1) {
+            tray.iconAdded = icon.Succeeded();
+            CloseHandle(icon.thread.value);
+            icon.thread.value = nullptr;
+            if (!tray.iconAdded) return 5;
+            if (tray.restartPending) tray.RestoreIcon();
+            if (tray.pendingError) tray.Error(tray.pendingError);
+            if (ready) {
+                trace.Mark(StartupTrace::Ready);
+                trace.Publish(readyEvent);
+                if (!SetEvent(ready.value)) return 7;
+            }
+        } else if (stop && reason == WAIT_OBJECT_0 + count - 1) break;
         else if (reason == WAIT_OBJECT_0 + count) {
             MSG message{};
             while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {

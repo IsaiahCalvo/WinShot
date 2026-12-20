@@ -46,6 +46,10 @@ impl SeededRandom {
             value = value.wrapping_add(i32::MAX);
         }
         self.state[self.index] = value;
-        (f64::from(value) * (1.0 / f64::from(i32::MAX)) * f64::from(max - min)) as i32 + min
+        // The mosaic uses ranges of 25 and 53. For either range, the
+        // smallest nonzero distance from an integer is 1/i32::MAX, well
+        // above the rounding error in System.Random's double scaling.
+        let product = u64::from(value.max(0) as u32) * u64::from((max - min) as u32);
+        ((product + 1 + (product >> 31)) >> 31) as i32 + min
     }
 }

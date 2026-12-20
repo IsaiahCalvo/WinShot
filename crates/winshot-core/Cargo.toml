@@ -12,7 +12,7 @@ png = "0.18"
 fdeflate = "0.3"
 crc32fast = "1"
 foldhash = "0.2"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }

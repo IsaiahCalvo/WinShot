@@ -43,8 +43,9 @@ function Start-NativeProcess([string]$Executable, [string]$Arguments) {
 function Measure-Tray([string]$Executable, [switch]$MeasureIdle, [switch]$VerifyProtocol) {
     $eventName = 'Local\WinShotX.Native.Bench.' + [Guid]::NewGuid().ToString('N')
     $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', $eventName)
+    $inputs = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$eventName.Inputs")
     $stop = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$eventName.Stop")
-    $phaseNames = 'entry', 'pipe_listening', 'window_created', 'hotkeys_registered', 'shell_loaded', 'tray_added', 'ready_signal_prepared', 'entry_since_process_creation'
+    $phaseNames = 'entry', 'pipe_listening', 'window_created', 'hotkeys_registered', 'shell_loaded', 'tray_added', 'ready_signal_prepared', 'entry_since_process_creation', 'inputs_ready'
     $moduleNames = 'shell32.dll', 'combase.dll', 'ole32.dll', 'windows.storage.dll', 'shlwapi.dll', 'MSCTF.dll', 'ucrtbase.dll', 'vcruntime140.dll'
     $trace = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew("$eventName.Trace", 16 * $phaseNames.Count)
     $process = $null
@@ -52,6 +53,23 @@ function Measure-Tray([string]$Executable, [switch]$MeasureIdle, [switch]$Verify
         $clock = [Diagnostics.Stopwatch]::StartNew()
         $process = Start-NativeProcess $Executable "--probe-start $eventName"
         $startReturnMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 4)
+        if (!$inputs.WaitOne(5000)) {
+            $exitCode = if ($process.HasExited) { $process.ExitCode } else { 'still running' }
+            $failure = [InvalidOperationException]::new("The native hotkeys and command pipe did not signal readiness ($exitCode).")
+            $failure.Data['ProbeExitCode'] = $exitCode
+            throw $failure
+        }
+        $inputsMs = [Math]::Round($clock.Elapsed.TotalMilliseconds, 4)
+        if ($VerifyProtocol) {
+            $client = Start-NativeProcess $Executable "--probe-forward $eventName winshot://exit"
+            try {
+                if (!$client.WaitForExit(5000)) { $client.Kill(); throw 'The protocol client timed out.' }
+                if ($client.ExitCode -or !$process.WaitForExit(5000) -or $process.ExitCode) {
+                    throw 'The existing tray instance did not accept the winshot://exit command through the pipe.'
+                }
+                return @{ protocol_forwarded = $true }
+            } finally { $client.Dispose() }
+        }
         if (!$ready.WaitOne(5000)) {
             $exitCode = if ($process.HasExited) { $process.ExitCode } else { 'still running' }
             $failure = [InvalidOperationException]::new("The hidden tray and hotkeys did not signal readiness ($exitCode).")
@@ -60,6 +78,7 @@ function Measure-Tray([string]$Executable, [switch]$MeasureIdle, [switch]$Verify
         }
         $result = [ordered]@{
             ready_ms = [Math]::Round($clock.Elapsed.TotalMilliseconds, 4)
+            inputs_ready_ms = $inputsMs
             start_return_ms = $startReturnMs
         }
         $view = $trace.CreateViewAccessor()
@@ -76,16 +95,6 @@ function Measure-Tray([string]$Executable, [switch]$MeasureIdle, [switch]$Verify
             }
             if ($result.phases.tray_added.ms_from_entry -le 0) { throw 'Missing native startup phase trace.' }
         } finally { $view.Dispose() }
-        if ($VerifyProtocol) {
-            $client = Start-NativeProcess $Executable "--probe-forward $eventName winshot://exit"
-            try {
-                if (!$client.WaitForExit(5000)) { $client.Kill(); throw 'The protocol client timed out.' }
-                if ($client.ExitCode -or !$process.WaitForExit(5000) -or $process.ExitCode) {
-                    throw 'The existing tray instance did not accept the winshot://exit command through the pipe.'
-                }
-                $result.protocol_forwarded = $true
-            } finally { $client.Dispose() }
-        }
         if ($MeasureIdle) {
             Start-Sleep -Seconds 10
             $process.Refresh()
@@ -116,6 +125,7 @@ function Measure-Tray([string]$Executable, [switch]$MeasureIdle, [switch]$Verify
             $process.Dispose()
         }
         $ready.Dispose()
+        $inputs.Dispose()
         $stop.Dispose()
         $trace.Dispose()
     }
@@ -221,6 +231,9 @@ $baseline = [ordered]@{
         method = 'Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.'
         ready = Measure-Samples $startup
         samples_ms = $startup
+        inputs_method = 'Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.'
+        inputs_ready = Measure-Samples @($launches | ForEach-Object { $_.inputs_ready_ms })
+        inputs_samples_ms = @($launches | ForEach-Object { $_.inputs_ready_ms })
         hotkey_conflict_retries = $startupConflicts
         process_start_return = Measure-Samples @($launches | ForEach-Object { $_.start_return_ms })
         phases_ms_from_entry = $phaseSummary
@@ -234,6 +247,8 @@ $baseline = [ordered]@{
         private_mib = [Math]::Round($idle.private_bytes / 1MB, 4)
         working_set_bytes = $idle.working_set_bytes
         working_set_mib = [Math]::Round($idle.working_set_bytes / 1MB, 4)
+        trimmed_private_bytes = $idle.trimmed_private_bytes
+        trimmed_working_set_bytes = $idle.trimmed_working_set_bytes
         trimmed_private_mib = [Math]::Round($idle.trimmed_private_bytes / 1MB, 4)
         trimmed_working_set_mib = [Math]::Round($idle.trimmed_working_set_bytes / 1MB, 4)
         loaded_modules = $idle.loaded_modules
@@ -262,7 +277,7 @@ $baseline = [ordered]@{
 }
 $json = $baseline | ConvertTo-Json -Depth 12
 if (!$selfTestExit -and !$RustLibrary -and !$NoPublish) {
-    foreach ($name in 'native-baseline-v3.json', 'native-baseline.json') {
+    foreach ($name in 'native-baseline-v4.json', 'native-baseline.json') {
         $destination = Join-Path $PSScriptRoot $name
         [IO.File]::WriteAllText($destination, $json + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
     }

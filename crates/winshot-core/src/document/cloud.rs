@@ -1,5 +1,9 @@
 use super::{Cubic, Point, cloud_arc};
 
+mod vertices;
+pub(super) use vertices::vertex_geometry;
+pub use vertices::{CloudVertexFit, vertex_cloud};
+
 const K: f64 = 0.5522847498307936;
 
 fn add(a: Point, b: Point, scale: f64) -> Point {
@@ -105,11 +109,25 @@ fn replacement_tail(
     Some([first, control(right, second, first.end)])
 }
 
-fn edge_crowns(start: Point, end: Point, size: f64, depth: f64) -> Vec<Vec<Cubic>> {
+#[derive(Default)]
+pub(super) struct CloudGeometry {
+    pub(super) strokes: Vec<Vec<Cubic>>,
+    lobes: Vec<Vec<Cubic>>,
+}
+
+fn edge_crowns(
+    start: Point,
+    end: Point,
+    size: f64,
+    depth: f64,
+    side: i32,
+    rectangle: bool,
+    open_end: bool,
+) -> CloudGeometry {
     let delta = add(end, start, -1.0);
     let span_length = length(delta);
     if span_length < 1e-8 {
-        return Vec::new();
+        return CloudGeometry::default();
     }
     let axis = delta.map(|v| v / span_length);
     let target = size.max(0.5);
@@ -122,7 +140,7 @@ fn edge_crowns(start: Point, end: Point, size: f64, depth: f64) -> Vec<Vec<Cubic
     let fraction = (span / pitch - (count - 1) as f64).max(0.0);
     let eased = fraction.powi(3) * (10.0 + fraction * (-15.0 + 6.0 * fraction));
     let raw = (fraction - eased) * pitch;
-    let correction = if count == 2 {
+    let correction = if rectangle && count == 2 {
         raw / length([1.0, raw / (0.08 * width)])
     } else {
         raw
@@ -162,14 +180,14 @@ fn edge_crowns(start: Point, end: Point, size: f64, depth: f64) -> Vec<Vec<Cubic
                 add(start, axis, offset),
                 add(start, axis, offset + width),
                 depth * width / target,
-                1,
+                side,
             )
         })
         .collect();
     let mut from = 0.0;
     let mut output = Vec::with_capacity(n);
     for (index, lobe) in lobes.iter().enumerate() {
-        let mut to = 3.0;
+        let mut to = if open_end && index + 1 == n { 2.0 } else { 3.0 };
         let mut next_from = 0.0;
         let mut tail = None;
         if let Some(next) = lobes.get(index + 1) {
@@ -198,18 +216,29 @@ fn edge_crowns(start: Point, end: Point, size: f64, depth: f64) -> Vec<Vec<Cubic
         output.push(stroke);
         from = next_from;
     }
-    output
+    let mut lobes: Vec<_> = lobes.into_iter().map(|lobe| lobe.to_vec()).collect();
+    if open_end {
+        lobes.last_mut().unwrap().truncate(2);
+    }
+    CloudGeometry {
+        strokes: output,
+        lobes,
+    }
 }
 
 /// Independent stroke figures for a rectangular revision cloud. Bounds are the
 /// native fitter's input rectangle after any editor layout inset.
 pub fn rectangle_cloud([x, y, w, h]: [f64; 4], intensity: f64) -> Vec<Vec<Cubic>> {
+    rectangle_geometry([x, y, w, h], intensity).strokes
+}
+
+pub(super) fn rectangle_geometry([x, y, w, h]: [f64; 4], intensity: f64) -> CloudGeometry {
     if ![x, y, w, h, intensity, x + w, y + h]
         .iter()
         .all(|v| v.is_finite())
         || w.min(h) < 0.001
     {
-        return Vec::new();
+        return CloudGeometry::default();
     }
     let size = (intensity.round_ties_even().clamp(1.0, 20.0) * 14.0).min(80.0);
     let depth = size * (0.24 + 0.4 * (12.0 / 40.0));
@@ -233,15 +262,18 @@ pub fn rectangle_cloud([x, y, w, h]: [f64; 4], intensity: f64) -> Vec<Vec<Cubic>
             1,
         )
     });
-    let mut strokes = Vec::new();
+    let mut geometry = CloudGeometry::default();
     for i in 0..4 {
         let corner = corners[i];
         let next = corners[(i + 1) % 4];
-        strokes.push(corner.to_vec());
-        strokes.extend(edge_crowns(corner[1].end, next[0].start, fit, fit_depth));
+        geometry.strokes.push(corner.to_vec());
+        geometry.lobes.push(corner.to_vec());
+        let edge = edge_crowns(corner[1].end, next[0].start, fit, fit_depth, 1, true, false);
+        geometry.strokes.extend(edge.strokes);
+        geometry.lobes.extend(edge.lobes);
     }
-    round_strokes(&mut strokes);
-    strokes
+    round_strokes(&mut geometry.strokes);
+    geometry
 }
 
 fn round_strokes(strokes: &mut [Vec<Cubic>]) {
@@ -271,6 +303,66 @@ mod tests {
         assert_strokes(
             ellipse_cloud([0.0, 0.0, 90.0, 60.0], 2.0),
             include_str!("../../tests/fixtures/cloud_ellipse_csharp.txt"),
+        );
+    }
+
+    #[test]
+    fn polygon_and_polyline_join_controls_match_csharp() {
+        assert_strokes(
+            vertex_cloud(
+                &[[10., 10.], [100., 10.], [100., 90.], [60., 50.], [10., 90.]],
+                true,
+                2.,
+                None,
+            ),
+            include_str!("../../tests/fixtures/cloud_polygon_csharp.txt"),
+        );
+        assert_strokes(
+            vertex_cloud(
+                &[[10., 10.], [100., 10.], [100., 90.], [45., 110.]],
+                false,
+                2.,
+                None,
+            ),
+            include_str!("../../tests/fixtures/cloud_polyline_csharp.txt"),
+        );
+    }
+
+    #[test]
+    fn moved_polyline_replays_csharp_saved_vertex_fit() {
+        let value = serde_json::from_str(include_str!("../../tests/fixtures/cloud_moved_fit.json"))
+            .unwrap();
+        let fit = super::super::render::cloud_fit(&value).unwrap();
+        assert_strokes(
+            vertex_cloud(
+                &[[10., 10.], [95., 25.], [100., 90.], [45., 110.]],
+                false,
+                2.,
+                Some(&fit),
+            ),
+            include_str!("../../tests/fixtures/cloud_moved_csharp.txt"),
+        );
+    }
+
+    #[test]
+    fn folded_and_docked_clouds_match_csharp_controls() {
+        assert_strokes(
+            vertex_cloud(
+                &[[15., 80.], [100., 35.], [25., 82.], [15., 115.]],
+                false,
+                2.,
+                None,
+            ),
+            include_str!("../../tests/fixtures/cloud_folded_csharp.txt"),
+        );
+        assert_strokes(
+            vertex_cloud(
+                &[[10., 10.], [36., 10.], [36., 35.], [10., 35.]],
+                true,
+                2.,
+                None,
+            ),
+            include_str!("../../tests/fixtures/cloud_docked_csharp.txt"),
         );
     }
 
@@ -469,13 +561,17 @@ fn trim_ellipse(lobes: &[[Cubic; 3]]) -> Vec<Vec<Cubic>> {
 
 /// Independent stroke figures for an elliptical revision cloud.
 pub fn ellipse_cloud([x, y, w, h]: [f64; 4], intensity: f64) -> Vec<Vec<Cubic>> {
+    ellipse_geometry([x, y, w, h], intensity).strokes
+}
+
+pub(super) fn ellipse_geometry([x, y, w, h]: [f64; 4], intensity: f64) -> CloudGeometry {
     if ![x, y, w, h, intensity, x + w, y + h]
         .iter()
         .all(|v| v.is_finite())
         || w < 0.0
         || h < 0.0
     {
-        return Vec::new();
+        return CloudGeometry::default();
     }
     const SAMPLES: usize = 2048;
     let size = (intensity.round_ties_even().clamp(1.0, 20.0) * 14.0).min(80.0);
@@ -516,7 +612,7 @@ pub fn ellipse_cloud([x, y, w, h]: [f64; 4], intensity: f64) -> Vec<Vec<Cubic>> 
         radius = next;
     }
     if !total.is_finite() || total <= 0.0 {
-        return Vec::new();
+        return CloudGeometry::default();
     }
     let at = |fraction: f64| {
         let want = fraction * total;
@@ -574,5 +670,132 @@ pub fn ellipse_cloud([x, y, w, h]: [f64; 4], intensity: f64) -> Vec<Vec<Cubic>> 
         .collect();
     let mut strokes = trim_ellipse(&lobes);
     round_strokes(&mut strokes);
-    strokes
+    CloudGeometry {
+        strokes,
+        lobes: lobes.into_iter().map(|lobe| lobe.to_vec()).collect(),
+    }
+}
+
+impl CloudGeometry {
+    /// Fill the scalloped body with a nonzero winding rule. Trim each
+    /// divider where the next crown starts, then add the native crown
+    /// patches and the vertex ring with the same winding direction.
+    pub(super) fn fill(&self, ring: &[Point], intensity: f64) -> Vec<Vec<Cubic>> {
+        let mut contour = Vec::new();
+        let tolerance = (intensity.round_ties_even().clamp(1.0, 20.0) * 14.0).min(80.0) * 0.01;
+        let crowns: Vec<_> = self.strokes.iter().filter(|s| !s.is_empty()).collect();
+        for (i, crown) in crowns.iter().enumerate() {
+            let next = crowns[(i + 1) % crowns.len()][0].start;
+            let (index, time, distance) = closest_point(crown, next);
+            if distance > tolerance * tolerance {
+                contour.extend_from_slice(crown);
+            } else if index != 0 || time >= 1e-6 {
+                contour.extend_from_slice(&crown[..index]);
+                let [start, first, second, end] = split(coordinates(crown[index]), time).0;
+                contour.push(Cubic {
+                    start,
+                    first,
+                    second,
+                    end,
+                });
+            }
+        }
+        if contour.is_empty() {
+            return Vec::new();
+        }
+        let negative = chain_area(&contour) < 0.0;
+        let mut figures = vec![contour];
+        for lobe in &self.lobes {
+            if lobe.len() < 2 {
+                continue;
+            }
+            let (a, b) = (lobe[0], lobe[1]);
+            let area = chain_area(&[a, b]);
+            if area.abs() >= 0.25 {
+                let reverse = |Cubic {
+                                   start,
+                                   first,
+                                   second,
+                                   end,
+                               }| Cubic {
+                    start: end,
+                    first: second,
+                    second: first,
+                    end: start,
+                };
+                figures.push(if (area < 0.0) == negative {
+                    vec![a, b]
+                } else {
+                    vec![reverse(b), reverse(a)]
+                });
+            }
+        }
+        if ring.len() >= 3 {
+            let mut ring = ring.to_vec();
+            let area: f64 = ring
+                .iter()
+                .zip(ring.iter().cycle().skip(1))
+                .map(|(&a, &b)| cross(a, b))
+                .sum();
+            if (area < 0.0) != negative {
+                ring.reverse();
+            }
+            figures.push(
+                ring.windows(2)
+                    .map(|pair| Cubic {
+                        start: pair[0],
+                        first: pair[0],
+                        second: pair[1],
+                        end: pair[1],
+                    })
+                    .collect(),
+            );
+        }
+        figures
+    }
+}
+
+fn closest_point(crown: &[Cubic], target: Point) -> (usize, f64, f64) {
+    let distance = |curve: Cubic, t| {
+        let d = add(curve.at(t), target, -1.0);
+        dot(d, d)
+    };
+    let (mut index, mut time, mut best) = (0, 0.0f64, f64::INFINITY);
+    for (i, &curve) in crown.iter().enumerate() {
+        for step in 0..=24 {
+            let t = f64::from(step) / 24.0;
+            let d = distance(curve, t);
+            if d < best {
+                (index, time, best) = (i, t, d);
+            }
+        }
+    }
+    let (mut lo, mut hi) = ((time - 1.0 / 24.0).max(0.0), (time + 1.0 / 24.0).min(1.0));
+    for _ in 0..40 {
+        let left = lo + (hi - lo) / 3.0;
+        let right = hi - (hi - lo) / 3.0;
+        if distance(crown[index], left) < distance(crown[index], right) {
+            hi = right;
+        } else {
+            lo = left;
+        }
+    }
+    time = (hi + lo) / 2.0;
+    (index, time, distance(crown[index], time))
+}
+
+fn chain_area(chain: &[Cubic]) -> f64 {
+    let start = chain[0].start;
+    let mut cursor = start;
+    let mut area = 0.0;
+    for &curve in chain {
+        area += cross(cursor, curve.start);
+        cursor = curve.start;
+        for i in 1..=4 {
+            let next = curve.at(f64::from(i) / 4.0);
+            area += cross(cursor, next);
+            cursor = next;
+        }
+    }
+    (area + cross(cursor, start)) / 2.0
 }

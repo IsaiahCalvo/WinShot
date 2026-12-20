@@ -1,16 +1,11 @@
-use super::{Image, View, image_len};
+use super::{Image, View, WindowsResample, image_len};
+use crate::geometry::Rect;
 use crate::{Error, Result};
 use std::{
     ffi::c_void,
     marker::PhantomData,
     ptr::{null, null_mut},
 };
-
-#[derive(Clone, Copy, Debug)]
-pub enum WindowsResample {
-    HighQualityBilinear,
-    HighQualityBicubic,
-}
 
 const ARGB32: i32 = 0x26200a;
 
@@ -127,16 +122,7 @@ impl Drop for Graphics<'_> {
     }
 }
 
-pub(super) fn resize(
-    view: View<'_>,
-    width: u32,
-    height: u32,
-    mode: WindowsResample,
-) -> Result<Image> {
-    let bytes = image_len(width, height)?;
-    let (w, h) = (width as i32, height as i32);
-    let (sw, sh) = (view.width() as i32, view.height() as i32);
-    let mut source_bytes = view.crop(view.bounds())?.into_bytes();
+fn runtime() -> Result<Runtime> {
     let mut token = 0;
     let options = Startup {
         version: 1,
@@ -146,39 +132,81 @@ pub(super) fn resize(
     };
     // The startup input uses the flat GDI+ ABI and stays live until startup returns.
     check(unsafe { GdiplusStartup(&mut token, &options, null_mut()) })?;
-    let _runtime = Runtime(token);
+    Ok(Runtime(token))
+}
+
+fn draw(
+    destination: &mut Bitmap<'_>,
+    target: Rect,
+    source: &Bitmap<'_>,
+    area: Rect,
+    interpolation: i32,
+    resize: bool,
+    source_copy: bool,
+) -> Result<()> {
+    let graphics = Graphics::new(destination)?;
+    // All handles and rectangles stay valid throughout the synchronous draw.
+    unsafe {
+        check(GdipSetInterpolationMode(graphics.0, interpolation))?;
+        check(GdipSetPixelOffsetMode(graphics.0, 4))?; // Half
+        if resize {
+            check(GdipSetSmoothingMode(graphics.0, 2))?; // HighQuality
+        }
+        if source_copy {
+            check(GdipSetCompositingMode(graphics.0, 1))?; // SourceCopy
+        }
+        check(GdipDrawImageRectRectI(
+            graphics.0,
+            source.0,
+            target.x,
+            target.y,
+            target.width,
+            target.height,
+            area.x,
+            area.y,
+            area.width,
+            area.height,
+            2,
+            null(),
+            null(),
+            null(),
+        ))
+    }
+}
+
+pub(super) fn resize(
+    view: View<'_>,
+    area: Rect,
+    width: u32,
+    height: u32,
+    mode: WindowsResample,
+    mosaic: bool,
+) -> Result<Image> {
+    let bytes = image_len(width, height)?;
+    let (w, h) = (width as i32, height as i32);
+    let (sw, sh) = (view.width() as i32, view.height() as i32);
+    let mut source_bytes = view.crop(view.bounds())?.into_bytes();
+    let _runtime = runtime()?;
     let source = Bitmap::new(sw, sh, Some(&mut source_bytes))?;
     let mut destination = Bitmap::new(w, h, None)?;
-    {
-        let graphics = Graphics::new(&mut destination)?;
-        let interpolation = match mode {
-            WindowsResample::HighQualityBilinear => 6,
-            WindowsResample::HighQualityBicubic => 7,
-        };
-        // All handles and rectangles stay valid throughout the synchronous draw.
-        unsafe {
-            check(GdipSetInterpolationMode(graphics.0, interpolation))?;
-            check(GdipSetPixelOffsetMode(graphics.0, 4))?; // Half
-            check(GdipSetSmoothingMode(graphics.0, 2))?; // HighQuality
-            check(GdipSetCompositingMode(graphics.0, 1))?; // SourceCopy
-            check(GdipDrawImageRectRectI(
-                graphics.0,
-                source.0,
-                0,
-                0,
-                w,
-                h,
-                0,
-                0,
-                sw,
-                sh,
-                2,
-                null(),
-                null(),
-                null(),
-            ))?;
-        }
-    }
+    let interpolation = match mode {
+        WindowsResample::HighQualityBilinear => 6,
+        WindowsResample::HighQualityBicubic => 7,
+    };
+    draw(
+        &mut destination,
+        Rect {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        },
+        &source,
+        area,
+        interpolation,
+        !mosaic,
+        !mosaic,
+    )?;
     let mut output = Vec::with_capacity(bytes);
     let mut data = BitmapData {
         width: 0,
@@ -210,9 +238,44 @@ pub(super) fn resize(
     Image::from_bgra(width, height, output)
 }
 
+pub(super) fn paint_mosaic(image: &mut Image, area: Rect, small: &mut Image) -> Result<()> {
+    let _runtime = runtime()?;
+    let small_area = small.view().bounds();
+    let source = Bitmap::new(small_area.width, small_area.height, Some(&mut small.data))?;
+    let (width, height) = (image.width as i32, image.height as i32);
+    let mut destination = Bitmap::new(width, height, Some(&mut image.data))?;
+    draw(&mut destination, area, &source, small_area, 5, false, true) // NearestNeighbor
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_seeded_mosaic_matches_system_drawing_on_clipped_alpha_region() {
+        let mut image =
+            Image::from_bgra(8, 6, (0..192).map(|i| (i * 23 + 19) as u8).collect()).unwrap();
+        image
+            .pixelate_with(
+                Rect {
+                    x: 1,
+                    y: 1,
+                    width: 6,
+                    height: 4,
+                },
+                2,
+                Some(-271),
+                super::super::Resample::Windows(WindowsResample::HighQualityBilinear),
+            )
+            .unwrap();
+        let expected = "132A41586F869DB4CBE2F910273E556C839AB1C8DFF60D243B52698097AEC5DCF30A21386B788C8A6B788C8A6C7F8C766C7F8C766F8883726F888372778EA5BCD3EA01186B788C8A6B788C8A6C7F8C766C7F8C766F8883726F888372576E859CB3CAE1F88595A77E8595A77E7787967A7787967A8696986E8696986E374E657C93AAC1D88595A77E8595A77E7787967A7787967A8696986E8696986E172E455C738AA1B8CFE6FD142B425970879EB5CCE3FA11283F566D849BB2C9E0F70E253C";
+        let actual: String = image
+            .into_bytes()
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect();
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn windows_resize_matches_system_drawing_pixels() {

@@ -10,6 +10,11 @@
 #define WINSHOT_API
 #endif
 
+/* MSVC static clients use the Windows SDK import library for native sampling. */
+#if defined(_WIN32) && defined(_MSC_VER) && !defined(WINSHOT_USE_DLL)
+#pragma comment(lib, "gdiplus.lib")
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -105,6 +110,20 @@ WINSHOT_API int32_t winshot_project_flatten_with(const winshot_project_handle *p
    Turns are clockwise quarter-turns. Flip bit 0 mirrors X and bit 1 mirrors Y. */
 WINSHOT_API int32_t winshot_pixels_transform(winshot_bgra image, winshot_rect area, uint32_t width, uint32_t height,
                                            uint32_t turns, uint32_t flips, winshot_raster *out);
+
+/* Sampling modes for the opt-in resize and mosaic APIs. The Windows modes
+   require Windows GDI+ and return WINSHOT_UNSUPPORTED on other platforms. */
+typedef enum winshot_resample {
+    WINSHOT_RESAMPLE_PORTABLE = 0,
+    WINSHOT_RESAMPLE_WINDOWS_BILINEAR = 1,
+    WINSHOT_RESAMPLE_WINDOWS_BICUBIC = 2
+} winshot_resample;
+
+WINSHOT_API int32_t winshot_pixels_transform_with(winshot_bgra image, winshot_rect area, uint32_t width,
+                                                 uint32_t height, uint32_t turns, uint32_t flips,
+                                                 uint32_t sampling, winshot_raster *out);
+WINSHOT_API int32_t winshot_pixels_seeded_mosaic(winshot_bgra image, winshot_rect area, uint32_t cell,
+                                               int32_t seed, uint32_t sampling, winshot_raster *out);
 
 /* BGRA8 data is top-down and straight alpha. Parameter is radius, cell size, or packed BGR (blue in bits 16â€“23). */
 WINSHOT_API int32_t winshot_pixels_effect(winshot_bgra image, winshot_rect area, uint32_t effect,

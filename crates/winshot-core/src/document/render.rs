@@ -1,5 +1,6 @@
 use super::{
-    Annotation, Project, array,
+    Annotation, CloudVertexFit, Project, array,
+    cloud::{CloudGeometry, ellipse_geometry, rectangle_geometry, vertex_geometry},
     paths::{cloud_arc, polyline_spline},
 };
 use crate::{Error, Result, color::Rgba, geometry::Rect, pixels::Image};
@@ -125,7 +126,7 @@ fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
     let rect = mark.array::<4>("rect");
     let shape = mark.string("type");
     let mut closed = false;
-    let mut path = match (shape, rect) {
+    let path = match (shape, rect) {
         ("ellipse", Some([x, y, w, h])) => {
             closed = true;
             (0..64)
@@ -173,13 +174,6 @@ fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
     if path.len() > 200_000 {
         return Err(Error::Limit);
     }
-    if closed && mark.string("lineStyle") == "cloud" {
-        let clouds = revision_cloud(&path, mark.number("cloudIntensity", 2.0));
-        if clouds.is_empty() {
-            return Err(Error::Limit);
-        }
-        path = sample(&clouds);
-    }
     if path
         .iter()
         .flatten()
@@ -190,9 +184,78 @@ fn outline(mark: &Annotation) -> Result<(Vec<Point>, bool)> {
     Ok((path, closed))
 }
 
+pub(super) fn cloud_fit(value: &serde_json::Value) -> Option<CloudVertexFit> {
+    let field = |name: &str| {
+        value
+            .as_object()?
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    };
+    let numbers = |name| {
+        field(name)?
+            .as_array()?
+            .iter()
+            .map(serde_json::Value::as_f64)
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(CloudVertexFit {
+        angles: numbers("angles")?,
+        bends: numbers("bends")?,
+        clearance: numbers("clearance")?,
+        side: i32::try_from(field("side")?.as_i64()?).ok()?,
+    })
+}
+
+fn cloud(mark: &Annotation) -> Result<Option<(CloudGeometry, Vec<Point>)>> {
+    if !mark.string("lineStyle").eq_ignore_ascii_case("cloud") {
+        return Ok(None);
+    }
+    let intensity = mark.number("cloudIntensity", 2.0);
+    let (geometry, ring) = match mark.string("type") {
+        "polygon" | "polyline" => {
+            let stored = points(mark)?;
+            let fit = mark.field("cloudFit").and_then(cloud_fit);
+            let closed = mark.string("type") == "polygon";
+            let geometry = vertex_geometry(&stored, closed, intensity, fit.as_ref());
+            (geometry, if closed { stored } else { Vec::new() })
+        }
+        "rectangle" | "ellipse" => {
+            let rect @ [x, y, w, h] = mark.array("rect").ok_or(Error::InvalidData)?;
+            if mark.string("type") == "ellipse" {
+                (ellipse_geometry(rect, intensity), Vec::new())
+            } else {
+                (
+                    rectangle_geometry(rect, intensity),
+                    vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
+                )
+            }
+        }
+        _ => return Ok(None),
+    };
+    if geometry.strokes.is_empty()
+        || geometry.strokes.iter().flatten().any(|c| {
+            [c.start, c.first, c.second, c.end]
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite() || v.abs() > f64::from(i32::MAX) / 2.0)
+        })
+    {
+        return Err(Error::Limit);
+    }
+    Ok(Some((geometry, ring)))
+}
+
 fn sample(curves: &[Cubic]) -> Vec<Point> {
     let mut result = Vec::new();
+    let mut previous = None;
     for curve in curves {
+        if let Some(end) = previous
+            && end != curve.start
+        {
+            result.push(end);
+        }
+        previous = Some(curve.end);
         let len = distance(curve.start, curve.first)
             + distance(curve.first, curve.second)
             + distance(curve.second, curve.end);
@@ -247,8 +310,18 @@ fn placement(
 
 pub(super) fn bounds(mark: &Annotation) -> Result<Option<[f64; 4]>> {
     let (path, _) = outline(mark)?;
+    let cloud = cloud(mark)?;
     let place = placement(mark, &path, [0.0; 2])?;
-    let path: Vec<_> = path.into_iter().map(place).collect();
+    let path = if let Some((geometry, _)) = cloud {
+        geometry
+            .strokes
+            .iter()
+            .flat_map(|curves| sample(curves))
+            .collect()
+    } else {
+        path
+    };
+    let path: Vec<_> = path.into_iter().map(&place).collect();
     Ok(extents(&path).map(|[x, y, r, b]| {
         let padding = if matches!(mark.string("type"), "redact" | "image") {
             0.0
@@ -274,10 +347,34 @@ pub(super) fn draw(
     let (path, closed) = outline(mark)?;
     let origin = [f64::from(origin.x), f64::from(origin.y)];
     let place = placement(mark, &path, origin)?;
-    let path: Vec<_> = path.into_iter().map(place).collect();
+    let path: Vec<_> = path.into_iter().map(&place).collect();
     let color = |key| Rgba::parse(mark.string(key)).map(Rgba::bgra);
     let stroke = color("color").unwrap_or([0, 0, 255, 255]);
     let width = mark.number("thickness", 2.0).clamp(0.0, 512.0);
+    let fill = || {
+        color("fillColor").or_else(|| match mark.string("fill") {
+            "Solid" => Some(stroke),
+            "Quarter" => Some([stroke[0], stroke[1], stroke[2], stroke[3] / 4]),
+            _ => None,
+        })
+    };
+    if let Some((geometry, ring)) = cloud(mark)? {
+        if closed && let Some(fill) = fill().filter(|p| p[3] != 0) {
+            let figures: Vec<_> = geometry
+                .fill(&ring, mark.number("cloudIntensity", 2.0))
+                .iter()
+                .map(|curves| sample(curves).into_iter().map(&place).collect::<Vec<_>>())
+                .collect();
+            fill_paths(image, &figures, fill)?;
+        }
+        if width > 0.0 {
+            for curves in geometry.strokes {
+                let stroke_points: Vec<_> = sample(&curves).into_iter().map(&place).collect();
+                stroke_path(image, &stroke_points, false, width, stroke, "");
+            }
+        }
+        return Ok(());
+    }
     match kind {
         "redact" => {
             let [_x, _y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
@@ -388,15 +485,8 @@ pub(super) fn draw(
             {
                 return Err(Error::Unsupported);
             }
-            if closed {
-                let fill = color("fillColor").or_else(|| match mark.string("fill") {
-                    "Solid" => Some(stroke),
-                    "Quarter" => Some([stroke[0], stroke[1], stroke[2], stroke[3] / 4]),
-                    _ => None,
-                });
-                if let Some(fill) = fill {
-                    polygon(image, &path, fill);
-                }
+            if closed && let Some(fill) = fill() {
+                polygon(image, &path, fill);
             }
             if width > 0.0 {
                 stroke_path(
@@ -486,6 +576,48 @@ fn polygon(image: &mut Image, points: &[Point], color: [u8; 4]) {
             }
         }
     }
+}
+
+fn fill_paths(image: &mut Image, paths: &[Vec<Point>], color: [u8; 4]) -> Result<()> {
+    let all: Vec<_> = paths.iter().flatten().copied().collect();
+    if all.len() > 200_000 {
+        return Err(Error::Limit);
+    }
+    let Some(area) = extents(&all).and_then(|b| integer_bounds(image, b)) else {
+        return Ok(());
+    };
+    let mut hits = Vec::new();
+    for y in area.y..area.y + area.height {
+        let py = f64::from(y) + 0.5;
+        hits.clear();
+        hits.extend(
+            paths
+                .iter()
+                .flat_map(|path| edges(path))
+                .filter_map(|(a, b)| {
+                    ((a[1] > py) != (b[1] > py)).then(|| {
+                        (
+                            a[0] + (py - a[1]) * (b[0] - a[0]) / (b[1] - a[1]),
+                            if b[1] > a[1] { 1 } else { -1 },
+                        )
+                    })
+                }),
+        );
+        hits.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let mut winding = 0;
+        let mut start = area.x;
+        for (hit, direction) in hits.iter().copied() {
+            let x = ((hit - 0.5).ceil() as i32).clamp(area.x, area.x + area.width);
+            if winding != 0 {
+                for x in start..x {
+                    blend(image, x, y, color);
+                }
+            }
+            start = x;
+            winding += direction;
+        }
+    }
+    Ok(())
 }
 
 fn stroke_path(

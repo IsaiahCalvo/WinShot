@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "platform": "rust",
-  "version": "0.1.0-rust-core-round-2",
+  "version": "0.1.0-rust-core-round-3",
   "environment": "Dell XPS, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Rust 1.98.1",
   "features": {
     "CAP-016": {
@@ -152,7 +152,7 @@
   },
   "metrics": {
     "size": {
-      "value": 505344,
+      "value": 569856,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-stripped-rust-core-dll",
@@ -198,70 +198,70 @@
       "evidence": "evals/candidates/rust-core.json#/conformance/warnings"
     },
     "blur_4k": {
-      "value": 21.15,
+      "value": 16.239,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "seeded_mosaic_4k": {
-      "value": 10.215,
+      "value": 8.924,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "scroll_960x720": {
-      "value": 3.27,
+      "value": 3.228,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "qr_424x424": {
-      "value": 0.706,
+      "value": 0.608,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "424x424 QR version 7, fast",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "project_8x7": {
-      "value": 0.039,
+      "value": 0.025,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (8x7 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "project_1080p": {
-      "value": 13.823,
+      "value": 14.664,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "webp_4k": {
-      "value": 2.935,
+      "value": 2.646,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K screenshot-like lossless WebP encode",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "winshot_ffi.dll": {
-      "value": 505344,
+      "value": 569856,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll",
@@ -270,7 +270,7 @@
       "valid": true
     },
     "winshot_ffi.lib": {
-      "value": 4556128,
+      "value": 4705562,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.lib",
@@ -279,7 +279,7 @@
       "valid": true
     },
     "winshot_ffi.dll.lib": {
-      "value": 7790,
+      "value": 8334,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll.lib",
@@ -288,49 +288,49 @@
       "valid": true
     },
     "blur_4k_in_place": {
-      "value": 13.737,
+      "value": 7.974,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "seeded_mosaic_4k_in_place": {
-      "value": 3.302,
+      "value": 2.229,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "clone_4k": {
-      "value": 6.593,
+      "value": 5.879,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K source clone (allocation and drop included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "project_1080p_save": {
-      "value": 1.939,
+      "value": 1.97,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project save",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     },
     "project_1080p_reload": {
-      "value": 10.584,
+      "value": 11.256,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round2-benchmarks.txt"
+      "evidence": "crates/winshot-core/target/round3-benchmarks.txt"
     }
   },
   "conformance": {
@@ -347,8 +347,8 @@
       "gif-timing-vectors.json": 15,
       "filename-template-vectors.json": 10
     },
-    "release_test_functions_passed": 41,
-    "ffi_release_test_functions_passed": 9,
+    "release_test_functions_passed": 48,
+    "ffi_release_test_functions_passed": 10,
     "fixture_cases_rechecked_through_ffi": 26,
     "native_abi_smoke": [
       "C DLL",
@@ -357,38 +357,50 @@
       "C# P/Invoke"
     ],
     "evidence": [
-      "crates/winshot-core/target/round2-release-tests.log",
-      "crates/winshot-ffi/target/round2-abi.log"
-    ]
+      "crates/winshot-core/target/round3-release-tests.log",
+      "crates/winshot-ffi/target/round3-abi.log",
+      "crates/winshot-core/target/round3-arm64-check.log"
+    ],
+    "platforms": {
+      "x86_64-pc-windows-msvc": {
+        "fixtures_passed": 86,
+        "rust_tests_passed": 48,
+        "warnings": 0
+      },
+      "aarch64-apple-darwin": {
+        "release_test_targets_cargo_check": "passed",
+        "native_execution": "unverified"
+      }
+    }
   },
   "benchmarks": {
     "blur_4k": {
       "profile": "4K radius-12 three-pass blur (clone included)",
       "supplied_before_median_ms": 80.98,
       "local_before_median_ms": 47.332,
-      "after_median_ms": 21.15,
+      "after_median_ms": 16.239,
       "target_lt_ms": 10,
       "meets_target": false,
-      "speedup_vs_supplied": 3.829,
-      "speedup_vs_local_before": 2.238,
+      "speedup_vs_supplied": 4.987,
+      "speedup_vs_local_before": 2.915,
       "after_runs": [
         {
           "iterations": 9,
-          "median_ms": 22.346,
-          "min_ms": 20.602,
-          "max_ms": 24.785
+          "median_ms": 14.408,
+          "min_ms": 13.501,
+          "max_ms": 18.506
         },
         {
           "iterations": 9,
-          "median_ms": 21.15,
-          "min_ms": 19.833,
-          "max_ms": 26.948
+          "median_ms": 18.816,
+          "min_ms": 14.356,
+          "max_ms": 21.166
         },
         {
           "iterations": 9,
-          "median_ms": 20.024,
-          "min_ms": 19.289,
-          "max_ms": 26.427
+          "median_ms": 16.239,
+          "min_ms": 15.05,
+          "max_ms": 17.953
         }
       ],
       "round_1_median_ms": 36.025,
@@ -411,35 +423,56 @@
           "min_ms": 33.202,
           "max_ms": 37.772
         }
+      ],
+      "round_2_median_ms": 21.15,
+      "round_2_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 22.346,
+          "min_ms": 20.602,
+          "max_ms": 24.785
+        },
+        {
+          "iterations": 9,
+          "median_ms": 21.15,
+          "min_ms": 19.833,
+          "max_ms": 26.948
+        },
+        {
+          "iterations": 9,
+          "median_ms": 20.024,
+          "min_ms": 19.289,
+          "max_ms": 26.427
+        }
       ]
     },
     "seeded_mosaic_4k": {
       "profile": "4K seeded mosaic (clone included)",
       "supplied_before_median_ms": 45.05,
       "local_before_median_ms": 24.009,
-      "after_median_ms": 10.215,
+      "after_median_ms": 8.924,
       "target_lt_ms": 4,
       "meets_target": false,
-      "speedup_vs_supplied": 4.41,
-      "speedup_vs_local_before": 2.35,
+      "speedup_vs_supplied": 5.048,
+      "speedup_vs_local_before": 2.69,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 10.757,
-          "min_ms": 10.275,
-          "max_ms": 11.892
+          "median_ms": 8.924,
+          "min_ms": 8.369,
+          "max_ms": 13.811
         },
         {
           "iterations": 11,
-          "median_ms": 9.994,
-          "min_ms": 9.485,
-          "max_ms": 11.123
+          "median_ms": 8.835,
+          "min_ms": 8.194,
+          "max_ms": 10.78
         },
         {
           "iterations": 11,
-          "median_ms": 10.215,
-          "min_ms": 9.001,
-          "max_ms": 11.287
+          "median_ms": 8.955,
+          "min_ms": 8.652,
+          "max_ms": 9.558
         }
       ],
       "round_1_median_ms": 14.71,
@@ -462,35 +495,56 @@
           "min_ms": 13.752,
           "max_ms": 14.996
         }
+      ],
+      "round_2_median_ms": 10.215,
+      "round_2_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 10.757,
+          "min_ms": 10.275,
+          "max_ms": 11.892
+        },
+        {
+          "iterations": 11,
+          "median_ms": 9.994,
+          "min_ms": 9.485,
+          "max_ms": 11.123
+        },
+        {
+          "iterations": 11,
+          "median_ms": 10.215,
+          "min_ms": 9.001,
+          "max_ms": 11.287
+        }
       ]
     },
     "scroll_960x720": {
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "supplied_before_median_ms": 13.14,
       "local_before_median_ms": 6.76,
-      "after_median_ms": 3.27,
+      "after_median_ms": 3.228,
       "target_lt_ms": 3.5,
       "meets_target": true,
-      "speedup_vs_supplied": 4.018,
-      "speedup_vs_local_before": 2.067,
+      "speedup_vs_supplied": 4.071,
+      "speedup_vs_local_before": 2.094,
       "after_runs": [
         {
           "iterations": 13,
-          "median_ms": 3.422,
-          "min_ms": 3.183,
-          "max_ms": 3.99
+          "median_ms": 3.228,
+          "min_ms": 2.717,
+          "max_ms": 4.026
         },
         {
           "iterations": 13,
-          "median_ms": 3.073,
-          "min_ms": 2.887,
-          "max_ms": 3.666
+          "median_ms": 2.82,
+          "min_ms": 2.759,
+          "max_ms": 4.417
         },
         {
           "iterations": 13,
-          "median_ms": 3.27,
-          "min_ms": 2.755,
-          "max_ms": 4.276
+          "median_ms": 3.298,
+          "min_ms": 3.047,
+          "max_ms": 3.689
         }
       ],
       "round_1_median_ms": 5.712,
@@ -513,35 +567,56 @@
           "min_ms": 4.896,
           "max_ms": 5.661
         }
+      ],
+      "round_2_median_ms": 3.27,
+      "round_2_runs": [
+        {
+          "iterations": 13,
+          "median_ms": 3.422,
+          "min_ms": 3.183,
+          "max_ms": 3.99
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.073,
+          "min_ms": 2.887,
+          "max_ms": 3.666
+        },
+        {
+          "iterations": 13,
+          "median_ms": 3.27,
+          "min_ms": 2.755,
+          "max_ms": 4.276
+        }
       ]
     },
     "qr_424x424": {
       "profile": "424x424 QR version 7, fast",
       "supplied_before_median_ms": 1.72,
       "local_before_median_ms": 0.83,
-      "after_median_ms": 0.706,
+      "after_median_ms": 0.608,
       "target_lt_ms": 1,
       "meets_target": true,
-      "speedup_vs_supplied": 2.436,
-      "speedup_vs_local_before": 1.176,
+      "speedup_vs_supplied": 2.829,
+      "speedup_vs_local_before": 1.365,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 0.744,
-          "min_ms": 0.712,
-          "max_ms": 0.857
+          "median_ms": 0.608,
+          "min_ms": 0.374,
+          "max_ms": 0.769
         },
         {
           "iterations": 31,
-          "median_ms": 0.676,
-          "min_ms": 0.663,
-          "max_ms": 0.948
+          "median_ms": 0.654,
+          "min_ms": 0.395,
+          "max_ms": 0.805
         },
         {
           "iterations": 31,
-          "median_ms": 0.706,
-          "min_ms": 0.625,
-          "max_ms": 0.832
+          "median_ms": 0.427,
+          "min_ms": 0.401,
+          "max_ms": 1.332
         }
       ],
       "round_1_median_ms": 1.563,
@@ -564,35 +639,56 @@
           "min_ms": 1.092,
           "max_ms": 1.672
         }
+      ],
+      "round_2_median_ms": 0.706,
+      "round_2_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.744,
+          "min_ms": 0.712,
+          "max_ms": 0.857
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.676,
+          "min_ms": 0.663,
+          "max_ms": 0.948
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.706,
+          "min_ms": 0.625,
+          "max_ms": 0.832
+        }
       ]
     },
     "project_8x7": {
       "profile": "project load/save (8x7 source, three marks, one image)",
       "supplied_before_median_ms": null,
       "local_before_median_ms": 0.806,
-      "after_median_ms": 0.039,
+      "after_median_ms": 0.025,
       "target_lt_ms": null,
       "meets_target": null,
       "speedup_vs_supplied": null,
-      "speedup_vs_local_before": 20.667,
+      "speedup_vs_local_before": 32.24,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 0.046,
-          "min_ms": 0.045,
-          "max_ms": 0.062
+          "median_ms": 0.024,
+          "min_ms": 0.023,
+          "max_ms": 0.032
         },
         {
           "iterations": 31,
-          "median_ms": 0.039,
-          "min_ms": 0.038,
-          "max_ms": 0.095
+          "median_ms": 0.034,
+          "min_ms": 0.034,
+          "max_ms": 0.04
         },
         {
           "iterations": 31,
-          "median_ms": 0.036,
-          "min_ms": 0.035,
-          "max_ms": 0.053
+          "median_ms": 0.025,
+          "min_ms": 0.024,
+          "max_ms": 0.038
         }
       ],
       "round_1_median_ms": 0.055,
@@ -615,35 +711,56 @@
           "min_ms": 0.042,
           "max_ms": 0.053
         }
+      ],
+      "round_2_median_ms": 0.039,
+      "round_2_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.046,
+          "min_ms": 0.045,
+          "max_ms": 0.062
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.039,
+          "min_ms": 0.038,
+          "max_ms": 0.095
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.036,
+          "min_ms": 0.035,
+          "max_ms": 0.053
+        }
       ]
     },
     "project_1080p": {
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "supplied_before_median_ms": 106.84,
       "local_before_median_ms": 74.106,
-      "after_median_ms": 13.823,
+      "after_median_ms": 14.664,
       "target_lt_ms": 18,
       "meets_target": true,
-      "speedup_vs_supplied": 7.729,
-      "speedup_vs_local_before": 5.361,
+      "speedup_vs_supplied": 7.286,
+      "speedup_vs_local_before": 5.054,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 13.677,
-          "min_ms": 10.203,
-          "max_ms": 15.49
+          "median_ms": 9.424,
+          "min_ms": 8.569,
+          "max_ms": 14.145
         },
         {
           "iterations": 11,
-          "median_ms": 13.956,
-          "min_ms": 9.907,
-          "max_ms": 14.891
+          "median_ms": 14.664,
+          "min_ms": 10.555,
+          "max_ms": 15.359
         },
         {
           "iterations": 11,
-          "median_ms": 13.823,
-          "min_ms": 8.763,
-          "max_ms": 19.09
+          "median_ms": 14.742,
+          "min_ms": 11.343,
+          "max_ms": 15.841
         }
       ],
       "round_1_median_ms": 31.034,
@@ -666,35 +783,56 @@
           "min_ms": 26.332,
           "max_ms": 34.3
         }
+      ],
+      "round_2_median_ms": 13.823,
+      "round_2_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 13.677,
+          "min_ms": 10.203,
+          "max_ms": 15.49
+        },
+        {
+          "iterations": 11,
+          "median_ms": 13.956,
+          "min_ms": 9.907,
+          "max_ms": 14.891
+        },
+        {
+          "iterations": 11,
+          "median_ms": 13.823,
+          "min_ms": 8.763,
+          "max_ms": 19.09
+        }
       ]
     },
     "webp_4k": {
       "profile": "4K screenshot-like lossless WebP encode",
       "supplied_before_median_ms": 7.86,
       "local_before_median_ms": 5.237,
-      "after_median_ms": 2.935,
+      "after_median_ms": 2.646,
       "target_lt_ms": 5.5,
       "meets_target": true,
-      "speedup_vs_supplied": 2.678,
-      "speedup_vs_local_before": 1.784,
+      "speedup_vs_supplied": 2.971,
+      "speedup_vs_local_before": 1.979,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 2.935,
-          "min_ms": 2.117,
-          "max_ms": 3.216
+          "median_ms": 2.646,
+          "min_ms": 2.133,
+          "max_ms": 2.79
         },
         {
           "iterations": 11,
-          "median_ms": 2.984,
-          "min_ms": 2.905,
-          "max_ms": 3.357
+          "median_ms": 2.707,
+          "min_ms": 2.052,
+          "max_ms": 2.924
         },
         {
           "iterations": 11,
-          "median_ms": 2.069,
-          "min_ms": 1.926,
-          "max_ms": 2.528
+          "median_ms": 2.222,
+          "min_ms": 2.144,
+          "max_ms": 3.091
         }
       ],
       "round_1_median_ms": 6.804,
@@ -717,12 +855,58 @@
           "min_ms": 6.197,
           "max_ms": 7.806
         }
+      ],
+      "round_2_median_ms": 2.935,
+      "round_2_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 2.935,
+          "min_ms": 2.117,
+          "max_ms": 3.216
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.984,
+          "min_ms": 2.905,
+          "max_ms": 3.357
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.069,
+          "min_ms": 1.926,
+          "max_ms": 2.528
+        }
       ]
     },
     "blur_4k_in_place": {
       "profile": "4K radius-12 three-pass blur (in place)",
-      "after_median_ms": 13.737,
+      "after_median_ms": 7.974,
       "after_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 7.974,
+          "min_ms": 7.929,
+          "max_ms": 9.053
+        },
+        {
+          "iterations": 9,
+          "median_ms": 7.911,
+          "min_ms": 7.483,
+          "max_ms": 8.521
+        },
+        {
+          "iterations": 9,
+          "median_ms": 8.226,
+          "min_ms": 7.969,
+          "max_ms": 8.755
+        }
+      ],
+      "target_lt_ms": 8.5,
+      "meets_target": true,
+      "stretch_target_lt_ms": 6,
+      "meets_stretch_target": false,
+      "round_2_median_ms": 13.737,
+      "round_2_runs": [
         {
           "iterations": 9,
           "median_ms": 14.556,
@@ -741,16 +925,37 @@
           "min_ms": 12.442,
           "max_ms": 14.139
         }
-      ],
-      "target_lt_ms": 10,
-      "meets_target": false,
-      "stretch_target_lt_ms": 6,
-      "meets_stretch_target": false
+      ]
     },
     "seeded_mosaic_4k_in_place": {
       "profile": "4K seeded mosaic (in place)",
-      "after_median_ms": 3.302,
+      "after_median_ms": 2.229,
       "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 2.208,
+          "min_ms": 2.053,
+          "max_ms": 2.46
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.229,
+          "min_ms": 1.722,
+          "max_ms": 2.46
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.294,
+          "min_ms": 1.847,
+          "max_ms": 2.61
+        }
+      ],
+      "target_lt_ms": 2.5,
+      "meets_target": true,
+      "stretch_target_lt_ms": 2.5,
+      "meets_stretch_target": true,
+      "round_2_median_ms": 3.302,
+      "round_2_runs": [
         {
           "iterations": 11,
           "median_ms": 3.497,
@@ -769,16 +974,35 @@
           "min_ms": 2.911,
           "max_ms": 3.737
         }
-      ],
-      "target_lt_ms": 4,
-      "meets_target": true,
-      "stretch_target_lt_ms": 2.5,
-      "meets_stretch_target": false
+      ]
     },
     "clone_4k": {
       "profile": "4K source clone (allocation and drop included)",
-      "after_median_ms": 6.593,
+      "after_median_ms": 5.879,
       "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 6.535,
+          "min_ms": 5.696,
+          "max_ms": 11.465
+        },
+        {
+          "iterations": 11,
+          "median_ms": 5.793,
+          "min_ms": 5.46,
+          "max_ms": 10.715
+        },
+        {
+          "iterations": 11,
+          "median_ms": 5.879,
+          "min_ms": 5.7,
+          "max_ms": 7.098
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null,
+      "round_2_median_ms": 6.593,
+      "round_2_runs": [
         {
           "iterations": 11,
           "median_ms": 6.666,
@@ -797,14 +1021,35 @@
           "min_ms": 6.052,
           "max_ms": 8.535
         }
-      ],
-      "target_lt_ms": null,
-      "meets_target": null
+      ]
     },
     "project_1080p_save": {
       "profile": "1080p project save",
-      "after_median_ms": 1.939,
+      "after_median_ms": 1.97,
       "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 1.25,
+          "min_ms": 1.151,
+          "max_ms": 1.786
+        },
+        {
+          "iterations": 11,
+          "median_ms": 1.97,
+          "min_ms": 1.933,
+          "max_ms": 2.082
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.3,
+          "min_ms": 2.237,
+          "max_ms": 2.372
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null,
+      "round_2_median_ms": 1.939,
+      "round_2_runs": [
         {
           "iterations": 11,
           "median_ms": 1.583,
@@ -823,14 +1068,35 @@
           "min_ms": 1.392,
           "max_ms": 2.076
         }
-      ],
-      "target_lt_ms": null,
-      "meets_target": null
+      ]
     },
     "project_1080p_reload": {
       "profile": "1080p project reload",
-      "after_median_ms": 10.584,
+      "after_median_ms": 11.256,
       "after_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 10.543,
+          "min_ms": 7.128,
+          "max_ms": 10.821
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.256,
+          "min_ms": 10.904,
+          "max_ms": 12.36
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.768,
+          "min_ms": 7.378,
+          "max_ms": 12.174
+        }
+      ],
+      "target_lt_ms": null,
+      "meets_target": null,
+      "round_2_median_ms": 10.584,
+      "round_2_runs": [
         {
           "iterations": 11,
           "median_ms": 10.584,
@@ -849,60 +1115,64 @@
           "min_ms": 6.603,
           "max_ms": 14.807
         }
-      ],
-      "target_lt_ms": null,
-      "meets_target": null
+      ]
     }
   },
   "binary_sizes": {
     "winshot_ffi.dll": {
       "before_bytes": 717312,
-      "after_bytes": 505344,
+      "after_bytes": 569856,
       "before_kib": 700.5,
-      "after_kib": 493.5,
-      "sha256": "1b42e095fa01a77b344a5f556153840df52c8646129853bf3d482a69eb9fcb87",
+      "after_kib": 556.5,
+      "sha256": "691238bcda3f6ac8440c7ebc8fcaed7852ec6344fd1d1a45432688c0844f0e41",
       "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
-      "target_lt_bytes": 532480,
-      "meets_target": true,
+      "meets_target": false,
       "round_1_bytes": 597504,
-      "round_1_kib": 583.5
+      "round_1_kib": 583.5,
+      "round_2_bytes": 505344,
+      "round_2_kib": 493.5,
+      "target_max_bytes": 522240
     },
     "winshot_ffi.lib": {
       "before_bytes": 5169748,
-      "after_bytes": 4556128,
+      "after_bytes": 4705562,
       "before_kib": 5048.582031,
-      "after_kib": 4449.34375,
-      "sha256": "e5168ddef595b5a43940b4bf356192b5245157cf21ade88336ad199403a4dd0c",
+      "after_kib": 4595.275391,
+      "sha256": "6f50526b5c0b6ca472aa787ea426fbfe47a7ba383a02279d5b9e4230261c9859",
       "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
       "round_1_bytes": 4978772,
-      "round_1_kib": 4862.082031
+      "round_1_kib": 4862.082031,
+      "round_2_bytes": 4556128,
+      "round_2_kib": 4449.34375
     },
     "winshot_ffi.dll.lib": {
       "before_bytes": 7790,
-      "after_bytes": 7790,
+      "after_bytes": 8334,
       "before_kib": 7.607422,
-      "after_kib": 7.607422,
-      "sha256": "30d734e092f0ceb5a3372d3486a658541e26993e1bcbb9960687f9b09d8289c6",
+      "after_kib": 8.138672,
+      "sha256": "54eafacd7004f849be3f144bedb924d4a228e266ef11f6a3970d5fe7351f6400",
       "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
       "round_1_bytes": 7790,
-      "round_1_kib": 7.607422
+      "round_1_kib": 7.607422,
+      "round_2_bytes": 7790,
+      "round_2_kib": 7.607422
     }
   },
   "build": {
-    "git_parent": "5c7f9d2c42b93fa715cbe4d3868de01504f7c6d3",
+    "git_parent": "9483942a245da8d169a4a328a2a4fdb3b6612426",
     "profile": "release; opt-level=z; png, fdeflate and winshot-kernels opt-level=3; fat LTO; panic=abort; strip=true",
-    "target": "x86_64-pc-windows-msvc",
-    "pe_section_audit": "crates/winshot-ffi/target/round2-dll-headers.txt"
+    "target": "x86_64-pc-windows-msvc"
   },
   "fullGoalComplete": false,
   "remaining_native_parity": [
-    "The rectangular and elliptical stroke APIs match the sampled C# controls. Polygon and polyline joins, saved vertex fits, cloud fills and integration into project flatten remain open.",
-    "The explicit Windows GDI+ resize API matches the sampled C# pixels. The portable resize and seeded mosaic routes continue to use their existing interpolation."
+    "Native ARM64 macOS execution of the shared fixtures and ABI tests is unverified. Cargo checked ARM64 macOS release test targets.",
+    "The exact high-quality filter options require Windows GDI+. The portable interpolation mode is available cross-platform.",
+    "Cloud geometry matches at five decimal places on the sampled C# command lists. Flatten tests check selected pixels with the Rust rasterizer. Exact WPF antialiasing equivalence is unverified."
   ],
   "measurement_notes": [
-    "Round 2 uses three consecutive runs on the same Dell XPS, with the Round 1 workloads and historical figures retained. Each reported time is the median of the three run medians.",
-    "For in-place timings, a fresh clone is prepared before the timer and dropped after it. The clone-inclusive workloads use the original allocation, kernel and drop timing.",
-    "Shared fixture and C# reference coverage applies to the named cases, with no claim about unmeasured competitor performance."
+    "Round 3 uses three consecutive runs of the Round 2 workloads on the Dell XPS. Each reported time is the median of the three run medians.",
+    "In-place timings exclude the input clone and its drop. Clone-inclusive timings include both.",
+    "Wall-time phase timing measured horizontal and vertical blur separately during optimization. Windows Performance Recorder denied hardware profiling access, so no hardware cache-miss counts are reported."
   ],
   "scorecard_validation": {
     "rust_candidate": "passed",
@@ -916,13 +1186,24 @@
       "comparison": "Direct comparison of rounded move coordinates, Bezier control points and endpoints from RevisionCloud.Outline.",
       "evidence": [
         "crates/winshot-core/tests/fixtures/cloud_rectangle_csharp.txt",
-        "crates/winshot-core/tests/fixtures/cloud_ellipse_csharp.txt"
-      ]
+        "crates/winshot-core/tests/fixtures/cloud_ellipse_csharp.txt",
+        "crates/winshot-core/tests/cloud_flatten.rs",
+        "crates/winshot-core/src/document/cloud.rs"
+      ],
+      "additional_stroke_commands": {
+        "polygon": 72,
+        "polyline": 43,
+        "moved": 43,
+        "folded": 50,
+        "docked": 16
+      },
+      "flatten_pixel_tests": 2
     },
     "windows_resampling": {
       "byte_exact_cases": 4,
       "comparison": "GDI+ HighQualityBilinear and HighQualityBicubic against C# System.Drawing, upsample and downsample with mixed alpha.",
-      "evidence": "crates/winshot-core/src/pixels/gdiplus.rs"
+      "evidence": "crates/winshot-core/src/pixels/gdiplus.rs",
+      "seeded_mosaic_byte_exact_cases": 1
     }
   }
 }

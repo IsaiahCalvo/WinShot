@@ -4,8 +4,18 @@ use crate::{Error, Result, geometry::Rect};
 #[allow(unsafe_code)]
 mod gdiplus;
 mod gif;
-#[cfg(windows)]
-pub use gdiplus::WindowsResample;
+#[derive(Clone, Copy, Debug)]
+pub enum WindowsResample {
+    HighQualityBilinear,
+    HighQualityBicubic,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Resample {
+    #[default]
+    Portable,
+    Windows(WindowsResample),
+}
 mod random;
 mod webp;
 pub use gif::GifEncoder;
@@ -121,45 +131,53 @@ impl<'a> View<'a> {
                     read(row1, x0),
                     read(row1, x1),
                 ];
-                if samples[1..].iter().all(|pixel| *pixel == samples[0]) {
-                    let pixel = samples[0];
-                    out.copy_from_slice(if pixel[3] == 0 { &[0; 4] } else { &pixel });
+                let [a, b, c, d] = samples;
+                if a == b && a == c && a == d {
+                    out.copy_from_slice(if a[3] == 0 { &[0; 4] } else { &a });
                     continue;
                 }
-                let weights = [
+                let [wa, wb, wc, wd] = [
                     (1.0 - fx) * (1.0 - fy),
                     fx * (1.0 - fy),
                     (1.0 - fx) * fy,
                     fx * fy,
                 ];
-                let alpha: f64 = samples
-                    .iter()
-                    .zip(weights)
-                    .map(|(p, w)| f64::from(p[3]) * w)
-                    .sum();
-                let mut pixel = [0; 4];
-                if alpha > 0.0 {
-                    for (c, value) in pixel[..3].iter_mut().enumerate() {
-                        *value = (samples
-                            .iter()
-                            .zip(weights)
-                            .map(|(p, w)| f64::from(p[c]) * f64::from(p[3]) * w)
-                            .sum::<f64>()
-                            / alpha)
-                            .round() as u8;
-                    }
-                    pixel[3] = alpha.round() as u8;
-                }
+                let [aa, ab, ac, ad] = [a[3], b[3], c[3], d[3]].map(f64::from);
+                let alpha = aa * wa + ab * wb + ac * wc + ad * wd;
+                let channel = |i: usize| {
+                    ((f64::from(a[i]) * aa * wa
+                        + f64::from(b[i]) * ab * wb
+                        + f64::from(c[i]) * ac * wc
+                        + f64::from(d[i]) * ad * wd)
+                        / alpha)
+                        .round() as u8
+                };
+                let pixel = if alpha > 0.0 {
+                    [channel(0), channel(1), channel(2), alpha.round() as u8]
+                } else {
+                    [0; 4]
+                };
                 out.copy_from_slice(&pixel);
             }
         }
         Ok(output)
     }
 
+    /// Select the portable filter or require the native Windows editor filter.
+    pub fn resize_with(self, width: u32, height: u32, mode: Resample) -> Result<Image> {
+        match mode {
+            Resample::Portable => self.resize(width, height),
+            #[cfg(windows)]
+            Resample::Windows(mode) => self.resize_windows(width, height, mode),
+            #[cfg(not(windows))]
+            Resample::Windows(_) => Err(Error::Unsupported),
+        }
+    }
+
     /// Resample with the same Windows GDI+ modes and pixel offset as the editor.
     #[cfg(windows)]
     pub fn resize_windows(self, width: u32, height: u32, mode: WindowsResample) -> Result<Image> {
-        gdiplus::resize(self, width, height, mode)
+        gdiplus::resize(self, self.bounds(), width, height, mode, false)
     }
 
     pub fn transform(self, turns: u32, flip_x: bool, flip_y: bool) -> Result<Image> {
@@ -286,7 +304,7 @@ impl Image {
 
     fn fast_blur(&mut self, rect: Rect, radius: usize, passes: usize) -> Result<()> {
         let (width, height) = (rect.width as usize, rect.height as usize);
-        let workers = workers_for(width * height * 4, height, 512 * 1024, 8);
+        let workers = workers_for(width * height * 4, height, 512 * 1024, 12);
         winshot_kernels::blur(
             &mut self.data,
             self.width as usize * 4,
@@ -376,6 +394,20 @@ impl Image {
     }
 
     pub fn pixelate(&mut self, rect: Rect, cell: u32, seed: Option<i32>) -> Result<()> {
+        self.pixelate_with(rect, cell, seed, Resample::Portable)
+    }
+
+    /// Select the sampling mode for the seeded mosaic.
+    pub fn pixelate_with(
+        &mut self,
+        rect: Rect,
+        cell: u32,
+        seed: Option<i32>,
+        mode: Resample,
+    ) -> Result<()> {
+        if !matches!(mode, Resample::Portable) && seed.is_none() {
+            return Err(Error::InvalidInput);
+        }
         if cell == 0 {
             return Err(Error::InvalidInput);
         }
@@ -391,16 +423,27 @@ impl Image {
                     .round_ties_even()
                     .max(1.0) as u32
             };
-            let crop = self.view().subview(r)?;
             let (w, h) = (dimension(r.width), dimension(r.height));
-            let mut small = crop.resize(w, h)?;
+            let mut small = match mode {
+                Resample::Portable => self.view().subview(r)?.resize(w, h)?,
+                #[cfg(windows)]
+                Resample::Windows(mode) => gdiplus::resize(self.view(), r, w, h, mode, true)?,
+                #[cfg(not(windows))]
+                Resample::Windows(_) => return Err(Error::Unsupported),
+            };
             let mut rng = random::SeededRandom::new(seed);
             for pixel in small.data.chunks_exact_mut(4) {
                 let shift = rng.next(-26, 27);
-                for c in (0..3).rev() {
-                    pixel[c] =
-                        (i32::from(pixel[c]) + shift + rng.next(-12, 13)).clamp(0, 255) as u8;
-                }
+                let mut jitter = |channel: u8| {
+                    (i32::from(channel) + shift + rng.next(-12, 13)).clamp(0, 255) as u8
+                };
+                pixel[2] = jitter(pixel[2]);
+                pixel[1] = jitter(pixel[1]);
+                pixel[0] = jitter(pixel[0]);
+            }
+            #[cfg(windows)]
+            if matches!(mode, Resample::Windows(_)) {
+                return gdiplus::paint_mosaic(self, r, &mut small);
             }
             let span = r.width as usize;
             // The nearest-neighbor source index is monotonic. Record each
@@ -414,26 +457,28 @@ impl Image {
             let y0 = r.y as usize;
             let height = r.height as usize;
             let target = &mut self.data[y0 * stride..(y0 + height) * stride];
-            let workers = workers_for(span * height * 4, height, 2 * 1024 * 1024, 8);
+            let workers = workers_for(span * height * 4, height, 2 * 1024 * 1024, 6);
             let rows = height.div_ceil(workers);
             let paint = |part: &mut [u8], top| {
-                let mut wide_row = vec![0; x1 - x0];
                 let mut previous = usize::MAX;
+                let mut expanded = &[][..];
                 for (index, row) in part.chunks_exact_mut(stride).enumerate() {
                     let y = top + index;
                     let sy = ((2 * y as u64 + 1) * u64::from(h) / (2 * height as u64)) as usize;
                     let dst = &mut row[x0..x1];
-                    if sy != previous {
-                        let (src, _) = small.view().row(sy).as_chunks::<4>();
-                        let (dst, _) = wide_row.as_chunks_mut::<4>();
-                        let mut start = 0;
-                        for (&pixel, &end) in src.iter().zip(&columns) {
-                            dst[start..end].fill(pixel);
-                            start = end;
-                        }
-                        previous = sy;
+                    if sy == previous {
+                        dst.copy_from_slice(expanded);
+                        continue;
                     }
-                    dst.copy_from_slice(&wide_row);
+                    let (src, _) = small.view().row(sy).as_chunks::<4>();
+                    let (pixels, _) = dst.as_chunks_mut::<4>();
+                    let mut start = 0;
+                    for (&pixel, &end) in src.iter().zip(&columns) {
+                        pixels[start..end].fill(pixel);
+                        start = end;
+                    }
+                    expanded = dst;
+                    previous = sy;
                 }
             };
             if workers == 1 {

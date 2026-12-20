@@ -21,6 +21,7 @@
 namespace ws {
 namespace {
 constexpr UINT Rate = 60, AudioRate = 48000;
+constexpr UINT VideoSlots = 6;
 constexpr LONGLONG Units = 10000000;
 constexpr UINT Channels = 2, Block = Channels * sizeof(short);
 constexpr auto HudClass = L"WinShotX.Native.Recorder";
@@ -101,11 +102,37 @@ bool HardwareEncoder(IMFSinkWriter* writer, DWORD stream, ID3D11Device* gpu) {
     return false;
 }
 
-struct SampleReturned final : Microsoft::WRL::RuntimeClass<
+struct VideoSlotsAvailable final : Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMFVideoSampleAllocatorNotify> {
-    Handle available{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
+    SRWLOCK lock = SRWLOCK_INIT;
+    CONDITION_VARIABLE changed = CONDITION_VARIABLE_INIT;
+    UINT available = VideoSlots;
+
+    HRESULT Acquire() {
+        AcquireSRWLockExclusive(&lock);
+        // The allocator returns a credit only after the sink releases its sample.
+        // Keep the producer asleep while every surface is in use.
+        const auto deadline = GetTickCount64() + 2000;
+        while (!available) {
+            const auto now = GetTickCount64();
+            if (now >= deadline ||
+                !SleepConditionVariableSRW(&changed, &lock, static_cast<DWORD>(deadline - now), 0)) {
+                const auto error = now >= deadline ? ERROR_TIMEOUT : GetLastError();
+                if (available) break;
+                ReleaseSRWLockExclusive(&lock);
+                return HRESULT_FROM_WIN32(error);
+            }
+        }
+        --available;
+        ReleaseSRWLockExclusive(&lock);
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE NotifyRelease() override {
-        return SetEvent(available.value) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+        AcquireSRWLockExclusive(&lock);
+        const bool wake = available++ == 0;
+        ReleaseSRWLockExclusive(&lock);
+        if (wake) WakeConditionVariable(&changed);
+        return S_OK;
     }
 };
 struct WriterCompletion final : Microsoft::WRL::RuntimeClass<
@@ -127,7 +154,7 @@ struct Encoder {
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator;
     ComPtr<ID3D11VideoProcessor> processor;
     ComPtr<IMFDXGIDeviceManager> manager;
-    ComPtr<SampleReturned> sampleReturned;
+    ComPtr<VideoSlotsAvailable> videoSlots;
     ComPtr<IMFVideoSampleAllocatorEx> allocator;
     ComPtr<WriterCompletion> completion;
     struct OutputView {
@@ -183,12 +210,13 @@ struct Encoder {
         Check(MFCreateAttributes(&pool, 2));
         Check(pool->SetUINT32(MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT));
         Check(pool->SetUINT32(MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET));
-        Check(allocator->InitializeSampleAllocatorEx(8, 24, pool.Get(), input.Get()));
-        sampleReturned = Microsoft::WRL::Make<SampleReturned>();
-        if (!sampleReturned || !sampleReturned->available) Check(E_OUTOFMEMORY);
+        Check(allocator->InitializeSampleAllocatorEx(VideoSlots, VideoSlots, pool.Get(), input.Get()));
+        outputViews.reserve(VideoSlots);
+        videoSlots = Microsoft::WRL::Make<VideoSlotsAvailable>();
+        if (!videoSlots) Check(E_OUTOFMEMORY);
         ComPtr<IMFVideoSampleAllocatorCallback> release;
         Check(allocator.As(&release));
-        Check(release->SetCallback(sampleReturned.Get()));
+        Check(release->SetCallback(videoSlots.Get()));
         Check(writer->AddStream(output.Get(), &stream));
         Check(writer->SetInputMediaType(stream, input.Get(), nullptr));
         if (audio) {
@@ -220,12 +248,8 @@ struct Encoder {
     void Frame(ID3D11VideoProcessorInputView* input, UINT64 index) {
         ComPtr<IMFSample> sample;
         const auto wait = Now();
-        for (;;) {
-            const auto hr = allocator->AllocateSample(&sample);
-            if (hr != MF_E_SAMPLEALLOCATOR_EMPTY) { Check(hr); break; }
-            if (Milliseconds(wait) > 2000 || WaitForSingleObject(sampleReturned->available.value, 2000) != WAIT_OBJECT_0)
-                Check(hr);
-        }
+        Check(videoSlots->Acquire());
+        Check(allocator->AllocateSample(&sample));
         if (profile) profile->sampleAllocateMs += Milliseconds(wait);
         ComPtr<IMFMediaBuffer> buffer;
         Check(sample->GetBufferByIndex(0, &buffer));

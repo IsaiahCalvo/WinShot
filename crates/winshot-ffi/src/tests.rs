@@ -274,3 +274,39 @@ fn ffi_native_renderer_receives_utf8_canvas_and_propagates_failures() {
         winshot_project_free(project);
     }
 }
+
+#[test]
+fn ffi_resize_and_mosaic_sampling_are_explicit() {
+    let original = [23, 17, 61, 192].repeat(12);
+    let input = input_bgra(&original, 4, 3);
+    let area = Rect {
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 3,
+    };
+    let mut output = Raster {
+        width: 0,
+        height: 0,
+        stride: 0,
+        buffer: EMPTY,
+    };
+    let expected_native = if cfg!(windows) { 0 } else { 3 };
+    unsafe {
+        assert_eq!(
+            winshot_pixels_transform_with(input, area, 2, 2, 0, 0, 9, &mut output),
+            1
+        );
+        assert_eq!(
+            winshot_pixels_transform_with(input, area, 2, 2, 0, 0, 2, &mut output),
+            expected_native
+        );
+        winshot_buffer_free(output.buffer);
+        output.buffer = EMPTY;
+        assert_eq!(
+            winshot_pixels_seeded_mosaic(input, area, 2, 42, 1, &mut output),
+            expected_native
+        );
+        winshot_buffer_free(output.buffer);
+    }
+}

@@ -92,21 +92,67 @@ pub unsafe extern "C" fn winshot_pixels_transform(
     flips: u32,
     out: *mut Raster,
 ) -> i32 {
+    unsafe { winshot_pixels_transform_with(image, area, width, height, turns, flips, 0, out) }
+}
+
+fn resample(value: u32) -> Result<pixels::Resample> {
+    use pixels::{Resample, WindowsResample};
+    match value {
+        0 => Ok(Resample::Portable),
+        1 => Ok(Resample::Windows(WindowsResample::HighQualityBilinear)),
+        2 => Ok(Resample::Windows(WindowsResample::HighQualityBicubic)),
+        _ => Err(Error::InvalidInput),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_pixels_transform_with(
+    image: Bgra,
+    area: Rect,
+    width: u32,
+    height: u32,
+    turns: u32,
+    flips: u32,
+    sampling: u32,
+    out: *mut Raster,
+) -> i32 {
     status(|| {
         let out = destination(out)?;
         let view = unsafe { view(image)? };
         if turns > 3 || flips > 3 {
             return Err(Error::InvalidInput);
         }
+        let sampling = resample(sampling)?;
         let mut image = view.crop(area)?;
         if width != 0 || height != 0 {
-            image = image.view().resize(width, height)?;
+            image = image.view().resize_with(width, height, sampling)?;
         }
         if turns != 0 || flips != 0 {
             image = image
                 .view()
                 .transform(turns, flips & 1 != 0, flips & 2 != 0)?;
         }
+        unsafe {
+            write(out, raster(image));
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_pixels_seeded_mosaic(
+    image: Bgra,
+    area: Rect,
+    cell: u32,
+    seed: i32,
+    sampling: u32,
+    out: *mut Raster,
+) -> i32 {
+    status(|| {
+        let out = destination(out)?;
+        let view = unsafe { view(image)? };
+        let mut image = view.crop(view.bounds())?;
+        image.pixelate_with(area, cell, Some(seed), resample(sampling)?)?;
         unsafe {
             write(out, raster(image));
         }

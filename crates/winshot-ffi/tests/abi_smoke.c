@@ -22,6 +22,17 @@ int main(void) {
     const int matches = decoded.width == 2 && decoded.height == 1 && decoded.stride == sizeof pixels
         && decoded.buffer.len == sizeof pixels && memcmp(decoded.buffer.data, pixels, sizeof pixels) == 0;
     winshot_buffer_free(decoded.buffer);
-    return matches ? 0 : 6;
+    if (!matches) return 6;
+
+    const winshot_rect area = {0, 0, 2, 1};
+#if defined(_WIN32)
+    const uint32_t sampling = WINSHOT_RESAMPLE_WINDOWS_BICUBIC;
+#else
+    const uint32_t sampling = WINSHOT_RESAMPLE_PORTABLE;
+#endif
+    if (winshot_pixels_transform_with(first, area, 1, 1, 0, 0, sampling, &decoded) != WINSHOT_OK) return 7;
+    const int resized = decoded.width == 1 && decoded.height == 1 && decoded.buffer.len == 4;
+    winshot_buffer_free(decoded.buffer);
+    return resized ? 0 : 8;
 }
 

@@ -1,5 +1,3 @@
-use std::mem::MaybeUninit;
-
 #[cfg(target_arch = "x86_64")]
 #[path = "fast_blur_x86.rs"]
 mod x86;
@@ -32,86 +30,95 @@ pub fn blur(
     assert!(top <= image.len() / stride && height <= image.len() / stride - top);
     let rows = height.div_ceil(workers);
     let row_bytes = width * 4;
-    let mut scratch = Vec::with_capacity(width * height * 4);
     let offset = x * 4;
     let horizontal = Reciprocals::new(width, radius);
     let vertical = Reciprocals::new(height, radius);
-    let source = View {
-        data: image,
-        stride,
-    };
-    let pending = &mut scratch.spare_capacity_mut()[..row_bytes * height];
-    let populate = |part: &mut [MaybeUninit<u8>], first_row| {
-        let mut row = vec![0; row_bytes];
-        let mut previous: &[u8] = &[];
-        for (y, dst) in part.chunks_exact_mut(row_bytes).enumerate() {
-            let src = &source.row(first_row + y)[offset..offset + row_bytes];
-            if src != previous {
-                across_row(src, &mut row, &horizontal);
-                previous = src;
+    let count = height.div_ceil(rows);
+    let bands: Vec<_> = (0..count)
+        .map(|_| std::sync::RwLock::new(Band::default()))
+        .collect();
+    let ready = std::sync::Barrier::new(count);
+    let target = &mut image[top * stride..(top + height) * stride];
+    let run = |part: &mut [u8], index: usize| {
+        let start = index * rows;
+        let part_rows = part.len() / stride;
+        let halo_start = start.saturating_sub(vertical.radius);
+        let halo_end = (start + part_rows + vertical.radius).min(height);
+        let needed = &bands[halo_start / rows..halo_end.div_ceil(rows)];
+        let mut guards = Vec::with_capacity(needed.len());
+        for _ in 0..passes {
+            bands[index].write().unwrap().populate(
+                View { data: part, stride },
+                offset,
+                0,
+                part_rows,
+                &horizontal,
+            );
+            ready.wait();
+            guards.extend(needed.iter().map(|band| band.read().unwrap()));
+            let mut source = Vec::with_capacity(needed.len() * rows);
+            for band in &guards {
+                source.extend(band.indices.iter().map(|&i| &band.data[i..i + row_bytes]));
             }
-            dst.write_copy_of_slice(&row);
+            down_rows(
+                &source,
+                halo_start / rows * rows,
+                part,
+                start,
+                offset,
+                stride,
+                row_bytes,
+                &vertical,
+            );
+            // Drop all readers before any worker starts writing the next pass.
+            guards.clear();
+            ready.wait();
         }
     };
     std::thread::scope(|scope| {
-        let (first, rest) = pending.split_at_mut(rows * row_bytes);
-        for (i, part) in rest.chunks_mut(rows * row_bytes).enumerate() {
-            let populate = &populate;
-            scope.spawn(move || populate(part, top + (i + 1) * rows));
+        let (first, rest) = target.split_at_mut(rows * stride);
+        for (index, part) in rest.chunks_mut(rows * stride).enumerate() {
+            let run = &run;
+            scope.spawn(move || run(part, index + 1));
         }
-        populate(first, top);
+        run(first, 0);
     });
-    // Each part writes its entire slice, and the scope joins all parts here.
-    #[allow(unsafe_code)]
-    unsafe {
-        scratch.set_len(row_bytes * height)
-    };
+}
 
-    for pass in 0..passes {
-        let source = View {
-            data: image,
-            stride,
-        };
-        let scratch = &mut scratch;
-        if pass == 0 {
-            // The first horizontal pass initialized the workspace above.
-        } else if workers == 1 {
-            across_rows(source, scratch, offset, top, row_bytes, &horizontal);
-        } else {
-            std::thread::scope(|scope| {
-                let (first, rest) = scratch.split_at_mut(rows * row_bytes);
-                for (i, part) in rest.chunks_mut(rows * row_bytes).enumerate() {
-                    let scale = &horizontal;
-                    scope.spawn(move || {
-                        across_rows(source, part, offset, top + (i + 1) * rows, row_bytes, scale)
-                    });
+#[derive(Default)]
+struct Band {
+    data: Vec<u8>,
+    indices: Vec<usize>,
+}
+
+impl Band {
+    fn populate(
+        &mut self,
+        source: View<'_>,
+        offset: usize,
+        top: usize,
+        rows: usize,
+        scale: &Reciprocals,
+    ) {
+        let bytes = scale.values.len() * 4;
+        self.data
+            .reserve((rows * bytes).saturating_sub(self.data.len()));
+        self.indices.clear();
+        self.indices.reserve(rows);
+        let mut previous = &[][..];
+        let mut index = 0;
+        for y in top..top + rows {
+            let row = &source.row(y)[offset..offset + bytes];
+            if row != previous {
+                index = self.indices.last().map_or(0, |i| i + bytes);
+                let end = index + bytes;
+                if end > self.data.len() {
+                    self.data.resize(end, 0);
                 }
-                across_rows(source, first, offset, top, row_bytes, &horizontal);
-            });
-        }
-        let target = &mut image[top * stride..(top + height) * stride];
-        if workers == 1 {
-            down_rows(scratch, target, 0, offset, stride, row_bytes, &vertical);
-        } else {
-            let scratch: &[u8] = scratch;
-            std::thread::scope(|scope| {
-                let (first, rest) = target.split_at_mut(rows * stride);
-                for (i, part) in rest.chunks_mut(rows * stride).enumerate() {
-                    let scale = &vertical;
-                    scope.spawn(move || {
-                        down_rows(
-                            scratch,
-                            part,
-                            (i + 1) * rows,
-                            offset,
-                            stride,
-                            row_bytes,
-                            scale,
-                        )
-                    });
-                }
-                down_rows(scratch, first, 0, offset, stride, row_bytes, &vertical);
-            });
+                across_row(row, &mut self.data[index..end], scale);
+                previous = row;
+            }
+            self.indices.push(index);
         }
     }
 }
@@ -148,32 +155,6 @@ fn store(p: &mut [u8], value: u64, scale: u32) {
     p[3] = avg(48);
 }
 
-fn across_rows(
-    source: View<'_>,
-    target: &mut [u8],
-    offset: usize,
-    top: usize,
-    bytes: usize,
-    scale: &Reciprocals,
-) {
-    let mut previous_input: &[u8] = &[];
-    let mut remaining = target;
-    let mut previous_output: &[u8] = &[];
-    for y in top..top + remaining.len() / bytes {
-        let (dst, tail) = remaining.split_at_mut(bytes);
-        remaining = tail;
-        let src = &source.row(y)[offset..offset + bytes];
-        if src == previous_input {
-            dst.copy_from_slice(previous_output);
-            previous_output = dst;
-            continue;
-        }
-        previous_input = src;
-        across_row(src, dst, scale);
-        previous_output = dst;
-    }
-}
-
 #[inline]
 fn across_row(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
     #[cfg(target_arch = "x86_64")]
@@ -196,7 +177,8 @@ fn across_row(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
 }
 
 fn down_rows(
-    source: &[u8],
+    source: &[&[u8]],
+    source_top: usize,
     target: &mut [u8],
     top: usize,
     offset: usize,
@@ -207,13 +189,17 @@ fn down_rows(
     let r = scale.radius;
     let height = scale.values.len();
     // Keep the running sums and the three hot row segments in L1.
-    const TILE: usize = 256 * 4;
+    const TILE: usize = 128 * 4;
     let rows = target.len() / stride;
+    #[cfg(target_arch = "x86_64")]
+    let mean = x86::Mean::new(2 * r + 1);
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = std::arch::is_x86_feature_detected!("avx2");
     for left in (0..bytes).step_by(TILE) {
         let span = TILE.min(bytes - left);
         let mut sums = [0u64; TILE / 4];
         let sums = &mut sums[..span / 4];
-        let row = |y| &source[y * bytes + left..y * bytes + left + span];
+        let row = |y: usize| &source[y - source_top][left..left + span];
         for y in top.saturating_sub(r)..=(top + r).min(height - 1) {
             for (sum, input) in sums.iter_mut().zip(row(y).chunks_exact(4)) {
                 *sum += expand(input);
@@ -228,9 +214,10 @@ fn down_rows(
             remaining = tail;
             let start = offset + left;
             let outputs = &mut out[start..start + span];
-            let add = (y + r + 1 < height).then(|| row(y + r + 1));
-            let remove = (y >= r).then(|| row(y - r));
-            let unchanged = matches!((add, remove), (Some(a), Some(b)) if a == b);
+            let add = (y + 1 < top + rows && y + r + 1 < height).then(|| row(y + r + 1));
+            let remove = (y + 1 < top + rows && y >= r).then(|| row(y - r));
+            let unchanged =
+                matches!((add, remove), (Some(a), Some(b)) if a.as_ptr() == b.as_ptr() || a == b);
             if unchanged && reusable {
                 outputs.copy_from_slice(previous);
                 previous = outputs;
@@ -238,7 +225,12 @@ fn down_rows(
             }
             if let (Some(add), Some(remove)) = (add, remove) {
                 #[cfg(target_arch = "x86_64")]
-                let done = x86::vertical_row(sums, outputs, add, remove, 2 * r + 1);
+                let done = if avx2 {
+                    // The CPU and OS support AVX2 state for this thread.
+                    unsafe { x86::vertical_row_avx2(sums, outputs, add, remove, &mean) }
+                } else {
+                    x86::vertical_row(sums, outputs, add, remove, &mean)
+                };
                 #[cfg(not(target_arch = "x86_64"))]
                 let done = 0;
                 for (((out, sum), add), remove) in outputs[done * 4..]
