@@ -191,9 +191,13 @@ def main():
             else:
                 if not checkpoint:
                     raise ValueError("record the baseline before evaluating candidates")
+                # Discovered builds still inform the scorecard. An explicit
+                # submission only advances the named platform checkpoints.
+                submitted = {result.split("=", 1)[0] for result in args.result}
                 proposed = {
                     platform: snapshot(report, score["candidate_observations"][platform])
                     for platform, report in results.items() if report is not None
+                    and (not submitted or platform in submitted)
                 }
                 findings = assess(checkpoint, proposed)
                 if not proposed or any(not (row["checks"] or row["passed_features"]) for row in proposed.values()):

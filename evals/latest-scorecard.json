@@ -14,15 +14,13 @@
   "conformance": {
     "rust": {
       "status": "blocked",
-      "passed": 29,
+      "passed": 50,
       "required": 102,
       "counts": {
-        "missing": 73,
-        "pass": 29
+        "missing": 52,
+        "pass": 50
       },
       "outstanding": {
-        "CAP-005": "missing",
-        "CAP-017": "missing",
         "EDT-003": "missing",
         "EDT-004": "missing",
         "EDT-005": "missing",
@@ -71,29 +69,10 @@
         "EDT-051": "missing",
         "EDT-052": "missing",
         "EDT-053": "missing",
-        "EDT-054": "missing",
-        "EDT-056": "missing",
         "EDT-057": "missing",
-        "EDT-059": "missing",
         "EDT-060": "missing",
         "EDT-061": "missing",
-        "EDT-066": "missing",
-        "GIF-008": "missing",
-        "HIS-002": "missing",
-        "HIS-003": "missing",
-        "MSR-001": "missing",
-        "MSR-004": "missing",
-        "OCR-003": "missing",
-        "OCR-004": "missing",
-        "OCR-005": "missing",
-        "OS-010": "missing",
-        "OS-011": "missing",
-        "SCR-012": "missing",
-        "SET-001": "missing",
-        "SET-009": "missing",
-        "VID-002": "missing",
-        "VID-003": "missing",
-        "VID-007": "missing"
+        "VID-002": "missing"
       }
     },
     "windows": {
@@ -488,10 +467,11 @@
     },
     "macos": {
       "status": "blocked",
-      "passed": 0,
+      "passed": 11,
       "required": 380,
       "counts": {
-        "missing": 380
+        "missing": 369,
+        "pass": 11
       },
       "outstanding": {
         "BRW-001": "missing",
@@ -657,8 +637,6 @@
         "CLR-001": "missing",
         "CLR-002": "missing",
         "CLR-003": "missing",
-        "CLR-004": "missing",
-        "CLR-005": "missing",
         "CLR-006": "missing",
         "CLR-007": "missing",
         "CLR-008": "missing",
@@ -727,9 +705,7 @@
         "EDT-062": "missing",
         "EDT-063": "missing",
         "EDT-064": "missing",
-        "EDT-065": "missing",
         "EDT-066": "missing",
-        "EDT-067": "missing",
         "EDT-068": "missing",
         "EDT-069": "missing",
         "GIF-001": "missing",
@@ -737,7 +713,6 @@
         "GIF-003": "missing",
         "GIF-004": "missing",
         "GIF-005": "missing",
-        "GIF-006": "missing",
         "GIF-007": "missing",
         "GIF-008": "missing",
         "GIF-009": "missing",
@@ -764,7 +739,6 @@
         "OCR-003": "missing",
         "OCR-004": "missing",
         "OCR-005": "missing",
-        "OCR-006": "missing",
         "OCR-007": "missing",
         "OCR-008": "missing",
         "OCR-009": "missing",
@@ -818,7 +792,6 @@
         "QAC-021": "missing",
         "REC-001": "missing",
         "REC-002": "missing",
-        "REC-003": "missing",
         "REC-004": "missing",
         "REC-005": "missing",
         "REC-006": "missing",
@@ -840,13 +813,9 @@
         "REC-022": "missing",
         "REC-023": "missing",
         "REC-024": "missing",
-        "SCR-001": "missing",
-        "SCR-002": "missing",
-        "SCR-003": "missing",
         "SCR-004": "missing",
         "SCR-005": "missing",
         "SCR-006": "missing",
-        "SCR-007": "missing",
         "SCR-008": "missing",
         "SCR-009": "missing",
         "SCR-010": "missing",
@@ -1035,8 +1004,7 @@
       "metrics": {
         "size": {
           "status": "blocked",
-          "reason": "candidate: metric absent",
-          "reference_exact": "7266713"
+          "reason": "benchmark environments differ"
         },
         "startup": {
           "status": "blocked",
@@ -1072,7 +1040,8 @@
         },
         "feature_parity": {
           "status": "blocked",
-          "reason": "candidate: feature coverage audit absent or incomplete; reference: feature coverage audit absent or incomplete"
+          "reason": "reference: feature coverage audit absent or incomplete",
+          "candidate_exact": "55/19"
         }
       }
     },
@@ -1081,9 +1050,15 @@
       "platform": "macos",
       "metrics": {
         "size": {
-          "status": "blocked",
-          "reason": "candidate: metric absent",
-          "reference_exact": "76937596"
+          "status": "pass",
+          "ratio_exact": "76937596/2087069",
+          "candidate_exact": "2087069",
+          "reference_exact": "76937596",
+          "change": "improved",
+          "unit": "bytes",
+          "statistic": "total",
+          "profile": "macos-app-bundle-logical",
+          "remaining_factor": 1.0
         },
         "startup": {
           "status": "blocked",
@@ -1119,7 +1094,8 @@
         },
         "feature_parity": {
           "status": "blocked",
-          "reason": "candidate: feature coverage audit absent or incomplete; reference: feature coverage audit absent or incomplete"
+          "reason": "reference: feature coverage audit absent or incomplete",
+          "candidate_exact": "55/19"
         }
       }
     },
@@ -1129,8 +1105,7 @@
       "metrics": {
         "size": {
           "status": "blocked",
-          "reason": "candidate: metric absent",
-          "reference_exact": "1589625"
+          "reason": "workload profiles differ"
         },
         "startup": {
           "status": "blocked",
@@ -1166,7 +1141,8 @@
         },
         "feature_parity": {
           "status": "blocked",
-          "reason": "candidate: feature coverage audit absent or incomplete; reference: feature coverage audit absent or incomplete"
+          "reason": "reference: feature coverage audit absent or incomplete",
+          "candidate_exact": "55/19"
         }
       }
     }
@@ -1179,11 +1155,12 @@
   },
   "versions": {
     "candidate": {
-      "rust-m4": "WinShot X shared Rust core on Apple M4",
+      "rust-m4": "WinShot X shared Rust core Round 5 on Apple M4",
       "macos-m4-kernels": "WinShot X macOS M4 Kernel Lab Round 4",
+      "macos-m4-matched": "WinShot X macOS M4 matched endpoints",
       "macos-rc5": "WinShot X macOS RC5",
-      "macos": "WinShot X macOS Rust-linked (6d9531f)",
-      "rust": "0.1.0-rust-core-round-4",
+      "macos": "WinShot X macOS RC5 on Apple M3",
+      "rust": "0.1.0-rust-core-round-5",
       "windows-desktop-v1.7.0": "WinShot X Windows desktop v1.7.0",
       "windows-native-v7": "WinShot X Native Windows v7",
       "windows": "WinShot X Native Windows Wave 4"
@@ -1211,7 +1188,7 @@
       "remaining_factor": 2.9375,
       "release": "v1.6.2",
       "reference_release": "v22.5.0",
-      "evidence": "artifacts/evals/windows-competitors/baseline.json"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
     },
     "winshotx.com": {
       "status": "fail",
@@ -1225,7 +1202,7 @@
       "remaining_factor": 199.0442,
       "release": "v1.6.2",
       "reference_release": "v0.6.4",
-      "evidence": "artifacts/evals/windows-competitors/baseline.json"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
     }
   },
   "live_baselines": {
@@ -1440,8 +1417,54 @@
         "The capture timings use the screencapture command. The UI measurement ends at process detection.",
         "Component sizes use logical bytes. Preview is listed separately. Recording frame rate is approximate."
       ],
+      "matched_endpoint_run": {
+        "schema_version": 1,
+        "product": "macos-apple-screenshot",
+        "platform": "macos",
+        "version": "Built in to macOS 26.3",
+        "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
+        "observations": {
+          "full_1080p_png_median": {
+            "unit": "ms",
+            "statistic": "median",
+            "profile": "macos-screencapture-full-display-1080p-png",
+            "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow",
+            "valid": true,
+            "direction": "lower",
+            "value_exact": "6343/50"
+          },
+          "full_1080p_png_p95": {
+            "unit": "ms",
+            "statistic": "p95",
+            "profile": "macos-screencapture-full-display-1080p-png",
+            "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow",
+            "valid": true,
+            "direction": "lower",
+            "value_exact": "2673/20"
+          },
+          "region_800x600_png_median": {
+            "unit": "ms",
+            "statistic": "median",
+            "profile": "macos-screencapture-800x600-region-png",
+            "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow",
+            "valid": true,
+            "direction": "lower",
+            "value_exact": "759/10"
+          },
+          "region_800x600_png_p95": {
+            "unit": "ms",
+            "statistic": "p95",
+            "profile": "macos-screencapture-800x600-region-png",
+            "evidence": "Mac mini M4 matched-endpoint handoff; live Apple screencapture, 30 trials per workflow",
+            "valid": true,
+            "direction": "lower",
+            "value_exact": "79"
+          }
+        },
+        "trials_per_workflow": 30
+      },
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/macos-apple-screenshot.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-apple-screenshot.json"
       ]
     },
     "cleanshot-x": {
@@ -1508,7 +1531,7 @@
         }
       },
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/macos-cleanshot.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-cleanshot.json"
       ]
     },
     "shottr": {
@@ -1632,7 +1655,7 @@
         "No video or GIF editor"
       ],
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/macos-shottr.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/macos-shottr.json"
       ]
     },
     "winshot-x": {
@@ -1802,7 +1825,7 @@
       },
       "architecture": "x64",
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
       ]
     },
     "sharex": {
@@ -1971,7 +1994,7 @@
       },
       "architecture": "x64",
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
       ]
     },
     "winshotx.com": {
@@ -2051,7 +2074,7 @@
       },
       "architecture": "Tauri/WebView2",
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/windows-competitors.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-competitors.json"
       ]
     },
     "windows-snipping-tool": {
@@ -2175,7 +2198,7 @@
         "Expanded logical file lengths. NTFS allocation, compression and package staging overhead are excluded."
       ],
       "sources": [
-        "C:/Users/icalvo/winshot/evals/competitors/windows-snipping-tool.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/competitors/windows-snipping-tool.json"
       ]
     },
     "winshot-x-probe": {
@@ -2328,7 +2351,7 @@
         "h264_submitted_frames": 300
       },
       "sources": [
-        "C:/Users/icalvo/winshot/evals/macos-native-probe.json"
+        "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/evals/macos-native-probe.json"
       ]
     }
   },
@@ -3765,6 +3788,128 @@
           }
         }
       },
+      "WinShot X macOS M4 matched endpoints": {
+        "version": "WinShot X macOS M4 matched endpoints",
+        "metrics": {
+          "dmg_download": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "editor_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size": {
+            "candidate_exact": "97456",
+            "reference_exact": "5947776",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "pass",
+            "ratio_exact": "371736/6091",
+            "ratio": 61.0304,
+            "remaining_factor": 1.0,
+            "target_exact": "2973888/5"
+          },
+          "expanded_size": {
+            "candidate_exact": "1863549",
+            "reference_exact": "7266713",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "below-target",
+            "ratio_exact": "7266713/1863549",
+            "ratio": 3.8994,
+            "remaining_factor": 2.5645,
+            "target_exact": "7266713/10"
+          },
+          "full_1080p_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_drops": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_frames": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "candidate_exact": "33/1000000",
+            "reference_exact": "9/50000",
+            "unit": "core_percent",
+            "reference_unit": "core_percent",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "idle_footprint": {
+            "candidate_exact": "11960968",
+            "reference_exact": "61817744",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "below-target",
+            "ratio_exact": "7727218/1495121",
+            "ratio": 5.1683,
+            "remaining_factor": 1.9349,
+            "target_exact": "30908872/5"
+          },
+          "idle_footprint_60s": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launch_to_pid": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "launchservices_checkin": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_exact_runs": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_lines": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
       "WinShot X macOS RC5": {
         "version": "WinShot X macOS RC5",
         "metrics": {
@@ -3847,8 +3992,16 @@
         }
       },
       "candidate": {
-        "version": "WinShot X macOS Rust-linked (6d9531f)",
+        "version": "WinShot X macOS RC5 on Apple M3",
         "metrics": {
+          "allocated_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "compiler_warnings": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "dmg_download": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
@@ -3862,8 +4015,12 @@
             "reason": "one or both observations absent or unvalidated"
           },
           "expanded_size": {
+            "candidate_exact": "2087069",
+            "reference_exact": "7266713",
+            "unit": "bytes",
+            "reference_unit": "bytes",
             "status": "blocked",
-            "reason": "one or both observations absent or unvalidated"
+            "reason": "workload profiles or machines differ"
           },
           "h264_4k_encode_cpu": {
             "status": "blocked",
@@ -3873,33 +4030,33 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
+          "h264_4k_encode_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "h264_frames": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "idle_cpu": {
-            "candidate_exact": "3/25000",
+            "candidate_exact": "0",
             "reference_exact": "9/50000",
             "unit": "core_percent",
             "reference_unit": "core_percent",
             "status": "blocked",
             "reason": "workload profiles or machines differ"
           },
-          "idle_cpu_second_60s": {
+          "idle_cpu_first_60s": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "idle_footprint": {
-            "candidate_exact": "282/25",
+            "candidate_exact": "11748120",
             "reference_exact": "61817744",
-            "unit": "MiB",
+            "unit": "bytes",
             "reference_unit": "bytes",
             "status": "blocked",
             "reason": "workload profiles or machines differ"
-          },
-          "idle_footprint_first_60s": {
-            "status": "blocked",
-            "reason": "one or both observations absent or unvalidated"
           },
           "launch_to_pid": {
             "status": "blocked",
@@ -3909,7 +4066,23 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
+          "ocr_12_line_exact_runs": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "ocr_12_line_latency": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_12_line_latency_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -3921,11 +4094,11 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "signed_bundle_size": {
+          "warm_editor_draw": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "warm_editor_draw": {
+          "winshot_editor_warm_visible": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -3965,10 +4138,8 @@
             "reference_exact": "76937596",
             "unit": "bytes",
             "reference_unit": "bytes",
-            "status": "diagnostic",
-            "ratio_exact": "76937596/168331",
-            "ratio": 457.0614,
-            "reason": "probe bundle has prototype feature scope"
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
           },
           "h264_burst_cpu": {
             "status": "blocked",
@@ -4109,6 +4280,107 @@
           }
         }
       },
+      "WinShot X macOS M4 matched endpoints": {
+        "version": "WinShot X macOS M4 matched endpoints",
+        "metrics": {
+          "allocated_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "candidate_exact": "1863549",
+            "reference_exact": "76937596",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "full_1080p_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_drops": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_frames": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "candidate_exact": "33/1000000",
+            "reference_exact": "33/1000",
+            "unit": "core_percent",
+            "reference_unit": "core_percent",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "idle_footprint": {
+            "candidate_exact": "11960968",
+            "reference_exact": "212747752",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "blocked",
+            "reason": "workload profiles or machines differ"
+          },
+          "idle_footprint_60s": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "lifetime_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_exact_runs": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_lines": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
       "WinShot X macOS RC5": {
         "version": "WinShot X macOS RC5",
         "metrics": {
@@ -4179,15 +4451,33 @@
         }
       },
       "candidate": {
-        "version": "WinShot X macOS Rust-linked (6d9531f)",
+        "version": "WinShot X macOS RC5 on Apple M3",
         "metrics": {
           "allocated_size": {
+            "candidate_exact": "2097152",
+            "reference_exact": "77340672",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "pass",
+            "ratio_exact": "9441/256",
+            "ratio": 36.8789,
+            "remaining_factor": 1.0,
+            "target_exact": "38670336/5"
+          },
+          "compiler_warnings": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "expanded_size": {
-            "status": "blocked",
-            "reason": "one or both observations absent or unvalidated"
+            "candidate_exact": "2087069",
+            "reference_exact": "76937596",
+            "unit": "bytes",
+            "reference_unit": "bytes",
+            "status": "pass",
+            "ratio_exact": "76937596/2087069",
+            "ratio": 36.8639,
+            "remaining_factor": 1.0,
+            "target_exact": "38468798/5"
           },
           "h264_4k_encode_cpu": {
             "status": "blocked",
@@ -4197,39 +4487,58 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
+          "h264_4k_encode_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "h264_frames": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "idle_cpu": {
-            "candidate_exact": "3/25000",
+            "candidate_exact": "0",
             "reference_exact": "33/1000",
             "unit": "core_percent",
             "reference_unit": "core_percent",
             "status": "blocked",
             "reason": "workload profiles or machines differ"
           },
-          "idle_cpu_second_60s": {
+          "idle_cpu_first_60s": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "idle_footprint": {
-            "candidate_exact": "282/25",
+            "candidate_exact": "11748120",
             "reference_exact": "212747752",
-            "unit": "MiB",
+            "unit": "bytes",
             "reference_unit": "bytes",
-            "status": "blocked",
-            "reason": "workload profiles or machines differ"
-          },
-          "idle_footprint_first_60s": {
-            "status": "blocked",
-            "reason": "one or both observations absent or unvalidated"
+            "status": "pass",
+            "ratio_exact": "26593469/1468515",
+            "ratio": 18.1091,
+            "remaining_factor": 1.0,
+            "target_exact": "106373876/5"
           },
           "lifetime_peak_footprint": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
+          "ocr_12_line_exact_runs": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "ocr_12_line_latency": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_12_line_latency_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4241,11 +4550,11 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "signed_bundle_size": {
+          "warm_editor_draw": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "warm_editor_draw": {
+          "winshot_editor_warm_visible": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4588,6 +4897,183 @@
           }
         }
       },
+      "WinShot X macOS M4 matched endpoints": {
+        "version": "WinShot X macOS M4 matched endpoints",
+        "metrics": {
+          "clipboard_capture_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "clipboard_capture_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "executable_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_cpu_time": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_first_run": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "full_1080p_png_median": {
+            "candidate_exact": "1817/50",
+            "reference_exact": "6343/50",
+            "unit": "ms",
+            "reference_unit": "ms",
+            "status": "below-target",
+            "ratio_exact": "6343/1817",
+            "ratio": 3.4909,
+            "remaining_factor": 2.8646,
+            "target_exact": "6343/500"
+          },
+          "full_1080p_png_p95": {
+            "candidate_exact": "977/25",
+            "reference_exact": "2673/20",
+            "unit": "ms",
+            "reference_unit": "ms",
+            "status": "below-target",
+            "ratio_exact": "13365/3908",
+            "ratio": 3.4199,
+            "remaining_factor": 2.9241,
+            "target_exact": "2673/200"
+          },
+          "full_1080p_png_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_burst_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_drops": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_frames": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "h264_paced_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "idle_footprint_60s": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_exact_runs": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_lines": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_median": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "preview_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_cpu": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "recording_1080p_peak_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "region_800x600_png_median": {
+            "candidate_exact": "957/50",
+            "reference_exact": "759/10",
+            "unit": "ms",
+            "reference_unit": "ms",
+            "status": "below-target",
+            "ratio_exact": "115/29",
+            "ratio": 3.9655,
+            "remaining_factor": 2.5217,
+            "target_exact": "759/100"
+          },
+          "region_800x600_png_p95": {
+            "candidate_exact": "423/20",
+            "reference_exact": "79",
+            "unit": "ms",
+            "reference_unit": "ms",
+            "status": "below-target",
+            "ratio_exact": "1580/423",
+            "ratio": 3.7352,
+            "remaining_factor": 2.6772,
+            "target_exact": "79/10"
+          },
+          "screencapture_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screencaptureui_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_app_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_first_process": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_footprint": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "screenshot_ui_idle_rss": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          }
+        }
+      },
       "WinShot X macOS RC5": {
         "version": "WinShot X macOS RC5",
         "metrics": {
@@ -4722,13 +5208,25 @@
         }
       },
       "candidate": {
-        "version": "WinShot X macOS Rust-linked (6d9531f)",
+        "version": "WinShot X macOS RC5 on Apple M3",
         "metrics": {
+          "allocated_size": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "clipboard_capture_median": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "clipboard_capture_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "compiler_warnings": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "expanded_size": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4764,6 +5262,10 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
+          "h264_4k_encode_fps": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
           "h264_frames": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
@@ -4772,7 +5274,7 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "idle_cpu_second_60s": {
+          "idle_cpu_first_60s": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4780,11 +5282,15 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "idle_footprint_first_60s": {
+          "ocr_12_line_exact_runs": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
           "ocr_12_line_latency": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "ocr_12_line_latency_p95": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4813,6 +5319,14 @@
             "reason": "one or both observations absent or unvalidated"
           },
           "region_800x600_png_p95": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_passed": {
+            "status": "blocked",
+            "reason": "one or both observations absent or unvalidated"
+          },
+          "rust_release_tests_total": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4848,11 +5362,11 @@
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "signed_bundle_size": {
+          "warm_editor_draw": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
-          "warm_editor_draw": {
+          "winshot_editor_warm_visible": {
             "status": "blocked",
             "reason": "one or both observations absent or unvalidated"
           },
@@ -4875,6 +5389,9 @@
     "macos-m4-kernels": [
       "evals/candidates/macos-m4-kernels-r4.json"
     ],
+    "macos-m4-matched": [
+      "evals/candidates/macos-m4-matched.json"
+    ],
     "macos-rc5": [
       "evals/candidates/macos-rc5.json"
     ],
@@ -4895,10 +5412,11 @@
     ]
   },
   "candidate_environments": {
-    "rust-m4": "Apple M4 | arm64 macOS | OS build unspecified",
+    "rust-m4": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
     "macos-m4-kernels": "Mac mini M4 | Apple M4 | OS build unspecified",
+    "macos-m4-matched": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
     "macos-rc5": "macOS | RC5 handoff",
-    "macos": "MacBook Pro | Apple M3 | OS build unspecified",
+    "macos": "MacBook Pro | Apple M3 | 16 GiB | macOS 27.2.1",
     "rust": "Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1",
     "windows-desktop-v1.7.0": "Windows x64 | local package verification | isolated hidden desktop",
     "windows-native-v7": "Dell XPS 14 DA14260 | Windows 26H2 build 26300.10253 | Intel Arc B390 | hidden native tray",
@@ -4908,81 +5426,81 @@
     "rust-m4": {
       "qr_decode": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "qr-decode",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "123/500"
+        "value_exact": "249/1000"
       },
       "seeded_mosaic_4k": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "4k-mosaic",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "143/200"
+        "value_exact": "1613/1000"
       },
       "scroll_stitch": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "scroll-stitch",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "381/500"
+        "value_exact": "13/100"
       },
       "webp_4k": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "4k-webp",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "773/1000"
+        "value_exact": "191/250"
       },
       "project_1080p_save": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "1080p-project-save",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "877/500"
+        "value_exact": "221/200"
       },
       "project_save_reload": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "project-save-and-reload",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "2827/500"
+        "value_exact": "15/8"
       },
       "blur_4k": {
         "unit": "ms",
-        "statistic": "reported",
+        "statistic": "median-of-three-run-medians",
         "profile": "4k-blur",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "11787/1000"
+        "value_exact": "6689/1000"
       },
       "arm64_dylib_size": {
         "unit": "KiB",
-        "statistic": "reported",
+        "statistic": "total",
         "profile": "arm64-dynamic-library-size",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "lower",
-        "value_exact": "621"
+        "value_exact": "5235/8"
       },
       "shared_fixtures_passed": {
         "unit": "cases",
         "statistic": "count",
         "profile": "shared-rust-fixtures",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "higher",
         "value_exact": "86"
@@ -4991,10 +5509,100 @@
         "unit": "cases",
         "statistic": "count",
         "profile": "shared-rust-fixtures",
-        "evidence": "Hill-Climb Round 3 Apple M4 shared Rust core benchmark handoff",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
         "valid": true,
         "direction": "higher",
         "value_exact": "86"
+      },
+      "seeded_mosaic_4k_in_place": {
+        "unit": "ms",
+        "statistic": "median-of-three-run-medians",
+        "profile": "4k-mosaic-in-place",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "937/1000"
+      },
+      "project_1080p_reload": {
+        "unit": "ms",
+        "statistic": "median-of-three-run-medians",
+        "profile": "1080p-project-reload",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "191/250"
+      },
+      "blur_4k_in_place": {
+        "unit": "ms",
+        "statistic": "median-of-three-run-medians",
+        "profile": "4k-blur-in-place",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "7031/1000"
+      },
+      "clone_4k": {
+        "unit": "ms",
+        "statistic": "median-of-three-run-medians",
+        "profile": "4k-clone",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "403/500"
+      },
+      "project_8x7": {
+        "unit": "ms",
+        "statistic": "median-of-three-run-medians",
+        "profile": "8x7-project-save-and-reload",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "13/1000"
+      },
+      "rust_release_tests_passed": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "rust-core-release-test-suite",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "79"
+      },
+      "rust_release_tests_total": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "rust-core-release-test-suite",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "79"
+      },
+      "xctests_passed": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macos-swift-tests",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "80"
+      },
+      "xctests_total": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macos-swift-tests",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "80"
+      },
+      "rust_check_warnings": {
+        "unit": "warnings",
+        "statistic": "count",
+        "profile": "rust-core-release-test-suite",
+        "evidence": "Round 5 Mac mini M4 benchmark and native test handoff",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "0"
       }
     },
     "macos-m4-kernels": {
@@ -5134,6 +5742,179 @@
         "value_exact": "0"
       }
     },
+    "macos-m4-matched": {
+      "expanded_size": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "macos-app-bundle-logical",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "1863549"
+      },
+      "executable_size": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "macos-app-executable-logical",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "97456"
+      },
+      "idle_footprint": {
+        "unit": "bytes",
+        "statistic": "sample",
+        "profile": "macos-physical-footprint-idle-30s",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "11960968"
+      },
+      "idle_footprint_60s": {
+        "unit": "bytes",
+        "statistic": "sample",
+        "profile": "macos-physical-footprint-idle-60s",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "11977352"
+      },
+      "idle_cpu": {
+        "unit": "core_percent",
+        "statistic": "mean",
+        "profile": "macos-idle-cpu-second-30s",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "33/1000000"
+      },
+      "ocr_median": {
+        "unit": "ms",
+        "statistic": "median",
+        "profile": "offline-vision-12-line-ocr",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "2183/50"
+      },
+      "ocr_p95": {
+        "unit": "ms",
+        "statistic": "p95",
+        "profile": "offline-vision-12-line-ocr",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "2349/50"
+      },
+      "h264_burst_cpu": {
+        "unit": "core_percent",
+        "statistic": "mean",
+        "profile": "generated-4k60-h264-hardware-burst",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "32/25"
+      },
+      "h264_paced_cpu": {
+        "unit": "core_percent",
+        "statistic": "mean",
+        "profile": "generated-4k60-h264-hardware-paced",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "36/25"
+      },
+      "h264_drops": {
+        "unit": "frames",
+        "statistic": "count",
+        "profile": "generated-4k60-h264-hardware-encoder",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "0"
+      },
+      "ocr_lines": {
+        "unit": "lines",
+        "statistic": "count",
+        "profile": "offline-vision-12-line-ocr",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "12"
+      },
+      "ocr_exact_runs": {
+        "unit": "trials",
+        "statistic": "count",
+        "profile": "offline-vision-12-line-ocr",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "20"
+      },
+      "h264_frames": {
+        "unit": "frames",
+        "statistic": "count",
+        "profile": "generated-4k60-h264-hardware-encoder",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "240"
+      },
+      "h264_burst_fps": {
+        "unit": "fps",
+        "statistic": "throughput",
+        "profile": "generated-4k60-h264-hardware-burst",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "6093/100"
+      },
+      "h264_paced_fps": {
+        "unit": "fps",
+        "statistic": "throughput",
+        "profile": "generated-4k60-h264-hardware-paced",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "237/4"
+      },
+      "full_1080p_png_median": {
+        "unit": "ms",
+        "statistic": "median",
+        "profile": "macos-screencapture-full-display-1080p-png",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "1817/50"
+      },
+      "full_1080p_png_p95": {
+        "unit": "ms",
+        "statistic": "p95",
+        "profile": "macos-screencapture-full-display-1080p-png",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "977/25"
+      },
+      "region_800x600_png_median": {
+        "unit": "ms",
+        "statistic": "median",
+        "profile": "macos-screencapture-800x600-region-png",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "957/50"
+      },
+      "region_800x600_png_p95": {
+        "unit": "ms",
+        "statistic": "p95",
+        "profile": "macos-screencapture-800x600-region-png",
+        "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "423/20"
+      }
+    },
     "macos-rc5": {
       "signed_bundle_size": {
         "unit": "MiB",
@@ -5236,119 +6017,182 @@
       }
     },
     "macos": {
-      "signed_bundle_size": {
-        "unit": "MiB",
-        "statistic": "reported",
-        "profile": "signed-rust-linked-app-bundle-size-basis-unspecified",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+      "expanded_size": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "macos-app-bundle-logical",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
-        "value_exact": "737/500"
+        "value_exact": "2087069"
+      },
+      "allocated_size": {
+        "unit": "bytes",
+        "statistic": "total",
+        "profile": "macos-app-bundle-allocated",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "2097152"
       },
       "idle_footprint": {
-        "unit": "MiB",
+        "unit": "bytes",
         "statistic": "sample",
-        "profile": "physical-footprint-after-second-60s-idle-window",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "profile": "macos-physical-footprint-idle-60s",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
-        "value_exact": "282/25"
-      },
-      "idle_footprint_first_60s": {
-        "unit": "MiB",
-        "statistic": "max",
-        "profile": "physical-footprint-at-first-idle-window-endpoints",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
-        "valid": true,
-        "direction": "lower",
-        "value_exact": "1399/100"
+        "value_exact": "11748120"
       },
       "idle_cpu": {
         "unit": "core_percent",
         "statistic": "mean",
-        "profile": "first-60s-idle-one-logical-core",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
-        "valid": true,
-        "direction": "lower",
-        "value_exact": "3/25000"
-      },
-      "idle_cpu_second_60s": {
-        "unit": "core_percent",
-        "statistic": "mean",
-        "profile": "second-60s-idle-one-logical-core",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "profile": "macos-cleanshot-idle-cpu",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
         "value_exact": "0"
+      },
+      "idle_cpu_first_60s": {
+        "unit": "core_percent",
+        "statistic": "mean",
+        "profile": "first-60s-idle-one-logical-core",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "37/250000"
       },
       "warm_editor_draw": {
         "unit": "ms",
         "statistic": "reported",
         "profile": "warm-editor-app-receipt-to-canvas-draw",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
-        "value_exact": "351/50"
+        "value_exact": "999/100"
+      },
+      "winshot_editor_warm_visible": {
+        "unit": "ms",
+        "statistic": "reported",
+        "profile": "warm-editor-request-to-visible",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "507/5"
       },
       "ocr_12_line_latency": {
         "unit": "ms",
         "statistic": "median",
         "profile": "warm-offline-ocr-12-lines-20-runs",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
-        "value_exact": "2197/50"
+        "value_exact": "8454008300000001/200000000000000"
+      },
+      "ocr_12_line_latency_p95": {
+        "unit": "ms",
+        "statistic": "p95",
+        "profile": "warm-offline-ocr-12-lines-20-runs",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "2471/50"
       },
       "h264_4k_encode_cpu": {
         "unit": "core_percent",
         "statistic": "mean",
         "profile": "generated-4k-h264-hardware-encoder-process-cpu",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
-        "value_exact": "109/100"
+        "value_exact": "147/100"
       },
       "h264_4k_encode_drops": {
         "unit": "frames",
         "statistic": "count",
         "profile": "generated-4k-h264-hardware-encoder-240-frames",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "lower",
         "value_exact": "0"
+      },
+      "compiler_warnings": {
+        "unit": "warnings",
+        "statistic": "count",
+        "profile": "macos-rc5-build-and-tests",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "lower",
+        "value_exact": "0"
+      },
+      "h264_4k_encode_fps": {
+        "unit": "fps",
+        "statistic": "throughput",
+        "profile": "generated-4k-h264-hardware-encoder-including-drain",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "5689/100"
       },
       "h264_frames": {
         "unit": "frames",
         "statistic": "count",
         "profile": "generated-4k-h264-hardware-encoder",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "higher",
         "value_exact": "240"
+      },
+      "ocr_12_line_exact_runs": {
+        "unit": "trials",
+        "statistic": "count",
+        "profile": "warm-offline-ocr-12-lines-20-runs",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "20"
       },
       "xctests_passed": {
         "unit": "tests",
         "statistic": "count",
         "profile": "macos-swift-tests",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "higher",
-        "value_exact": "50"
+        "value_exact": "80"
       },
       "xctests_total": {
         "unit": "tests",
         "statistic": "count",
         "profile": "macos-swift-tests",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "higher",
-        "value_exact": "50"
+        "value_exact": "80"
+      },
+      "rust_release_tests_passed": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macos-rc5-rust-release-tests",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "57"
+      },
+      "rust_release_tests_total": {
+        "unit": "tests",
+        "statistic": "count",
+        "profile": "macos-rc5-rust-release-tests",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
+        "valid": true,
+        "direction": "higher",
+        "value_exact": "57"
       },
       "shared_fixtures_passed": {
         "unit": "cases",
         "statistic": "count",
         "profile": "shared-rust-fixtures",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "higher",
         "value_exact": "86"
@@ -5357,7 +6201,7 @@
         "unit": "cases",
         "statistic": "count",
         "profile": "shared-rust-fixtures",
-        "evidence": "Hill-Climb Round 3 M3 benchmark handoff, commit 6d9531f9385411e822dcbddb31824209115820c8",
+        "evidence": "macOS RC5 matched-endpoint benchmark and XCTest handoff, d12507ff, MacBook Pro M3",
         "valid": true,
         "direction": "higher",
         "value_exact": "86"
@@ -5386,16 +6230,16 @@
         "unit": "tests",
         "statistic": "count",
         "profile": "rust-core-release-test-suite",
-        "evidence": "crates/winshot-core/target/round4-release-tests.log",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log",
         "valid": true,
         "direction": "higher",
-        "value_exact": "59"
+        "value_exact": "81"
       },
       "rust_check_warnings": {
         "unit": "warnings",
         "statistic": "count",
         "profile": "rust-shared-fixture-suite",
-        "evidence": "crates/winshot-core/target/round4-release-tests.log",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log",
         "valid": true,
         "direction": "lower",
         "value_exact": "0"
@@ -5404,88 +6248,88 @@
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K radius-12 three-pass blur (clone included)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "22591/1000"
+        "value_exact": "31689/1000"
       },
       "seeded_mosaic_4k": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K seeded mosaic (clone included)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "11539/1000"
+        "value_exact": "23963/1000"
       },
       "scroll_960x720": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "2731/1000"
+        "value_exact": "3279/1000"
       },
       "qr_424x424": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "424x424 QR version 7, fast",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "859/1000"
+        "value_exact": "903/1000"
       },
       "project_8x7": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "project load/save (8x7 source, three marks, one image)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "33/1000"
+        "value_exact": "39/1000"
       },
       "project_1080p": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "project load/save (1920x1080 source, three marks, one image)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "6351/1000"
+        "value_exact": "4133/500"
       },
       "webp_4k": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K screenshot-like lossless WebP encode",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "1739/500"
+        "value_exact": "1819/500"
       },
       "winshot_ffi.dll": {
         "unit": "bytes",
         "statistic": "total",
         "profile": "windows-x64-release-stripped-winshot_ffi.dll",
-        "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll",
         "valid": true,
         "direction": "lower",
-        "value_exact": "573952"
+        "value_exact": "581120"
       },
       "winshot_ffi.lib": {
         "unit": "bytes",
         "statistic": "total",
         "profile": "windows-x64-release-stripped-winshot_ffi.lib",
-        "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.lib",
         "valid": true,
         "direction": "lower",
-        "value_exact": "4716816"
+        "value_exact": "4734422"
       },
       "winshot_ffi.dll.lib": {
         "unit": "bytes",
         "statistic": "total",
         "profile": "windows-x64-release-stripped-winshot_ffi.dll.lib",
-        "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll.lib",
         "valid": true,
         "direction": "lower",
         "value_exact": "8888"
@@ -5494,46 +6338,46 @@
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K radius-12 three-pass blur (in place)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "1634/125"
+        "value_exact": "2191/125"
       },
       "seeded_mosaic_4k_in_place": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K seeded mosaic (in place)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "2997/1000"
+        "value_exact": "3837/1000"
       },
       "clone_4k": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "4K source clone (allocation and drop included)",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "8519/1000"
+        "value_exact": "3481/250"
       },
       "project_1080p_save": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "1080p project save",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "247/125"
+        "value_exact": "2669/1000"
       },
       "project_1080p_reload": {
         "unit": "ms",
         "statistic": "median-of-three-run-medians",
         "profile": "1080p project reload",
-        "evidence": "crates/winshot-core/target/round4-benchmarks.txt",
+        "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log",
         "valid": true,
         "direction": "lower",
-        "value_exact": "4359/1000"
+        "value_exact": "1391/250"
       }
     },
     "windows-desktop-v1.7.0": {

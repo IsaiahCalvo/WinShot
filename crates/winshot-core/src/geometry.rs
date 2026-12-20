@@ -223,3 +223,106 @@ pub fn fit_aspect(region: Rect, bounds: Rect, index: usize) -> Option<Rect> {
         height,
     })
 }
+
+/// Last accepted physical selection. A disconnected display can leave no intersection.
+#[derive(Default)]
+pub struct PreviousRegion(Option<Rect>);
+
+impl PreviousRegion {
+    pub fn accept(&mut self, region: Rect) -> Option<()> {
+        region.edges()?;
+        self.0 = Some(region);
+        Some(())
+    }
+
+    pub fn repeat(&self, desktop: Rect) -> Option<Rect> {
+        self.0?.intersect(desktop)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RegionEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Resolve a drag from its original bounds, so the opposite edge stays fixed
+/// when the pointer crosses it. The pointer is a physical edge coordinate.
+pub fn drag_edge(rect: Rect, edge: RegionEdge, pointer: i32, screen: Rect) -> Option<Rect> {
+    let rect = rect.intersect(screen)?;
+    let (right, bottom) = rect.edges()?;
+    let (screen_right, screen_bottom) = screen.edges()?;
+    let span = |anchor, low, high, increasing| {
+        let moving = pointer.clamp(low, high);
+        if moving == anchor {
+            if (increasing && anchor < high) || anchor == low {
+                (anchor, anchor + 1)
+            } else {
+                (anchor - 1, anchor)
+            }
+        } else {
+            (moving.min(anchor), moving.max(anchor))
+        }
+    };
+    let (x, right, y, bottom) = match edge {
+        RegionEdge::Left | RegionEdge::Right => {
+            let left = matches!(edge, RegionEdge::Left);
+            let (x, r) = span(
+                if left { right } else { rect.x },
+                screen.x,
+                screen_right,
+                !left,
+            );
+            (x, r, rect.y, bottom)
+        }
+        RegionEdge::Top | RegionEdge::Bottom => {
+            let top = matches!(edge, RegionEdge::Top);
+            let (y, b) = span(
+                if top { bottom } else { rect.y },
+                screen.y,
+                screen_bottom,
+                !top,
+            );
+            (rect.x, right, y, b)
+        }
+    };
+    Some(Rect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum DistanceUnit {
+    Pixels,
+    Dips { dpi: f64 },
+    Points { pixels_per_point: f64 },
+    Millimeters { dpi: f64 },
+    Centimeters { dpi: f64 },
+    Inches { dpi: f64 },
+}
+
+/// Horizontal, vertical and diagonal distances in the chosen unit.
+pub fn distance_labels(a: [i32; 2], b: [i32; 2], unit: DistanceUnit) -> Option<[String; 3]> {
+    let [x, y] = std::array::from_fn(|i| (f64::from(a[i]) - f64::from(b[i])).abs());
+    let (numerator, denominator, suffix, decimals) = match unit {
+        DistanceUnit::Pixels => (1.0, 1.0, "px", 0),
+        DistanceUnit::Dips { dpi } => (96.0, dpi, "dip", 0),
+        DistanceUnit::Points { pixels_per_point } => (1.0, pixels_per_point, "pt", 2),
+        DistanceUnit::Millimeters { dpi } => (25.4, dpi, "mm", 2),
+        DistanceUnit::Centimeters { dpi } => (2.54, dpi, "cm", 2),
+        DistanceUnit::Inches { dpi } => (1.0, dpi, "in", 2),
+    };
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return None;
+    }
+    let values = [x, y, x.hypot(y)].map(|n| n * numerator / denominator);
+    values
+        .iter()
+        .all(|n| n.is_finite())
+        .then(|| values.map(|n| format!("{n:.decimals$} {suffix}")))
+}

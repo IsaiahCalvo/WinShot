@@ -92,10 +92,12 @@ pub fn measure(
                 };
                 let seed = 14_695_981_039_346_656_037;
                 *output = match axis {
-                    Axis::Vertical => view.row(line).as_chunks::<4>().0[x0..x1]
-                        .iter()
-                        .step_by(step)
-                        .fold(seed, |hash, &pixel| fold(hash, pixel)),
+                    Axis::Vertical => {
+                        let row = &view.row(line).as_chunks::<4>().0[x0..x1];
+                        row.iter()
+                            .step_by(step)
+                            .fold(seed, |hash, &p| fold(hash, p))
+                    }
                     Axis::Horizontal => (x0..x1)
                         .step_by(step)
                         .fold(seed, |hash, x| fold(hash, view.pixel(line, x))),
@@ -308,16 +310,51 @@ fn measure_display_noise(
             })
             .collect::<Vec<_>>()
     };
+    // The usual path verifies the exact match directly. Build the dense
+    // sample grids only when we need to search offsets with display noise.
+    let rows = end - leading;
+    if exact.offset != 0 {
+        let shift = exact.offset.unsigned_abs() as usize;
+        let overlap = rows - shift;
+        let (ay, by) = (
+            exact.offset.max(0) as usize,
+            (-exact.offset).max(0) as usize,
+        );
+        let step = rows.div_ceil(64);
+        let allowed = columns * overlap.div_ceil(step) / 100;
+        let mut mismatched = 0;
+        let mut moving_rows = 0;
+        for y in (0..overlap).step_by(step) {
+            let mut moving = false;
+            for x in 0..columns {
+                let x = (2 * x + 1) * cross / (2 * columns);
+                let a = axis.pixel(before, leading + y + ay, x);
+                let b = axis.pixel(after, leading + y + by, x);
+                mismatched += usize::from(a != b);
+                if a == b && !moving {
+                    let other_a = axis.pixel(after, leading + y + ay, x);
+                    let other_b = axis.pixel(before, leading + y + by, x);
+                    moving = !display_pixels_match(a, other_a) || !display_pixels_match(b, other_b);
+                }
+            }
+            if mismatched > allowed {
+                break;
+            }
+            moving_rows += usize::from(moving);
+        }
+        if mismatched <= allowed && moving_rows >= 6 {
+            return exact;
+        }
+    }
     let a = samples(before);
     let b = samples(after);
-    let rows = end - leading;
     let row = |y| y * columns..(y + 1) * columns;
     let moving: Vec<_> = a
         .iter()
         .zip(&b)
         .map(|(&a, &b)| !display_pixels_match(a, b))
         .collect();
-    let fits = |shift: i32, line_step: usize, exact_only: bool| {
+    let fits = |shift: i32, line_step: usize| {
         let overlap = rows - shift.unsigned_abs() as usize;
         let (ay, by) = (shift.max(0) as usize, (-shift).max(0) as usize);
         let count = columns * overlap.div_ceil(line_step);
@@ -327,11 +364,7 @@ fn measure_display_noise(
             let (ar, br) = (row(y + ay), row(y + by));
             let mut moving_match = false;
             for (i, j) in ar.zip(br) {
-                let matches = if exact_only {
-                    a[i] == b[j]
-                } else {
-                    display_pixels_match(a[i], b[j])
-                };
+                let matches = display_pixels_match(a[i], b[j]);
                 mismatched += usize::from(!matches);
                 moving_match |= matches && (moving[i] || moving[j]);
             }
@@ -343,12 +376,9 @@ fn measure_display_noise(
         // Demand broad agreement and motion on several rows. White margins alone are not evidence.
         moving_rows >= 6
     };
-    if exact.offset != 0 && fits(exact.offset, rows.div_ceil(64), true) {
-        return exact;
-    }
     let mut offsets = (-max_shift..=max_shift).filter(|&shift| {
         let overlap = rows - shift.unsigned_abs() as usize;
-        shift != 0 && fits(shift, overlap.div_ceil(64), false) && fits(shift, 1, false)
+        shift != 0 && fits(shift, overlap.div_ceil(64)) && fits(shift, 1)
     });
     match (offsets.next(), offsets.next()) {
         (Some(offset), None) => Match {
@@ -363,6 +393,63 @@ fn measure_display_noise(
         },
         _ => exact,
     }
+}
+
+/// Prove a clean vertical overlap before falling back to lane voting. The
+/// fingerprints only select candidates. A single byte mismatch, multiple
+/// plausible offsets, or sampled stationary content uses the normal matcher.
+fn clean_vertical_overlap(before: View<'_>, after: View<'_>) -> Option<Match> {
+    let older = before.packed_bytes()?;
+    let newer = after.packed_bytes()?;
+    let (width, height) = (before.width(), before.height());
+    if height <= MIN_OVERLAP || width < 12 {
+        return None;
+    }
+    let stride = width * 4;
+    let signature = |frame: &[u8], y| {
+        let row = &frame[y * stride..][..stride].as_chunks::<4>().0;
+        [row[width / 7], row[width / 2], row[width * 6 / 7]]
+    };
+    let mut winner = None;
+    let mut candidates = 0;
+    for (left, right, direction) in [(older, newer, 1), (newer, older, -1)] {
+        let anchors = [
+            signature(right, 0),
+            signature(right, 11),
+            signature(right, 23),
+        ];
+        for shift in 1..=height - MIN_OVERLAP {
+            if signature(left, shift) != anchors[0]
+                || signature(left, shift + 11) != anchors[1]
+                || signature(left, shift + 23) != anchors[2]
+            {
+                continue;
+            }
+            candidates += 1;
+            if candidates > 4 {
+                return None;
+            }
+            if left[shift * stride..] == right[..(height - shift) * stride] {
+                if winner.is_some() {
+                    return None;
+                }
+                winner = Some((shift, direction));
+            }
+        }
+    }
+    let (shift, direction) = winner?;
+    // Demand motion across several sampled rows, as the noisy matcher does.
+    let moving = (0..height)
+        .step_by(height.div_ceil(64))
+        .filter(|&y| signature(older, y) != signature(newer, y))
+        .take(6)
+        .count();
+    (moving == 6).then_some(Match {
+        offset: shift as i32 * direction,
+        votes: 1,
+        candidates: 1,
+        ambiguous: false,
+    })
 }
 
 fn measure_overlap(before: View<'_>, after: View<'_>, axis: Axis, bands: (usize, usize)) -> Match {
@@ -480,7 +567,13 @@ impl Session {
         } else {
             bands
         };
-        let mut measurement = measure_overlap(previous, frame, self.axis, provisional);
+        let mut measurement =
+            if self.tiles.is_empty() && self.axis == Axis::Vertical && provisional == (0, 0) {
+                clean_vertical_overlap(previous, frame)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| measure_overlap(previous, frame, self.axis, provisional));
         if measurement.offset == 0 && provisional != bands {
             measurement = measure_overlap(previous, frame, self.axis, bands);
         }

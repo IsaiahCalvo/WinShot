@@ -237,7 +237,10 @@ def compare(metric, current, reference, feature_ids, reference_is_peer):
         return row
     if left["profile"] != right["profile"]:
         return {"status": "blocked", "reason": "workload profiles differ"}
-    if metric not in {"size", "feature_parity"} and current["environment"] != reference["environment"]:
+    requires_same_rig = metric not in {"size", "feature_parity"} or (
+        metric == "size" and reference.get("platform") == "macos"
+    )
+    if requires_same_rig and current["environment"] != reference["environment"]:
         return {"status":"blocked", "reason":"benchmark environments differ"}
     if metric == "scrolling_reliability" and left["attempts"] != right["attempts"]:
         return {"status":"blocked", "reason":"scrolling attempt counts differ"}
@@ -444,7 +447,17 @@ def discover_inputs(args, features, *, include_candidates=True):
             "macos" if product == "winshot-x-probe" else "windows")
         if report.get("platform") != platform:
             raise ValueError(f"{path}: incorrect baseline platform for {product}")
-        return validate_report(report, path, product, "product", features)
+        baseline = validate_report(report, path, product, "product", features)
+        if "matched_endpoint_run" in baseline:
+            run = baseline["matched_endpoint_run"]
+            count(run["trials_per_workflow"], "trials_per_workflow", minimum=1)
+            baseline["matched_endpoint_run"] = validate_report({
+                "schema_version": 1, "product": product, "platform": platform,
+                "version": baseline["version"], "environment": run["environment"],
+                "observations": run["observations"],
+            }, path, product, "product", features)
+            baseline["matched_endpoint_run"]["trials_per_workflow"] = run["trials_per_workflow"]
+        return baseline
 
     baseline_paths = sorted((HERE / "competitors").glob("*.json"))
     probe = HERE / "macos-native-probe.json"

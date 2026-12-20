@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "platform": "rust",
-  "version": "0.1.0-rust-core-round-4",
+  "version": "0.1.0-rust-core-round-5",
   "environment": "Dell XPS 14 DA14260, Windows x64 MSVC, Intel Core Ultra X7 358H (16 logical processors), Balanced power plan, Rust 1.98.1",
   "features": {
     "CAP-016": {
@@ -148,16 +148,121 @@
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "crates/winshot-core/tests/conformance_evals.rs; evals/fixtures/filename-template-vectors.json"
+    },
+    "CAP-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_005_previous_physical_region; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "CAP-017": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::cap_017_all_region_edges_cross_and_clamp; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "MSR-001": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_001_distance_readouts_and_units; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "MSR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::msr_004_wcag_and_apca_measured_polarities; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "SCR-012": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::scr_012_revisit_deduplicates_rows_and_columns; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OCR-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_003_orders_words_and_lines_in_four_orientations; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OCR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_004_clipboard_preserves_lines_and_payloads; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OCR-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::ocr_005_link_ranges_leave_source_text_intact; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "VID-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_003_trim_clamps_to_ordered_timestamps; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "VID-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::vid_007_video_duration_and_bitrate_estimates; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "GIF-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::gif_008_compact_exact_and_bounded_quantized_palettes; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "HIS-002": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::his_002_opt_out_count_and_age_respect_unrelated_files; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "HIS-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::his_003_searches_metadata_and_preserves_sort_ties; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OS-010": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::os_010_capture_action_overrides_and_aliases; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "OS-011": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::os_011_url_delay_accepts_whole_seconds_and_ignores_fragments; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "SET-001": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::set_001_persists_and_migrates_legacy_settings; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "SET-009": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::set_009_formats_preserve_alpha_or_flatten_opaque; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-054": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_054_reorders_selected_layers_stably; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-056": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_056_duplicates_independent_marks_and_deletes_editable_selection; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-059": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_059_undo_redo_page_styles_and_source_transforms; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
+    },
+    "EDT-066": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "crates/winshot-core/tests/conformance_evals.rs::edt_066_flatten_exports_source_and_marks_at_page_bounds_without_guides; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     }
   },
   "metrics": {
     "size": {
-      "value": 573952,
+      "value": 581120,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-stripped-rust-core-dll",
       "valid": true,
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll"
+      "evidence": "target/release/winshot_ffi.dll"
     }
   },
   "observations": {
@@ -180,13 +285,13 @@
       "evidence": "evals/candidates/rust-core.json#/conformance/required"
     },
     "rust_release_tests_passed": {
-      "value": 59,
+      "value": 81,
       "unit": "tests",
       "statistic": "count",
       "profile": "rust-core-release-test-suite",
       "direction": "higher",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-release-tests.log"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "rust_check_warnings": {
       "value": 0,
@@ -195,86 +300,86 @@
       "profile": "rust-shared-fixture-suite",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-release-tests.log"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log"
     },
     "blur_4k": {
-      "value": 22.591,
+      "value": 31.689,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "seeded_mosaic_4k": {
-      "value": 11.539,
+      "value": 23.963,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (clone included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "scroll_960x720": {
-      "value": 2.731,
+      "value": 3.279,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "qr_424x424": {
-      "value": 0.859,
+      "value": 0.903,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "424x424 QR version 7, fast",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "project_8x7": {
-      "value": 0.033,
+      "value": 0.039,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (8x7 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "project_1080p": {
-      "value": 6.351,
+      "value": 8.266,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "webp_4k": {
-      "value": 3.478,
+      "value": 3.638,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K screenshot-like lossless WebP encode",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "winshot_ffi.dll": {
-      "value": 573952,
+      "value": 581120,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll",
       "direction": "lower",
       "valid": true
     },
     "winshot_ffi.lib": {
-      "value": 4716816,
+      "value": 4734422,
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.lib",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.lib",
       "direction": "lower",
       "valid": true
     },
@@ -283,54 +388,54 @@
       "unit": "bytes",
       "statistic": "total",
       "profile": "windows-x64-release-stripped-winshot_ffi.dll.lib",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll.lib",
       "direction": "lower",
       "valid": true
     },
     "blur_4k_in_place": {
-      "value": 13.072,
+      "value": 17.528,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K radius-12 three-pass blur (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "seeded_mosaic_4k_in_place": {
-      "value": 2.997,
+      "value": 3.837,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K seeded mosaic (in place)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "clone_4k": {
-      "value": 8.519,
+      "value": 13.924,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "4K source clone (allocation and drop included)",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "project_1080p_save": {
-      "value": 1.976,
+      "value": 2.669,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project save",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     },
     "project_1080p_reload": {
-      "value": 4.359,
+      "value": 5.564,
       "unit": "ms",
       "statistic": "median-of-three-run-medians",
       "profile": "1080p project reload",
       "direction": "lower",
       "valid": true,
-      "evidence": "crates/winshot-core/target/round4-benchmarks.txt"
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-1.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-2.log; C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/final-bench-3.log"
     }
   },
   "conformance": {
@@ -347,7 +452,7 @@
       "gif-timing-vectors.json": 15,
       "filename-template-vectors.json": 10
     },
-    "release_test_functions_passed": 59,
+    "release_test_functions_passed": 81,
     "ffi_release_test_functions_passed": 12,
     "fixture_cases_rechecked_through_ffi": 26,
     "native_abi_smoke": [
@@ -357,20 +462,22 @@
       "C# P/Invoke"
     ],
     "evidence": [
-      "crates/winshot-core/target/round4-release-tests.log",
-      "crates/winshot-ffi/target/round4-abi.log",
-      "crates/winshot-core/target/round4-arm64-check.log"
+      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/workspace.log",
+      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/arm-tests.log",
+      "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/native-report.json"
     ],
     "platforms": {
       "x86_64-pc-windows-msvc": {
         "fixtures_passed": 86,
-        "rust_tests_passed": 59,
+        "rust_tests_passed": 81,
         "warnings": 0,
-        "abi_smoke_checks_passed": 4
+        "rust_linked_native_checks_passed": 33,
+        "rust_linked_native_checks_total": 33
       },
       "aarch64-apple-darwin": {
         "release_test_targets_cargo_check": "passed",
-        "native_execution": "unverified"
+        "native_execution": "unverified",
+        "release_cargo_check": "passed"
       }
     },
     "merged_windows_verification": {
@@ -391,6 +498,21 @@
       "ffi_test_functions_passed": 12,
       "failures": 0,
       "warnings": 0
+    },
+    "round_5_windows_verification": {
+      "command": "cargo test --workspace --release --locked",
+      "fixtures_passed": 86,
+      "fixtures_total": 86,
+      "test_functions_passed": 81,
+      "ffi_test_functions_passed": 12,
+      "new_feature_tests_passed": 21,
+      "failures": 0,
+      "warnings": 0,
+      "native_self_tests_passed": 33,
+      "native_self_tests_total": 33,
+      "native_report": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/r5-idle/native-report.json",
+      "base_commit": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",
+      "native_self_test_failures": []
     }
   },
   "benchmarks": {
@@ -398,29 +520,29 @@
       "profile": "4K radius-12 three-pass blur (clone included)",
       "supplied_before_median_ms": 80.98,
       "local_before_median_ms": 47.332,
-      "after_median_ms": 22.591,
+      "after_median_ms": 31.689,
       "target_lt_ms": 10,
       "meets_target": false,
-      "speedup_vs_supplied": 3.585,
-      "speedup_vs_local_before": 2.095,
+      "speedup_vs_supplied": 2.555,
+      "speedup_vs_local_before": 1.494,
       "after_runs": [
         {
           "iterations": 9,
-          "median_ms": 28.91,
-          "min_ms": 23.38,
-          "max_ms": 37.981
+          "median_ms": 29.557,
+          "min_ms": 26.09,
+          "max_ms": 33.45
         },
         {
           "iterations": 9,
-          "median_ms": 21.286,
-          "min_ms": 19.708,
-          "max_ms": 32.515
+          "median_ms": 31.689,
+          "min_ms": 25.769,
+          "max_ms": 38.898
         },
         {
           "iterations": 9,
-          "median_ms": 22.591,
-          "min_ms": 21.028,
-          "max_ms": 33.342
+          "median_ms": 36.021,
+          "min_ms": 30.823,
+          "max_ms": 44.156
         }
       ],
       "round_1_median_ms": 36.025,
@@ -493,35 +615,58 @@
         28.829
       ],
       "local_round_3_median_ms": 36.58,
-      "speedup_vs_local_round_3": 1.619
+      "speedup_vs_local_round_3": 1.154,
+      "round_4_median_ms": 22.591,
+      "round_4_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 28.91,
+          "min_ms": 23.38,
+          "max_ms": 37.981
+        },
+        {
+          "iterations": 9,
+          "median_ms": 21.286,
+          "min_ms": 19.708,
+          "max_ms": 32.515
+        },
+        {
+          "iterations": 9,
+          "median_ms": 22.591,
+          "min_ms": 21.028,
+          "max_ms": 33.342
+        }
+      ],
+      "round_5_target_lt_ms": 16.239,
+      "round_5_meets_target": false
     },
     "seeded_mosaic_4k": {
       "profile": "4K seeded mosaic (clone included)",
       "supplied_before_median_ms": 45.05,
       "local_before_median_ms": 24.009,
-      "after_median_ms": 11.539,
+      "after_median_ms": 23.963,
       "target_lt_ms": 4,
       "meets_target": false,
-      "speedup_vs_supplied": 3.904,
-      "speedup_vs_local_before": 2.081,
+      "speedup_vs_supplied": 1.88,
+      "speedup_vs_local_before": 1.002,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 14.117,
-          "min_ms": 12.998,
-          "max_ms": 14.523
+          "median_ms": 15.949,
+          "min_ms": 14.852,
+          "max_ms": 22.127
         },
         {
           "iterations": 11,
-          "median_ms": 11.494,
-          "min_ms": 10.623,
-          "max_ms": 14.806
+          "median_ms": 23.963,
+          "min_ms": 20.65,
+          "max_ms": 30.885
         },
         {
           "iterations": 11,
-          "median_ms": 11.539,
-          "min_ms": 10.624,
-          "max_ms": 22.615
+          "median_ms": 25.279,
+          "min_ms": 23.081,
+          "max_ms": 28.406
         }
       ],
       "round_1_median_ms": 14.71,
@@ -594,35 +739,56 @@
         15.656
       ],
       "local_round_3_median_ms": 23.144,
-      "speedup_vs_local_round_3": 2.006
+      "speedup_vs_local_round_3": 0.966,
+      "round_4_median_ms": 11.539,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 14.117,
+          "min_ms": 12.998,
+          "max_ms": 14.523
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.494,
+          "min_ms": 10.623,
+          "max_ms": 14.806
+        },
+        {
+          "iterations": 11,
+          "median_ms": 11.539,
+          "min_ms": 10.624,
+          "max_ms": 22.615
+        }
+      ]
     },
     "scroll_960x720": {
       "profile": "960x720 scroll (360 px shift, begin/feed/finish)",
       "supplied_before_median_ms": 13.14,
       "local_before_median_ms": 6.76,
-      "after_median_ms": 2.731,
+      "after_median_ms": 3.279,
       "target_lt_ms": 2.0,
       "meets_target": false,
-      "speedup_vs_supplied": 4.811,
-      "speedup_vs_local_before": 2.475,
+      "speedup_vs_supplied": 4.007,
+      "speedup_vs_local_before": 2.062,
       "after_runs": [
         {
           "iterations": 13,
-          "median_ms": 3.053,
-          "min_ms": 2.794,
-          "max_ms": 4.129
+          "median_ms": 2.328,
+          "min_ms": 2.037,
+          "max_ms": 2.647
         },
         {
           "iterations": 13,
-          "median_ms": 2.731,
-          "min_ms": 2.567,
-          "max_ms": 3.015
+          "median_ms": 3.279,
+          "min_ms": 2.261,
+          "max_ms": 4.112
         },
         {
           "iterations": 13,
-          "median_ms": 2.569,
-          "min_ms": 2.401,
-          "max_ms": 2.711
+          "median_ms": 3.551,
+          "min_ms": 2.421,
+          "max_ms": 5.441
         }
       ],
       "round_1_median_ms": 5.712,
@@ -695,35 +861,58 @@
         5.124
       ],
       "local_round_3_median_ms": 6.63,
-      "speedup_vs_local_round_3": 2.428
+      "speedup_vs_local_round_3": 2.022,
+      "round_4_median_ms": 2.731,
+      "round_4_runs": [
+        {
+          "iterations": 13,
+          "median_ms": 3.053,
+          "min_ms": 2.794,
+          "max_ms": 4.129
+        },
+        {
+          "iterations": 13,
+          "median_ms": 2.731,
+          "min_ms": 2.567,
+          "max_ms": 3.015
+        },
+        {
+          "iterations": 13,
+          "median_ms": 2.569,
+          "min_ms": 2.401,
+          "max_ms": 2.711
+        }
+      ],
+      "round_5_target_lt_ms": 2.0,
+      "round_5_meets_target": false
     },
     "qr_424x424": {
       "profile": "424x424 QR version 7, fast",
       "supplied_before_median_ms": 1.72,
       "local_before_median_ms": 0.83,
-      "after_median_ms": 0.859,
+      "after_median_ms": 0.903,
       "target_lt_ms": 1,
       "meets_target": true,
-      "speedup_vs_supplied": 2.002,
-      "speedup_vs_local_before": 0.966,
+      "speedup_vs_supplied": 1.905,
+      "speedup_vs_local_before": 0.919,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 0.859,
-          "min_ms": 0.824,
-          "max_ms": 1.296
+          "median_ms": 1.191,
+          "min_ms": 0.875,
+          "max_ms": 1.35
         },
         {
           "iterations": 31,
-          "median_ms": 0.843,
-          "min_ms": 0.822,
-          "max_ms": 0.875
+          "median_ms": 0.873,
+          "min_ms": 0.856,
+          "max_ms": 1.048
         },
         {
           "iterations": 31,
-          "median_ms": 0.867,
-          "min_ms": 0.83,
-          "max_ms": 0.925
+          "median_ms": 0.903,
+          "min_ms": 0.862,
+          "max_ms": 1.728
         }
       ],
       "round_1_median_ms": 1.563,
@@ -796,35 +985,57 @@
         0.887
       ],
       "local_round_3_median_ms": 0.942,
-      "speedup_vs_local_round_3": 1.097
+      "speedup_vs_local_round_3": 1.043,
+      "round_4_median_ms": 0.859,
+      "round_4_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.859,
+          "min_ms": 0.824,
+          "max_ms": 1.296
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.843,
+          "min_ms": 0.822,
+          "max_ms": 0.875
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.867,
+          "min_ms": 0.83,
+          "max_ms": 0.925
+        }
+      ],
+      "round_5_no_regression_vs_round_3_and_4": false
     },
     "project_8x7": {
       "profile": "project load/save (8x7 source, three marks, one image)",
       "supplied_before_median_ms": null,
       "local_before_median_ms": 0.806,
-      "after_median_ms": 0.033,
+      "after_median_ms": 0.039,
       "target_lt_ms": null,
       "meets_target": null,
       "speedup_vs_supplied": null,
-      "speedup_vs_local_before": 24.424,
+      "speedup_vs_local_before": 20.667,
       "after_runs": [
         {
           "iterations": 31,
-          "median_ms": 0.033,
-          "min_ms": 0.032,
-          "max_ms": 0.049
+          "median_ms": 0.043,
+          "min_ms": 0.042,
+          "max_ms": 0.055
         },
         {
           "iterations": 31,
-          "median_ms": 0.033,
-          "min_ms": 0.032,
-          "max_ms": 0.041
+          "median_ms": 0.039,
+          "min_ms": 0.037,
+          "max_ms": 0.052
         },
         {
           "iterations": 31,
-          "median_ms": 0.033,
-          "min_ms": 0.032,
-          "max_ms": 0.061
+          "median_ms": 0.039,
+          "min_ms": 0.037,
+          "max_ms": 0.055
         }
       ],
       "round_1_median_ms": 0.055,
@@ -897,35 +1108,56 @@
         0.049
       ],
       "local_round_3_median_ms": 0.049,
-      "speedup_vs_local_round_3": 1.485
+      "speedup_vs_local_round_3": 1.256,
+      "round_4_median_ms": 0.033,
+      "round_4_runs": [
+        {
+          "iterations": 31,
+          "median_ms": 0.033,
+          "min_ms": 0.032,
+          "max_ms": 0.049
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.033,
+          "min_ms": 0.032,
+          "max_ms": 0.041
+        },
+        {
+          "iterations": 31,
+          "median_ms": 0.033,
+          "min_ms": 0.032,
+          "max_ms": 0.061
+        }
+      ]
     },
     "project_1080p": {
       "profile": "project load/save (1920x1080 source, three marks, one image)",
       "supplied_before_median_ms": 106.84,
       "local_before_median_ms": 74.106,
-      "after_median_ms": 6.351,
+      "after_median_ms": 8.266,
       "target_lt_ms": 8.0,
-      "meets_target": true,
-      "speedup_vs_supplied": 16.823,
-      "speedup_vs_local_before": 11.668,
+      "meets_target": false,
+      "speedup_vs_supplied": 12.925,
+      "speedup_vs_local_before": 8.965,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 6.319,
-          "min_ms": 6.079,
-          "max_ms": 6.807
+          "median_ms": 8.114,
+          "min_ms": 7.821,
+          "max_ms": 8.711
         },
         {
           "iterations": 11,
-          "median_ms": 6.411,
-          "min_ms": 6.282,
-          "max_ms": 8.204
+          "median_ms": 8.266,
+          "min_ms": 7.634,
+          "max_ms": 9.959
         },
         {
           "iterations": 11,
-          "median_ms": 6.351,
-          "min_ms": 6.055,
-          "max_ms": 6.584
+          "median_ms": 9.266,
+          "min_ms": 8.147,
+          "max_ms": 12.507
         }
       ],
       "round_1_median_ms": 31.034,
@@ -998,35 +1230,57 @@
         20.118
       ],
       "local_round_3_median_ms": 22.356,
-      "speedup_vs_local_round_3": 3.52
+      "speedup_vs_local_round_3": 2.705,
+      "round_4_median_ms": 6.351,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 6.319,
+          "min_ms": 6.079,
+          "max_ms": 6.807
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.411,
+          "min_ms": 6.282,
+          "max_ms": 8.204
+        },
+        {
+          "iterations": 11,
+          "median_ms": 6.351,
+          "min_ms": 6.055,
+          "max_ms": 6.584
+        }
+      ],
+      "round_5_no_regression_vs_round_3_and_4": false
     },
     "webp_4k": {
       "profile": "4K screenshot-like lossless WebP encode",
       "supplied_before_median_ms": 7.86,
       "local_before_median_ms": 5.237,
-      "after_median_ms": 3.478,
+      "after_median_ms": 3.638,
       "target_lt_ms": 5.5,
       "meets_target": true,
-      "speedup_vs_supplied": 2.26,
-      "speedup_vs_local_before": 1.506,
+      "speedup_vs_supplied": 2.161,
+      "speedup_vs_local_before": 1.44,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 3.435,
-          "min_ms": 2.719,
-          "max_ms": 3.924
+          "median_ms": 3.638,
+          "min_ms": 3.273,
+          "max_ms": 5.126
         },
         {
           "iterations": 11,
-          "median_ms": 3.523,
-          "min_ms": 3.438,
-          "max_ms": 3.644
+          "median_ms": 3.794,
+          "min_ms": 3.402,
+          "max_ms": 5.079
         },
         {
           "iterations": 11,
-          "median_ms": 3.478,
-          "min_ms": 2.877,
-          "max_ms": 3.607
+          "median_ms": 3.453,
+          "min_ms": 3.351,
+          "max_ms": 3.737
         }
       ],
       "round_1_median_ms": 6.804,
@@ -1099,29 +1353,51 @@
         4.077
       ],
       "local_round_3_median_ms": 4.077,
-      "speedup_vs_local_round_3": 1.172
+      "speedup_vs_local_round_3": 1.121,
+      "round_4_median_ms": 3.478,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 3.435,
+          "min_ms": 2.719,
+          "max_ms": 3.924
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.523,
+          "min_ms": 3.438,
+          "max_ms": 3.644
+        },
+        {
+          "iterations": 11,
+          "median_ms": 3.478,
+          "min_ms": 2.877,
+          "max_ms": 3.607
+        }
+      ],
+      "round_5_no_regression_vs_round_3_and_4": false
     },
     "blur_4k_in_place": {
       "profile": "4K radius-12 three-pass blur (in place)",
-      "after_median_ms": 13.072,
+      "after_median_ms": 17.528,
       "after_runs": [
         {
           "iterations": 9,
-          "median_ms": 13.836,
-          "min_ms": 12.363,
-          "max_ms": 16.681
+          "median_ms": 17.528,
+          "min_ms": 16.941,
+          "max_ms": 24.193
         },
         {
           "iterations": 9,
-          "median_ms": 11.718,
-          "min_ms": 10.577,
-          "max_ms": 13.171
+          "median_ms": 15.977,
+          "min_ms": 13.903,
+          "max_ms": 17.796
         },
         {
           "iterations": 9,
-          "median_ms": 13.072,
-          "min_ms": 11.514,
-          "max_ms": 14.952
+          "median_ms": 19.214,
+          "min_ms": 17.072,
+          "max_ms": 26.521
         }
       ],
       "target_lt_ms": 5.0,
@@ -1175,30 +1451,53 @@
         18.31
       ],
       "local_round_3_median_ms": 20.164,
-      "speedup_vs_local_round_3": 1.543,
-      "round_3_stretch_target_lt_ms": 6
+      "speedup_vs_local_round_3": 1.15,
+      "round_3_stretch_target_lt_ms": 6,
+      "round_4_median_ms": 13.072,
+      "round_4_runs": [
+        {
+          "iterations": 9,
+          "median_ms": 13.836,
+          "min_ms": 12.363,
+          "max_ms": 16.681
+        },
+        {
+          "iterations": 9,
+          "median_ms": 11.718,
+          "min_ms": 10.577,
+          "max_ms": 13.171
+        },
+        {
+          "iterations": 9,
+          "median_ms": 13.072,
+          "min_ms": 11.514,
+          "max_ms": 14.952
+        }
+      ],
+      "round_5_target_lt_ms": 7.974,
+      "round_5_meets_target": false
     },
     "seeded_mosaic_4k_in_place": {
       "profile": "4K seeded mosaic (in place)",
-      "after_median_ms": 2.997,
+      "after_median_ms": 3.837,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 3.947,
-          "min_ms": 2.774,
-          "max_ms": 8.355
+          "median_ms": 3.706,
+          "min_ms": 3.486,
+          "max_ms": 4.279
         },
         {
           "iterations": 11,
-          "median_ms": 2.923,
-          "min_ms": 2.698,
-          "max_ms": 3.395
+          "median_ms": 3.865,
+          "min_ms": 3.415,
+          "max_ms": 4.922
         },
         {
           "iterations": 11,
-          "median_ms": 2.997,
-          "min_ms": 2.768,
-          "max_ms": 3.467
+          "median_ms": 3.837,
+          "min_ms": 3.205,
+          "max_ms": 4.858
         }
       ],
       "target_lt_ms": 2.5,
@@ -1254,29 +1553,51 @@
         3.645
       ],
       "local_round_3_median_ms": 4.097,
-      "speedup_vs_local_round_3": 1.367
+      "speedup_vs_local_round_3": 1.068,
+      "round_4_median_ms": 2.997,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 3.947,
+          "min_ms": 2.774,
+          "max_ms": 8.355
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.923,
+          "min_ms": 2.698,
+          "max_ms": 3.395
+        },
+        {
+          "iterations": 11,
+          "median_ms": 2.997,
+          "min_ms": 2.768,
+          "max_ms": 3.467
+        }
+      ],
+      "round_5_no_regression_vs_round_3_and_4": false
     },
     "clone_4k": {
       "profile": "4K source clone (allocation and drop included)",
-      "after_median_ms": 8.519,
+      "after_median_ms": 13.924,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 8.657,
-          "min_ms": 8.426,
-          "max_ms": 9.419
+          "median_ms": 13.924,
+          "min_ms": 10.993,
+          "max_ms": 23.034
         },
         {
           "iterations": 11,
-          "median_ms": 8.005,
-          "min_ms": 7.684,
-          "max_ms": 17.551
+          "median_ms": 11.029,
+          "min_ms": 10.743,
+          "max_ms": 19.518
         },
         {
           "iterations": 11,
-          "median_ms": 8.519,
-          "min_ms": 8.047,
-          "max_ms": 16.042
+          "median_ms": 18.722,
+          "min_ms": 10.774,
+          "max_ms": 22.164
         }
       ],
       "target_lt_ms": null,
@@ -1330,29 +1651,50 @@
         16.811
       ],
       "local_round_3_median_ms": 16.811,
-      "speedup_vs_local_round_3": 1.973
+      "speedup_vs_local_round_3": 1.207,
+      "round_4_median_ms": 8.519,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 8.657,
+          "min_ms": 8.426,
+          "max_ms": 9.419
+        },
+        {
+          "iterations": 11,
+          "median_ms": 8.005,
+          "min_ms": 7.684,
+          "max_ms": 17.551
+        },
+        {
+          "iterations": 11,
+          "median_ms": 8.519,
+          "min_ms": 8.047,
+          "max_ms": 16.042
+        }
+      ]
     },
     "project_1080p_save": {
       "profile": "1080p project save",
-      "after_median_ms": 1.976,
+      "after_median_ms": 2.669,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 1.976,
-          "min_ms": 1.914,
-          "max_ms": 2.381
+          "median_ms": 2.605,
+          "min_ms": 2.201,
+          "max_ms": 4.199
         },
         {
           "iterations": 11,
-          "median_ms": 1.988,
-          "min_ms": 1.847,
-          "max_ms": 2.353
+          "median_ms": 2.669,
+          "min_ms": 2.613,
+          "max_ms": 3.264
         },
         {
           "iterations": 11,
-          "median_ms": 1.918,
-          "min_ms": 1.826,
-          "max_ms": 1.998
+          "median_ms": 3.077,
+          "min_ms": 2.442,
+          "max_ms": 4.203
         }
       ],
       "target_lt_ms": null,
@@ -1406,33 +1748,54 @@
         2.967
       ],
       "local_round_3_median_ms": 2.967,
-      "speedup_vs_local_round_3": 1.502
+      "speedup_vs_local_round_3": 1.112,
+      "round_4_median_ms": 1.976,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 1.976,
+          "min_ms": 1.914,
+          "max_ms": 2.381
+        },
+        {
+          "iterations": 11,
+          "median_ms": 1.988,
+          "min_ms": 1.847,
+          "max_ms": 2.353
+        },
+        {
+          "iterations": 11,
+          "median_ms": 1.918,
+          "min_ms": 1.826,
+          "max_ms": 1.998
+        }
+      ]
     },
     "project_1080p_reload": {
       "profile": "1080p project reload",
-      "after_median_ms": 4.359,
+      "after_median_ms": 5.564,
       "after_runs": [
         {
           "iterations": 11,
-          "median_ms": 4.224,
-          "min_ms": 4.042,
-          "max_ms": 4.581
+          "median_ms": 5.296,
+          "min_ms": 5.01,
+          "max_ms": 7.441
         },
         {
           "iterations": 11,
-          "median_ms": 4.573,
-          "min_ms": 4.35,
-          "max_ms": 4.884
+          "median_ms": 5.564,
+          "min_ms": 4.495,
+          "max_ms": 6.659
         },
         {
           "iterations": 11,
-          "median_ms": 4.359,
-          "min_ms": 4.137,
-          "max_ms": 4.627
+          "median_ms": 5.956,
+          "min_ms": 5.348,
+          "max_ms": 7.685
         }
       ],
       "target_lt_ms": 5.5,
-      "meets_target": true,
+      "meets_target": false,
       "round_2_median_ms": 10.584,
       "round_2_runs": [
         {
@@ -1482,17 +1845,38 @@
         17.312
       ],
       "local_round_3_median_ms": 18.179,
-      "speedup_vs_local_round_3": 4.17
+      "speedup_vs_local_round_3": 3.267,
+      "round_4_median_ms": 4.359,
+      "round_4_runs": [
+        {
+          "iterations": 11,
+          "median_ms": 4.224,
+          "min_ms": 4.042,
+          "max_ms": 4.581
+        },
+        {
+          "iterations": 11,
+          "median_ms": 4.573,
+          "min_ms": 4.35,
+          "max_ms": 4.884
+        },
+        {
+          "iterations": 11,
+          "median_ms": 4.359,
+          "min_ms": 4.137,
+          "max_ms": 4.627
+        }
+      ]
     }
   },
   "binary_sizes": {
     "winshot_ffi.dll": {
       "before_bytes": 717312,
-      "after_bytes": 573952,
+      "after_bytes": 581120,
       "before_kib": 700.5,
-      "after_kib": 560.5,
-      "sha256": "670684882970ee90b783cd58e4afd0c3bad662966c4e02bc587d7238d48ff258",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll",
+      "after_kib": 567.5,
+      "sha256": "68a7ebb004ed2abb547841b2475d71eb4a59caf1d0902be9676dc9e7a35f0aac",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll",
       "meets_target": false,
       "round_1_bytes": 597504,
       "round_1_kib": 583.5,
@@ -1500,21 +1884,27 @@
       "round_2_kib": 493.5,
       "round_3_bytes": 569856,
       "round_3_kib": 556.5,
-      "target_lt_bytes": 460800
+      "target_lt_bytes": 460800,
+      "round_4_bytes": 573952,
+      "round_4_kib": 560.5,
+      "round_5_no_regression_vs_round_3_and_4": false,
+      "round_5_meets_round_4_size_cap": false
     },
     "winshot_ffi.lib": {
       "before_bytes": 5169748,
-      "after_bytes": 4716816,
+      "after_bytes": 4734422,
       "before_kib": 5048.582031,
-      "after_kib": 4606.265625,
-      "sha256": "c41bdf750bfd04baf0ccabb31d3a0b83e37eafe2993e3e05f6c018c46407502e",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.lib",
+      "after_kib": 4623.458984,
+      "sha256": "a04c63ac40fcd34d25e0ad7035c5fb4b8fabbe70357e2f32f9e5564d8a17d20f",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.lib",
       "round_1_bytes": 4978772,
       "round_1_kib": 4862.082031,
       "round_2_bytes": 4556128,
       "round_2_kib": 4449.34375,
       "round_3_bytes": 4705562,
-      "round_3_kib": 4595.275391
+      "round_3_kib": 4595.275391,
+      "round_4_bytes": 4716816,
+      "round_4_kib": 4606.265625
     },
     "winshot_ffi.dll.lib": {
       "before_bytes": 7790,
@@ -1522,27 +1912,32 @@
       "before_kib": 7.607422,
       "after_kib": 8.679688,
       "sha256": "cd4000e525518fa2e448574a535208395f20a14177233773231607aa877b2486",
-      "evidence": "crates/winshot-ffi/target/release/winshot_ffi.dll.lib",
+      "evidence": "C:/Users/icalvo/.t3/worktrees/winshot/t3-fb91b211-9908de0d180aa7fa/target/release/winshot_ffi.dll.lib",
       "round_1_bytes": 7790,
       "round_1_kib": 7.607422,
       "round_2_bytes": 7790,
       "round_2_kib": 7.607422,
       "round_3_bytes": 8334,
-      "round_3_kib": 8.138672
+      "round_3_kib": 8.138672,
+      "round_4_bytes": 8888,
+      "round_4_kib": 8.679688
     }
   },
   "build": {
-    "git_parent": "132382d7",
+    "git_parent": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",
     "profile": "release; opt-level=z; fdeflate and winshot-kernels opt-level=3; fat LTO; panic=abort; strip=true",
-    "target": "x86_64-pc-windows-msvc"
+    "target": "x86_64-pc-windows-msvc",
+    "source_state": "uncommitted Round 5 changes"
   },
   "fullGoalComplete": false,
   "remaining_native_parity": [
-    "Round 4 compiles the ARM64 macOS test targets. Native Round 4 macOS execution is unverified.",
+    "Round 5 compiles the ARM64 macOS test targets. Native execution of NEON blur and ImageIO JPEG remains unverified on the Dell XPS track.",
     "Portable Catmull-Rom and native GDI+ use different edge treatment. Windows GDI+ byte-exact reference cases still pass in the native modes.",
     "Cloud geometry matches the sampled C# command lists at five decimal places. Exact WPF antialiasing equivalence remains unverified."
   ],
   "measurement_notes": [
+    "Round 5 runs the unchanged microbenchmark three times sequentially after building it, with no concurrent compiler processes. Results are medians of the three run medians.",
+    "Total CPU use before each final run was 30.0%, 23.9%, 63.7%. The copy-only control measured 13.924 ms. Timings are unadjusted.",
     "Round 4 uses three runs of the unchanged microbench workload. Each reported time is the median of the three run medians.",
     "The published Round 3 medians and a fresh three-run measurement of the unmodified local checkout are both retained. The local baseline ran slower across all workloads, including the independent copy and WebP controls.",
     "The 1080p round-trip timing includes save and reload in the same sample. Each phase also has its own independent measurement.",
@@ -1550,8 +1945,9 @@
   ],
   "scorecard_validation": {
     "rust_candidate": "passed",
-    "mapped_fixture_feature_ids": 29,
-    "scope": "Candidate schema validation against the repository contract through scorecard.validate_report."
+    "mapped_fixture_feature_ids": 50,
+    "scope": "Candidate schema validation against the repository contract through scorecard.validate_report.",
+    "rust_required_feature_ids": 102
   },
   "native_parity_verified": {
     "revision_cloud": {
@@ -1595,6 +1991,152 @@
     "round_2_to_3_source_comparison": "9483942a to 4974e66c adds cloud vertex and renderer support, native GDI+ sampling ABI entries, AVX2 blur and a second threaded paint loop.",
     "round_4_changes": "Share stripe dispatch, BGRA conversion and project ZIP entry generation. Drop the separate pretty JSON serializer and stream unknown schema keys directly into the existing map.",
     "round_4_profile_probe": "Thin LTO produced a 635392-byte DLL on an intermediate Round 4 build. The final build retains fat LTO.",
-    "attribution_limit": "The source comparison identifies major additions. It does not assign a byte count to each Round 3 change."
+    "attribution_limit": "The source comparison identifies major additions. It does not assign a byte count to each Round 3 change.",
+    "round_5_changes": "The retained build is 581120 bytes, 7168 above the 573952-byte Round 4 ceiling. Horizontal AVX2 accounted for 2560 bytes in the controlled comparison. Restoring all three benchmarked files reduced another 2560 bytes and left 4608 bytes above the ceiling with other Round 5 code present. The no-inline probe grew the original DLL another 512 bytes and was discarded."
+  },
+  "round_5_windows_ab": {
+    "base_commit": "05dcdaea6cdc14c47b48df05ba6d1703460e99b4",
+    "baseline_scope": "Only blur.rs, fast_blur_x86.rs, and scroll.rs restored to the base commit. All other Round 5 source stays constant.",
+    "method": "Three sequential runs per prebuilt release variant with rotated order. Each result is the median of the three run medians.",
+    "pre_run_cpu_percent": 33.7,
+    "idle_verified": false,
+    "cpu_samples_percent": {
+      "baseline-kernels-1": 33.7,
+      "r5-original-1": 43.3,
+      "r5-no-horizontal-avx2-1": 38.7,
+      "r5-original-2": 38.1,
+      "r5-no-horizontal-avx2-2": 33.7,
+      "baseline-kernels-2": 26.4,
+      "r5-no-horizontal-avx2-3": 27.4,
+      "baseline-kernels-3": 19.6,
+      "r5-original-3": 37.2
+    },
+    "run_order": [
+      "baseline-kernels",
+      "r5-original",
+      "r5-no-horizontal-avx2"
+    ],
+    "selected_variant": "r5-no-horizontal-avx2",
+    "dll_inline_never_probe_bytes": 584192,
+    "decision": "The repeat comparison measured faster in-place blur without horizontal AVX2. Removed only that path and retained the NEON code, shared blur changes, scroll fast path, and 21 parity additions.",
+    "variants": {
+      "baseline-kernels": {
+        "benchmarks": {
+          "blur_4k_in_place": {
+            "run_medians_ms": [
+              17.071,
+              17.629,
+              20.227
+            ],
+            "median_ms": 17.629
+          },
+          "blur_4k": {
+            "run_medians_ms": [
+              33.263,
+              31.221,
+              38.689
+            ],
+            "median_ms": 33.263
+          },
+          "scroll_960x720": {
+            "run_medians_ms": [
+              5.802,
+              5.197,
+              5.512
+            ],
+            "median_ms": 5.512
+          },
+          "clone_4k": {
+            "run_medians_ms": [
+              10.932,
+              10.841,
+              13.721
+            ],
+            "median_ms": 10.932
+          }
+        },
+        "dll_bytes": 578560
+      },
+      "r5-original": {
+        "benchmarks": {
+          "blur_4k_in_place": {
+            "run_medians_ms": [
+              22.742,
+              20.877,
+              19.942
+            ],
+            "median_ms": 20.877
+          },
+          "blur_4k": {
+            "run_medians_ms": [
+              35.601,
+              37.641,
+              34.119
+            ],
+            "median_ms": 35.601
+          },
+          "scroll_960x720": {
+            "run_medians_ms": [
+              2.147,
+              2.67,
+              2.087
+            ],
+            "median_ms": 2.147
+          },
+          "clone_4k": {
+            "run_medians_ms": [
+              11.675,
+              15.356,
+              14.254
+            ],
+            "median_ms": 14.254
+          }
+        },
+        "dll_bytes": 583680
+      },
+      "r5-no-horizontal-avx2": {
+        "benchmarks": {
+          "blur_4k_in_place": {
+            "run_medians_ms": [
+              17.27,
+              16.625,
+              16.181
+            ],
+            "median_ms": 16.625
+          },
+          "blur_4k": {
+            "run_medians_ms": [
+              28.233,
+              32.282,
+              26.48
+            ],
+            "median_ms": 28.233
+          },
+          "scroll_960x720": {
+            "run_medians_ms": [
+              2.74,
+              2.332,
+              2.037
+            ],
+            "median_ms": 2.332
+          },
+          "clone_4k": {
+            "run_medians_ms": [
+              16.073,
+              13.49,
+              14.838
+            ],
+            "median_ms": 14.838
+          }
+        },
+        "dll_bytes": 581120
+      }
+    },
+    "final_bench_cpu_samples_percent": [
+      30.0,
+      23.9,
+      63.7
+    ],
+    "final_bench_idle_verified": false
   }
 }

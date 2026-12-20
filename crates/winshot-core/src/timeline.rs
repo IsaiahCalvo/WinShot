@@ -142,3 +142,47 @@ pub fn trim(duration: u64, start: u64, end: u64, sync: &[u64]) -> Result<(u64, u
         end,
     ))
 }
+
+pub const MINIMUM_TRIM_SECONDS: f64 = 0.1;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoRange {
+    pub start: f64,
+    pub end: f64,
+}
+
+impl VideoRange {
+    pub fn clamp(start: f64, end: f64, duration: f64) -> Result<Self> {
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(Error::InvalidInput);
+        }
+        let minimum = MINIMUM_TRIM_SECONDS.min(duration);
+        let start = if start.is_finite() { start } else { 0.0 }.clamp(0.0, duration - minimum);
+        let end = if end.is_finite() { end } else { duration }.clamp(start + minimum, duration);
+        Ok(Self { start, end })
+    }
+
+    /// Size of an MP4 estimate from the selected time span and encoder bitrates.
+    pub fn estimate(self, video_bps: u32, audio_bps: u32) -> Result<VideoEstimate> {
+        let seconds = self.end - self.start;
+        let bytes = (f64::from(video_bps) + f64::from(audio_bps)) * seconds / 8.0;
+        if self.start < 0.0 || !seconds.is_finite() || seconds <= 0.0 {
+            return Err(Error::InvalidInput);
+        }
+        if bytes >= u64::MAX as f64 {
+            return Err(Error::Limit);
+        }
+        Ok(VideoEstimate {
+            seconds,
+            bytes: bytes.round_ties_even() as u64,
+        })
+    }
+}
+
+pub const MP4_ESTIMATED_AUDIO_BPS: u32 = 192_000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoEstimate {
+    pub seconds: f64,
+    pub bytes: u64,
+}

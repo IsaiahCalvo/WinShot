@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "platform": "macos",
+  "comparison_track": "macos-m4-matched",
+  "version": "WinShot X macOS M4 matched endpoints",
+  "environment": "Mac mini M4 | Apple M4 | 16 GiB | macOS 26.3",
+  "os_build": "25D125",
+  "base_commit": "5b6c3b5e",
+  "limitations": [
+    "Both capture workflows end with a PNG file. WinShot X uses an atomic write and the Apple command includes process startup.",
+    "Shottr comparisons cover logical regular-file bytes and a 30-second idle footprint. Shottr has no saved matched capture timing.",
+    "The encoder uses generated frames. This app benchmark uses a separate build from the Round 5 Rust microbenchmarks."
+  ],
+  "capture_trials": 50,
+  "ocr_trials": 20,
+  "observations": {
+    "expanded_size": {
+      "value": 1863549,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-bundle-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "executable_size": {
+      "value": 97456,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "macos-app-executable-logical",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "idle_footprint": {
+      "value": 11960968,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-physical-footprint-idle-30s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "idle_footprint_60s": {
+      "value": 11977352,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "macos-physical-footprint-idle-60s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "idle_cpu": {
+      "value": 3.3e-05,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "macos-idle-cpu-second-30s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "ocr_median": {
+      "value": 43.66,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "offline-vision-12-line-ocr",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "ocr_p95": {
+      "value": 46.98,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "offline-vision-12-line-ocr",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_burst_cpu": {
+      "value": 1.28,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "generated-4k60-h264-hardware-burst",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_paced_cpu": {
+      "value": 1.44,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "profile": "generated-4k60-h264-hardware-paced",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_drops": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "generated-4k60-h264-hardware-encoder",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "ocr_lines": {
+      "value": 12,
+      "unit": "lines",
+      "statistic": "count",
+      "profile": "offline-vision-12-line-ocr",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "ocr_exact_runs": {
+      "value": 20,
+      "unit": "trials",
+      "statistic": "count",
+      "profile": "offline-vision-12-line-ocr",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_frames": {
+      "value": 240,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "generated-4k60-h264-hardware-encoder",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_burst_fps": {
+      "value": 60.93,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "generated-4k60-h264-hardware-burst",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "h264_paced_fps": {
+      "value": 59.25,
+      "unit": "fps",
+      "statistic": "throughput",
+      "profile": "generated-4k60-h264-hardware-paced",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e"
+    },
+    "full_1080p_png_median": {
+      "value": 36.34,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+    },
+    "full_1080p_png_p95": {
+      "value": 39.08,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-screencapture-full-display-1080p-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+    },
+    "region_800x600_png_median": {
+      "value": 19.14,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "macos-screencapture-800x600-region-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+    },
+    "region_800x600_png_p95": {
+      "value": 21.15,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "macos-screencapture-800x600-region-png",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "Mac mini M4 matched-endpoint handoff, base 5b6c3b5e; 50 trials per workflow"
+    }
+  }
+}

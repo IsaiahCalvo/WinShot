@@ -181,7 +181,8 @@ def compare_live(candidate, reference, key):
     a, b = Fraction(left["value_exact"]), Fraction(right["value_exact"])
     row = {"candidate_exact": str(a), "reference_exact": str(b), "unit": left["unit"],
            "reference_unit": right["unit"]}
-    if not compatible(left, right, candidate["environment"], reference["environment"]):
+    different_mac = reference.get("platform") == "macos" and candidate["environment"] != reference["environment"]
+    if different_mac or not compatible(left, right, candidate["environment"], reference["environment"]):
         if key in ("ready", "ready_p95") and a and b and candidate.get("product") == "winshot-x" and reference["product"] == "sharex":
             return {**row, "status": "diagnostic", "ratio": round(float(b / a), 4),
                     "reason": "the apps use different readiness signals"}
@@ -211,6 +212,8 @@ def diagnostic_metrics(peer, track, candidate, reference):
     if track != source_track:
         return rows
     for key, (peer_key, reason) in metrics.items():
+        if key == peer_key and compare_live(candidate, reference, key)["status"] != "blocked":
+            continue
         left, right = observations.get(key), reference["observations"].get(peer_key)
         if not left or not right or not left["valid"] or not right["valid"]:
             continue
@@ -246,17 +249,22 @@ def reference_comparisons(baselines, candidates):
             if candidate["platform"] == platform:
                 name = "candidate" if track == platform else candidate["version"]
                 builds[name] = (candidate, track)
-        pairs[key] = {
-            name: {
+        pairs[key] = {}
+        for name, (build, track) in builds.items():
+            if build is None:
+                continue
+            run = peer.get("matched_endpoint_run")
+            if not run or run["environment"] != build["environment"]:
+                run = {}
+            timed = run.get("observations", {})
+            pairs[key][name] = {
                 "version": build["version"],
                 "metrics": {
-                    **{metric: compare_live(build, peer, metric) for metric in
-                       sorted(set(build.get("observations", {})) | set(peer["observations"]))},
+                    **{metric: compare_live(build, run if metric in timed else peer, metric) for metric in
+                       sorted(set(build.get("observations", {})) | set(peer["observations"]) | set(timed))},
                     **diagnostic_metrics(key, track, build, peer),
                 },
             }
-            for name, (build, track) in builds.items() if build
-        }
     return pairs
 
 

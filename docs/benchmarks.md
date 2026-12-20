@@ -8,14 +8,12 @@ The [scorecard](../evals/SCORECARD.md) includes these build measurements. Releas
 | --- | --- | --- | --- | --- |
 | Windows desktop v1.7.0 | 64.388 MiB portable ZIP, 151.529 MiB expanded. 63.333 MiB MSIX, 147.531 MiB expanded. | 5.758 MiB private memory, native tray | 152.21 ms median launch to native tray readiness | 4,029 passed, 0 failed, 2 skipped. All 8 MSIX handoff checks passed. |
 | Native Windows v7, Rust-linked | 1.319 MiB x64 EXE | 6.3125 MiB private memory after 10 s | 6.79 ms median from app entry to hotkeys, 6.96 ms to hotkeys and command pipe. From process launch, hotkeys and pipe take 172.42 ms median and 397.96 ms p95. | 33/33 headless checks |
-| macOS RC5 | 2.043 MiB signed app, 0.997 MiB DMG | 11.563 MiB | 0.000065% peak idle CPU, 8.16 ms warm editor draw | 80/80 Swift tests, 57/57 Rust tests and 86/86 shared fixtures |
-| Shared Rust core, Round 4 | | | | 59/59 Rust tests and 86/86 shared fixtures on the merged Windows checkout, zero compiler warnings |
+| macOS RC5, M3 | 1.99 MiB logical and 2.00 MiB allocated | 11.20 MiB settled physical footprint | 9.99 ms from warm editor receipt to draw, 42.27 ms median warm 12-line OCR | 80/80 Swift tests, 57/57 Rust tests, 86/86 shared fixtures, 11/380 macOS contract checks |
+| Shared Rust core, Round 5 | 567.5 KiB stripped Windows DLL and 654.375 KiB ARM64 dylib | | See the same-machine results below | 81/81 Rust tests on Dell and 79/79 on M4, 86/86 shared fixtures on each, 50/102 Rust contract checks |
 
 - **Windows desktop v1.7.0.** The local package verification measured five starts using the executables extracted from the candidate MSIX on an isolated hidden desktop. It also measured the managed tray directly at 537.19 ms median readiness and 95.035 MiB private memory. The two skipped tests require a live Windows input desktop. Store certification and installed Explorer activation remain pending. [Package results](../evals/candidates/windows-desktop-v1.7.0.json)
 - **Native Windows v7.** The Dell XPS hidden-tray run samples 20 launches. The 65 ms median launch-to-input target remains unmet. The run times hotkey registration and pipe readiness. Visible capture feedback needs its own measurement. [Candidate results](../evals/candidates/windows-native-v7.json) · [Raw baseline](../apps/windows-native/native-baseline-v7.json)
-- **macOS RC5.** The RC5 benchmark and test handoff supplies the reported values for commit `d12507ff`. It leaves the test hardware, OS build, bundle-size measurement method and CPU sampling window unspecified. [Candidate results](../evals/candidates/macos-rc5.json)
-
-The tables that follow retain earlier peer measurements with their original test methods.
+- **macOS RC5.** The matched M3 run uses commit `d12507ff`. The separate RC5 handoff reports 2.043 MiB for the signed bundle and 0.997 MiB for the DMG, with the signed bundle counting method unspecified. [M3 matched results](../evals/candidates/macos-rust-linked.json) · [Earlier RC5 handoff](../evals/candidates/macos-rc5.json)
 
 ## Windows
 
@@ -53,48 +51,77 @@ The Windows runs used a Dell XPS 14 DA14260 with an Intel Core Ultra X7 358H and
 
 ## macOS
 
-The app measurements come from an Apple M3 MacBook Pro. The Rust-linked handoff identifies commit `6d9531f` and leaves the macOS version and bundle-size counting method unspecified. The CleanShot X run records macOS 27.2.1 and 16 GiB of memory. The capture lab used an Apple M4 Mac mini with an unspecified macOS version. The Apple Screenshot and Shottr baselines used a Mac mini M4 on macOS 26.3. The Shottr baseline records 16 GiB of memory.
+### MacBook Pro M3 and CleanShot X 5.0.4
 
-| Measurement | WinShot X Rust-linked app, M3 | WinShot X Round 4 capture lab, M4 | Apple Screenshot, macOS 26.3 | CleanShot X 5.0.4 | Shottr 1.10.0 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Signed app bundle, reported size | 1.47 MiB | — | — | — | — |
-| Allocated app bundle | — | — | — | 73.76 MiB | — |
-| Logical app bundle | — | — | 1.52 MiB for `Screenshot.app` | 73.37 MiB | 6.93 MiB |
-| Idle physical memory footprint | 11.28 MiB settled / 13.99 MiB first 60 s | — | 18.74 MiB with Screenshot UI open | 202.89 MiB | 58.95 MiB |
-| Idle CPU, first / second 60 s | 0.00012% / 0.000% of one logical core | — | — | — | — |
-| Warm editor draw | 7.02 ms | — | — | — | — |
-| Warm 12-line OCR, median | 43.94 ms | — | — | — | — |
-| Synthetic 4K H.264 encode | 1.09% of one logical core, 0/240 frame drops | — | — | — | — |
-| Fresh 1080p capture, median / p95 | — | 9.99 / 12.69 ms | — | — | — |
-| 1080p capture to PNG, median / p95 | — | — | 155.63 / 171.26 ms | — | — |
-| Direct 800 × 600 capture, pooled | — | 8.80 ms across 350 trials | — | — | — |
-| 800 × 600 capture to PNG, median / p95 | — | — | 84.80 / 115.77 ms | — | — |
+The RC5 build at `d12507ff` and CleanShot X use the same Apple M3 MacBook Pro with 16 GiB and macOS 27.2.1 (26B131). Logical size counts regular-file bytes. Allocated size counts filesystem space. The apps cover different features.
 
-- **Size and idle memory.** Allocated size counts filesystem space, and logical size sums file lengths. The Rust-linked prototype and CleanShot X cover different features. Apple lists `Screenshot.app`, `screencapture`, `screencaptureui.app` and Preview as separate components. The recorded idle states also differ. CleanShot X settled for 60 seconds, Shottr for 30 seconds, and Apple's Screenshot UI stayed open.
-- **Capture.** The Apple command starts a process and writes a PNG. The WinShot lab measures the capture step. The 8.50 ms fastest lab batch uses a different summary than the 8.80 ms pooled result. The checked-in Shottr baseline has no matching capture times, so the ratios relayed in the lab handoff remain unverified here.
-- **Prototype checks.** The M3 handoff records 50/50 Swift tests and 86/86 shared Rust fixtures. The hardware encoder test feeds generated frames and measures encoder work.
+| Matched measurement | WinShot X | CleanShot X | CleanShot X / WinShot X |
+| --- | ---: | ---: | ---: |
+| Logical app bundle | 2,087,069 bytes (1.99 MiB) | 76,937,596 bytes | 36.86× |
+| Allocated app bundle | 2,097,152 bytes (2.00 MiB) | 77,340,672 bytes | 36.88× |
+| Settled 60 s physical footprint, checked-in peer baseline | 11,748,120 bytes (11.20 MiB) | 212,747,752 bytes | 18.11× |
+| Settled 60 s physical footprint, simultaneous run | 11,748,120 bytes | 276,612,680 bytes | 23.55× |
 
-[Rust-linked app results](../evals/candidates/macos-rust-linked.json) · [M4 lab results](../evals/candidates/macos-m4-kernels-r4.json) · [Apple Screenshot results](../evals/competitors/macos-apple-screenshot.json) · [CleanShot X results](../evals/competitors/macos-cleanshot.json) · [Shottr results](../evals/competitors/macos-shottr.json)
+- The first 60 s idle CPU averaged 0.000148% of one core for WinShot X and 0.000938% for CleanShot X in the live run, a 6.32× ratio. The settled 60 s run recorded 0 CPU ns for WinShot X and 0.000588% for CleanShot X. The observed zero leaves a CPU ratio unavailable.
+- The warm editor took 9.99 ms from receipt to draw and 101.40 ms from request to visible. Warm 12-line Vision OCR took 42.27 ms median and 49.42 ms p95, with exact results in all 20 trials.
+- The H.264 hardware test fed 240 generated 4K frames with 60 FPS timestamps. It encoded all 240 with no drops, 1.47% CPU, and 56.89 fps including drain.
+- The M3 run passed 80/80 Swift XCTests with live scrolling enabled, 57/57 Rust tests, and 86/86 shared fixtures with zero compiler warnings. Deterministic tests cover 11/380 macOS contract checks.
+
+[M3 matched results](../evals/candidates/macos-rust-linked.json) · [Checked-in CleanShot X results](../evals/competitors/macos-cleanshot.json)
+
+### Mac mini M4, Shottr 1.10.0, and Apple Screenshot
+
+The WinShot X app run uses base `5b6c3b5e` on the Apple M4 Mac mini with 16 GiB and macOS 26.3 (25D125). The Shottr figures use the saved results from the same rig. The Apple comparison retimes the command on that rig. Both workflows save a PNG. WinShot X writes it atomically and the Apple timing includes command startup.
+
+| Matched measurement | WinShot X | Reference | Reference / WinShot X |
+| --- | ---: | ---: | ---: |
+| Logical app bundle, Shottr | 1,863,549 bytes (1.78 MiB) | 7,266,713 bytes | 3.90× |
+| Logical main executable, Shottr | 97,456 bytes | 5,947,776 bytes | 61.03× |
+| 30 s idle physical footprint, Shottr | 11,960,968 bytes (11.41 MiB) | 61,817,744 bytes | 5.17× |
+| 1920 × 1080 capture + PNG, live Apple median / p95 | 36.34 / 39.08 ms | 126.86 / 133.65 ms | 3.49× at the median |
+| 800 × 600 capture + PNG, live Apple median / p95 | 19.14 / 21.15 ms | 75.90 / 79.00 ms | 3.97× at the median |
+
+- WinShot X ran 50 trials for each capture size. Live Apple `screencapture` ran 30 per size. The earlier Apple medians were 155.63 ms for the full display and 84.80 ms for the region, yielding 4.28× and 4.43× against those recorded runs. The earlier Kernel Lab timed capture alone. Shottr has no saved matched capture timings.
+- At 60 s WinShot X used 11,977,352 bytes of physical memory. Idle CPU averaged 0.000033% of one core in the second 30 s. Offline 12-line Vision OCR took 43.66 ms median and 46.98 ms p95, with all lines exact in 20/20 runs.
+- The 4K H.264 hardware test encoded 240/240 generated frames with no drops. Burst throughput was 60.93 fps at 1.28% CPU. Paced throughput was 59.25 fps at 1.44% CPU.
+
+[M4 matched results](../evals/candidates/macos-m4-matched.json) · [M4 capture-only lab](../evals/candidates/macos-m4-kernels-r4.json) · [Apple Screenshot results](../evals/competitors/macos-apple-screenshot.json) · [Shottr results](../evals/competitors/macos-shottr.json)
 
 ## Shared Rust core
 
-Round 3 ran on the Dell XPS with Rust 1.98.1 and the Windows x64 MSVC target. Its timings are the median of three run medians. The Apple M4 handoff supplies separate ARM64 results and leaves the source revision and raw samples unspecified.
+### Dell XPS Round 5
 
-| Test | Round 3 Dell XPS | Apple M4 |
+The back-to-back A/B restores the base `05dcdaea` blur and scroll files in the reference variant and keeps the rest of Round 5 in both builds. Each reported time is the median of three prebuilt runs. The machine showed background CPU activity.
+
+| Workload | Base kernels | Round 5 kernels |
 | --- | ---: | ---: |
-| Release dynamic library | 556.5 KiB stripped DLL | 621 KiB ARM64 dylib |
-| Shared fixtures | 86/86 passed | 86/86 passed |
-| QR decode | 0.608 ms, 424 × 424 fixture | 0.246 ms |
-| Lossless WebP encode | 2.646 ms, 4K fixture | 0.773 ms, 4K |
-| Scroll stitch | 3.228 ms, 960 × 720 fixtures | 0.762 ms |
-| 4K mosaic | 2.229 ms in place | 0.715 ms |
-| 4K blur | 7.974 ms in place | 11.787 ms |
-| 1080p project save | 1.970 ms | 1.754 ms |
-| Project save and reload | 14.664 ms, 1080p | 5.654 ms |
+| 4K blur in place | 17.629 ms | 16.625 ms |
+| 4K blur including clone | 33.263 ms | 28.233 ms |
+| Clean 960 × 720 vertical scroll stitch | 5.512 ms | 2.332 ms (2.36× faster) |
 
-The archived Dell Round 3 in-place measurements start after the input copy. The Round 4 candidate records its own timings, including 13.072 ms in-place 4K blur, 2.997 ms in-place 4K mosaic and 2.731 ms scroll stitching on the Dell. The Apple M4 and Dell timings use separate test runs.
+Rust contract coverage rises from 29/102 to 50/102. The release suite passes 81/81 Rust tests with zero warnings and 86/86 shared fixtures. The Rust-linked Native Windows v7 run passes 33/33 headless checks.
 
-[Dell Round 4 Rust core results](../evals/candidates/rust-core.json) · [Apple M4 Rust core results](../evals/candidates/m4-rust-core.json) · [Shared fixture and scorecard guide](../evals/README.md)
+The stripped DLL is 581,120 bytes, up 7,168 bytes from the Round 4 DLL. The static library is 4,734,422 bytes and the DLL import library is 8,888 bytes. The separate Round 5 microbench run, which had higher background activity in one batch, also reports higher medians than the archived Round 4 run. The tracker accepts the first Rust checkpoint with zero regressions against its accepted history.
+
+### Apple M4 Round 5
+
+The Rust run uses base `05dcdaea` plus the Round 5 patch on the Mac mini M4 with Rust 1.100.1 and Swift 6.3.3. Each Round 5 timing is the median of three run medians. The Round 3 comparisons use the earlier M4 handoff, which leaves its OS build and source revision unspecified.
+
+| Workload | M4 Round 3 | M4 Round 5 |
+| --- | ---: | ---: |
+| 4K blur including clone, NEON in Round 5 | 11.787 ms | 6.689 ms (1.76× faster) |
+| Clean 960 × 720 scroll stitch | 0.762 ms | 0.130 ms (5.86× faster) |
+| 1080p project save and reload | 5.654 ms | 1.875 ms (3.02× faster) |
+| 1080p project save | 1.754 ms | 1.105 ms |
+| 1080p project reload | | 0.764 ms |
+| 4K lossless WebP | 0.773 ms | 0.764 ms |
+| 4K seeded mosaic including clone | 0.715 ms | 1.613 ms |
+
+The pre-NEON M4 medians were 10.126 ms for 4K blur including clone, 9.687 ms for in-place blur, and 0.839 ms for scroll. Round 5 measures 6.689, 7.031 and 0.130 ms respectively, for 1.51×, 1.38× and 6.45× speedups against those baselines. Dell and Mac timings come from separate runs.
+
+The ARM64 dylib is 670,080 bytes. The run passes 79/79 Rust tests, 86/86 shared fixtures, and 80/80 Swift XCTests with live scrolling enabled, with zero compiler warnings. Two Windows GDI+ tests apply only on Windows. NEON blur matches the scalar result and ImageIO JPEG encode/decode passes.
+
+[Dell Round 5 results](../evals/candidates/rust-core.json) · [M4 Round 5 results](../evals/candidates/m4-rust-core.json) · [Shared fixtures and scorecard guide](../evals/README.md)
 
 ## Feature comparison
 

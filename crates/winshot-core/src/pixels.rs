@@ -18,8 +18,13 @@ pub enum Resample {
     PortableBicubic,
     Windows(WindowsResample),
 }
+mod export;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod imageio;
 mod random;
 mod webp;
+pub use export::{ImageFormat, decode_image};
 pub use gif::GifEncoder;
 pub use webp::{decode_webp, encode_webp};
 

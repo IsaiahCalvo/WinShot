@@ -39,10 +39,15 @@ impl GifEncoder {
         self.bytes.extend([0, 0, 0x2c, 0, 0, 0, 0]);
         self.bytes.extend(self.width.to_le_bytes());
         self.bytes.extend(self.height.to_le_bytes());
-        self.bytes.push(0x87);
-        self.bytes.extend(palette.into_iter().flatten());
-        self.bytes.push(8);
-        for block in lzw(&indices).chunks(255) {
+        let bits = palette.len().max(2).next_power_of_two().ilog2() as u8;
+        self.bytes.push(0x80 | (bits - 1));
+        let palette_bytes = 3 * (1 << bits);
+        let end = self.bytes.len() + palette_bytes;
+        self.bytes.extend(palette.iter().flatten());
+        self.bytes.resize(end, 0);
+        let minimum_code_size = bits.max(2);
+        self.bytes.push(minimum_code_size);
+        for block in lzw(&indices, minimum_code_size).chunks(255) {
             self.bytes.push(block.len() as u8);
             self.bytes.extend_from_slice(block);
         }
@@ -56,7 +61,7 @@ impl GifEncoder {
     }
 }
 
-fn quantize(view: View<'_>) -> ([[u8; 3]; 256], Vec<u8>) {
+fn quantize(view: View<'_>) -> (Vec<[u8; 3]>, Vec<u8>) {
     let mut palette = [[0; 3]; 256];
     let mut colors = HashMap::with_capacity(256);
     let mut indices = Vec::with_capacity(view.width() * view.height());
@@ -76,7 +81,7 @@ fn quantize(view: View<'_>) -> ([[u8; 3]; 256], Vec<u8>) {
         }
     }
     if indices.len() == view.width() * view.height() {
-        return (palette, indices);
+        return (palette[..colors.len()].to_vec(), indices);
     }
 
     // Reduce a five-bit RGB histogram with bottom-up octree merges.
@@ -151,7 +156,7 @@ fn quantize(view: View<'_>) -> ([[u8; 3]; 256], Vec<u8>) {
                 .map(|p| map[bin_key([p[2], p[1], p[0]])]),
         );
     }
-    (palette, indices)
+    (palette[..next].to_vec(), indices)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -176,7 +181,7 @@ fn bin_key([r, g, b]: [u8; 3]) -> usize {
     key
 }
 
-fn lzw(indices: &[u8]) -> Vec<u8> {
+fn lzw(indices: &[u8], minimum_code_size: u8) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut pending = 0u32;
     let mut bits = 0;
@@ -190,9 +195,12 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
         }
     };
     let mut map = HashMap::with_capacity(4096);
-    let mut next = 258u16;
-    let mut width = 9;
-    put(256, width);
+    let clear = 1u16 << minimum_code_size;
+    let end = clear + 1;
+    let initial_width = u32::from(minimum_code_size) + 1;
+    let mut next = end + 1;
+    let mut width = initial_width;
+    put(clear, width);
     if let Some((&first, rest)) = indices.split_first() {
         let mut prefix = u16::from(first);
         for &symbol in rest {
@@ -208,10 +216,10 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
                 map.insert((prefix, symbol), next);
                 next += 1;
             } else {
-                put(256, width);
+                put(clear, width);
                 map.clear();
-                width = 9;
-                next = 258;
+                width = initial_width;
+                next = end + 1;
             }
             prefix = u16::from(symbol);
         }
@@ -220,7 +228,7 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
             width += 1;
         }
     }
-    put(257, width);
+    put(end, width);
     if bits > 0 {
         bytes.push(pending as u8);
     }

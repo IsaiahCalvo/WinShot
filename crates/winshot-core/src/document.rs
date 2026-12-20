@@ -8,6 +8,8 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 mod cloud;
+mod edit;
+pub use edit::{LayerMove, SourceTransform};
 mod paths;
 mod project_zip;
 mod render;
@@ -300,13 +302,46 @@ impl Project {
         Ok(())
     }
 
+    fn page_bounds(&self) -> Result<Option<Rect>> {
+        self.schema
+            .extra
+            .get("pageBounds")
+            .map(|value| {
+                let values = value.as_array().ok_or(Error::InvalidData)?;
+                let (values, []) = values.as_chunks::<4>() else {
+                    return Err(Error::InvalidData);
+                };
+                let [values] = values else {
+                    return Err(Error::InvalidData);
+                };
+                let [x, y, width, height] = values.each_ref().map(|v| {
+                    v.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .ok_or(Error::InvalidData)
+                });
+                let (x, y, width, height) = (x?, y?, width?, height?);
+                checked_page(Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                })
+            })
+            .transpose()
+    }
+
     pub fn canvas_bounds(&self) -> Result<Rect> {
+        if let Some(bounds) = self.page_bounds()? {
+            return Ok(bounds);
+        }
         const MARGIN: f64 = 16.0;
         let source = self.source.view().bounds();
         let (width, height) = (f64::from(source.width), f64::from(source.height));
         let mut bounds = [0.0, 0.0, width, height];
         for mark in &self.schema.annotations {
-            if let Some([x, y, w, h]) = render::bounds(mark)? {
+            if !mark.is_guide()
+                && let Some([x, y, w, h]) = render::bounds(mark)?
+            {
                 if x < 0.0 {
                     bounds[0] = bounds[0].min((x - MARGIN).floor());
                 }
@@ -343,6 +378,15 @@ impl Project {
         self.flatten_with(expand, |_, _, _| Err(Error::Unsupported))
     }
 
+    pub fn export(
+        &self,
+        expand: bool,
+        format: pixels::ImageFormat,
+        background: [u8; 3],
+    ) -> Result<Vec<u8>> {
+        format.encode(self.flatten(expand)?.view(), background)
+    }
+
     /// A platform renderer may supply shaped text and native visual effects. Redactions
     /// are always handled by the core, and the callback receives only the rendered image.
     pub fn flatten_with(
@@ -350,14 +394,28 @@ impl Project {
         expand: bool,
         mut native: impl FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
     ) -> Result<Image> {
-        let area = if expand {
+        let area = if let Some(bounds) = self.page_bounds()? {
+            bounds
+        } else if expand {
             self.canvas_bounds()?
         } else {
             self.source.view().bounds()
         };
         let mut output = Image::new(area.width as u32, area.height as u32)?;
-        output.blit(self.source.view(), -area.x, -area.y);
-        let mut marks: Vec<_> = self.schema.annotations.iter().collect();
+        let source = self.source.view();
+        if let Some(overlap) = source.bounds().intersect(area) {
+            output.blit(
+                source.subview(overlap)?,
+                overlap.x - area.x,
+                overlap.y - area.y,
+            );
+        }
+        let mut marks: Vec<_> = self
+            .schema
+            .annotations
+            .iter()
+            .filter(|mark| !mark.is_guide())
+            .collect();
         marks.sort_by(|a, b| a.number("z", 0.0).total_cmp(&b.number("z", 0.0)));
         for mark in marks {
             match render::draw(&mut output, mark, area, self) {
@@ -369,6 +427,17 @@ impl Project {
         }
         Ok(output)
     }
+}
+
+fn checked_page(area: Rect) -> Result<Rect> {
+    area.edges().ok_or(Error::InvalidInput)?;
+    if area.x == i32::MIN
+        || area.y == i32::MIN
+        || i64::from(area.width) * i64::from(area.height) > (IMAGE_BUDGET / 4) as i64
+    {
+        return Err(Error::Limit);
+    }
+    Ok(area)
 }
 
 fn image_count(schema: &Schema) -> Result<usize> {

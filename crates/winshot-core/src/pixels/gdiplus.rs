@@ -315,3 +315,134 @@ mod tests {
         }
     }
 }
+
+#[repr(C)]
+struct Guid(u32, u16, u16, [u8; 8]);
+const JPEG_ENCODER: Guid = Guid(
+    0x557cf401,
+    0x1a04,
+    0x11d3,
+    [0x9a, 0x73, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e],
+);
+
+#[link(name = "gdiplus")]
+unsafe extern "system" {
+    fn GdipSaveImageToStream(
+        image: *mut c_void,
+        stream: *mut Stream,
+        codec: *const Guid,
+        params: *const c_void,
+    ) -> i32;
+    fn GdipLoadImageFromStream(stream: *mut Stream, image: *mut *mut c_void) -> i32;
+    fn GdipGetImageWidth(image: *mut c_void, width: *mut u32) -> i32;
+    fn GdipGetImageHeight(image: *mut c_void, height: *mut u32) -> i32;
+}
+
+#[repr(C)]
+struct Stream {
+    table: *const StreamTable,
+}
+
+#[repr(C)]
+struct StreamTable {
+    query_interface: unsafe extern "system" fn(*mut Stream, *const Guid, *mut *mut c_void) -> i32,
+    add_ref: unsafe extern "system" fn(*mut Stream) -> u32,
+    release: unsafe extern "system" fn(*mut Stream) -> u32,
+    read: unsafe extern "system" fn(*mut Stream, *mut u8, u32, *mut u32) -> i32,
+    write: unsafe extern "system" fn(*mut Stream, *const u8, u32, *mut u32) -> i32,
+    seek: unsafe extern "system" fn(*mut Stream, i64, u32, *mut u64) -> i32,
+}
+
+#[link(name = "shlwapi")]
+unsafe extern "system" {
+    fn SHCreateMemStream(bytes: *const u8, length: u32) -> *mut Stream;
+}
+
+struct MemoryStream(*mut Stream);
+impl MemoryStream {
+    fn new(bytes: &[u8]) -> Result<Self> {
+        let length = bytes.len().try_into().map_err(|_| Error::Limit)?;
+        // SHCreateMemStream copies the supplied bytes before returning.
+        let stream = unsafe { SHCreateMemStream(bytes.as_ptr(), length) };
+        if stream.is_null() {
+            Err(Error::Limit)
+        } else {
+            Ok(Self(stream))
+        }
+    }
+    fn bytes(&self) -> Result<Vec<u8>> {
+        let mut len = 0;
+        // A live IStream owns the vtable. Seek and read into a checked allocation.
+        unsafe {
+            let table = &*(*self.0).table;
+            if (table.seek)(self.0, 0, 2, &mut len) < 0
+                || (table.seek)(self.0, 0, 0, null_mut()) < 0
+            {
+                return Err(Error::InvalidData);
+            }
+            if len > super::IMAGE_BUDGET as u64 {
+                return Err(Error::Limit);
+            }
+            let mut bytes = vec![0; len as usize];
+            let mut read = 0;
+            if (table.read)(self.0, bytes.as_mut_ptr(), len as u32, &mut read) < 0
+                || u64::from(read) != len
+            {
+                return Err(Error::InvalidData);
+            }
+            Ok(bytes)
+        }
+    }
+}
+impl Drop for MemoryStream {
+    fn drop(&mut self) {
+        // The stream owns a single reference returned by SHCreateMemStream.
+        unsafe { ((*(*self.0).table).release)(self.0) };
+    }
+}
+
+pub(super) fn encode_jpeg(image: Image) -> Result<Vec<u8>> {
+    let bounds = image.view().bounds();
+    let mut bytes = image.into_bytes();
+    let _runtime = runtime()?;
+    let stream = MemoryStream::new(&[])?;
+    let bitmap = Bitmap::new(bounds.width, bounds.height, Some(&mut bytes))?;
+    // Both objects remain live and the registered codec GUID has static storage.
+    check(unsafe { GdipSaveImageToStream(bitmap.0, stream.0, &JPEG_ENCODER, null()) })?;
+    stream.bytes()
+}
+
+pub(super) fn decode_jpeg(bytes: &[u8]) -> Result<Image> {
+    if bytes.len() > super::IMAGE_BUDGET {
+        return Err(Error::Limit);
+    }
+    let _runtime = runtime()?;
+    let stream = MemoryStream::new(bytes)?;
+    let mut handle = null_mut();
+    // Keep the backing stream alive through disposal of the decoded image.
+    check(unsafe { GdipLoadImageFromStream(stream.0, &mut handle) })?;
+    let bitmap = Bitmap(handle, PhantomData);
+    let (mut width, mut height) = (0, 0);
+    check(unsafe { GdipGetImageWidth(bitmap.0, &mut width) })?;
+    check(unsafe { GdipGetImageHeight(bitmap.0, &mut height) })?;
+    let mut bytes = vec![0; image_len(width, height)?];
+    let mut data = BitmapData {
+        width: 0,
+        height: 0,
+        stride: 0,
+        format: 0,
+        scan: null(),
+        reserved: 0,
+    };
+    let area = [0, 0, width as i32, height as i32];
+    check(unsafe { GdipBitmapLockBits(bitmap.0, &area, 1, ARGB32, &mut data) })?;
+    // LockBits guarantees one accessible row at each signed stride until unlock.
+    for (y, row) in bytes.chunks_exact_mut(width as usize * 4).enumerate() {
+        unsafe {
+            let source = data.scan.offset(y as isize * data.stride as isize);
+            row.copy_from_slice(std::slice::from_raw_parts(source, row.len()));
+        }
+    }
+    check(unsafe { GdipBitmapUnlockBits(bitmap.0, &mut data) })?;
+    Image::from_bgra(width, height, bytes)
+}

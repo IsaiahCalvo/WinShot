@@ -221,3 +221,28 @@ pub fn contrast(first: Triplet, second: Triplet) -> f64 {
     let b = luminance(second);
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
+
+/// APCA-W3 0.1.9 lightness contrast. Positive Lc means dark on light.
+pub fn apca_lc(foreground: Triplet, background: Triplet) -> f64 {
+    let y = |[r, g, b]: Triplet| {
+        let y = 0.212_672_9 * r.clamp(0.0, 1.0).powf(2.4)
+            + 0.715_152_2 * g.clamp(0.0, 1.0).powf(2.4)
+            + 0.072_175 * b.clamp(0.0, 1.0).powf(2.4);
+        y + (0.022 - y).max(0.0).powf(1.414)
+    };
+    let text = y(foreground);
+    let paper = y(background);
+    if (paper - text).abs() < 0.0005 {
+        return 0.0;
+    }
+    let (raw, sign) = if paper > text {
+        ((paper.powf(0.56) - text.powf(0.57)) * 1.14, 1.0)
+    } else {
+        ((text.powf(0.62) - paper.powf(0.65)) * 1.14, -1.0)
+    };
+    if raw < 0.1 {
+        0.0
+    } else {
+        sign * (raw - 0.027) * 100.0
+    }
+}

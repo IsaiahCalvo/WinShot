@@ -611,3 +611,894 @@ fn stored_project_detects_corruption_and_keeps_deflated_legacy_support() {
         assert_eq!(project.images, reload.images);
     }
 }
+
+fn region(x: i32, y: i32, width: i32, height: i32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn cap_005_previous_physical_region() {
+    let mut previous = geometry::PreviousRegion::default();
+    let original = region(-200, 10, 240, 90);
+    let desktop = region(-600, 0, 1200, 900);
+    assert_eq!(previous.repeat(desktop), None);
+    assert_eq!(previous.accept(original), Some(()));
+    assert_eq!(previous.repeat(desktop), Some(original));
+    assert_eq!(
+        previous.repeat(region(0, 20, 800, 800)),
+        Some(region(0, 20, 40, 80))
+    );
+    assert_eq!(previous.repeat(region(50, 0, 800, 800)), None);
+    assert_eq!(previous.accept(region(i32::MAX, 0, 2, 2)), None);
+    assert_eq!(previous.repeat(desktop), Some(original));
+}
+
+#[test]
+fn cap_017_all_region_edges_cross_and_clamp() {
+    use geometry::RegionEdge::*;
+    let screen = region(-10, -8, 100, 100);
+    let initial = region(10, 10, 30, 40);
+    for (edge, fixed, through, end, expected) in [
+        (Left, 40, 51, i32::MAX, region(40, 10, 50, 40)),
+        (Right, 10, 0, i32::MIN, region(-10, 10, 20, 40)),
+        (Top, 50, 61, i32::MAX, region(10, 50, 30, 42)),
+        (Bottom, 10, 0, i32::MIN, region(10, -8, 30, 18)),
+    ] {
+        let touching = geometry::drag_edge(initial, edge, fixed, screen).unwrap();
+        assert_eq!(touching.width.min(touching.height), 1);
+        let crossed = geometry::drag_edge(initial, edge, through, screen).unwrap();
+        assert_eq!(crossed.intersect(expected), Some(crossed));
+        let result = geometry::drag_edge(initial, edge, end, screen).unwrap();
+        assert_eq!(result, expected);
+        let (right, bottom) = result.edges().unwrap();
+        assert!(result.contains(right - 1, bottom - 1));
+        assert!(!result.contains(right, bottom - 1));
+        assert!(!result.contains(right - 1, bottom));
+    }
+}
+
+#[test]
+fn msr_001_distance_readouts_and_units() {
+    use geometry::DistanceUnit::*;
+    let labels = |unit| geometry::distance_labels([-1, 2], [71, 98], unit).unwrap();
+    assert_eq!(labels(Pixels), ["72 px", "96 px", "120 px"]);
+    assert_eq!(labels(Dips { dpi: 144.0 }), ["48 dip", "64 dip", "80 dip"]);
+    assert_eq!(
+        labels(Points {
+            pixels_per_point: 1.5
+        }),
+        ["48.00 pt", "64.00 pt", "80.00 pt"]
+    );
+    assert_eq!(
+        labels(Inches { dpi: 96.0 }),
+        ["0.75 in", "1.00 in", "1.25 in"]
+    );
+    assert_eq!(
+        labels(Millimeters { dpi: 96.0 }),
+        ["19.05 mm", "25.40 mm", "31.75 mm"]
+    );
+    assert_eq!(
+        labels(Centimeters { dpi: 96.0 }),
+        ["1.91 cm", "2.54 cm", "3.18 cm"]
+    );
+    assert!(geometry::distance_labels([0, 0], [1, 2], Inches { dpi: 0.0 }).is_none());
+}
+
+#[test]
+fn msr_004_wcag_and_apca_measured_polarities() {
+    let sample = Image::from_bgra(
+        3,
+        1,
+        vec![0, 0, 0, 255, 255, 255, 255, 255, 30, 90, 150, 255],
+    )
+    .unwrap();
+    let take = |x| {
+        let [b, g, r, _] = sample.view().pixel(x, 0);
+        [r, g, b].map(|c| f64::from(c) / 255.0)
+    };
+    let (black, white, other) = (take(0), take(1), take(2));
+    assert_eq!(color::contrast(black, white), 21.0);
+    assert_eq!(color::contrast(white, black), 21.0);
+    assert_eq!(color::contrast(other, other), 1.0);
+    assert_eq!(color::apca_lc(other, other), 0.0);
+    assert!((color::apca_lc(black, white) - 106.04).abs() < 0.02);
+    assert!((color::apca_lc(white, black) + 107.88).abs() < 0.02);
+}
+
+#[test]
+fn scr_012_revisit_deduplicates_rows_and_columns() {
+    // Includes both static reversal vectors with exact stitched-image checks.
+    scroll_9();
+    let mut all = Image::new(168, 168).unwrap();
+    for y in 0i32..168 {
+        for x in 0i32..168 {
+            let key = ((x as u32 + (y as u32) * 168) ^ 0x59a9).wrapping_mul(0x9e37_79b1);
+            let [a, b, c, _] = key.to_le_bytes();
+            all.fill(region(x, y, 1, 1), [a, b, c, 255]);
+        }
+    }
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let pane = |at, n| match axis {
+            Axis::Vertical => region(0, at, 168, n),
+            Axis::Horizontal => region(at, 0, n, 168),
+        };
+        let frame = |at| all.view().subview(pane(at, 96)).unwrap();
+        let mut stitch = Session::begin(axis, frame(0), pixels::IMAGE_BUDGET).unwrap();
+        for (at, shift) in [(24, 24), (48, 24), (24, -24), (0, -24), (24, 24), (72, 48)] {
+            assert_eq!(stitch.feed(frame(at)).unwrap().offset, shift);
+        }
+        assert_eq!(stitch.finish_complete().unwrap(), all);
+    }
+}
+
+#[test]
+fn ocr_003_orders_words_and_lines_in_four_orientations() {
+    use winshot_core::ocr::{self, Line, Orientation::*, Word};
+    let page = region(0, 0, 120, 120);
+    for (orientation, project) in [
+        (Upright, 0),
+        (Clockwise, 1),
+        (UpsideDown, 2),
+        (CounterClockwise, 3),
+    ] {
+        let rotate = |r: Rect| match project {
+            0 => r,
+            1 => region(120 - r.y - r.height, r.x, r.height, r.width),
+            2 => region(120 - r.x - r.width, 120 - r.y - r.height, r.width, r.height),
+            _ => region(r.y, 120 - r.x - r.width, r.height, r.width),
+        };
+        let line = |y, a: &str, b: &str| Line {
+            bounds: rotate(region(10, y, 45, 10)),
+            words: vec![
+                Word {
+                    bounds: rotate(region(32, y + 1, 15, 8)),
+                    text: b.into(),
+                },
+                Word {
+                    bounds: rotate(region(10, y, 18, 8)),
+                    text: a.into(),
+                },
+            ],
+        };
+        assert_eq!(
+            ocr::reading_order(
+                &[line(70, "read", "second"), line(10, "read", "first")],
+                page,
+                orientation
+            )
+            .unwrap(),
+            ["read first", "read second"]
+        );
+    }
+}
+
+#[test]
+fn ocr_004_clipboard_preserves_lines_and_payloads() {
+    use winshot_core::ocr::clipboard_text;
+    let lines = ["alpha", "beta"];
+    let codes = ["https://example.com", "asset-14"];
+    assert_eq!(
+        clipboard_text(&lines, &codes, false),
+        "alpha\nbeta\n\nhttps://example.com\nasset-14"
+    );
+    assert_eq!(
+        clipboard_text(&lines, &codes, true),
+        "alpha beta\n\nhttps://example.com\nasset-14"
+    );
+    assert_eq!(
+        clipboard_text(&[], &codes, false),
+        "https://example.com\nasset-14"
+    );
+    assert_eq!(clipboard_text(&lines, &[], false), "alpha\nbeta");
+    assert!(clipboard_text(&[], &[], false).is_empty());
+}
+
+#[test]
+fn ocr_005_link_ranges_leave_source_text_intact() {
+    use winshot_core::ocr::links;
+    let text = "See (https://example.com/wiki/Example_(topic)). Then HTTP://example.org/a?q=1, or ftp://example.net.";
+    let found = links(text, true);
+    assert_eq!(
+        found
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        [
+            "https://example.com/wiki/Example_(topic)",
+            "HTTP://example.org/a?q=1"
+        ]
+    );
+    assert_eq!(&text[found[0].end..found[1].start], "). Then ");
+    assert!(links(text, false).is_empty());
+    assert!(links("https://, javascript:alert(1)", true).is_empty());
+}
+
+#[test]
+fn vid_003_trim_clamps_to_ordered_timestamps() {
+    use timeline::VideoRange;
+    assert_eq!(
+        VideoRange::clamp(-1.0, 20.0, 9.0).unwrap(),
+        VideoRange {
+            start: 0.0,
+            end: 9.0
+        }
+    );
+    assert_eq!(
+        VideoRange::clamp(5.0, 4.0, 9.0).unwrap(),
+        VideoRange {
+            start: 5.0,
+            end: 5.1
+        }
+    );
+    assert_eq!(
+        VideoRange::clamp(10.0, 0.0, 9.0).unwrap(),
+        VideoRange {
+            start: 8.9,
+            end: 9.0
+        }
+    );
+    assert_eq!(
+        VideoRange::clamp(10.0, 0.0, 0.05).unwrap(),
+        VideoRange {
+            start: 0.0,
+            end: 0.05
+        }
+    );
+    assert_eq!(
+        VideoRange::clamp(f64::NAN, f64::INFINITY, 9.0).unwrap(),
+        VideoRange {
+            start: 0.0,
+            end: 9.0
+        }
+    );
+    assert_eq!(VideoRange::clamp(0.0, 1.0, 0.0), Err(Error::InvalidInput));
+}
+
+#[test]
+fn vid_007_video_duration_and_bitrate_estimates() {
+    use timeline::{MP4_ESTIMATED_AUDIO_BPS, VideoEstimate, VideoRange};
+    let range = VideoRange::clamp(3.0, 8.0, 9.0).unwrap();
+    assert_eq!(
+        range.estimate(4_000_000, MP4_ESTIMATED_AUDIO_BPS).unwrap(),
+        VideoEstimate {
+            seconds: 5.0,
+            bytes: 2_620_000
+        }
+    );
+    assert_eq!(
+        range.estimate(2_000_000, 0).unwrap(),
+        VideoEstimate {
+            seconds: 5.0,
+            bytes: 1_250_000
+        }
+    );
+    assert_eq!(
+        VideoRange::clamp(3.0, 5.5, 6.0)
+            .unwrap()
+            .estimate(2_000_000, 0)
+            .unwrap(),
+        VideoEstimate {
+            seconds: 2.5,
+            bytes: 625_000
+        }
+    );
+}
+
+fn decode_fixture_gif(gif: &[u8]) -> (usize, Vec<[u8; 3]>) {
+    assert_eq!(&gif[..6], b"GIF89a");
+    assert_eq!(gif[21], 0x2c);
+    let palette_size = 2usize << (gif[30] & 7);
+    let palette_end = 31 + 3 * palette_size;
+    let palette = gif[31..palette_end].as_chunks::<3>().0;
+    let minimum = gif[palette_end];
+    let mut packed = Vec::new();
+    let mut blocks = palette_end + 1;
+    while gif[blocks] != 0 {
+        let count = usize::from(gif[blocks]);
+        packed.extend_from_slice(&gif[blocks + 1..blocks + 1 + count]);
+        blocks += 1 + count;
+    }
+    assert_eq!(gif[blocks + 1], 0x3b);
+    let clear = 1usize << minimum;
+    let mut bit = 0;
+    let mut previous = None::<Vec<u8>>;
+    let mut indices = Vec::new();
+    let mut dictionary = Vec::new();
+    let mut width = usize::from(minimum) + 1;
+    loop {
+        let mut code = 0;
+        for i in 0..width {
+            code |= usize::from((packed[bit / 8] >> (bit % 8)) & 1) << i;
+            bit += 1;
+        }
+        if code == clear {
+            dictionary = (0..clear).map(|n| vec![n as u8]).collect::<Vec<_>>();
+            dictionary.extend([Vec::new(), Vec::new()]);
+            previous = None;
+            width = usize::from(minimum) + 1;
+        } else if code == clear + 1 {
+            break;
+        } else {
+            let entry = if code == dictionary.len() {
+                let mut entry = previous.clone().unwrap();
+                entry.push(entry[0]);
+                entry
+            } else {
+                dictionary[code].clone()
+            };
+            if let Some(mut prefix) = previous.take()
+                && dictionary.len() < 4096
+            {
+                prefix.push(entry[0]);
+                dictionary.push(prefix);
+                if dictionary.len() == 1 << width && width < 12 {
+                    width += 1;
+                }
+            }
+            indices.extend_from_slice(&entry);
+            previous = Some(entry);
+        }
+    }
+    (
+        palette_size,
+        indices.into_iter().map(|i| palette[i as usize]).collect(),
+    )
+}
+
+#[test]
+fn gif_008_compact_exact_and_bounded_quantized_palettes() {
+    let encode = |image: &Image| {
+        let mut gif = GifEncoder::new(
+            image.view().width() as u16,
+            image.view().height() as u16,
+            None,
+        )
+        .unwrap();
+        gif.frame(image.view(), 2).unwrap();
+        gif.finish()
+    };
+    let exact = Image::from_bgra(
+        5,
+        1,
+        vec![
+            4, 31, 99, 255, 2, 11, 33, 255, 8, 6, 5, 255, 4, 31, 99, 255, 2, 11, 33, 255,
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        decode_fixture_gif(&encode(&exact)),
+        (
+            4,
+            vec![
+                [99, 31, 4],
+                [33, 11, 2],
+                [5, 6, 8],
+                [99, 31, 4],
+                [33, 11, 2]
+            ]
+        )
+    );
+    let gradient: Vec<_> = (0..1024u16)
+        .flat_map(|i| [(i % 32 * 8) as u8, (i / 32 * 8) as u8, 100, 255])
+        .collect();
+    let image = Image::from_bgra(32, 32, gradient.clone()).unwrap();
+    let encoded = encode(&image);
+    let (size, decoded) = decode_fixture_gif(&encoded);
+    assert!((2..=256).contains(&size) && size.is_power_of_two());
+    assert_eq!(decoded.len(), 1024);
+    assert_eq!(encode(&image), encoded);
+    for (expected, actual) in gradient.chunks_exact(4).zip(decoded) {
+        assert_eq!(actual[0], 100);
+        assert!(actual[1].abs_diff(expected[1]) <= 24 && actual[2].abs_diff(expected[0]) <= 24);
+    }
+}
+
+fn round5_folder() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    fs::create_dir_all(&parent).unwrap();
+    loop {
+        let folder = parent.join(format!(
+            "round5-fixture-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match fs::create_dir(&folder) {
+            Ok(()) => return folder,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+fn capture_entry(
+    name: &str,
+    app: &str,
+    text: &str,
+    captured: u64,
+) -> winshot_core::capture_history::Entry {
+    winshot_core::capture_history::Entry {
+        name: name.into(),
+        app: app.into(),
+        text: text.into(),
+        captured,
+        bytes: 0,
+    }
+}
+
+#[test]
+fn his_002_opt_out_count_and_age_respect_unrelated_files() {
+    use winshot_core::capture_history::{History, Retention};
+    let folder = round5_folder();
+    fs::write(folder.join("outside.png"), b"keep").unwrap();
+    let mut history = History::new(folder.clone());
+    let mut policy = Retention {
+        enabled: false,
+        max_count: 2,
+        max_age_seconds: 10,
+    };
+    let entry = |name, time| capture_entry(name, "", "", time);
+    assert!(
+        !history
+            .record(policy, entry("private.png", 29), b"secret")
+            .unwrap()
+    );
+    assert!(!folder.join("private.png").exists());
+    policy.enabled = true;
+    assert!(
+        history
+            .record(policy, entry("outside.png", 29), b"collision")
+            .is_err()
+    );
+    assert!(
+        history
+            .record(policy, entry("../outside.png", 29), b"unsafe")
+            .is_err()
+    );
+    for (name, time) in [
+        ("old.png", 10),
+        ("count.png", 24),
+        ("edge.png", 25),
+        ("keep.png", 30),
+    ] {
+        assert!(
+            history
+                .record(policy, entry(name, time), b"capture")
+                .unwrap()
+        );
+    }
+    history
+        .prune(
+            Retention {
+                enabled: false,
+                ..policy
+            },
+            100,
+        )
+        .unwrap();
+    assert!(folder.join("old.png").exists());
+    history.prune(policy, 30).unwrap();
+    assert!(!folder.join("count.png").exists());
+    assert!(!folder.join("old.png").exists());
+    assert!(folder.join("edge.png").exists());
+    history
+        .prune(
+            Retention {
+                max_count: 100,
+                ..policy
+            },
+            36,
+        )
+        .unwrap();
+    assert!(!folder.join("edge.png").exists());
+    assert!(folder.join("keep.png").exists());
+    assert_eq!(fs::read(folder.join("outside.png")).unwrap(), b"keep");
+}
+
+#[test]
+fn his_003_searches_metadata_and_preserves_sort_ties() {
+    use winshot_core::capture_history::{History, Retention, SortBy::*};
+    let mut history = History::new(round5_folder());
+    let policy = Retention {
+        enabled: true,
+        max_count: 10,
+        max_age_seconds: 0,
+    };
+    for (name, app, text, captured, data) in [
+        ("Zulu.png", "Editor", "Budget draft", 5, &b"aaa"[..]),
+        ("alpha.webp", "Browser", "budget approved", 5, &b"b"[..]),
+        ("beta.png", "Editor", "final", 9, &b"aaa"[..]),
+    ] {
+        history
+            .record(policy, capture_entry(name, app, text, captured), data)
+            .unwrap();
+    }
+    let find = |query, sort, descending| {
+        history
+            .find(query, sort, descending)
+            .into_iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(find("BUDGET editor", Date, true), ["Zulu.png"]);
+    assert_eq!(find("ALPHA", Date, true), ["alpha.webp"]);
+    assert_eq!(find("", Date, true), ["beta.png", "Zulu.png", "alpha.webp"]);
+    assert_eq!(
+        find("", Name, false),
+        ["alpha.webp", "beta.png", "Zulu.png"]
+    );
+    assert_eq!(find("", Size, true), ["Zulu.png", "beta.png", "alpha.webp"]);
+    assert_eq!(
+        find("", FileType, false),
+        ["Zulu.png", "beta.png", "alpha.webp"]
+    );
+}
+
+#[test]
+fn os_010_capture_action_overrides_and_aliases() {
+    use winshot_core::command::{CaptureOptions, PostCapture};
+    let defaults = PostCapture {
+        copy: false,
+        thumbnail: true,
+        ..PostCapture::default()
+    };
+    let parse = |query: &str| {
+        CaptureOptions::parse(&format!("winshot://capture-area?{query}")).actions(defaults)
+    };
+    assert_eq!(
+        parse("then=copy%2Csave+edit%20pin,THUMBNAIL,unknown"),
+        PostCapture {
+            copy: true,
+            save: true,
+            edit: true,
+            pin: true,
+            thumbnail: true,
+        }
+    );
+    assert_eq!(
+        parse("then=annotate,overlay"),
+        PostCapture {
+            edit: true,
+            thumbnail: true,
+            ..PostCapture::default()
+        }
+    );
+    assert_eq!(
+        parse("Then=save&then=unrecognized"),
+        PostCapture {
+            save: true,
+            ..PostCapture::default()
+        }
+    );
+    assert_eq!(parse("then=unrecognized"), defaults);
+    assert_eq!(parse("then="), defaults);
+}
+
+#[test]
+fn os_011_url_delay_accepts_whole_seconds_and_ignores_fragments() {
+    use winshot_core::command::CaptureOptions;
+    use winshot_core::settings::Settings;
+    let path = round5_folder().join("settings.json");
+    Settings::default().save(&path).unwrap();
+    let saved = fs::read(&path).unwrap();
+    for (query, expected) in [
+        ("delayed=1", Some(1)),
+        ("DELAY=60", Some(60)),
+        ("delayed=99", Some(60)),
+        ("delayed=0", None),
+        ("delay=-2", None),
+        ("delay=1.5", None),
+        ("delay=3#&delay=9", Some(3)),
+        ("future=4#?delayed=5", None),
+        ("future=delay%3D5", None),
+    ] {
+        let options = CaptureOptions::parse(&format!("winshot://capture-area?{query}"));
+        assert_eq!(options.delay_seconds, expected);
+        assert!(options.then.is_none());
+    }
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
+fn set_001_persists_and_migrates_legacy_settings() {
+    use winshot_core::settings::Settings;
+    let path = round5_folder().join("settings.json");
+    assert_eq!(Settings::open(&path).unwrap(), Settings::default());
+    let old = br#"{"PostCaptureAction":"save","AutoCopyToClipboard":false,"OpenVideoEditorAfterRecording":true,
+        "HistoryEnabled":false,"ImageFormat":"webp","OcrJoinLines":null,"Other":{"keep":[1,2]}}"#;
+    fs::write(&path, old).unwrap();
+    let snapshot = Settings::open(&path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), old);
+    assert!(snapshot.capture_defaults().save);
+    assert!(!snapshot.capture_defaults().copy);
+    for (key, value) in [
+        ("RecordingOpenEditor", serde_json::json!(true)),
+        ("OpenVideoEditorAfterRecording", serde_json::json!(false)),
+        ("HistoryEnabled", serde_json::json!(false)),
+        ("ImageFormat", serde_json::json!("webp")),
+        ("OcrJoinLines", serde_json::json!(false)),
+        ("Other", serde_json::json!({"keep":[1,2]})),
+    ] {
+        assert_eq!(snapshot.values[key], value);
+    }
+    snapshot.save(&path).unwrap();
+    assert_eq!(Settings::open(&path).unwrap(), snapshot);
+    let modern = Settings::from_json(
+        br#"{"SettingsSchemaVersion":4,"ScreenshotSave":false,"PostCaptureAction":"save"}"#,
+    )
+    .unwrap();
+    assert!(!modern.capture_defaults().save);
+    assert_eq!(modern.values["SettingsSchemaVersion"], 4);
+    assert!(Settings::from_json(b"corrupt").is_err());
+    assert_eq!(Settings::default().values["ImageFormat"], "png");
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn set_009_formats_preserve_alpha_or_flatten_opaque() {
+    use pixels::{ImageFormat, decode_image};
+    let mut image = Image::new(32, 16).unwrap();
+    image.fill(region(0, 0, 16, 16), [220, 90, 50, 0]);
+    image.fill(region(16, 0, 16, 16), [50, 70, 90, 128]);
+    for format in [
+        ImageFormat::default(),
+        ImageFormat::WebP,
+        ImageFormat::Automatic,
+    ] {
+        let bytes = format.encode(image.view(), [200, 210, 220]).unwrap();
+        assert_eq!(decode_image(&bytes).unwrap(), image);
+    }
+    let bytes = ImageFormat::from_setting("jpg")
+        .encode(image.view(), [200, 210, 220])
+        .unwrap();
+    assert!(bytes.starts_with(b"\xff\xd8"));
+    let decoded = decode_image(&bytes).unwrap();
+    assert_eq!(decoded.view().bounds(), image.view().bounds());
+    for (x, expected) in [(4, [220u8, 210, 200, 255]), (27, [135, 140, 145, 255])] {
+        let actual = decoded.view().pixel(x, 8);
+        assert_eq!(actual[3], 255);
+        assert!(
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| a.abs_diff(b) <= 4)
+        );
+    }
+    let data: Vec<_> = (0..256u16)
+        .flat_map(|i| [(i / 32 * 8) as u8, (i % 32 * 8) as u8, 2, 255])
+        .collect();
+    let photo = Image::from_bgra(16, 16, data).unwrap();
+    assert_eq!(
+        ImageFormat::Automatic.resolve(photo.view()),
+        ImageFormat::Jpeg
+    );
+    assert!(
+        ImageFormat::Automatic
+            .encode(photo.view(), [255; 3])
+            .unwrap()
+            .starts_with(b"\xff\xd8")
+    );
+}
+
+fn editor_mark(name: &str, z: i32) -> winshot_core::document::Annotation {
+    let mut mark = winshot_core::document::Annotation::new("rectangle");
+    mark.0.extend(
+        serde_json::from_value::<serde_json::Map<String, Value>>(serde_json::json!({
+            "name": name, "z": z, "rect": [2, 2, 5, 5], "fillColor": "#FFFF0000", "thickness": 0,
+        }))
+        .unwrap(),
+    );
+    mark
+}
+
+fn layer_names(project: &Project) -> Vec<&str> {
+    let mut marks: Vec<_> = project.schema.annotations.iter().collect();
+    marks.sort_by(|a, b| {
+        a.0["z"]
+            .as_f64()
+            .unwrap()
+            .total_cmp(&b.0["z"].as_f64().unwrap())
+    });
+    marks
+        .into_iter()
+        .map(|mark| mark.0["name"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn edt_054_reorders_selected_layers_stably() {
+    use winshot_core::document::LayerMove::*;
+    let mut base = Project::new(Image::new(10, 10).unwrap());
+    base.schema.annotations = [("C", 18), ("A", -5), ("E", 20), ("B", 0), ("D", 19)]
+        .map(|(name, z)| editor_mark(name, z))
+        .to_vec();
+    for (order, expect) in [
+        (Forward, ["A", "C", "B", "E", "D"]),
+        (Front, ["A", "C", "E", "B", "D"]),
+        (Backward, ["B", "A", "D", "C", "E"]),
+        (Back, ["B", "D", "A", "C", "E"]),
+    ] {
+        let mut project = base.clone();
+        project.reorder(&[3, 4], order);
+        assert_eq!(layer_names(&project), expect);
+    }
+}
+
+#[test]
+fn edt_056_duplicates_independent_marks_and_deletes_editable_selection() {
+    let mut project = Project::new(Image::new(10, 10).unwrap());
+    project.schema.annotations = [
+        editor_mark("A", 0),
+        editor_mark("B", 1),
+        editor_mark("C", 2),
+    ]
+    .to_vec();
+    project.schema.annotations[0]
+        .0
+        .insert("tx".into(), Value::from(3));
+    project.schema.annotations[1]
+        .0
+        .insert("locked".into(), Value::Bool(true));
+    assert_eq!(project.duplicate(&[0, 0, 90], [6.0, -4.0]).unwrap(), 3..4);
+    assert_eq!(project.schema.annotations[3].0["tx"].as_f64(), Some(9.0));
+    assert_eq!(project.schema.annotations[3].0["ty"].as_f64(), Some(-4.0));
+    project.schema.annotations[3].0.get_mut("rect").unwrap()[0] = Value::from(80);
+    assert_eq!(project.schema.annotations[0].0["rect"][0], 2);
+    assert_eq!(project.delete_selected(&[1, 3, 20]), 1);
+    assert_eq!(layer_names(&project), ["A", "B", "C"]);
+}
+
+#[test]
+fn edt_059_undo_redo_page_styles_and_source_transforms() {
+    use winshot_core::document::SourceTransform;
+    let mut image = Image::new(10, 12).unwrap();
+    image.fill(region(0, 0, 1, 1), [0, 255, 0, 255]);
+    let mut project = Project::new(image);
+    project.schema.annotations.push(editor_mark("A", 0));
+    let original = project.save().unwrap();
+    let initial_style = project.schema.annotations[0].clone();
+    let mut edits = History::new(project, 10);
+    edits
+        .apply(|p| p.set_page_bounds(Some(region(-1, -2, 13, 16))))
+        .unwrap();
+    let page = edits.current().canvas_bounds().unwrap();
+    edits
+        .apply(|p| {
+            p.schema.annotations[0]
+                .0
+                .insert("color".into(), Value::from("#FF0000FF"));
+            Ok(())
+        })
+        .unwrap();
+    let style = edits.current().schema.annotations[0].clone();
+    edits
+        .apply(|p| p.transform_source(SourceTransform::Clockwise))
+        .unwrap();
+    let transformed = edits.current().source.clone();
+    assert_eq!(transformed.view().bounds(), region(0, 0, 12, 10));
+    assert_eq!(transformed.view().pixel(11, 0), [0, 255, 0, 255]);
+    let final_snapshot = edits.current().save().unwrap();
+    assert!(edits.undo());
+    assert_eq!(edits.current().source.view().bounds(), region(0, 0, 10, 12));
+    assert!(edits.undo());
+    assert_eq!(edits.current().schema.annotations[0], initial_style);
+    assert!(edits.undo());
+    assert_eq!(edits.current().save().unwrap(), original);
+    assert!(!edits.undo());
+    assert!(edits.redo());
+    assert_eq!(edits.current().canvas_bounds().unwrap(), page);
+    assert!(edits.redo());
+    assert_eq!(edits.current().schema.annotations[0], style);
+    assert!(edits.redo());
+    assert_eq!(edits.current().save().unwrap(), final_snapshot);
+    assert!(!edits.redo());
+    assert_eq!(
+        Project::load(&final_snapshot)
+            .unwrap()
+            .canvas_bounds()
+            .unwrap(),
+        page
+    );
+}
+
+#[test]
+fn edt_066_flatten_exports_source_and_marks_at_page_bounds_without_guides() {
+    use pixels::{ImageFormat, decode_image};
+    let mut image = Image::new(10, 10).unwrap();
+    image.fill(region(0, 0, 10, 10), [8, 29, 103, 255]);
+    let mut project = Project::new(image);
+    project.schema.annotations.push(editor_mark("mark", 1));
+    let mut guide = editor_mark("guide", 2);
+    guide.0["type"] = Value::from("guide");
+    guide.0["rect"] = serde_json::json!([-100, -100, 105, 105]);
+    guide.0["fillColor"] = Value::from("#FF00FF00");
+    project.schema.annotations.push(guide);
+    assert_eq!(project.canvas_bounds().unwrap(), region(0, 0, 10, 10));
+    project
+        .set_page_bounds(Some(region(-2, -3, 15, 16)))
+        .unwrap();
+    for format in [ImageFormat::Png, ImageFormat::WebP] {
+        let bytes = project.export(true, format, [255; 3]).unwrap();
+        let flattened = decode_image(&bytes).unwrap();
+        assert_eq!(flattened.view().bounds(), region(0, 0, 15, 16));
+        assert_eq!(flattened.view().pixel(0, 0), [0, 0, 0, 0]);
+        assert_eq!(flattened.view().pixel(2, 3), [8, 29, 103, 255]);
+        assert_eq!(flattened.view().pixel(5, 6), [0, 0, 255, 255]);
+        assert_eq!(project.schema.annotations.len(), 2);
+    }
+}
+
+#[test]
+fn simd_blur_matches_scalar_box_passes_at_edges_and_interior() {
+    fn reference(data: &mut [u8], stride: usize, area: Rect, radius: usize, passes: usize) {
+        let width = area.width as usize;
+        let height = area.height as usize;
+        let offset = area.y as usize * stride + area.x as usize * 4;
+        let mut horizontal = vec![0u8; width * height * 4];
+        for _ in 0..passes {
+            for y in 0..height {
+                for x in 0..width {
+                    let first = x.saturating_sub(radius);
+                    let last = (x + radius).min(width - 1);
+                    for c in 0..4 {
+                        let sum: usize = (first..=last)
+                            .map(|xx| data[offset + y * stride + xx * 4 + c] as usize)
+                            .sum();
+                        horizontal[(y * width + x) * 4 + c] = (sum / (last - first + 1)) as u8;
+                    }
+                }
+            }
+            for y in 0..height {
+                let first = y.saturating_sub(radius);
+                let last = (y + radius).min(height - 1);
+                for x in 0..width {
+                    for c in 0..4 {
+                        let sum: usize = (first..=last)
+                            .map(|yy| horizontal[(yy * width + x) * 4 + c] as usize)
+                            .sum();
+                        data[offset + y * stride + x * 4 + c] = (sum / (last - first + 1)) as u8;
+                    }
+                }
+            }
+        }
+    }
+    for (width, height, radius, passes, workers) in [
+        (37, 23, 0, 3, 1),
+        (37, 23, 1, 2, 3),
+        (39, 31, 12, 3, 4),
+        (264, 31, 9, 3, 3),
+        (65, 7, 127, 2, 2),
+        (257, 259, 127, 1, 6),
+    ] {
+        let stride = (width + 6) * 4;
+        let mut actual: Vec<_> = (0..stride * (height + 4))
+            .map(|i| {
+                let row = i / stride;
+                let row = if row % 5 == 0 { row - row.min(1) } else { row };
+                let n = (i % stride + row * stride) as u32;
+                (n.wrapping_mul(0x85eb_ca6b) >> 10) as u8
+            })
+            .collect();
+        let mut expected = actual.clone();
+        let area = region(3, 2, width as i32, height as i32);
+        reference(&mut expected, stride, area, radius, passes);
+        winshot_kernels::blur(
+            &mut actual,
+            stride,
+            [3, 2, width, height],
+            radius,
+            passes,
+            workers,
+        );
+        assert_eq!(
+            actual, expected,
+            "{width}x{height}, radius {radius}, passes {passes}"
+        );
+    }
+}

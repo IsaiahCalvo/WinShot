@@ -1,0 +1,3 @@
+evals/fixtures/** text eol=lf
+*.png binary !eol
+*.winshot binary !eol

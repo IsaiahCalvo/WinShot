@@ -1,3 +1,6 @@
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[path = "fast_blur_aarch64.rs"]
+mod neon;
 #[cfg(target_arch = "x86_64")]
 #[path = "fast_blur_x86.rs"]
 mod x86;
@@ -46,7 +49,11 @@ pub fn blur(
         let halo_end = (start + part_rows + vertical.radius).min(height);
         let needed = &bands[halo_start / rows..halo_end.div_ceil(rows)];
         let mut guards = Vec::with_capacity(needed.len());
-        for _ in 0..passes {
+        let mut repeats = Vec::with_capacity(part_rows);
+        let mut row_pointers = Vec::with_capacity(needed.len() * rows);
+        #[cfg(target_arch = "x86_64")]
+        let avx2 = std::arch::is_x86_feature_detected!("avx2");
+        for pass in 0..passes {
             bands[index].write().unwrap().populate(
                 View { data: part, stride },
                 offset,
@@ -56,23 +63,35 @@ pub fn blur(
             );
             ready.wait();
             guards.extend(needed.iter().map(|band| band.read().unwrap()));
-            let mut source = Vec::with_capacity(needed.len() * rows);
-            for band in &guards {
-                source.extend(band.indices.iter().map(|&i| &band.data[i..i + row_bytes]));
+            {
+                for band in &guards {
+                    row_pointers.extend(
+                        band.indices
+                            .iter()
+                            .map(|&i| std::ptr::from_ref(&band.data[i..i + row_bytes])),
+                    );
+                }
+                // Every referenced band is read-locked until down_rows returns.
+                let source = |y: usize| unsafe { &*row_pointers[y] };
+                down_rows(
+                    source,
+                    halo_start / rows * rows,
+                    part,
+                    start,
+                    offset,
+                    stride,
+                    row_bytes,
+                    &vertical,
+                    &mut repeats,
+                    #[cfg(target_arch = "x86_64")]
+                    avx2,
+                );
             }
-            down_rows(
-                &source,
-                halo_start / rows * rows,
-                part,
-                start,
-                offset,
-                stride,
-                row_bytes,
-                &vertical,
-            );
-            // Drop all readers before any worker starts writing the next pass.
+            row_pointers.clear();
             guards.clear();
-            ready.wait();
+            if pass + 1 != passes {
+                ready.wait();
+            }
         }
     };
     crate::run_stripes(target, rows * stride, &run);
@@ -108,7 +127,11 @@ impl Band {
                 if end > self.data.len() {
                     self.data.resize(end, 0);
                 }
-                across_row(row, &mut self.data[index..end], scale);
+                across_row(
+                    row,
+                    &mut self.data[index..end],
+                    scale,
+                );
                 previous = row;
             }
             self.indices.push(index);
@@ -149,10 +172,21 @@ fn store(p: &mut [u8], value: u64, scale: u32) {
 }
 
 #[inline]
-fn across_row(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
+fn across_row(
+    src: &[u8],
+    dst: &mut [u8],
+    scale: &Reciprocals,
+) {
     #[cfg(target_arch = "x86_64")]
     x86::across(src, dst, scale);
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    unsafe {
+        neon::across(src, dst, scale)
+    };
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_feature = "neon")
+    )))]
     {
         let r = scale.radius;
         let width = src.len() / 4;
@@ -169,8 +203,8 @@ fn across_row(src: &[u8], dst: &mut [u8], scale: &Reciprocals) {
     }
 }
 
-fn down_rows(
-    source: &[&[u8]],
+fn down_rows<'a>(
+    source: impl Fn(usize) -> &'a [u8],
     source_top: usize,
     target: &mut [u8],
     top: usize,
@@ -178,6 +212,8 @@ fn down_rows(
     stride: usize,
     bytes: usize,
     scale: &Reciprocals,
+    repeats: &mut Vec<bool>,
+    #[cfg(target_arch = "x86_64")] avx2: bool,
 ) {
     let r = scale.radius;
     let height = scale.values.len();
@@ -186,24 +222,21 @@ fn down_rows(
     let rows = target.len() / stride;
     #[cfg(target_arch = "x86_64")]
     let mean = x86::Mean::new(2 * r + 1);
-    #[cfg(target_arch = "x86_64")]
-    let avx2 = std::arch::is_x86_feature_detected!("avx2");
     // Consecutive rows with the same window sum can be copied across the full
     // stripe once. Handle the narrower repeats inside each tile separately.
-    let repeats: Vec<_> = (top..top + rows)
-        .map(|y| {
-            y > top
-                && y > r
-                && y + r < height
-                && scale.values[y] == scale.values[y - 1]
-                && source[y + r - source_top].as_ptr() == source[y - r - 1 - source_top].as_ptr()
-        })
-        .collect();
+    repeats.clear();
+    repeats.extend((top..top + rows).map(|y| {
+        y > top
+            && y > r
+            && y + r < height
+            && scale.values[y] == scale.values[y - 1]
+            && source(y + r - source_top).as_ptr() == source(y - r - 1 - source_top).as_ptr()
+    }));
     for left in (0..bytes).step_by(TILE) {
         let span = TILE.min(bytes - left);
         let mut sums = [0u64; TILE / 4];
         let sums = &mut sums[..span / 4];
-        let row = |y: usize| &source[y - source_top][left..left + span];
+        let row = |y: usize| &source(y - source_top)[left..left + span];
         for y in top.saturating_sub(r)..=(top + r).min(height - 1) {
             for (sum, input) in sums.iter_mut().zip(row(y).chunks_exact(4)) {
                 *sum += expand(input);
@@ -212,7 +245,7 @@ fn down_rows(
         let mut remaining = &mut *target;
         let mut previous: &[u8] = &[];
         let mut reusable = false;
-        for (y, &repeat) in (top..top + rows).zip(&repeats) {
+        for (y, &repeat) in (top..top + rows).zip(repeats.iter()) {
             let factor = scale.values[y];
             let (out, tail) = remaining.split_at_mut(stride);
             remaining = tail;
@@ -238,7 +271,12 @@ fn down_rows(
                 } else {
                     x86::vertical_row(sums, outputs, add, remove, &mean)
                 };
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+                let done = unsafe { neon::vertical_row_neon(sums, outputs, add, remove, factor) };
+                #[cfg(not(any(
+                    target_arch = "x86_64",
+                    all(target_arch = "aarch64", target_feature = "neon")
+                )))]
                 let done = 0;
                 for (((out, sum), add), remove) in outputs[done * 4..]
                     .chunks_exact_mut(4)

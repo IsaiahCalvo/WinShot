@@ -1,12 +1,16 @@
 #![deny(unsafe_code)]
 
+pub mod capture_history;
 pub mod color;
+pub mod command;
 pub mod document;
 pub mod geometry;
 pub mod naming;
+pub mod ocr;
 pub mod pixels;
 pub mod qr;
 pub mod scroll;
+pub mod settings;
 pub mod timeline;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
