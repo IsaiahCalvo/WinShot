@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 enum EditorTool: String, CaseIterable {
     case select = "Select", pan = "Pan", pen = "Pen", highlighter = "Highlighter", eraser = "Eraser"
+    case textSelect = "Text Select", partialEraser = "Partial Eraser", polygon = "Polygon", polyline = "Polyline"
     case rectangle = "Rectangle", ellipse = "Ellipse", line = "Line", arrow = "Arrow", cloud = "Revision Cloud"
     case text = "Text", callout = "Callout", step = "Step Counter", spotlight = "Spotlight", magnifier = "Magnifier"
     case crop = "Crop", redact = "Redact"
@@ -14,6 +15,10 @@ enum EditorTool: String, CaseIterable {
         case .pen: return "p"
         case .highlighter: return "h"
         case .eraser: return "e"
+        case .partialEraser: return "E"
+        case .textSelect: return "V"
+        case .polygon: return "g"
+        case .polyline: return "k"
         case .rectangle: return "r"
         case .ellipse: return "o"
         case .line: return "l"
@@ -32,7 +37,7 @@ enum EditorTool: String, CaseIterable {
 @MainActor
 final class AnnotationEditor: NSWindowController {
     private let canvas: EditorCanvas
-    private let tool = NSPopUpButton()
+    private lazy var tool = NSPopUpButton()
     private var projectURL: URL?
     private let report: (Error) -> Void
 
@@ -51,27 +56,8 @@ final class AnnotationEditor: NSWindowController {
         scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
         scroller.documentView = canvas
-        let controls = NSStackView()
-        controls.spacing = 8
-        tool.addItems(withTitles: EditorTool.allCases.map(\.rawValue))
-        tool.target = self
-        tool.action = #selector(pickTool)
-        controls.addArrangedSubview(tool)
-        canvas.toolChanged = { [weak self] in self?.tool.selectItem(withTitle: $0.rawValue) }
-
-        let well = NSColorWell()
-        well.color = .systemRed
-        well.target = self
-        well.action = #selector(pickColor(_:))
-        controls.addArrangedSubview(well)
-        for (title, action) in [("Undo", #selector(undo)), ("Redo", #selector(redo)),
-                                ("Add Image", #selector(addImage)), ("Background", #selector(background)),
-                                ("Save Project", #selector(saveProject)), ("Export PNG", #selector(exportPNG)), ("Copy", #selector(copyImage))] {
-            controls.addArrangedSubview(NSButton(title: title, target: self, action: action))
-        }
         self.pin = pin
-        controls.addArrangedSubview(NSButton(title: "Pin", target: self, action: #selector(pinImage)))
-        let root = NSStackView(views: [controls, scroller])
+        let root = NSStackView(views: [scroller])
         root.orientation = .vertical
         root.spacing = 8
         root.alignment = .leading
@@ -81,6 +67,49 @@ final class AnnotationEditor: NSWindowController {
         window.center()
         canvas.refresh()
         window.makeFirstResponder(canvas)
+        DispatchQueue.main.async { [weak self, weak root] in
+            guard let self, let root else { return }
+            root.insertArrangedSubview(self.makeControls(), at: 0)
+        }
+    }
+
+    private func makeControls() -> NSStackView {
+        let controls = NSStackView()
+        controls.spacing = 8
+        tool.addItems(withTitles: EditorTool.allCases.map(\.rawValue))
+        tool.target = self
+        tool.action = #selector(pickTool)
+        tool.selectItem(withTitle: canvas.currentTool.rawValue)
+        canvas.toolChanged = { [weak self] in self?.tool.selectItem(withTitle: $0.rawValue) }
+        controls.addArrangedSubview(tool)
+        let well = NSColorWell()
+        well.color = canvas.color
+        well.target = self
+        well.action = #selector(pickColor(_:))
+        controls.addArrangedSubview(well)
+        for (title, action) in [("Undo", #selector(undo)), ("Redo", #selector(redo)),
+                                ("Add Image", #selector(addImage)), ("Save Project", #selector(saveProject)),
+                                ("Copy", #selector(copyImage))] {
+            controls.addArrangedSubview(NSButton(title: title, target: self, action: action))
+        }
+        let actions = NSPopUpButton(frame: .zero, pullsDown: true)
+        let commands = NSMenu()
+        commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
+        for (title, action) in [("Background…", #selector(background)), ("Export PNG…", #selector(exportPNG)),
+                                ("Irreversible Sanitized Export…", #selector(exportSanitized)),
+                                ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
+                                ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
+                                ("Crop Aspect…", #selector(cropAspect)), ("Lettered Steps", #selector(toggleLetters)),
+                                ("Annotation Style…", #selector(annotationStyle)), ("Lock or Unlock", #selector(toggleLock)),
+                                ("Rotate Right", #selector(rotateRight)), ("Flip Horizontally", #selector(flipHorizontal)),
+                                ("Flip Vertically", #selector(flipVertical)), ("Resize…", #selector(resize)),
+                                ("Group", #selector(group)), ("Ungroup", #selector(ungroup)),
+                                ("Bring to Front", #selector(front)), ("Send to Back", #selector(back))] {
+            commands.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        actions.menu = commands
+        controls.addArrangedSubview(actions)
+        return controls
     }
 
     required init?(coder: NSCoder) { nil }
@@ -159,281 +188,132 @@ final class AnnotationEditor: NSWindowController {
         catch { report(error) }
     }
 
+    @objc private func exportSanitized() {
+        let alert = NSAlert()
+        alert.messageText = "Irreversible Sanitized Export"
+        alert.informativeText = "This PNG replaces all redactions with solid black, including blur and pixelate. It contains only flattened pixels."
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Sanitized Capture.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Renderer.sanitizedPNG(canvas.project).write(to: url, options: .atomic) }
+        catch { report(error) }
+    }
+
+    @objc private func exportGIF() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.gif]
+        panel.nameFieldStringValue = "Before and After.gif"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try Renderer.beforeAfterGIF(canvas.project).write(to: url, options: .atomic) }
+        catch { report(error) }
+    }
+
+    @objc private func toggleSnap() { canvas.snaps.toggle() }
+    @objc private func toggleRuler() { canvas.showsRulers.toggle() }
+    @objc private func toggleLetters() { canvas.letterSteps.toggle(); canvas.currentTool = .step }
+    @objc private func toggleLock() { canvas.toggleLock() }
+
+    @objc private func annotationStyle() {
+        let values = canvas.selected.first.map { canvas.project.marks[$0].fields } ?? canvas.styleFields
+        let alert = NSAlert()
+        alert.messageText = "Annotation Style"
+        let thickness = NSTextField(string: String(describing: values["thickness"] ?? 4))
+        let opacity = NSTextField(string: String(Int((values["macOpacity"] as? Double ?? 1) * 100)))
+        let size = NSTextField(string: String(describing: values["fontSize"] ?? 24))
+        let text = NSTextField(string: values["text"] as? String ?? "")
+        let borders = ["solid", "dashed", "dotted", "longDash", "dashDot", "cloud"]
+        let border = NSPopUpButton()
+        border.addItems(withTitles: ["Solid", "Dashed", "Dotted", "Long Dash", "Dash Dot", "Cloud"])
+        border.selectItem(at: borders.firstIndex(of: values["lineStyle"] as? String ?? "") ?? 0)
+        let heads = ["solidTriangle", "vShape", "openTriangle", "openCircle", "horizontalLine", "none"]
+        let head = NSPopUpButton()
+        head.addItems(withTitles: ["Solid Triangle", "Open V", "Open Triangle", "Circle", "Bar", "None"])
+        head.selectItem(at: heads.firstIndex(of: values["head"] as? String ?? "") ?? 0)
+        let fills = ["None", "Quarter", "Solid"]
+        let fill = NSPopUpButton()
+        fill.addItems(withTitles: fills)
+        fill.selectItem(at: fills.firstIndex(of: values["fill"] as? String ?? "") ?? 0)
+        let smooth = NSButton(checkboxWithTitle: "Curve polyline segments", target: nil, action: nil)
+        smooth.state = values["polylineCurved"] as? Bool == true ? .on : .off
+        let stack = NSGridView(views: [
+            [NSTextField(labelWithString: "Stroke width"), thickness],
+            [NSTextField(labelWithString: "Opacity (%)"), opacity],
+            [NSTextField(labelWithString: "Line style"), border],
+            [NSTextField(labelWithString: "Arrowhead"), head],
+            [NSTextField(labelWithString: "Shape fill"), fill],
+            [NSTextField(labelWithString: "Font size"), size],
+            [NSTextField(labelWithString: "Text or caption"), text],
+            [NSView(), smooth]
+        ])
+        stack.frame = CGRect(x: 0, y: 0, width: 340, height: 235)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        canvas.setStyle([
+            "thickness": min(256, max(0.5, thickness.doubleValue)),
+            "macOpacity": min(1, max(0.01, opacity.doubleValue / 100)),
+            "lineStyle": borders[border.indexOfSelectedItem], "head": heads[head.indexOfSelectedItem],
+            "fill": fills[fill.indexOfSelectedItem], "fontSize": min(512, max(4, size.doubleValue)),
+            "polylineCurved": smooth.state == .on
+        ], text: text.stringValue)
+    }
+    @objc private func group() { canvas.groupSelection() }
+    @objc private func ungroup() { canvas.groupSelection(clear: true) }
+    @objc private func front() { canvas.arrangeSelection(front: true) }
+    @objc private func back() { canvas.arrangeSelection(front: false) }
+    @objc private func rotateRight() { transform(.rotation(.pi / 2)) }
+    @objc private func flipHorizontal() { transform(.flip(horizontal: true)) }
+    @objc private func flipVertical() { transform(.flip(horizontal: false)) }
+
+    private func transform(_ edit: CanvasTransform) {
+        do { try canvas.transformSelection(edit) }
+        catch { report(error) }
+    }
+
+    @objc private func resize() {
+        let alert = NSAlert()
+        alert.messageText = "Resize in Pixels"
+        let bounds = canvas.selectionBounds.isNull ? canvas.project.sourceBounds : canvas.selectionBounds
+        let width = NSTextField(string: String(Int(bounds.width.rounded())))
+        width.placeholderString = "Width"
+        let height = NSTextField(string: String(Int(bounds.height.rounded())))
+        height.placeholderString = "Height"
+        let inputs = NSStackView(views: [NSTextField(labelWithString: "Width"), width, NSTextField(labelWithString: "Height"), height])
+        inputs.frame = CGRect(x: 0, y: 0, width: 310, height: 28)
+        alert.accessoryView = inputs
+        alert.addButton(withTitle: "Resize")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        transform(.resize(CGSize(width: width.integerValue, height: height.integerValue)))
+    }
+
+    @objc private func cropAspect() {
+        let alert = NSAlert()
+        alert.messageText = "Crop Aspect"
+        let ratios = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 175, height: 28))
+        ratios.addItems(withTitles: ["Freeform"] + AspectPreset.all.map(\.title))
+        if let ratio = canvas.cropRatio, let index = AspectPreset.all.firstIndex(where: { $0.ratio == ratio }) {
+            ratios.selectItem(at: index + 1)
+        }
+        alert.accessoryView = ratios
+        alert.addButton(withTitle: "Set Aspect")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        canvas.cropRatio = ratios.indexOfSelectedItem == 0 ? nil : AspectPreset.all[ratios.indexOfSelectedItem - 1].ratio
+        canvas.currentTool = .crop
+        window?.makeFirstResponder(canvas)
+    }
+
     @objc private func copyImage() {
         do { try Images.copy(Renderer.flattened(canvas.project)) } catch { report(error) }
     }
 
     @objc private func pinImage() {
         do { pin?(try Renderer.flattened(canvas.project)) } catch { report(error) }
-    }
-}
-
-@MainActor
-private final class EditorCanvas: NSView {
-    private(set) var project: Project
-    private let changes = UndoManager()
-    private var selected: Int?
-    private var oldProject: Project?
-    private var start: CGPoint?
-    private var paths: [CGPoint] = []
-    private var draft: Mark?
-    private var panStart: CGPoint?
-    private var dragBendsArrow = false
-    private var zoom: CGFloat = 1
-    private let margin: CGFloat = 96
-    private var visibleBounds: CGRect = .zero
-    var color: NSColor = .systemRed
-    var toolChanged: ((EditorTool) -> Void)?
-    var currentTool: EditorTool = .select { didSet { toolChanged?(currentTool); needsDisplay = true } }
-
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-    override var undoManager: UndoManager? { changes }
-
-    init(project: Project) {
-        self.project = project
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    func refresh() {
-        visibleBounds = Renderer.canvasBounds(project).insetBy(dx: -margin, dy: -margin)
-        setFrameSize(CGSize(width: visibleBounds.width * zoom, height: visibleBounds.height * zoom))
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: CGRect) {
-        NSColor.underPageBackgroundColor.setFill()
-        dirtyRect.fill()
-        guard let cg = NSGraphicsContext.current?.cgContext else { return }
-        cg.saveGState()
-        defer { cg.restoreGState() }
-        cg.scaleBy(x: zoom, y: zoom)
-        cg.translateBy(x: -visibleBounds.minX, y: -visibleBounds.minY)
-        Renderer.draw(project, draft: draft)
-        if let selected, project.marks.indices.contains(selected) {
-            NSColor.controlAccentColor.setStroke()
-            let path = NSBezierPath(rect: project.marks[selected].bounds)
-            path.lineWidth = 1 / zoom
-            path.setLineDash([4, 3], count: 2, phase: 0)
-            path.stroke()
-        }
-        if currentTool == .crop, let start, let last = paths.last {
-            NSColor.white.setStroke()
-            NSBezierPath(rect: area(start, last)).stroke()
-        }
-    }
-
-    private func location(_ event: NSEvent) -> CGPoint {
-        let p = convert(event.locationInWindow, from: nil)
-        return CGPoint(x: p.x / zoom + visibleBounds.minX, y: p.y / zoom + visibleBounds.minY)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
-        let p = location(event)
-        start = p
-        paths = [p]
-        oldProject = project
-        dragBendsArrow = false
-        if currentTool == .pan { panStart = enclosingScrollView?.contentView.bounds.origin; return }
-        if currentTool == .select || currentTool == .eraser {
-            selected = project.marks.lastIndex { $0.bounds.contains(p) }
-            if currentTool == .eraser, let selected {
-                project.marks.remove(at: selected)
-                self.selected = nil
-            } else if event.modifierFlags.contains(.option), let selected {
-                dragBendsArrow = ["arrow", "curvedArrow"].contains(project.marks[selected].kind)
-            }
-        }
-        needsDisplay = true
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        let p = location(event)
-        if let panStart, let scroller = enclosingScrollView {
-            let delta = CGPoint(x: (p.x - start.x) * zoom, y: (p.y - start.y) * zoom)
-            scroller.contentView.scroll(to: CGPoint(x: panStart.x - delta.x, y: panStart.y - delta.y))
-            scroller.reflectScrolledClipView(scroller.contentView)
-            return
-        }
-        paths.append(p)
-        if currentTool == .select, let selected, let original = oldProject?.marks[selected] {
-            var mark = original
-            if dragBendsArrow, let first = mark.points.first, let last = mark.points.last {
-                mark.fields["type"] = "curvedArrow"
-                mark.fields["points"] = [first, CGPoint(x: p.x - mark.dx, y: p.y - mark.dy), last].map(Mark.point)
-            } else { mark.shift(p.x - start.x, p.y - start.y) }
-            project.marks[selected] = mark
-        } else {
-            draft = makeMark(start, p, preview: true)
-        }
-        needsDisplay = true
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard let start, let previous = oldProject else { return }
-        let end = location(event)
-        var changed = false
-        switch currentTool {
-        case .pan: break
-        case .select: changed = selected != nil && paths.count > 1
-        case .eraser: changed = project.marks.count != previous.marks.count
-        case .crop:
-            let rect = area(start, end).integral.intersection(project.sourceBounds)
-            if !rect.isEmpty, let image = project.source.cropping(to: rect) {
-                project.source = image
-                for index in project.marks.indices { project.marks[index].shift(-rect.minX, -rect.minY) }
-                changed = true
-            }
-        default:
-            if let mark = makeMark(start, end, preview: false) { project.marks.append(mark); changed = true }
-        }
-        if changed { register(previous) }
-        self.start = nil
-        oldProject = nil
-        draft = nil
-        panStart = nil
-        refresh()
-    }
-
-    private func area(_ a: CGPoint, _ b: CGPoint) -> CGRect {
-        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
-    }
-
-    private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool) -> Mark? {
-        var fields: [String: Any] = ["color": Renderer.hex(color), "thickness": 4, "tx": 0, "ty": 0]
-        var rect = area(a, b)
-        switch currentTool {
-        case .select, .pan, .eraser, .crop: return nil
-        case .pen, .highlighter:
-            fields["type"] = currentTool == .pen ? "freehand" : "highlighter"
-            fields["points"] = (paths + [b]).map(Mark.point)
-            if currentTool == .highlighter {
-                fields["color"] = Renderer.hex(color.withAlphaComponent(0.38))
-                fields["thickness"] = 20
-            }
-        case .line, .arrow:
-            guard hypot(a.x - b.x, a.y - b.y) > 1 else { return nil }
-            fields["type"] = currentTool == .line ? "line" : "arrow"
-            fields["points"] = [a, b].map(Mark.point)
-        case .text, .callout:
-            let type = currentTool == .text ? "text" : "callout"
-            fields["type"] = type
-            if rect.width < 40 || rect.height < 35 { rect = CGRect(origin: a, size: CGSize(width: 210, height: 50)) }
-            if currentTool == .callout {
-                fields["points"] = [Mark.point(a)]
-                rect = rect.offsetBy(dx: 18, dy: 16)
-            }
-            fields["rect"] = Mark.rectangle(rect)
-            fields["fontSize"] = 24
-            if preview { fields["text"] = type.capitalized }
-            else {
-                let alert = NSAlert()
-                alert.messageText = "Add \(type.capitalized)"
-                let input = NSTextField(frame: CGRect(x: 0, y: 0, width: 250, height: 24))
-                alert.accessoryView = input
-                alert.window.initialFirstResponder = input
-                alert.addButton(withTitle: "Add")
-                alert.addButton(withTitle: "Cancel")
-                guard alert.runModal() == .alertFirstButtonReturn, !input.stringValue.isEmpty else { return nil }
-                fields["text"] = input.stringValue
-            }
-        case .step:
-            fields["type"] = "step"
-            fields["points"] = [Mark.point(a)]
-            fields["number"] = project.marks.filter { $0.kind == "step" }.count + 1
-        default:
-            guard rect.width >= 1, rect.height >= 1 else { return nil }
-            fields["type"] = currentTool == .cloud ? "rectangle" : currentTool.rawValue.lowercased()
-            fields["rect"] = Mark.rectangle(rect)
-            if currentTool == .cloud { fields["lineStyle"] = "cloud" }
-            if currentTool == .magnifier {
-                fields["points"] = [Mark.point(a)]
-                fields["zoom"] = 2.5
-            }
-            if currentTool == .redact && !preview {
-                let alert = NSAlert()
-                alert.messageText = "Redact Selection"
-                alert.informativeText = "An editable mark keeps the original pixels in a project. Apply to Source to replace those pixels. Undo can restore them until this editor closes."
-                let styles = NSPopUpButton(frame: CGRect(x: 0, y: 0, width: 220, height: 28))
-                styles.addItems(withTitles: ["BlackOut", "Pixelate", "SmoothBlur"])
-                alert.accessoryView = styles
-                alert.addButton(withTitle: "Keep Editable")
-                alert.addButton(withTitle: "Apply to Source")
-                alert.addButton(withTitle: "Cancel")
-                let response = alert.runModal()
-                guard response != .alertThirdButtonReturn else { return nil }
-                fields["style"] = styles.titleOfSelectedItem
-                if response == .alertSecondButtonReturn {
-                    var base = Project(source: project.source)
-                    base.marks = [Mark(fields: fields)]
-                    let frame = Renderer.canvasBounds(base)
-                    if let result = try? Renderer.flattened(base),
-                       let image = result.cropping(to: project.sourceBounds.offsetBy(dx: -frame.minX, dy: -frame.minY)) {
-                        project.source = image
-                        register(oldProject ?? base)
-                    }
-                    return nil
-                }
-            }
-        }
-        return Mark(fields: fields)
-    }
-
-    func addImage(_ image: CGImage) {
-        let old = project
-        let index = (project.images.keys.max() ?? -1) + 1
-        project.images[index] = image
-        project.marks.append(Mark(fields: ["type": "image", "image": index,
-                                          "rect": [project.sourceBounds.width, 0, CGFloat(image.width), CGFloat(image.height)]]))
-        register(old)
-        refresh()
-    }
-
-    func setBackdrop(_ backdrop: [String: Any]?) {
-        let old = project
-        project.backdrop = backdrop
-        register(old)
-        refresh()
-    }
-
-    private func register(_ project: Project) {
-        changes.registerUndo(withTarget: self) { owner in owner.restore(project) }
-    }
-
-    private func restore(_ snapshot: Project) {
-        register(project)
-        project = snapshot
-        selected = nil
-        refresh()
-    }
-
-    func undoChange() { changes.undo() }
-    func redoChange() { changes.redo() }
-
-    override func keyDown(with event: NSEvent) {
-        let key = event.charactersIgnoringModifiers ?? ""
-        if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
-            switch key.lowercased() {
-            case "z": event.modifierFlags.contains(.shift) ? redoChange() : undoChange()
-            case "y": redoChange()
-            case "0": zoom = 1; refresh()
-            case "+", "=": zoom = min(4, zoom * 1.25); refresh()
-            case "-": zoom = max(0.1, zoom / 1.25); refresh()
-            default: super.keyDown(with: event)
-            }
-        } else if event.keyCode == 51 || event.keyCode == 117 {
-            if let selected {
-                register(project)
-                project.marks.remove(at: selected)
-                self.selected = nil
-                refresh()
-            }
-        } else if let tool = EditorTool.allCases.first(where: { $0.key == key }) {
-            currentTool = tool
-        } else { super.keyDown(with: event) }
     }
 }

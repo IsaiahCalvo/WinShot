@@ -20,22 +20,34 @@ struct Mark {
     }
     var dx: CGFloat { number("tx") }
     var dy: CGFloat { number("ty") }
-    var bounds: CGRect {
-        let inset = max(5, number("thickness", default: 4) / 2 + 2)
-        if let rect { return rect.offsetBy(dx: dx, dy: dy).insetBy(dx: -inset, dy: -inset) }
-        guard let first = points.first else { return .null }
+    var bounds: CGRect { localBounds.isNull ? .null : localBounds.applying(transform) }
+
+    var localBounds: CGRect {
+        let line = max(0.5, number("thickness", default: 4))
+        let inset = (kind == "rectangle" && fields["lineStyle"] as? String == "cloud" ? 20 : 0) + line / 2 + 1
+        let vertices = points + (controlPoint.map { [$0] } ?? [])
+        let vertexBounds = vertices.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        if let rect {
+            switch kind {
+            case "redact", "image", "spotlight", "text": return rect
+            case "callout": return rect.union(vertexBounds).insetBy(dx: -inset, dy: -inset)
+            default: return rect.insetBy(dx: -inset, dy: -inset)
+            }
+        }
+        guard let first = vertices.first else { return .null }
         if kind == "text" || kind == "emoji" {
-            return CGRect(origin: CGPoint(x: first.x + dx, y: first.y + dy),
-                          size: CGSize(width: max(30, CGFloat(text.count) * number("fontSize", default: 28)),
-                                       height: number("fontSize", default: 28) * 1.4))
+            let fontSize = max(4, number("fontSize", default: 28))
+            return CGRect(origin: first, size: CGSize(width: max(30, CGFloat(text.count) * fontSize), height: fontSize * 1.4))
         }
         if kind == "step" {
-            return CGRect(x: first.x + dx - 8, y: first.y + dy - 8, width: 52, height: 52)
+            let size = max(12, min(512, number("macStepSize", default: 34)))
+            let badge = CGRect(origin: first, size: CGSize(width: size, height: size))
+            let pointer = stepPointer(from: CGPoint(x: badge.midX, y: badge.midY), size: size)
+            return badge.union(vertices.count > 1 ? vertexBounds : CGRect(origin: pointer, size: .zero))
+                .insetBy(dx: -line / 2, dy: -line / 2)
         }
-        let frame = points.reduce(CGRect(origin: first, size: .zero)) { rect, point in
-            rect.union(CGRect(origin: point, size: .zero))
-        }
-        return frame.offsetBy(dx: dx, dy: dy).insetBy(dx: -inset, dy: -inset)
+        let padding = kind == "arrow" || kind == "curvedArrow" ? max(inset, line * 3, 10) : inset
+        return vertexBounds.insetBy(dx: -padding, dy: -padding)
     }
     var text: String { fields["text"] as? String ?? "" }
 
@@ -100,7 +112,11 @@ struct Project {
     static func read(_ url: URL) throws -> Project {
         guard let zip = winshot_zip_open(url.path, 0) else { throw badFile }
         defer { _ = winshot_zip_close(zip) }
-        var entries: [String: Data] = [:]
+        var names = Set<String>()
+        var source: CGImage?
+        var json: Data?
+        var decoded: [Int: CGImage] = [:]
+        var pixels = 0
         var total: Int64 = 0
         var seen = 0
         while true {
@@ -110,26 +126,30 @@ struct Project {
             if next == 0 { break }
             seen += 1
             guard next == 1, seen <= 1024, let name, let key = String(validatingUTF8: name) else { throw badFile }
-            guard key == "source.png" || key == "annotations.json" || imageIndex(key) != nil else { continue }
+            let index = imageIndex(key)
+            guard key == "source.png" || key == "annotations.json" || index != nil else { continue }
             let limit: Int64 = key == "annotations.json" ? 16 << 20 : 128 << 20
-            guard size > 0, size <= limit, total + size <= 256 << 20, entries[key] == nil else { throw badFile }
+            guard size > 0, size <= limit, total + size <= 256 << 20, names.insert(key).inserted else { throw badFile }
             var data = Data(count: Int(size))
             guard data.withUnsafeMutableBytes({ winshot_zip_read(zip, $0.baseAddress, $0.count) }) == 1 else { throw badFile }
-            entries[key] = data
             total += size
+            if key == "annotations.json" {
+                json = data
+            } else {
+                guard let image = Images.decode(data) else { throw badFile }
+                pixels += image.width * image.height
+                guard pixels <= 134_217_728 else { throw badFile }
+                if let index {
+                    guard decoded[index] == nil else { throw badFile }
+                    decoded[index] = image
+                } else {
+                    source = image
+                }
+            }
         }
-        guard let source = entries["source.png"].flatMap(Images.decode), let json = entries["annotations.json"],
+        guard let source, let json,
               var root = try JSONSerialization.jsonObject(with: json) as? [String: Any], root["version"] as? Int == 1,
               let annotations = root.removeValue(forKey: "annotations") as? [[String: Any]] else { throw badFile }
-        var decoded: [Int: CGImage] = [:]
-        var pixels = source.width * source.height
-        for (key, bytes) in entries {
-            guard let index = imageIndex(key) else { continue }
-            guard let image = Images.decode(bytes), decoded[index] == nil else { throw badFile }
-            pixels += image.width * image.height
-            guard pixels <= 134_217_728 else { throw badFile }
-            decoded[index] = image
-        }
         let marks = annotations.enumerated().sorted {
             let a = $0.element["z"] as? Int ?? $0.offset
             let b = $1.element["z"] as? Int ?? $1.offset

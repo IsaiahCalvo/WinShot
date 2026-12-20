@@ -80,17 +80,20 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         let height = max(2, Int(crop.height * scale * shrink) / 2 * 2)
         interval = CMTime(value: 1, timescale: options.fps)
         renderBounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let pixelFormat = options.camera || options.shortcutOverlay ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
             AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
             AVVideoCompressionPropertiesKey: [
                 AVVideoExpectedSourceFrameRateKey: options.fps,
+                AVVideoAllowFrameReorderingKey: false,
+                kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String: options.fps == 60,
                 AVVideoAverageBitRateKey: min(45_000_000, max(2_000_000, width * height * Int(options.fps) / 10))
             ]
         ])
         adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
         ])
         super.init()
@@ -103,7 +106,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.height = height
         config.minimumFrameInterval = interval
         config.queueDepth = 4
-        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.pixelFormat = pixelFormat
         config.showsCursor = options.cursor
         config.showMouseClicks = options.clicks
         config.capturesAudio = options.systemAudio

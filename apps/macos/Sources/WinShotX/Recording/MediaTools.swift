@@ -28,9 +28,19 @@ enum GIFTiming {
     }
 
     static func centiseconds(_ frames: Int, fps: Double) -> [Int] {
-        guard frames > 0, fps.isFinite, fps > 0, fps <= 100 else { return [] }
-        return (0..<frames).map { index in
-            Int((Double(index + 1) * 100 / fps).rounded()) - Int((Double(index) * 100 / fps).rounded())
+        guard frames > 0, fps.isFinite, fps > 0 else { return [] }
+        return centiseconds(Array(repeating: 100 / fps, count: frames))
+    }
+
+    static func centiseconds(_ delays: [Double]) -> [Int] {
+        var requested = 0.0
+        var written = 0.0
+        return delays.map { delay in
+            requested += min(Double(UInt16.max), max(2, delay.isNaN ? 2 : delay))
+            let rounded = requested.rounded(.toNearestOrAwayFromZero)
+            let next = min(Double(UInt16.max), max(2, rounded - written))
+            written += next
+            return Int(next)
         }
     }
 }

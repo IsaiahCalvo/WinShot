@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import WinShotStartup
 @testable import WinShotX
 
 final class WinShotTests: XCTestCase {

@@ -1,4 +1,5 @@
 import AppKit
+import WinShotStartup
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -22,8 +23,7 @@ struct HistoryItem: Codable, Identifiable {
 struct LocalStore {
     let directory: URL
 
-    init(directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("WinShotX", isDirectory: true)) {
+    init(directory: URL = StartupContext.settingsDirectory) {
         self.directory = directory
     }
 
@@ -86,7 +86,11 @@ enum Images {
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0, width <= 32_768, height <= 32_768,
               width * height <= 134_217_728 else { return nil }
-        // A thumbnail at the source's full size applies the EXIF orientation.
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        if orientation == 1 {
+            return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+        }
+        // Apply the EXIF orientation for ordinary input files.
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

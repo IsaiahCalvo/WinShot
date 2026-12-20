@@ -6,6 +6,8 @@ enum MediaBenchmark {
         let lock = NSLock()
         var count = 0
         var error: OSStatus = noErr
+        var firstOutput: UInt64?
+        var lastOutput: UInt64?
     }
 
     static func hardware(frames: Int = 180) throws -> [String: Any] {
@@ -24,13 +26,20 @@ enum MediaBenchmark {
             counter.lock.lock()
             defer { counter.lock.unlock() }
             if status != noErr { counter.error = status }
-            if !flags.contains(.frameDropped), sample != nil { counter.count += 1 }
+            if !flags.contains(.frameDropped), sample != nil {
+                let stamp = DispatchTime.now().uptimeNanoseconds
+                counter.firstOutput = counter.firstOutput ?? stamp
+                counter.lastOutput = stamp
+                counter.count += 1
+            }
         }, refcon: context, compressionSessionOut: &session))
         guard let session else { throw WinShotError.message("No hardware encoder.") }
         defer { VTCompressionSessionInvalidate(session) }
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber))
         try check(VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse))
+        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaximizePowerEfficiency, value: kCFBooleanFalse)
         try check(VTCompressionSessionPrepareToEncodeFrames(session))
         guard let pool = VTCompressionSessionGetPixelBufferPool(session) else { throw WinShotError.message("No encoder buffer pool.") }
         let buffers = try (0..<8).map { index -> CVPixelBuffer in
@@ -65,27 +74,46 @@ enum MediaBenchmark {
         let cpuElapsed = cpuSeconds() - cpu
         count.lock.lock()
         let output = count.count, error = count.error
+        let firstOutput = count.firstOutput, lastOutput = count.lastOutput
         count.lock.unlock()
         try check(error)
         var hardware: Unmanaged<CFBoolean>?
         try check(VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
                                          allocator: nil, valueOut: &hardware))
-        return ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false, "width": width, "height": height, "source_fps": 60,
-                "submitted_frames": frames, "encoded_frames": output, "wall_ms": elapsed * 1000,
+        var metrics: [String: Any] = ["hardware": hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false, "width": width, "height": height, "source_fps": 60,
+                "submitted_frames": frames, "encoded_frames": output, "dropped_frames": frames - output, "wall_ms": elapsed * 1000,
                 "throughput_fps": Double(output) / elapsed, "process_cpu_seconds": cpuElapsed,
                 "process_cpu_percent": 100 * cpuElapsed / elapsed]
+        if let firstOutput, let lastOutput, lastOutput > firstOutput {
+            metrics["first_frame_ms"] = Double(firstOutput - start) / 1e6
+            metrics["output_interval_fps"] = Double(output - 1) / (Double(lastOutput - firstOutput) / 1e9)
+        }
+        return metrics
     }
 
     static func measure() throws -> [String: Any] {
-        let image = TextRecognition.fixture()
-        let times = try (0..<5).map { _ in
-            let start = DispatchTime.now().uptimeNanoseconds
-            let result = try TextRecognition.read(image)
-            guard result.text.contains("offline text") else { throw WinShotError.message("OCR did not read the fixture.") }
-            return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        func ocr(_ fixture: [String]) throws -> [Double] {
+            let image = TextRecognition.fixture(lines: fixture)
+            let expected = fixture.joined(separator: "\n")
+            return try (0..<5).map { _ in
+                let start = DispatchTime.now().uptimeNanoseconds
+                let result = try TextRecognition.read(image)
+                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+                guard result.text == expected else {
+                    throw WinShotError.message("OCR fixture differed from expected text: \(result.text)")
+                }
+                return elapsed
+            }
         }
-        return ["vision_ocr_ms": times, "vision_cold_ms": times[0],
-                "vision_warm_median_ms": (times.dropFirst().sorted()[1] + times.dropFirst().sorted()[2]) / 2,
+        func warmMedian(_ times: [Double]) -> Double {
+            let ordered = times.dropFirst().sorted()
+            return (ordered[1] + ordered[2]) / 2
+        }
+        let original = try ocr([TextRecognition.benchmarkLines[0]])
+        let full = try ocr(TextRecognition.benchmarkLines)
+        return ["vision_ocr_ms": original, "vision_cold_ms": original[0],
+                "vision_warm_median_ms": warmMedian(original),
+                "vision_12_lines": ["times_ms": full, "warm_median_ms": warmMedian(full), "character_accuracy": 1],
                 "videotoolbox_4k60": try hardware()]
     }
 

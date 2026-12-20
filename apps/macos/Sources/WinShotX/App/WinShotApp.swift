@@ -1,18 +1,17 @@
 import AppKit
+import WinShotStartup
 import AVFoundation
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class WinShotApp: NSObject, NSApplicationDelegate {
-    private let store = LocalStore()
-    private var settings = Settings()
+final class WinShotApp: NSObject, FeatureDelegate {
+    private lazy var store = LocalStore()
+    private lazy var settings = Settings()
     private var conflicts: [Command] = []
-    private var hotkeys: Hotkeys?
-    private var status: NSStatusItem?
+    private let startup: StartupContext
+    private var menuNeedsItems = true
     private var active = false
-    private var queued: [CommandRequest] = []
-    private var ready = false
     private var quickAccess: QuickAccess?
     private var pins: Pins?
     private var last: CGImage?
@@ -21,60 +20,21 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
     private var hud: NSPanel?
     private var quitPending = false
     private var stoppingRecord = false
-    private let sandboxBenchmark: Bool
-    private let readyPath: String?
-
-    init(benchmark: Bool, readyPath: String?) {
-        sandboxBenchmark = benchmark
-        self.readyPath = readyPath
+    init(startup: StartupContext) {
+        self.startup = startup
+        super.init()
+        settings = store.load("settings.json", fallback: Settings())
+        conflicts = startup.conflicts
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if !sandboxBenchmark { settings = store.load("settings.json", fallback: Settings()) }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Self.statusIcon()
-        item.button?.toolTip = "WinShot X"
-        item.menu = makeMenu()
-        status = item
-        if !sandboxBenchmark {
-            NSApp.servicesProvider = self
-            let shortcuts = Hotkeys { [weak self] in self?.run(CommandRequest($0)) }
-            conflicts = shortcuts.install(settings.shortcuts)
-            hotkeys = shortcuts
-        }
-        ready = true
-        if let readyPath {
-            let stamp = DispatchTime.now().uptimeNanoseconds
-            try? "\(ProcessInfo.processInfo.processIdentifier) \(stamp)".write(toFile: readyPath, atomically: true, encoding: .utf8)
-        }
-        let startup = queued
-        queued.removeAll()
-        startup.forEach(run)
+    func runCommand(_ value: String) {
+        if let command = Command(rawValue: value) { run(CommandRequest(command)) }
     }
 
-    private static func statusIcon() -> NSImage {
-        let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
-            let brackets = NSBezierPath()
-            brackets.lineWidth = 1.5
-            brackets.lineCapStyle = .round
-            for (x, y, dx, dy) in [(2.5, 2.5, 4.0, 4.0), (15.5, 2.5, -4.0, 4.0),
-                                   (2.5, 15.5, 4.0, -4.0), (15.5, 15.5, -4.0, -4.0)] {
-                brackets.move(to: CGPoint(x: x + dx, y: y))
-                brackets.line(to: CGPoint(x: x, y: y))
-                brackets.line(to: CGPoint(x: x, y: y + dy))
-            }
-            NSColor.black.set()
-            brackets.stroke()
-            NSBezierPath(ovalIn: CGRect(x: 7.5, y: 7.5, width: 3, height: 3)).fill()
-            return true
-        }
-        icon.isTemplate = true
-        icon.accessibilityDescription = "WinShot X"
-        return icon
-    }
-
-    private func makeMenu() -> NSMenu {
-        let menu = NSMenu(title: "WinShot X")
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menuNeedsItems else { return }
+        menuNeedsItems = false
+        menu.removeAllItems()
         add(.region, "Capture Region", to: menu)
         add(.window, "Capture Window…", to: menu)
         add(.fullscreen, "Capture Fullscreen", to: menu)
@@ -113,7 +73,6 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
         add(.settings, "Settings…", to: menu)
         menu.addItem(.separator())
         add(.exit, "Quit WinShot X", to: menu)
-        return menu
     }
 
     private func recentColors() -> NSMenu {
@@ -171,7 +130,6 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
     }
 
     func run(_ request: CommandRequest) {
-        guard ready else { queued.append(request); return }
         if request.command == .exit { NSApp.terminate(nil); return }
         guard !active else { NSSound.beep(); return }
         active = true
@@ -186,13 +144,13 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
     private func act(_ request: CommandRequest) async throws {
         switch request.command {
         case .settings:
-            show(SettingsWindow(settings: settings, conflicts: conflicts) { [weak self] value in
+            show(SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
                 guard let self else { return [] }
                 var current = value
                 current.previousRegion = self.settings.previousRegion
                 current.recentColors = self.settings.recentColors
                 self.settings = current
-                self.conflicts = self.hotkeys?.install(value.shortcuts) ?? []
+                self.conflicts = self.startup.install(value.shortcuts)
                 self.persist()
                 return self.conflicts
             })
@@ -512,7 +470,7 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
         settings.recentColors.insert(color, at: 0)
         settings.recentColors = Array(settings.recentColors.prefix(8))
         persist()
-        status?.menu = makeMenu()
+        menuNeedsItems = true
         let alert = NSAlert()
         alert.messageText = "\(color.hex) Copied"
         let text = NSTextField(labelWithString: [color.hex, color.rgb, color.hsl, color.cmyk].joined(separator: "\n"))
@@ -562,7 +520,6 @@ final class WinShotApp: NSObject, NSApplicationDelegate {
         windows.append(controller)
         NSApp.activate(ignoringOtherApps: true)
         controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
     }
 
     private func report(_ error: Error) {

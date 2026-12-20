@@ -1,7 +1,7 @@
 import Foundation
 import Carbon
 
-enum Command: String, CaseIterable, Codable {
+public enum Command: String, CaseIterable, Codable {
     case region = "capture-area", window = "capture-window", fullscreen = "capture-fullscreen"
     case display = "capture-display", previous = "capture-previous", windowBackground = "capture-window-background"
     case allInOne = "all-in-one", record, recordDisplay = "record-display", ocr, measure, scrolling
@@ -11,18 +11,18 @@ enum Command: String, CaseIterable, Codable {
     case open = "open-image", pin = "pin-last"
 }
 
-enum AfterCapture: String, CaseIterable, Codable {
+public enum AfterCapture: String, CaseIterable, Codable {
     case copy, save, edit, pin, thumbnail
 }
 
-struct CommandRequest {
-    var command: Command
-    var delay: Int?
-    var actions: Set<AfterCapture>?
+public struct CommandRequest {
+    public var command: Command
+    public var delay: Int?
+    public var actions: Set<AfterCapture>?
 
-    init(_ command: Command) { self.command = command }
+    public init(_ command: Command) { self.command = command }
 
-    init?(url: URL) {
+    public init?(url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "winshot",
               parts.user == nil, parts.password == nil, parts.port == nil,
@@ -46,11 +46,16 @@ struct CommandRequest {
 }
 
 
-struct Shortcut: Codable, Hashable {
-    var key: UInt32
-    var modifiers: UInt32
+public struct Shortcut: Codable, Hashable {
+    public var key: UInt32
+    public var modifiers: UInt32
 
-    static let defaults: [Command: Shortcut] = {
+    public init(key: UInt32, modifiers: UInt32) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    public static let defaults: [Command: Shortcut] = {
         let numbers: [(Command, Int)] = [
             (.region, kVK_ANSI_1), (.fullscreen, kVK_ANSI_2), (.record, kVK_ANSI_3),
             (.ocr, kVK_ANSI_4), (.scrolling, kVK_ANSI_5), (.previous, kVK_ANSI_6),
