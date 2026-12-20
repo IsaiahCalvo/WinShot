@@ -41,6 +41,7 @@ enum EditorTool: String, CaseIterable {
 final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private let canvas: EditorCanvas
     private lazy var tool = NSPopUpButton()
+    private let properties = NSStackView()
     private var projectURL: URL?
     private let report: (Error) -> Void
 
@@ -68,8 +69,9 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let inset: CGFloat = 9
         let rowHeight: CGFloat = 30
         let spacing: CGFloat = 8
+        let propertyHeight: CGFloat = 35
         let scroller = NSScrollView(frame: CGRect(x: inset, y: inset, width: root.bounds.width - 2 * inset,
-                                                  height: root.bounds.height - 2 * inset - rowHeight - spacing))
+                                                  height: root.bounds.height - 2 * inset - rowHeight - spacing - propertyHeight))
         scroller.autoresizingMask = [.width, .height]
         scroller.autohidesScrollers = true
         self.pin = pin
@@ -96,6 +98,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                                         width: controls.fittingSize.width, height: rowHeight)
                 controls.autoresizingMask = [.minYMargin, .maxXMargin]
                 root.addSubview(controls)
+                self.properties.frame = CGRect(x: inset, y: controls.frame.minY - propertyHeight - 2,
+                                               width: root.bounds.width - 2 * inset, height: propertyHeight)
+                self.properties.autoresizingMask = [.minYMargin, .width]
+                root.addSubview(self.properties)
+                self.refreshProperties()
                 profile?.mark("toolbar_end")
             }
         }
@@ -108,7 +115,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         tool.target = self
         tool.action = #selector(pickTool)
         tool.selectItem(withTitle: canvas.currentTool.rawValue)
-        canvas.toolChanged = { [weak self] in self?.tool.selectItem(withTitle: $0.rawValue) }
+        canvas.toolChanged = { [weak self] tool in
+            self?.tool.selectItem(withTitle: tool.rawValue)
+            self?.refreshProperties()
+        }
+        canvas.selectionChanged = { [weak self] in self?.refreshProperties() }
         controls.addArrangedSubview(tool)
         let well = NSColorWell()
         well.color = canvas.color
@@ -192,7 +203,89 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         canvas.currentTool = EditorTool.allCases[tool.indexOfSelectedItem]
         window?.makeFirstResponder(canvas)
     }
-    @objc private func pickColor(_ sender: NSColorWell) { canvas.color = sender.color }
+    @objc private func pickColor(_ sender: NSColorWell) { applyColor(sender.color) }
+
+    private func applyColor(_ color: NSColor) {
+        canvas.color = color
+        if !canvas.selected.isEmpty { canvas.setStyle(["color": Renderer.hex(color)]) }
+    }
+
+    private func refreshProperties() {
+        for view in properties.arrangedSubviews { properties.removeArrangedSubview(view); view.removeFromSuperview() }
+        properties.spacing = 5
+        properties.alignment = .centerY
+        let mark = canvas.selected.first.map { canvas.project.marks[$0] }
+        let fields = mark?.fields ?? canvas.styleFields
+        let kind = mark?.kind ?? canvas.currentTool.rawValue.lowercased()
+        func menu(_ label: String, items: [(String, Any)], select: (Any) -> Bool, change: @escaping (Any) -> Void) {
+            let popup = NSPopUpButton(frame: .zero, pullsDown: true)
+            popup.addItem(withTitle: label)
+            popup.setAccessibilityLabel(label)
+            for (title, value) in items {
+                let item = PropertyMenuItem(title: title) { change(value) }
+                item.state = select(value) ? .on : .off
+                popup.menu?.addItem(item)
+            }
+            properties.addArrangedSubview(popup)
+        }
+        func numbers(_ label: String, key: String, default fallback: Int, values: [Int], suffix: String = "") {
+            let current = (fields[key] as? NSNumber)?.intValue ?? fallback
+            menu("\(label) \(current)\(suffix)", items: values.map { ("\($0)\(suffix)", $0) },
+                 select: { ($0 as? Int) == current }) { [weak self] value in
+                self?.canvas.setStyle([key: value])
+                self?.refreshProperties()
+            }
+        }
+        func options(_ label: String, key: String, choices: [(String, String)]) {
+            let current = fields[key] as? String ?? choices.first?.1
+            menu(label, items: choices.map { ($0.0, $0.1) }, select: { ($0 as? String) == current }) { [weak self] in
+                self?.canvas.setStyle([key: $0])
+                self?.refreshProperties()
+            }
+        }
+        if ["select", "lasso select", "pan", "text select", "crop", "eraser", "partial eraser"].contains(kind), mark == nil { return }
+        if kind == "redact" {
+            options("Redaction", key: "style", choices: [("Black Out", "BlackOut"), ("Blur", "BlurSmooth"), ("Mosaic", "Pixelate")])
+            numbers("Strength", key: "strength", default: 50, values: [10, 25, 50, 75, 100], suffix: "%")
+            return
+        }
+        for (name, color) in [("Red", NSColor.systemRed), ("Orange", .systemOrange), ("Green", .systemGreen),
+                              ("Blue", .systemBlue), ("White", .white), ("Black", .black)] {
+            let button = ActionButton("") { [weak self] in self?.applyColor(color) }
+            button.image = NSImage(size: CGSize(width: 13, height: 13), flipped: false) { rect in
+                color.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                NSColor.separatorColor.setStroke()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
+                return true
+            }
+            button.setAccessibilityLabel(name)
+            button.toolTip = name
+            properties.addArrangedSubview(button)
+        }
+        if ["text", "callout"].contains(kind) {
+            numbers("Font", key: "fontSize", default: 24, values: [12, 16, 20, 24, 32, 48, 64])
+        } else {
+            numbers("Stroke", key: "thickness", default: kind == "highlighter" ? 20 : 4, values: [1, 2, 4, 8, 12, 20, 32])
+        }
+        let opacity = Int(((fields["macOpacity"] as? NSNumber)?.doubleValue ?? 1) * 100)
+        menu("Opacity \(opacity)%", items: [15, 30, 50, 75, 100].map { ("\($0)%", $0) },
+             select: { ($0 as? Int) == opacity }) { [weak self] value in
+            guard let percent = value as? Int else { return }
+            self?.canvas.setStyle(["macOpacity": Double(percent) / 100])
+            self?.refreshProperties()
+        }
+        if ["arrow", "curvedArrow"].contains(kind) {
+            options("Arrowhead", key: "head", choices: [("Solid Triangle", "solidTriangle"), ("Open V", "vShape"),
+                    ("Open Triangle", "openTriangle"), ("Circle", "openCircle"), ("Bar", "horizontalLine"), ("None", "none")])
+        }
+        if kind == "step" || kind == "step counter" {
+            menu("Counter", items: CounterFormat.allCases.map { ($0.rawValue, $0) },
+                 select: { ($0 as? CounterFormat) == self.canvas.counterSeries.format }) { [weak self] value in
+                if let format = value as? CounterFormat { self?.canvas.setCounterFormat(format) }
+            }
+        }
+    }
     @objc private func undo() { canvas.undoChange() }
     @objc private func redo() { canvas.redoChange() }
 
@@ -214,13 +307,16 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         start.color = Renderer.color(canvas.project.backdrop?["start"] as? String, fallback: .systemIndigo)
         let end = NSColorWell()
         end.color = Renderer.color(canvas.project.backdrop?["end"] as? String, fallback: .systemBlue)
+        let corner = NSTextField(string: String(canvas.project.backdrop?["radius"] as? Int ?? 14))
         let ratio = NSPopUpButton()
         ratio.addItems(withTitles: ["Fit content"] + AspectPreset.all.map(\.title))
+        if let current = canvas.project.backdrop?["ratio"] as? Double,
+           let index = AspectPreset.all.firstIndex(where: { $0.ratio == current }) { ratio.selectItem(at: index + 1) }
         let shadow = NSButton(checkboxWithTitle: "Shadow", target: nil, action: nil)
         shadow.state = canvas.project.backdrop?["shadow"] as? Bool == false ? .off : .on
-        let stack = NSStackView(views: [NSTextField(labelWithString: "Padding (pixels)"), padding, start, end, ratio, shadow])
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Padding (pixels)"), padding, NSTextField(labelWithString: "Corner radius (pixels)"), corner, start, end, ratio, shadow])
         stack.orientation = .vertical
-        stack.frame = CGRect(x: 0, y: 0, width: 220, height: 154)
+        stack.frame = CGRect(x: 0, y: 0, width: 220, height: 208)
         alert.accessoryView = stack
         alert.addButton(withTitle: "Apply")
         alert.addButton(withTitle: "Remove Background")
@@ -230,6 +326,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             var fields: [String: Any] = ["padding": max(0, min(512, padding.integerValue)),
                                            "start": Renderer.hex(start.color), "end": Renderer.hex(end.color)]
             fields["shadow"] = shadow.state == .on
+            fields["radius"] = max(0, min(512, corner.integerValue))
             if ratio.indexOfSelectedItem > 0 { fields["ratio"] = AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio }
             canvas.setBackdrop(fields)
         case .alertSecondButtonReturn: canvas.setBackdrop(nil)
@@ -268,15 +365,19 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func exportSanitized() {
         let alert = NSAlert()
         alert.messageText = "Irreversible Sanitized Export"
-        alert.informativeText = "This PNG replaces all redactions with solid black, including blur and pixelate. It contains only flattened pixels."
+        alert.informativeText = "This image replaces all redactions with solid black, including blur and pixelate. It contains only flattened pixels."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
+        panel.allowedContentTypes = [.png, .webP]
         panel.nameFieldStringValue = "Sanitized Capture.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try Renderer.sanitizedPNG(canvas.project).write(to: url, options: .atomic) }
+        do {
+            let data = try url.pathExtension.lowercased() == "webp" ?
+                RustCore.encodeWebP(Renderer.flattened(canvas.project, sanitized: true)) : Renderer.sanitizedPNG(canvas.project)
+            try data.write(to: url, options: .atomic)
+        }
         catch { report(error) }
     }
 
@@ -459,4 +560,18 @@ private final class CounterSeriesPickerTarget: NSObject {
     init(change: @escaping () -> Void) { self.change = change }
 
     @objc func update() { change() }
+}
+
+
+private final class PropertyMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(choose), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("Property menu items are created in code.") }
+    @objc private func choose() { run() }
 }

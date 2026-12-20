@@ -113,7 +113,7 @@ final class ScrollingCapture: NSObject {
         if automatic { automatic = false; sender.title = "Auto-scroll"; return }
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             status.stringValue = "Auto-scroll needs Accessibility access. Manual scrolling still works."
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            Task { await CapturePermissions.offer(.accessibility) }
             return
         }
         automatic = true

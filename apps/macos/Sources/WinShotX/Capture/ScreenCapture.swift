@@ -20,6 +20,11 @@ struct CaptureRegion: Codable, Equatable {
     }
 }
 
+struct CaptureWindow {
+    let id: CGWindowID
+    let frame: CGRect
+}
+
 struct FrozenDisplay {
     let screen: NSScreen
     let id: CGDirectDisplayID
@@ -32,21 +37,7 @@ struct FrozenDisplay {
 enum ScreenCapture {
     static func shareable() async throws -> SCShareableContent {
         if !CGPreflightScreenCaptureAccess() {
-            let alert = NSAlert()
-            alert.messageText = "Allow Screen Recording"
-            alert.informativeText = "Enable WinShot X in System Settings → Privacy & Security → Screen & System Audio Recording. Reopen WinShot X if macOS asks."
-            alert.addButton(withTitle: "Request Access")
-            alert.addButton(withTitle: "Open Settings")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate(ignoringOtherApps: true)
-            switch alert.runModal() {
-            case .alertFirstButtonReturn: _ = CGRequestScreenCaptureAccess()
-            case .alertSecondButtonReturn:
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                    NSWorkspace.shared.open(url)
-                }
-            default: break
-            }
+            await CapturePermissions.offer(.screen)
             guard CGPreflightScreenCaptureAccess() else { throw CancellationError() }
         }
         return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -129,14 +120,25 @@ enum ScreenCapture {
         return items[popup.indexOfSelectedItem]
     }
 
-    static func window(_ content: SCShareableContent, withBackground: Bool) async throws -> CGImage {
-        let all = content.windows.filter {
+    static func windowTargets(_ content: SCShareableContent) -> [CaptureWindow] {
+        let allowed = Set(content.windows.filter {
             $0.windowLayer == 0 && $0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier &&
-            $0.frame.width > 0 && $0.frame.height > 0
+            $0.frame.width >= 24 && $0.frame.height >= 24
+        }.map(\.windowID))
+        let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return ordered.compactMap { info in
+            guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, allowed.contains(id),
+                  let values = info[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
+            return CaptureWindow(id: id, frame: frame)
         }
-        let selected = try choose(all, label: {
-            "\($0.owningApplication?.applicationName ?? "Window") — \($0.title ?? "Untitled")"
-        }, title: "Capture Window")
+    }
+
+    static func window(_ id: CGWindowID, content: SCShareableContent, withBackground: Bool) async throws -> CGImage {
+        guard let selected = content.windows.first(where: { $0.windowID == id }) else {
+            throw WinShotError.message("The selected window is no longer available.")
+        }
         guard withBackground else { return try await snapshot(SCContentFilter(desktopIndependentWindow: selected)) }
         guard let display = content.displays.max(by: {
             area($0.frame.intersection(selected.frame)) < area($1.frame.intersection(selected.frame))

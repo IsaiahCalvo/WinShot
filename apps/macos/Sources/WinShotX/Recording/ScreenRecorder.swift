@@ -3,8 +3,9 @@ import AVFoundation
 import CoreImage
 import ScreenCaptureKit
 import VideoToolbox
+import Metal
 
-struct RecordingOptions {
+struct RecordingOptions: Codable {
     var fps: Int32
     var ratio: Double?
     var systemAudio: Bool
@@ -14,18 +15,27 @@ struct RecordingOptions {
     var clicks: Bool
     var shortcutOverlay: Bool = false
 
+    static let standard = Self(fps: 30, ratio: nil, systemAudio: false, microphone: false,
+                               camera: false, cursor: true, clicks: false)
+
     @MainActor
-    static func choose(gif: Bool) throws -> Self {
+    static func choose(gif: Bool, defaults: Self) throws -> Self {
         let alert = NSAlert()
         alert.messageText = gif ? "Record for GIF" : "Record Screen"
         let aspect = NSPopUpButton()
         aspect.addItems(withTitles: ["Selection aspect"] + AspectPreset.all.map(\.title))
         let rate = NSPopUpButton()
         rate.addItems(withTitles: ["30 FPS", "60 FPS"])
+        if let ratio = defaults.ratio, let index = AspectPreset.all.firstIndex(where: { $0.ratio == ratio }) {
+            aspect.selectItem(at: index + 1)
+        }
+        rate.selectItem(at: defaults.fps == 60 ? 1 : 0)
         let labels = gif ? ["Show cursor", "Show clicks"] :
             ["System audio", "Microphone", "Camera", "Show cursor", "Show clicks", "Show shortcuts"]
         let buttons = labels.map { NSButton(checkboxWithTitle: $0, target: nil, action: nil) }
-        buttons[gif ? 0 : 3].state = .on
+        let initial = gif ? [defaults.cursor, defaults.clicks] :
+            [defaults.systemAudio, defaults.microphone, defaults.camera, defaults.cursor, defaults.clicks, defaults.shortcutOverlay]
+        for (button, enabled) in zip(buttons, initial) { button.state = enabled ? .on : .off }
         let stack = NSStackView(views: [aspect, rate] + buttons)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -58,7 +68,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var shortcutImage: CIImage?
     private var shortcutUntil = CMTime.invalid
     private var keyMonitor: Any?
-    private lazy var imageContext = CIContext(options: [.cacheIntermediates: false])
+    private lazy var imageContext: CIContext = {
+        let options: [CIContextOption: Any] = [.cacheIntermediates: false]
+        if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: options) }
+        return CIContext(options: options)
+    }()
+    private let rendersOverlays: Bool
     private var paused = false
     private var resuming = false
     private var lastVideo: CMTime?
@@ -71,6 +86,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     let url: URL
 
     init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL, interrupted: @escaping (Error) -> Void) throws {
+        rendersOverlays = options.camera || options.cursor || options.clicks
         self.url = url
         self.interrupted = interrupted
         let scale = CGFloat(filter.pointPixelScale)
@@ -227,7 +243,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             guard video.isReadyForMoreMediaData, lastVideo.map({ time > $0 }) ?? true else { return }
             let appended: Bool
             let shortcut = pts <= shortcutUntil ? shortcutImage : nil
-            let needsRender = cameraImage != nil || shortcut != nil
+            let needsRender = rendersOverlays || shortcut != nil
                 || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             if needsRender {
                 guard let pool = adapter.pixelBufferPool else { return }

@@ -33,3 +33,94 @@ struct ScreenColor: Codable, Equatable {
         return ScreenColor(red: data[0], green: data[1], blue: data[2])
     }
 }
+
+@MainActor
+final class ColorPickerPanel: NSWindowController {
+    init(color: ScreenColor, loupe: CGImage?, recent: [ScreenColor], copy: @escaping (String) -> Void,
+         pick: @escaping () -> Void) {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 404, height: 226),
+                            styleMask: [.titled, .closable, .utilityWindow, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        super.init(window: panel)
+        panel.title = "Screen Color Picker"
+        panel.isFloatingPanel = true
+        panel.isReleasedWhenClosed = false
+
+        let preview = ColorLoupe(frame: .zero)
+        preview.color = color
+        preview.image = loupe
+        preview.widthAnchor.constraint(equalToConstant: 112).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 112).isActive = true
+
+        let formats = NSStackView()
+        formats.orientation = .vertical
+        formats.alignment = .leading
+        let status = NSTextField(labelWithString: "")
+        func update(_ color: ScreenColor) {
+            preview.color = color
+            preview.needsDisplay = true
+            for view in formats.arrangedSubviews {
+                formats.removeArrangedSubview(view)
+                view.removeFromSuperview()
+            }
+            for (name, value) in [("HEX", color.hex), ("RGB", color.rgb), ("HSL", color.hsl), ("CMYK", color.cmyk)] {
+                let button = ActionButton(value) {
+                    copy(value)
+                    status.stringValue = "\(name) copied"
+                }
+                button.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+                button.setAccessibilityLabel("Copy \(name) \(value)")
+                formats.addArrangedSubview(button)
+            }
+        }
+        update(color)
+
+        let swatches = NSStackView()
+        swatches.spacing = 4
+        for value in recent.prefix(8) {
+            let button = ActionButton("") { preview.image = nil; update(value) }
+            button.image = NSImage(size: CGSize(width: 17, height: 17), flipped: false) { rect in
+                value.appKit.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4).fill()
+                return true
+            }
+            button.toolTip = value.hex
+            button.setAccessibilityLabel("Recent color \(value.hex)")
+            swatches.addArrangedSubview(button)
+        }
+        let details = NSStackView(views: [preview, formats])
+        details.alignment = .centerY
+        details.spacing = 12
+        let footer = NSStackView(views: [ActionButton("Pick Again", run: pick), status])
+        let root = NSStackView(views: [details, swatches, footer])
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        panel.contentView = root
+        panel.center()
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+private final class ColorLoupe: NSView {
+    var color: ScreenColor?
+    var image: CGImage?
+
+    override func draw(_ dirtyRect: NSRect) {
+        let lens = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
+        NSGraphicsContext.saveGraphicsState()
+        lens.addClip()
+        color?.appKit.setFill()
+        bounds.fill()
+        if let image, let cg = NSGraphicsContext.current?.cgContext {
+            cg.interpolationQuality = .none
+            cg.draw(image, in: bounds)
+            color?.appKit.setFill()
+            bounds.insetBy(dx: 42, dy: 42).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.separatorColor.setStroke()
+        lens.stroke()
+    }
+}

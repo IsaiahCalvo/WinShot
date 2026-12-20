@@ -14,6 +14,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private var active = false
     private var quickAccess: QuickAccess?
     private var pins: Pins?
+    private var colorPicker: ColorPickerPanel?
     private var last: CGImage?
     private var windows: [NSWindowController] = []
     private var recorder: ScreenRecorder?
@@ -185,7 +186,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         case .fullscreen, .timer:
             deliver(try ScreenCapture.composite(await ScreenCapture.freeze(content)), actions: actions)
         case .window, .windowBackground:
-            deliver(try await ScreenCapture.window(content, withBackground: command == .windowBackground), actions: actions)
+            let windows = ScreenCapture.windowTargets(content)
+            guard !windows.isEmpty else { throw WinShotError.message("No windows are available to capture.") }
+            let picked = await FrozenOverlay().pick(try await ScreenCapture.freeze(content), windows: windows, windowOnly: true)
+            if case .window(let id) = picked {
+                deliver(try await ScreenCapture.window(id, content: content, withBackground: command == .windowBackground), actions: actions)
+            }
         case .display, .recordDisplay:
             let display = try ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
                                                    title: command == .display ? "Capture Display" : "Record Display")
@@ -206,10 +212,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
             }
             let displays = try await ScreenCapture.freeze(content)
             let overlay = FrozenOverlay()
-            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure)
+            let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
+            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets)
             switch selection {
-            case .cancelled: return
-            case .color(let color): offerColor(color)
+            case .cancelled, .window: return
+            case .color(let color, let loupe): offerColor(color, loupe: loupe)
             case .region(let region, let image):
                 if command == .measure {
                     putString("\(image.width) × \(image.height) px")
@@ -276,12 +283,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func record(filter: SCContentFilter, rect: CGRect, gif: Bool) async throws {
         guard recorder == nil else { throw WinShotError.message("A recording is already running.") }
-        let options = try RecordingOptions.choose(gif: gif)
+        let options = try RecordingOptions.choose(gif: gif, defaults: settings.recording ?? .standard)
         if options.microphone {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { throw WinShotError.message("Microphone access is off in System Settings.") }
+            guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
         }
         if options.camera {
-            guard await AVCaptureDevice.requestAccess(for: .video) else { throw WinShotError.message("Camera access is off in System Settings.") }
+            guard await CapturePermissions.ensure(.camera) else { throw CancellationError() }
         }
         try await startRecord(filter: filter, rect: rect, options: options, gif: gif)
     }
@@ -412,7 +419,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if actions.contains(.thumbnail) {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
-            quick.show(image, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
+            quick.show(image, preferences: settings.quickAccess ?? .standard, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) },
                        edit: { [weak self] in self?.showEditor(Project(source: image)) }, pin: { [weak self] in self?.pin(image) },
                        text: { [weak self] in self?.recognize(image) })
         }
@@ -423,8 +430,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     private func save(_ image: CGImage) {
-        let stamp = Date().formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
-        let url = settings.saveFolder.appendingPathComponent("WinShot \(stamp)-\(UUID().uuidString.prefix(6)).png")
+        let url = settings.saveFolder.appendingPathComponent(settings.captureFilename())
         do {
             try FileManager.default.createDirectory(at: settings.saveFolder, withIntermediateDirectories: true)
             try Images.png(image).write(to: url, options: .atomic)
@@ -462,28 +468,19 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func offerColor(_ color: ScreenColor) {
+    private func offerColor(_ color: ScreenColor, loupe: CGImage? = nil) {
         putString(color.hex)
         settings.recentColors.removeAll { $0 == color }
         settings.recentColors.insert(color, at: 0)
         settings.recentColors = Array(settings.recentColors.prefix(8))
         persist()
         menuNeedsItems = true
-        let alert = NSAlert()
-        alert.messageText = "\(color.hex) Copied"
-        let text = NSTextField(labelWithString: [color.hex, color.rgb, color.hsl, color.cmyk].joined(separator: "\n"))
-        text.textColor = .labelColor
-        text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        text.frame = CGRect(x: 0, y: 0, width: 360, height: 74)
-        alert.accessoryView = text
-        for title in ["Done", "Copy RGB", "Copy HSL", "Copy CMYK"] { alert.addButton(withTitle: title) }
-        NSApp.activate(ignoringOtherApps: true)
-        switch alert.runModal().rawValue {
-        case 1001: putString(color.rgb)
-        case 1002: putString(color.hsl)
-        case 1003: putString(color.cmyk)
-        default: break
+        colorPicker?.close()
+        let picker = ColorPickerPanel(color: color, loupe: loupe, recent: settings.recentColors, copy: putString) {
+            [weak self] in self?.run(CommandRequest(.color))
         }
+        colorPicker = picker
+        picker.window?.orderFrontRegardless()
     }
 
     private func putString(_ string: String) {

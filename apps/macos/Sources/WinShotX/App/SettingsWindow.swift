@@ -1,6 +1,7 @@
 import AppKit
 import WinShotStartup
 import Carbon
+import ServiceManagement
 
 @MainActor
 final class SettingsWindow: NSWindowController {
@@ -12,16 +13,48 @@ final class SettingsWindow: NSWindowController {
     init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
         value = settings
         self.update = update
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 580, height: 520),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 580, height: 430),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "WinShot X — Settings"
         window.isReleasedWhenClosed = false
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        let tabs = NSTabView(frame: .zero)
+        tabs.tabViewType = .noTabsNoBorder
+        let navigation = NSStackView()
+        navigation.spacing = 6
+        func tab(_ name: String) -> NSStackView {
+            let item = NSTabViewItem(identifier: name)
+            item.label = name
+            let contents = NSStackView()
+            contents.orientation = .vertical
+            contents.alignment = .leading
+            contents.spacing = 10
+            contents.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+            item.view = contents
+            tabs.addTabViewItem(item)
+            let button = ActionButton(name) { [weak tabs, weak navigation, weak item] in
+                guard let item else { return }
+                tabs?.selectTabViewItem(item)
+                for case let button as NSButton in navigation?.arrangedSubviews ?? [] {
+                    button.state = button.title == item.label ? .on : .off
+                }
+            }
+            button.setButtonType(.pushOnPushOff)
+            button.state = navigation.arrangedSubviews.isEmpty ? .on : .off
+            navigation.addArrangedSubview(button)
+            return contents
+        }
+
+        let stack = tab("General")
+        let service = SMAppService.mainApp
+        let login = ToggleButton("Launch at login", isOn: service.status == .enabled || service.status == .requiresApproval) { enabled in
+            do {
+                if enabled { try service.register() }
+                else { try service.unregister() }
+                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            } catch { NSApp.presentError(error) }
+        }
+        stack.addArrangedSubview(login)
         stack.addArrangedSubview(NSTextField(labelWithString: "After a screenshot"))
         let actions = NSStackView()
         for action in AfterCapture.allCases {
@@ -38,9 +71,30 @@ final class SettingsWindow: NSWindowController {
             self?.value.keepHistory = $0
             self?.apply()
         })
+        let quick = settings.quickAccess ?? .standard
+        stack.addArrangedSubview(ToggleButton("Show Quick Access on the left", isOn: quick.onLeft) { [weak self] enabled in
+            guard let self else { return }
+            var options = self.value.quickAccess ?? .standard
+            options.onLeft = enabled
+            self.value.quickAccess = options
+            self.apply()
+        })
+        let timeout = NSTextField(string: String(quick.timeout))
+        timeout.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        stack.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "Dismiss Quick Access after (0 keeps it open)"), timeout,
+            ActionButton("Apply") { [weak self, weak timeout] in
+                guard let self, let timeout else { return }
+                var options = self.value.quickAccess ?? .standard
+                options.timeout = min(300, max(0, timeout.integerValue))
+                timeout.integerValue = options.timeout
+                self.value.quickAccess = options
+                self.apply()
+            }]))
+
+        let files = tab("Files")
         let folder = NSTextField(labelWithString: settings.saveFolder.path)
         folder.lineBreakMode = .byTruncatingMiddle
-        stack.addArrangedSubview(NSStackView(views: [
+        files.addArrangedSubview(NSStackView(views: [
             ActionButton("Save Folder…") { [weak self, weak folder] in
                 let picker = NSOpenPanel()
                 picker.canChooseFiles = false
@@ -55,7 +109,7 @@ final class SettingsWindow: NSWindowController {
         timer.widthAnchor.constraint(equalToConstant: 45).isActive = true
         let historyLimit = NSTextField(string: String(settings.historyLimit))
         historyLimit.widthAnchor.constraint(equalToConstant: 55).isActive = true
-        stack.addArrangedSubview(NSStackView(views: [
+        files.addArrangedSubview(NSStackView(views: [
             NSTextField(labelWithString: "Timer (seconds)"), timer, NSTextField(labelWithString: "History limit"), historyLimit,
             ActionButton("Apply") { [weak self, weak timer, weak historyLimit] in
                 guard let self, let timer, let historyLimit else { return }
@@ -66,7 +120,47 @@ final class SettingsWindow: NSWindowController {
                 self.apply()
             }
         ]))
-        stack.addArrangedSubview(NSTextField(labelWithString: "Global shortcuts"))
+        let template = NSTextField(string: settings.filenameTemplate ?? "WinShot {date}-{id}")
+        template.widthAnchor.constraint(equalToConstant: 250).isActive = true
+        let preview = NSTextField(labelWithString: Self.preview(settings))
+        preview.lineBreakMode = .byTruncatingTail
+        files.addArrangedSubview(NSStackView(views: [NSTextField(labelWithString: "File name"), template,
+            ActionButton("Apply") { [weak self, weak template, weak preview] in
+                guard let self, let template else { return }
+                self.value.filenameTemplate = template.stringValue
+                preview?.stringValue = Self.preview(self.value)
+                self.apply()
+            }]))
+        files.addArrangedSubview(preview)
+        files.addArrangedSubview(NSTextField(labelWithString: "Use {date} and {id} in file names."))
+
+        let recording = tab("Recording")
+        let initial = settings.recording ?? .standard
+        let toggles: [(String, WritableKeyPath<RecordingOptions, Bool>)] = [
+            ("System audio", \.systemAudio), ("Microphone", \.microphone), ("Camera", \.camera),
+            ("Show cursor", \.cursor), ("Show clicks", \.clicks), ("Show shortcuts", \.shortcutOverlay)
+        ]
+        for (title, key) in toggles {
+            recording.addArrangedSubview(ToggleButton(title, isOn: initial[keyPath: key]) { [weak self] enabled in
+                self?.changeRecording { $0[keyPath: key] = enabled }
+            })
+        }
+        recording.addArrangedSubview(ToggleButton("60 frames per second", isOn: initial.fps == 60) { [weak self] enabled in
+            self?.changeRecording { $0.fps = enabled ? 60 : 30 }
+        })
+
+        let access = tab("Permissions")
+        for kind in CapturePermissions.Kind.allCases {
+            let row = NSStackView(views: [NSTextField(labelWithString: kind.title),
+                ActionButton("Open System Settings") { kind.openSettings() }])
+            access.addArrangedSubview(row)
+            let explanation = NSTextField(labelWithString: kind.purpose)
+            explanation.textColor = .secondaryLabelColor
+            access.addArrangedSubview(explanation)
+        }
+
+        let shortcuts = tab("Shortcuts")
+        shortcuts.addArrangedSubview(NSTextField(labelWithString: "Global shortcuts"))
         let entries = NSStackView()
         entries.orientation = .vertical
         entries.alignment = .leading
@@ -94,24 +188,50 @@ final class SettingsWindow: NSWindowController {
         scroll.hasVerticalScroller = true
         scroll.documentView = entries
         entries.setFrameSize(entries.fittingSize)
-        scroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        shortcuts.addArrangedSubview(scroll)
+        scroll.widthAnchor.constraint(equalTo: shortcuts.widthAnchor, constant: -32).isActive = true
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
-        stack.addArrangedSubview(scroll)
-        stack.addArrangedSubview(ActionButton("Reset Shortcuts") { [weak self] in
+        shortcuts.addArrangedSubview(ActionButton("Reset Shortcuts") { [weak self] in
             guard let self else { return }
             self.value.shortcuts = Shortcut.defaults
             for (command, label) in rows { label.stringValue = Self.display(self.value.shortcuts[command]) }
             self.apply()
         })
-        stack.addArrangedSubview(status)
-        status.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -32).isActive = true
+        shortcuts.addArrangedSubview(status)
+        status.widthAnchor.constraint(lessThanOrEqualTo: shortcuts.widthAnchor, constant: -32).isActive = true
         showConflicts(conflicts)
-        window.contentView = stack
+        let root = NSView(frame: window.contentView?.bounds ?? .zero)
+        navigation.translatesAutoresizingMaskIntoConstraints = false
+        tabs.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(navigation)
+        root.addSubview(tabs)
+        NSLayoutConstraint.activate([
+            navigation.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            navigation.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            tabs.topAnchor.constraint(equalTo: navigation.bottomAnchor, constant: 9),
+            tabs.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            tabs.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+        ])
+        window.minSize = CGSize(width: 570, height: 370)
+        window.contentView = root
         window.center()
     }
 
     required init?(coder: NSCoder) { nil }
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    private static func preview(_ value: Settings) -> String {
+        value.captureFilename(date: Date(timeIntervalSince1970: 1_800_000_000),
+                              id: UUID(uuidString: "AB123456-0000-0000-0000-000000000000")!)
+    }
+
+    private func changeRecording(_ change: (inout RecordingOptions) -> Void) {
+        var options = value.recording ?? .standard
+        change(&options)
+        value.recording = options
+        apply()
+    }
 
     private func record(_ command: Command, label: NSTextField) {
         if let monitor { NSEvent.removeMonitor(monitor) }
