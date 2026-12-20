@@ -519,5 +519,28 @@
       "fixtures_passed": 86,
       "fixtures_total": 86
     }
+  },
+  "round_7_integration_verification": {
+    "commit": "c8cc38625e23104958d262e92d5b30d1a6a96c01",
+    "source": "Mac mini M4 integration verification handoff",
+    "selector_crosshair": "Aligns the stroke to backing pixels. The original 1x contrast check passes.",
+    "plain_swift_tests": {
+      "passed": 168,
+      "failed": 0,
+      "skipped": 11,
+      "warnings": 0
+    },
+    "live_swift_tests": {
+      "passed": 178,
+      "failed": 1,
+      "skipped": 0,
+      "warnings": 0,
+      "failure": "All 14 global shortcut bindings registered. The locked console did not deliver the posted keystrokes."
+    },
+    "rust_release_tests_passed": 117,
+    "rust_release_tests_total": 117,
+    "rust_warnings": 0,
+    "fixtures_passed": 86,
+    "fixtures_total": 86
   }
 }

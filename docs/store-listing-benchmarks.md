@@ -46,22 +46,22 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
-### Hill-Climb Round 6 development benchmarks
+### Hill-Climb Round 7 development benchmarks
 
 | Build | Recorded result |
 | --- | --- |
-| Dell XPS shared Rust core | 102/102 Rust contract checks, 119/119 Rust tests, and 86/86 shared fixtures. The median 960 × 720 scroll stitch drops from 3.279 ms in Round 5 to 2.283 ms in Round 6. |
-| Native Windows v8 | 72/380 Windows contract checks, 106/106 Rust-linked self-tests, and 61/61 standalone self-tests. |
-| Mac mini M4 shared Rust core | 117/117 ARM64 Rust tests, 121/121 Swift XCTests, and 86/86 shared fixtures. From Round 5 to Round 6, 4K blur drops from 6.689 to 5.860 ms, scroll stitching from 0.130 to 0.110 ms, and 1080p project save and reload from 1.875 to 0.684 ms. |
-| MacBook Pro M3 | 149/149 Swift XCTests, 105/380 macOS contract checks, and 33.77 ms median warm 12-line OCR. |
+| Dell XPS shared Rust core | 102/102 Rust contract checks, 119/119 Rust tests, and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and 960 × 720 scroll stitching drops from 2.283 to 1.301 ms. |
+| Dell XPS native Windows | 79/380 contract checks, 78/78 standalone and 124/124 Rust-linked self-tests. Rust-linked hotkeys and the command pipe are ready in a median of 56.23 ms from launch. |
+| MacBook Pro M3 | 138/380 macOS contract checks and 178/178 live-enabled XCTests. Settled 60-second footprint is 11.05 MiB. The warm editor draws in 2.41 ms from receipt. |
+| Mac mini M4 | 117/117 ARM64 Rust tests. The adaptive-PNG benchmark uses 50 pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks, with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. |
 
-These figures describe development builds. The Store copy above describes the v1.6.2 release. [Benchmark guide](benchmarks.md)
+These figures describe development builds. Windows and macOS still have open release checks. The Store copy above describes the v1.6.2 release. [Benchmark guide](benchmarks.md)
 
 ## Mac direct download and Homebrew README blurb
 
-WinShot X for macOS is in development. On the same MacBook Pro M3, CleanShot X 5.0.4 uses 37.72× the logical and 37.69× the allocated space of the signed WinShot X bundle (2,039,469 and 2,052,096 bytes). The saved CleanShot X baseline uses 18.03× the settled physical memory.
+WinShot X for macOS is in development. On the same MacBook Pro M3, CleanShot X 5.0.4 uses 34.64× the logical and 34.65× the allocated space of the signed Round 7 WinShot X bundle (2,221,267 and 2,232,320 bytes). In the simultaneous idle run, CleanShot X uses 7.16× the settled physical memory.
 
-On the Mac mini M4, Shottr 1.10.0 uses 3.47× the logical bundle size, 54.12× the logical executable size, and 5.15× the physical memory after 30 seconds idle. WinShot X captures and saves a PNG 7.45× faster at 1080p and 6.31× faster for an 800 × 600 region against live Apple `screencapture`, using median times. App feature coverage varies.
+In the retained Round 6 Mac mini M4 measurements, Shottr 1.10.0 uses 3.47× the logical bundle size, 54.12× the logical executable size, and 5.15× the physical memory after 30 seconds idle. WinShot X captures and saves a PNG 7.45× faster at 1080p and 6.31× faster for an 800 × 600 region against live Apple `screencapture`, using median times. App feature coverage varies.
 
 Direct download and Homebrew install instructions will follow when a Mac release is available.
 

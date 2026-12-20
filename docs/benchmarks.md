@@ -4,6 +4,19 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 7
+
+| Build | Verified result |
+| --- | --- |
+| Dell XPS, shared Rust core | 102/102 contract checks, 119/119 release tests, and 86/86 fixtures. From Round 6, median 4K blur including the clone drops from 21.570 to 14.341 ms, scroll stitching from 2.283 to 1.301 ms, and lossless 4K WebP from 3.061 to 2.764 ms. The stripped DLL is 581,120 bytes and the static library drops from 4,727,492 to 4,724,480 bytes. |
+| Dell XPS, native Windows | 79/380 contract checks, up from 72/380. Rust-linked hotkeys and the command pipe are ready in a median of 56.23 ms from process launch. The same binaries pass 78/78 standalone and 124/124 Rust-linked self-tests after rerunning with the input desktop available. |
+| MacBook Pro M3, native macOS | 138/380 contract checks, up from 105/380, and 178/178 live-enabled XCTest passes. Settled 60-second physical footprint is 11.58 MB (11.05 MiB) and warm editor receipt-to-draw takes 2.41 ms. CleanShot X 5.0.4 uses 34.64× the logical and 34.65× the allocated bundle space. |
+| Mac mini M4, native macOS | The repeatable adaptive-PNG benchmark uses 50 timed pairs per size, with tool order alternating. The pinned run measures 31.38 ms at 1080p and 13.09 ms for an 800 × 600 region. The 1× selector crosshair now aligns to backing pixels. The plain run passes 168/168 enabled XCTests with 11 skipped. The locked-desktop live run passes 178/179, with global shortcut dispatch blocked by the locked console. ARM64 Rust passes 117/117 tests. |
+
+The Rust tracker accepts the submission as history round 6 with 13 gains, zero regressions, and zero missing comparisons. The Dell timings are as recorded and include differences in background CPU load. Windows input readiness measures hotkey registration and command pipe startup. Visible capture feedback needs its own test. On M3, bundle size, request-to-visible editor time, and OCR timing rise from Round 6. The M4 tuning trial exceeds its limits, so the scorecard retains the earlier M4 measurements.
+
+[Dell Rust results](../evals/candidates/rust-core.json) · [Windows results](../evals/candidates/windows-native-wave4.json) · [M3 results](../evals/candidates/macos-rust-linked.json) · [M4 results](../evals/candidates/macos-m4-matched.json)
+
 ### WinShot X 2.0.0 integration
 
 The Windows and macOS apps both report version 2.0.0. The integration brings together the Windows native icon and Settings v2, the Mac icon and Settings v2, and the M4 adaptive lossless PNG encoder. [Settings v2 design](../contracts/settings-v2-design-spec.md)
@@ -77,17 +90,17 @@ The Windows runs used a Dell XPS 14 DA14260 with an Intel Core Ultra X7 358H and
 
 ### MacBook Pro M3 and CleanShot X 5.0.4
 
-The Round 6 build and CleanShot X use the same Apple M3 MacBook Pro with 16 GiB and macOS 27.2.1 (26B131). Logical size counts regular-file bytes. Allocated size counts filesystem space. The apps cover different features.
+The Round 7 build and CleanShot X use the same Apple M3 MacBook Pro with 16 GiB and macOS 27.2.1 (26B131). Logical size counts regular-file bytes. Allocated size counts filesystem space. The apps cover different features.
 
 | Matched measurement | WinShot X | CleanShot X | CleanShot X / WinShot X |
 | --- | ---: | ---: | ---: |
-| Logical app bundle | 2,039,469 bytes | 76,937,596 bytes | 37.72× |
-| Allocated app bundle | 2,052,096 bytes | 77,340,672 bytes | 37.69× |
-| Settled 60 s physical footprint, checked-in peer baseline | 11,797,272 bytes | 212,747,752 bytes | 18.03× |
+| Logical app bundle | 2,221,267 bytes | 76,937,596 bytes | 34.64× |
+| Allocated app bundle | 2,232,320 bytes | 77,340,672 bytes | 34.65× |
+| Settled 60 s physical footprint, simultaneous run | 11,584,280 bytes | 82,904,192 bytes | 7.16× |
 
-- The warm editor took 4.25 ms from receipt to draw and 93.43 ms from request to visible. Warm 12-line Vision OCR took 33.77 ms median and 36.48 ms p95, with exact results in all 20 trials.
-- The H.264 hardware test fed 240 generated 4K frames with 60 fps timestamps. It encoded all 240 with zero drops, 1.522855% CPU, and 56.6635 fps including drain.
-- The M3 candidate records 149/149 Swift XCTests with live scrolling enabled, 79/79 Rust tests, 86/86 shared fixtures, and zero compiler warnings. The scorecard counts 105/380 passing macOS contract checks.
+- The warm editor takes 2.41 ms from receipt to draw and 103.34 ms from request to visible. Warm 12-line Vision OCR takes 35.66 ms median and 40.62 ms p95, with exact results in all 20 trials.
+- The H.264 hardware test feeds 240 generated 4K frames with 60 fps timestamps. It encodes all 240 with zero drops, 1.49% of one CPU core, and 56.92 fps including drain.
+- The M3 candidate records 178/178 live-enabled Swift XCTests, 117/117 Rust tests, 86/86 shared fixtures, and zero compiler warnings. The scorecard counts 138/380 passing macOS contract checks. Its separate saved CleanShot X baseline gives an 18.37× footprint ratio.
 
 [M3 matched results](../evals/candidates/macos-rust-linked.json) · [Checked-in CleanShot X results](../evals/competitors/macos-cleanshot.json)
 

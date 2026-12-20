@@ -3336,7 +3336,18 @@
           "avg_frame_rate": "0/0",
           "nb_read_packets": "94"
         }
-      ]
+      ],
+      "self_test_recheck": {
+        "verified_utc": "2026-12-20T23:10:37+00:00",
+        "method": "Repeated --self-test on the same binary with the input desktop available. The original locked-desktop run and benchmark timings remain above.",
+        "self_test_exit_code": 0,
+        "self_test_passed": 78,
+        "self_test_total": 78,
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      }
     },
     "round7-track-a-rust-linked": {
       "timestamp_utc": "2026-12-20T22:45:12.6645193Z",
@@ -4162,7 +4173,18 @@
       "profile": "windows-wave4-standalone-x64-logical-executable-bytes",
       "direction": "lower",
       "valid": true,
-      "evidence": "apps/windows-native/native-baseline-v4.json#/build/bytes"
+      "evidence": "apps/windows-native/native-baseline-v4.json#/build/bytes",
+      "self_test_recheck": {
+        "verified_utc": "2026-12-20T23:11:16+00:00",
+        "method": "Repeated --self-test on the same binary with the input desktop available. The original locked-desktop run and benchmark timings remain above.",
+        "self_test_exit_code": 0,
+        "self_test_passed": 124,
+        "self_test_total": 124,
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      }
     },
     "ready": {
       "value": 86.3189,
@@ -4696,13 +4718,13 @@
       "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-standalone/self_test/mf_encode/process_cpu_percent_of_one_core"
     },
     "self_test_passed_track_a_round7": {
-      "value": 77,
+      "value": 78,
       "unit": "checks",
       "statistic": "count",
       "profile": "windows-wave4-standalone-headless-self-test",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-standalone/self_test_passed"
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-standalone/self_test_recheck/self_test_passed"
     },
     "self_test_total_track_a_round7": {
       "value": 78,
@@ -4711,7 +4733,7 @@
       "profile": "windows-wave4-standalone-headless-self-test",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-standalone/self_test_total"
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-standalone/self_test_recheck/self_test_total"
     },
     "entry_to_inputs_ready_track_a_round7": {
       "value": 3.1677,
@@ -4813,13 +4835,13 @@
       "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test/mf_encode/process_cpu_percent_of_one_core"
     },
     "self_test_passed_rust_linked_track_a_round7": {
-      "value": 123,
+      "value": 124,
       "unit": "checks",
       "statistic": "count",
       "profile": "windows-wave4-rust-linked-headless-self-test",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test_passed"
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test_recheck/self_test_passed"
     },
     "self_test_total_rust_linked_track_a_round7": {
       "value": 124,
@@ -4828,7 +4850,7 @@
       "profile": "windows-wave4-rust-linked-headless-self-test",
       "direction": "higher",
       "valid": true,
-      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test_total"
+      "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test_recheck/self_test_total"
     },
     "entry_to_inputs_ready_rust_linked_track_a_round7": {
       "value": 3.1836,

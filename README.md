@@ -17,15 +17,17 @@ Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK1
 
 WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's native tray uses **5.758 MiB of private memory** at idle in local package tests. The native Windows and macOS development builds use a shared Rust core.
 
-| Current build | Measured result |
+| Build | Measured result |
 | --- | --- |
 | WinShot X 2.0.0, Dell XPS | 1.37 MiB Rust-linked EXE with the WinShot icon. The Dell passes 117/117 Rust-linked checks, 71/71 standalone checks, 119/119 Rust release tests, and 86/86 shared fixtures. |
 | WinShot X Settings v2, MacBook Pro | The Mac handoff reports 11.13 MiB idle memory, 0.000020% idle CPU, and 152/152 Swift tests. |
 | Windows desktop v1.7.0 | 64.388 MiB portable ZIP and 63.333 MiB MSIX. The native tray is ready in a median of 152.21 ms. The desktop suite passes 4,029 tests with 2 skipped. |
-| Native Windows v8 | 1.309 MiB Rust-linked EXE. From process launch, hotkeys and the command pipe are ready in a median of 103.18 ms. The native suite passes 106/106 Rust-linked and 61/61 standalone checks. Windows passes 72/380 contract checks. |
-| macOS Round 6, M3 | Signed bundle is 2,039,469 bytes logical and 2,052,096 bytes allocated. Warm 12-line OCR takes a median of 33.77 ms. The build passes 149/149 Swift XCTests and 105/380 macOS contract checks. |
-| Shared Rust core, Round 6 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. The Mac mini M4 passes 117/117 Rust tests, 121/121 Swift XCTests, and 86/86 shared fixtures. |
-| Rust benchmarks on M4 | From Round 5 to Round 6, 4K blur goes from 6.689 to 5.860 ms, scroll stitching from 0.130 to 0.110 ms, and a 1080p project round trip from 1.875 to 0.684 ms. |
+| Native Windows Round 7, Dell XPS | A 1.37 MiB Rust-linked EXE. From launch, hotkeys and the command pipe are ready in a median of 56.23 ms. With the input desktop available, 78/78 standalone and 124/124 Rust-linked self-tests pass. Windows passes 79/380 contract checks. |
+| macOS Round 7, M3 | 178/178 live-enabled XCTests and 138/380 macOS contract checks. The signed bundle uses 2,221,267 logical bytes and 2,232,320 allocated bytes. The settled 60-second footprint is 11.05 MiB. The warm editor takes 2.41 ms from receipt to draw. |
+| Shared Rust core, Round 7 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and scroll stitching drops from 2.283 to 1.301 ms. The stripped Windows DLL is 581,120 bytes. |
+| macOS Round 7, M4 | The adaptive-PNG benchmark uses 50 timed pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. ARM64 Rust passes 117/117 tests. |
+
+Round 7 figures describe development builds. The release scorecard remains blocked on full app conformance and scrolling quality, among other checks. [Benchmark methods and limits](docs/benchmarks.md)
 
 ### Same-machine macOS comparisons
 
@@ -33,9 +35,9 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 | --- | --- |
 | Shottr, M4 post-editor memory | The M4 handoff reports 12.14 MiB for WinShot X and 243.00 MiB for Shottr, a 20.02× difference. |
 | Apple Screenshot, M4 lossless PNG | The M4 handoff reports 4.5–5.3× faster capture and save. One sample is 565 KB in 21.3 ms versus Apple's 733 KB in 96.9 ms, a 23% smaller file. |
-| CleanShot X 5.0.4, M3 | CleanShot X uses 37.72× the logical and 37.69× the allocated bundle space. Its settled physical footprint is 18.03× the WinShot X result using the saved baseline. |
-| Shottr 1.10.0, M4 | Shottr uses 3.47× the logical bundle space, 54.12× the logical main executable size, and 5.15× the 30-second idle physical footprint. |
-| Apple Screenshot, M4 | WinShot X captures and saves a PNG 7.45× faster at 1080p and 6.31× faster for an 800 × 600 region, using the live Apple command medians. |
+| CleanShot X 5.0.4, M3 | CleanShot X uses 34.64× the logical and 34.65× the allocated Round 7 bundle space. In the simultaneous idle run its settled physical footprint is 7.16× the WinShot X result. |
+| Shottr 1.10.0, M4 Round 6 | Shottr uses 3.47× the logical bundle space, 54.12× the logical main executable size, and 5.15× the 30-second idle physical footprint. |
+| Apple Screenshot, M4 Round 6 | WinShot X captures and saves a PNG 7.45× faster at 1080p and 6.31× faster for an 800 × 600 region, using the live Apple command medians. |
 
 ### Earlier Windows peer benchmarks
 
