@@ -24,10 +24,16 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private var bulkButtons: [ChromeButton] = []
     private var selectionActions: NSStackView?
     private var more: ChromeButton?
+    private var list = false
+    private var layoutWidth: CGFloat = 0
+    private let clipboard: NSPasteboard
 
-    init(store: LocalStore, exportFolder: URL? = nil, pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
+    init(store: LocalStore, exportFolder: URL? = nil, clipboard: NSPasteboard = .general,
+         pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
         self.store = store
         self.exportFolder = exportFolder
+        self.clipboard = clipboard
+        list = store.load("history-list.json", fallback: false)
         self.open = open
         self.pin = pin
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
@@ -55,6 +61,11 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         layout.minimumLineSpacing = 12
         layout.sectionInset = NSEdgeInsets(top: 12, left: 0, bottom: 12, right: 0)
         grid.collectionViewLayout = layout
+        grid.resized = { [weak self] width in
+            guard let self, layoutWidth != width else { return }
+            layoutWidth = width
+            updateLayout()
+        }
         grid.backgroundColors = [ShippedChrome.canvas]
         grid.isSelectable = true
         grid.delegate = self
@@ -92,7 +103,13 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let refresh = ChromeButton("Refresh", glyph: "Refresh", width: 90) { [weak self] in self?.reload() }
         sort.controlSize = .small
         let sortLabel = ShippedChrome.label("Sort by:", size: 12, color: ShippedChrome.muted)
-        let commands = NSStackView(views: [select, NSView(), sortLabel, sort, direction])
+        let style = NSPopUpButton()
+        style.addItems(withTitles: ["Grid", "List"])
+        style.selectItem(at: list ? 1 : 0)
+        style.setAccessibilityLabel("History layout")
+        style.target = self
+        style.action = #selector(changeLayout(_:))
+        let commands = NSStackView(views: [select, style, NSView(), sortLabel, sort, direction])
         commands.spacing = 8
 
         filters = [("All", 48.0), ("Screenshots", 92.0), ("Scrolling", 74.0), ("Videos", 60.0), ("GIFs", 50.0)]
@@ -147,6 +164,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         }
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        window.initialFirstResponder = grid
         let saved = store.load("history-window.json", fallback: CGRect.null)
         if saved.isNull { window.center() }
         if let visible = NSScreen.screens.first(where: { $0.visibleFrame.intersects(saved) })?.visibleFrame
@@ -172,7 +190,23 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 
     static func label(_ item: HistoryItem) -> String {
-        "\(item.ext.uppercased()) · \(item.date.formatted(date: .abbreviated, time: .shortened))"
+        item.filename ?? "\(item.ext.uppercased()) · \(item.date.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    private func updateLayout() {
+        guard let layout = grid.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        layout.itemSize = list ? CGSize(width: max(1, layoutWidth - 4), height: 60) : CGSize(width: 260, height: 205)
+    }
+
+    @objc private func changeLayout(_ sender: NSPopUpButton) {
+        let selected = grid.selectionIndexPaths
+        list = sender.indexOfSelectedItem == 1
+        try? store.write(list, as: "history-list.json")
+        updateLayout()
+        grid.reloadData()
+        grid.selectionIndexPaths = selected
+        updateStatus()
+        window?.makeFirstResponder(grid)
     }
 
     @inline(never) private func reload() {
@@ -244,7 +278,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let card = collectionView.makeItem(withIdentifier: HistoryCard.identifier, for: path) as! HistoryCard
         let item = items[path.item]
         let url = store.url(for: item)
-        card.configure(id: item.id, bulk: selectMode, label: Self.label(item), icon: item.ext == "mp4" ? "Video" : item.ext == "gif" ? "Gif" : "Photo")
+        let still = item.ext == "png" || item.ext == "webp"
+        let icon = item.ext == "mp4" ? "Video" : item.ext == "gif" ? "Gif" : "Photo"
+        card.configure(id: item.id, bulk: selectMode, list: list, label: Self.label(item), icon: icon)
         card.actions = [
             { [weak self] in self?.open(url) },
             { [weak self] in self?.copy([item]) },
@@ -252,14 +288,26 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             { [weak self] in self?.delete([item]) }
         ]
         let menu = NSMenu()
+        menu.addItem(PropertyMenuItem(title: "Restore preview") { [weak self] in self?.preview(item) })
+        menu.addItem(PropertyMenuItem(title: "Copy capture") { [weak self] in self?.copy([item]) })
         menu.addItem(PropertyMenuItem(title: "Edit in WinShot") { [weak self] in self?.open(url) })
-        if item.ext != "mp4" {
+        if still {
+            menu.addItem(PropertyMenuItem(title: "Pin to the screen") { [weak self] in self?.pinItem(item) })
+            menu.addItem(PropertyMenuItem(title: "Rotate right") { [weak self] in
+                guard let self else { return }
+                change(item) {
+                    let source = try self.stillImage(item)
+                    let output = try CaptureFileActions.transformed(source, by: .rotation(.pi / 2))
+                    try (item.ext == "webp" ? ImageExportFormat.webp : .png).encode(output).write(to: url, options: .atomic)
+                }
+            })
             menu.addItem(PropertyMenuItem(title: "Print…") {
                 guard let image = CGImageSourceCreateWithURL(url as CFURL, nil)
                     .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) else { return }
                 CaptureFileActions.printImage(image)
             })
         }
+        menu.addItem(PropertyMenuItem(title: "Rename…") { [weak self] in self?.askToRename(item) })
         menu.addItem(PropertyMenuItem(title: "Share…") { [weak card] in
             guard let view = card?.view else { return }
             NSSharingServicePicker(items: [url]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
@@ -295,6 +343,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
     private func previewSelection(activate: Bool = true) {
         guard let item = selection.first else { return }
+        preview(item, activate: activate)
+    }
+
+    private func preview(_ item: HistoryItem, activate: Bool = true) {
         let url = store.url(for: item)
         guard let image = NSImage(contentsOf: url) else {
             if activate { open(url) } else { previewPanel?.close() }
@@ -337,8 +389,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
     private func copyFiles(_ items: [HistoryItem]) {
         guard !items.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        if NSPasteboard.general.writeObjects(items.map { store.url(for: $0) as NSURL }) {
+        clipboard.clearContents()
+        if clipboard.writeObjects(items.map { store.url(for: $0) as NSURL }) {
             status.stringValue = "Copied \(items.count) captures"
         }
     }
@@ -362,20 +414,58 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private func copy(_ items: [HistoryItem]) {
         guard let first = items.first else { return }
         do {
-            NSPasteboard.general.clearContents()
-            if items.count == 1, first.ext != "mp4",
+            if items.count == 1, first.ext != "mp4" && first.ext != "gif",
                let image = Images.decode(try Data(contentsOf: store.url(for: first))) {
-                try Images.copy(image)
+                Images.copyPNG(try Images.png(image), to: clipboard)
             } else {
-                NSPasteboard.general.writeObjects(items.map { store.url(for: $0) as NSURL })
+                copyFiles(items)
             }
             status.stringValue = "Copied"
         } catch { NSApp.presentError(error) }
     }
     private func pinSelection() {
-        for item in selection {
-            if let bytes = try? Data(contentsOf: store.url(for: item)), let image = Images.decode(bytes) { pin(image) }
+        for item in selection where item.ext == "png" || item.ext == "webp" { pinItem(item) }
+    }
+
+    private func stillImage(_ item: HistoryItem) throws -> CGImage {
+        guard let image = Images.decode(try Data(contentsOf: store.url(for: item))) else {
+            throw WinShotError.message("Could not read this capture.")
         }
+        return image
+    }
+
+    private func pinItem(_ item: HistoryItem) {
+        do { pin(try stillImage(item)) } catch { NSApp.presentError(error) }
+    }
+
+    private func askToRename(_ item: HistoryItem) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Rename capture"
+        let input = NSTextField(string: store.url(for: item).deletingPathExtension().lastPathComponent)
+        input.frame.size.width = 260
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            change(item) { try self.store.rename(item, stem: input.stringValue) }
+        }
+    }
+
+    private func change(_ item: HistoryItem, run: () throws -> Void) {
+        do {
+            try run()
+            thumbnails.removeObject(forKey: store.url(for: item) as NSURL)
+            reload()
+            if let index = items.firstIndex(where: { $0.id == item.id }) {
+                grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+                updateStatus()
+                if previewPanel?.isVisible == true { preview(items[index], activate: false) }
+            }
+            historyChanged?()
+        } catch { NSApp.presentError(error) }
     }
     private func shareSelection() {
         guard !selection.isEmpty, let selectionActions else { return }
@@ -402,6 +492,12 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
 }
 
 final class HistoryGrid: NSCollectionView {
+    var resized: ((CGFloat) -> Void)?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        resized?(newSize.width)
+    }
     var toggleOnClick = false
     var activate: (() -> Void)?
     var copy: (() -> Void)?
@@ -447,6 +543,8 @@ private final class HistoryCard: NSCollectionViewItem {
     private var hover = false
     private var bulk = false
     private var check: NSImageView?
+    private let sourceIcon = NSImageView()
+    private var list = false
     private(set) var captureID: UUID?
     var actions: [() -> Void] = []
 
@@ -458,6 +556,7 @@ private final class HistoryCard: NSCollectionViewItem {
         root.addSubview(thumbnail)
         caption.frame = CGRect(x: 12, y: 11, width: 237, height: 18)
         root.addSubview(caption)
+        root.addSubview(sourceIcon)
         let overlay = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96))
         overlay.frame = CGRect(x: 0, y: 41, width: 260, height: 56)
         for (index, entry) in [("Open", "Pen"), ("Copy", "Copy"), ("Show in Finder", "Photo"), ("Delete", "Trash")].enumerated() {
@@ -483,11 +582,27 @@ private final class HistoryCard: NSCollectionViewItem {
         didSet { view.layer?.borderColor = (isSelected ? ShippedChrome.accent : ShippedChrome.line).cgColor; updateOverlay() }
     }
 
-    func configure(id: UUID, bulk: Bool, label: String, icon: String) {
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let size = view.bounds.size
+        thumbnail.frame = list ? CGRect(x: 8, y: 4, width: 82, height: 52) :
+            CGRect(x: 0, y: 41, width: size.width, height: max(0, size.height - 41))
+        caption.frame = CGRect(x: list ? 118 : 34, y: list ? 20 : 11,
+                               width: max(0, size.width - (list ? 320 : 46)), height: 18)
+        sourceIcon.frame = CGRect(x: list ? 96 : 12, y: list ? 21 : 13, width: 16, height: 16)
+        overlay?.frame = list ? CGRect(x: max(0, size.width - 224), y: 0, width: 224, height: 56) :
+            CGRect(x: 0, y: 41, width: size.width, height: 56)
+        check?.frame.origin = CGPoint(x: size.width - 30, y: size.height - 30)
+    }
+
+    func configure(id: UUID, bulk: Bool, list: Bool, label: String, icon: String) {
         captureID = id
         self.bulk = bulk
+        self.list = list
         caption.stringValue = label
         thumbnail.image = ShippedGlyph.image(icon, size: 28)
+        sourceIcon.image = ShippedGlyph.image(icon, size: 16)
+        view.needsLayout = true
         hover = false
         updateOverlay()
     }

@@ -66,7 +66,7 @@ final class MediaTimeline: NSView {
                 let x = x(at: Double(index) * step)
                 let width = self.x(at: Double(index + 1) * step) - x
                 let cell = CGRect(x: x, y: 4, width: width, height: 48)
-                guard cell.intersects(bounds), image.size.width > 0 else { continue }
+                guard cell.intersects(bounds), image.size.width > 0, image.size.height > 0 else { continue }
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(rect: cell).addClip()
                 let scale = max(width / image.size.width, 48 / image.size.height)
@@ -90,6 +90,19 @@ final class MediaTimeline: NSView {
         }
         ShippedChrome.ink.setFill()
         CGRect(x: x(at: playhead) - 1, y: 3, width: 2, height: 50).fill()
+        if duration > 0, bounds.width >= 160 {
+            let count = bounds.width >= 360 ? 4 : 2
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium),
+                .foregroundColor: NSColor.white, .backgroundColor: NSColor.black.withAlphaComponent(0.78)
+            ]
+            for index in 0...count {
+                let time = origin + duration / zoom * Double(index) / Double(count)
+                let label = NSAttributedString(string: MediaEditor.clock(time), attributes: attributes)
+                let left = min(bounds.maxX - label.size().width - 6, max(6, x(at: time) - label.size().width / 2))
+                label.draw(at: CGPoint(x: left, y: 4))
+            }
+        }
     }
 }
 

@@ -246,9 +246,13 @@ enum TextRecognition {
             }
         }
         let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
-        var codes = barcodes.compactMap(\.payloadStringValue)
-        if let decoded = try? RustCore.decodeQR(image), !codes.contains(decoded) {
-            codes.insert(decoded, at: 0)
+        var codes: [String] = []
+        if let decoded = try? RustCore.decodeQR(image) { codes.append(decoded) }
+        for code in barcodes.compactMap(\.payloadStringValue) where !codes.contains(code) {
+            codes.append(code)
+        }
+        if codes.isEmpty, string.isEmpty, let decoded = try? RustCore.decodeQR(image, deep: true) {
+            codes.append(decoded)
         }
         return TextResult(text: string, codes: codes, links: detectLinks ? linkSpans(in: string).map(\.url) : [],
                           linksEnabled: detectLinks)

@@ -310,6 +310,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 selected: selector.crosshair ?? .modifier, in: selection) { mode in
             selectorPreference { $0.crosshair = mode }
         }
+        choices("Measure tolerance", [("Low", 15), ("Medium", 30), ("High", 60)],
+                selected: settings.measureTolerance ?? 30, in: selection) { [weak self] tolerance in
+            self?.value.measureTolerance = tolerance
+            self?.apply()
+        }
         let selectorSwitches: [(String, WritableKeyPath<SelectorPreferences, Bool?>, Bool)] = [
             ("Show crosshair", \.showCrosshair, true), ("Keep magnifier visible", \.showMagnifier, false),
             ("Adjust the region before capture", \.adjustSelection, false),
@@ -751,6 +756,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.windowWallpaper = nil
             value.windowPadding = nil
             value.selector = nil
+            value.measureTolerance = nil
         case "Annotate":
             value.editorAlwaysOnTop = nil
             value.inverseArrow = nil

@@ -56,6 +56,7 @@ struct Settings: Codable {
     var recordingCountdown: Int?
     var showRecordingControls: Bool?
     var showRecordingTimer: Bool?
+    var measureTolerance: Int?
 
     // Keep the persisted names in one table instead of generating an enum
     // string switch for every field in the release binary.
@@ -68,7 +69,7 @@ struct Settings: Codable {
         case pinRoundedCorners, pinShadow, pinBorder, ocrJoinLines, ocrDetectLinks, showCopiedText
         case historyRetentionDays, imageExportFormat, selector, ocrLanguage, smoothPencil, expandForAddedCapture
         case gifFPS, gifWidth, gifPaletteSize, optimizeGIFs, recordingCountdown, showRecordingControls
-        case showRecordingTimer
+        case showRecordingTimer, measureTolerance
 
         static let names = [
             "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
@@ -79,7 +80,7 @@ struct Settings: Codable {
             "pinRoundedCorners", "pinShadow", "pinBorder", "ocrJoinLines", "ocrDetectLinks", "showCopiedText",
             "historyRetentionDays", "imageExportFormat", "selector", "ocrLanguage", "smoothPencil", "expandForAddedCapture",
             "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
-            "showRecordingTimer",
+            "showRecordingTimer", "measureTolerance",
         ]
 
         var stringValue: String { Self.names[rawValue] }
@@ -232,6 +233,7 @@ struct HistoryItem: Codable, Identifiable {
     let date: Date
     let ext: String
     var kind: String?
+    var filename: String? = nil
 }
 
 struct LocalStore {
@@ -287,7 +289,36 @@ struct LocalStore {
     }
 
     @inline(never) func url(for record: HistoryItem) -> URL {
-        historyFolder.appendingPathComponent(record.id.uuidString).appendingPathExtension(record.ext)
+        if let filename = record.filename, Self.validHistoryName(filename) {
+            return historyFolder.appendingPathComponent(filename)
+        }
+        return historyFolder.appendingPathComponent(record.id.uuidString).appendingPathExtension(record.ext)
+    }
+
+    private static func validHistoryName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":") && !name.contains("\0")
+    }
+
+    func rename(_ record: HistoryItem, stem: String) throws {
+        let stem = stem.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.validHistoryName(stem) else { throw WinShotError.message("Enter a valid capture name.") }
+        var history = load("history.json", fallback: [HistoryItem]())
+        guard let index = history.firstIndex(where: { $0.id == record.id }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let source = url(for: history[index])
+        history[index].filename = stem + "." + record.ext
+        let destination = url(for: history[index])
+        guard source != destination else { return }
+        let manager = FileManager.default
+        // Keep the original path valid until the new name is recorded.
+        try manager.linkItem(at: source, to: destination)
+        do { try write(history, as: "history.json") }
+        catch {
+            try? manager.removeItem(at: destination)
+            throw error
+        }
+        try? manager.removeItem(at: source)
     }
 
     func delete(_ record: HistoryItem) throws { try delete([record]) }
@@ -318,7 +349,8 @@ struct LocalStore {
         do {
             for record in records {
                 let source = url(for: record)
-                let stem = "WinShot \(record.id.uuidString)"
+                let stem = record.filename.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
+                    ?? "WinShot \(record.id.uuidString)"
                 var output = folder.appendingPathComponent(stem).appendingPathExtension(record.ext)
                 var index = 2
                 while FileManager.default.fileExists(atPath: output.path) {

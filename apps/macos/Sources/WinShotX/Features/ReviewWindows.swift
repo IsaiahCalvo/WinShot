@@ -41,6 +41,12 @@ func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas) -> NS
 
 @MainActor
 final class QuickAccess: NSObject, NSWindowDelegate {
+    struct MediaActions {
+        let copy: (URL) -> Void
+        let save: (URL) -> Void
+        let edit: (URL, @escaping (URL, CGImage) -> Void) -> Void
+    }
+
     private struct Card {
         let panel: NSPanel
         let screen: NSRect
@@ -56,6 +62,16 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     private var closed: (() -> Bool)?
     private var hidden = false
     var panel: NSPanel? { cards.first?.panel }
+    private let displayFrames: @MainActor () -> (fixed: CGRect, active: CGRect)
+
+    init(displayFrames: @escaping @MainActor () -> (fixed: CGRect, active: CGRect) = {
+        let screens = NSScreen.screens
+        let fixed = screens.first?.visibleFrame ?? .zero
+        let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        return (fixed, active?.visibleFrame ?? fixed)
+    }) {
+        self.displayFrames = displayFrames
+    }
 
     func show(_ image: CGImage, preferences: QuickAccessPreferences = .standard, present: Bool = true,
               light: Bool = false, mediaURL: URL? = nil, exportFolder: URL? = nil,
@@ -71,16 +87,17 @@ final class QuickAccess: NSObject, NSWindowDelegate {
               copy: @escaping (CGImage) -> Void, save: @escaping (CGImage) -> Void,
               edit: @escaping (CGImage) -> Void, pin: @escaping (CGImage) -> Void, text: @escaping (CGImage) -> Void,
               saveAs: ((CGImage) -> Void)? = nil, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil,
-              backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil) {
+              backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil, media: MediaActions? = nil) {
         let reopen: (() -> Bool)?
         let backing = CaptureBacking()
+        backing.mediaURL = mediaURL
         if present, let file = restoreImage ?? (try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))) {
             backing.file = file
             reopen = { [weak self] in
                 guard let self, let file = backing.file, let source = try? WinShotApp.readCapture(file) else { return false }
-                show(source, preferences: preferences, light: light, mediaURL: mediaURL, exportFolder: exportFolder,
+                show(source, preferences: preferences, light: light, mediaURL: backing.mediaURL, exportFolder: exportFolder,
                      restoreImage: file, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                     saveAs: saveAs, editCard: editCard, backdrop: backdrop)
+                     saveAs: saveAs, editCard: editCard, backdrop: backdrop, media: media)
                 return true
             }
         } else {
@@ -88,11 +105,12 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
         showCard(image, preferences: preferences, present: present, light: light, mediaURL: mediaURL,
                  exportFolder: exportFolder, reopen: reopen, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                 saveAs: saveAs, editCard: editCard, backdrop: backdrop, backing: backing)
+                 saveAs: saveAs, editCard: editCard, backdrop: backdrop, media: media, backing: backing)
     }
 
     private final class CaptureBacking {
         var file: FileHandle?
+        var mediaURL: URL?
     }
 
     private func showCard(_ image: CGImage, preferences: QuickAccessPreferences, present: Bool, light: Bool,
@@ -101,11 +119,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                           pin: @escaping (CGImage) -> Void, text: @escaping (CGImage) -> Void,
                           saveAs: ((CGImage) -> Void)?, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
                           backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
-                          backing: CaptureBacking) {
+                          media: MediaActions?, backing: CaptureBacking) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
         let width = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
         let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
-        let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = QuickAccessPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Quick Access"
         panel.delegate = self
         panel.isFloatingPanel = true
@@ -118,6 +136,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.acceptsMouseMovedEvents = true
         let card = QuickAccessCard(frame: rect, light: light, showControls: !present)
         let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL)
+        let fileMenu = mediaURL.map { _ in NSMenu() }
         if backing.file != nil {
             imageView.onImageChanged = { image in
                 backing.file = try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))
@@ -128,14 +147,36 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                 if let source = imageView?.source { run(source) }
             }
         }
-        let copyImage = onImage(copy)
+        let copyImage = onImage { source in
+            if let media, let url = backing.mediaURL { media.copy(url) } else { copy(source) }
+        }
         let editImage = onImage { [weak imageView] source in
+            if let media, let url = backing.mediaURL {
+                media.edit(url) { [weak imageView] url, frame in
+                    guard let imageView, imageView.source != nil else { return }
+                    backing.mediaURL = url
+                    imageView.replaceMedia(url, frame: frame)
+                    if let fileMenu {
+                        fileMenu.removeAllItems()
+                        CaptureFileActions.addOpenActions(for: url, to: fileMenu)
+                    }
+                }
+                return
+            }
             if let editCard { editCard(source) { [weak imageView] in imageView?.replaceImage($0) } }
             else { edit(source) }
         }
         let pinImage = onImage(pin)
         let recognizeImage = onImage(text)
-        let saveImage = onImage(preferences.promptOnSave == true ? saveAs ?? save : save)
+        let saveImage = onImage { source in
+            if let media, let url = backing.mediaURL { media.save(url) }
+            else { (preferences.promptOnSave == true ? saveAs ?? save : save)(source) }
+        }
+        panel.copyCapture = copyImage
+        panel.editCapture = editImage
+        panel.closeCapture = { [weak self, weak panel] in
+            if let panel { self?.dismiss(panel) }
+        }
         imageView.frame = card.bounds
         imageView.autoresizingMask = [.width, .height]
         imageView.setAccessibilityLabel(mediaURL == nil ? "Capture preview. Drag to save a PNG." : "Recording preview. Drag to copy the video.")
@@ -191,13 +232,36 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             menu.addItem(PropertyMenuItem(title: "Print…", run: onImage { CaptureFileActions.printImage($0) }))
         }
         if let saveAs { menu.addItem(PropertyMenuItem(title: "Save As…", run: onImage(saveAs))) }
-        if let mediaURL {
-            CaptureFileActions.addOpenActions(for: mediaURL, to: menu)
-            menu.addItem(PropertyMenuItem(title: "Share…") { [weak card] in
-                guard let card else { return }
-                NSSharingServicePicker(items: [mediaURL]).show(relativeTo: card.bounds, of: card, preferredEdge: .minY)
+        if let mediaURL, let fileMenu {
+            CaptureFileActions.addOpenActions(for: mediaURL, to: fileMenu)
+            let file = NSMenuItem(title: "Recording file", action: nil, keyEquivalent: "")
+            file.submenu = fileMenu
+            menu.addItem(file)
+            menu.addItem(PropertyMenuItem(title: "Move to Trash…") { [weak self, weak panel] in
+                guard let panel, let mediaURL = backing.mediaURL else { return }
+                let alert = NSAlert()
+                alert.messageText = "Move this recording to the Trash?"
+                alert.informativeText = mediaURL.lastPathComponent
+                alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
+                alert.addButton(withTitle: "Cancel")
+                NSApp.activate()
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                do {
+                    try FileManager.default.trashItem(at: mediaURL, resultingItemURL: nil)
+                    self?.dismiss(panel, remember: false)
+                } catch { NSApp.presentError(error) }
             })
         }
+        menu.addItem(PropertyMenuItem(title: "Share…") { [weak card, weak imageView] in
+            guard let card, let image = imageView?.source else { return }
+            let mediaURL = backing.mediaURL
+            if let mediaURL, !FileManager.default.fileExists(atPath: mediaURL.path) {
+                NSApp.presentError(CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: mediaURL]))
+                return
+            }
+            let payload: Any = mediaURL.map { $0 as Any } ?? Images.appKit(image)
+            NSSharingServicePicker(items: [payload]).show(relativeTo: card.bounds, of: card, preferredEdge: .minY)
+        })
         menu.addItem(.separator())
         menu.addItem(PropertyMenuItem(title: "Save", run: saveImage))
         menu.addItem(PropertyMenuItem(title: "Save all…") { [weak self] in self?.chooseExportFolder(exportFolder) })
@@ -221,10 +285,8 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         card.setHovered(!present)
         panel.contentView = card
         panel.invalidateShadow()
-        let screens = NSScreen.screens
-        let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-        let screen = (preferences.followPointerDisplay == false ? screens.first : active) ?? NSScreen.main
-        let frame = screen?.visibleFrame ?? .zero
+        let screens = displayFrames()
+        let frame = preferences.followPointerDisplay == false ? screens.fixed : screens.active
         let onTimeout: () -> Void
         switch preferences.timeoutAction ?? .close {
         case .close: onTimeout = {}
@@ -232,7 +294,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         case .copy: onTimeout = copyImage
         }
         let export: (URL) throws -> Void = { [weak imageView] folder in
-            if let mediaURL {
+            if let mediaURL = backing.mediaURL {
                 let name = mediaURL.deletingPathExtension().lastPathComponent
                 let ext = mediaURL.pathExtension
                 _ = try CaptureFilename.claim(name, extension: ext) { candidate -> Bool? in
@@ -285,8 +347,14 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             (card.panel.contentView as? QuickAccessCard)?.setStackCount(index == 0 ? cards.count : 1)
             let key = NSStringFromRect(frame)
             let offset = min(heights[key]?[card.corner] ?? 16, max(0, frame.height - card.panel.frame.height - 16))
-            card.panel.setFrameOrigin(card.corner.origin(in: frame, size: card.panel.frame.size, inset: 16,
-                                                        verticalInset: offset))
+            let size = card.panel.frame.size
+            let origin = card.corner.origin(in: frame, size: size, inset: 16, verticalInset: offset)
+            if !frame.isEmpty {
+                card.panel.setFrameOrigin(CGPoint(
+                    x: min(max(frame.minX, frame.maxX - size.width), max(frame.minX, origin.x)),
+                    y: min(max(frame.minY, frame.maxY - size.height), max(frame.minY, origin.y))
+                ))
+            }
             heights[key, default: [:]][card.corner] = offset + card.panel.frame.height + 12
         }
     }
@@ -297,6 +365,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         card.timeout?.cancel()
         if remember { closed = card.reopen }
         panel.delegate = nil
+        (panel as? QuickAccessPanel)?.releaseActions()
         (panel.contentView as? QuickAccessCard)?.releaseImage()
         panel.contentView = nil
         positionCards()
@@ -359,6 +428,35 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         if let panel = notification.object as? NSPanel { releaseCard(panel, remember: true) }
     }
 
+}
+
+private final class QuickAccessPanel: NSPanel {
+    var copyCapture: (() -> Void)?
+    var editCapture: (() -> Void)?
+    var closeCapture: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+
+    func releaseActions() {
+        copyCapture = nil
+        editCapture = nil
+        closeCapture = nil
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c": copyCapture?(); return
+            case "e": editCapture?(); return
+            default: break
+            }
+        } else if modifiers.isEmpty, event.keyCode == 53 {
+            closeCapture?()
+            return
+        }
+        super.keyDown(with: event)
+    }
 }
 
 private final class QuickAccessTint: NSView {
@@ -456,9 +554,10 @@ final class ImageFilePromise: NSObject, NSFilePromiseProviderDelegate {
 }
 
 private final class PromiseThumbnail: NSImageView, NSDraggingSource {
+    override var needsPanelToBecomeKey: Bool { true }
     private(set) var source: CGImage?
     private let previewSize: CGSize
-    private let mediaURL: URL?
+    private var mediaURL: URL?
     private var original: NSImage?
     private var frosted: NSImage?
     var onSuccessfulDrag: (() -> Void)?
@@ -485,6 +584,12 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
         }
         self.image = original
         onImageChanged?(image)
+    }
+
+    func replaceMedia(_ url: URL, frame: CGImage) {
+        source = nil
+        mediaURL = url
+        replaceImage(frame)
     }
 
     func resizeImage() {
