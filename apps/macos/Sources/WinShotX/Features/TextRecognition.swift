@@ -162,12 +162,15 @@ enum TextRecognition {
         let padding = 16
         for y in 0..<height {
             let row = pixels.advanced(by: y * stride)
-            for x in 0..<width where row[x] != background {
-                left = min(left, x)
-                right = max(right, x + 1)
-                top = min(top, y)
-                bottom = y + 1
-            }
+            var first = 0
+            while first < width, row[first] == background { first += 1 }
+            guard first < width else { continue }
+            var end = width
+            while end > first + 1, row[end - 1] == background { end -= 1 }
+            left = min(left, first)
+            right = max(right, end)
+            top = min(top, y)
+            bottom = y + 1
             // The crop cannot get smaller as we inspect more rows.
             let paddedWidth = min(width, right + padding) - max(0, left - padding)
             let paddedHeight = min(height, bottom + padding) - max(0, top - padding)
@@ -182,7 +185,7 @@ enum TextRecognition {
 
     private static func reduced(_ image: CGImage) -> CGImage? {
         guard image.width >= 400, image.height >= 400,
-              let context = Images.context(image.width * 3 / 4, image.height * 3 / 4) else { return nil }
+              let context = Images.context(image.width * 7 / 10, image.height * 7 / 10) else { return nil }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
         return context.makeImage()
