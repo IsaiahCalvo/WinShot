@@ -1,30 +1,32 @@
 {
   "schema": 1,
-  "baseline_commit": "bbbf7b399970605c6c08f2299f0b354d093b0ab5",
-  "checkout_head": "bbbf7b399970605c6c08f2299f0b354d093b0ab5",
-  "started_utc": "2026-12-21T16:24:58.569911+00:00",
-  "host": "Dariuss-Mac-mini-M4.local",
+  "baseline_commit": "689cdf8a75056530a0f99bfdc033fbc294c56dd8",
+  "checkout_head": "689cdf8a75056530a0f99bfdc033fbc294c56dd8",
+  "started_utc": "2026-12-21T19:17:48.575879+00:00",
+  "host": "M3 MacBook Pro",
   "architecture": "arm64",
-  "macos": "26.3",
+  "macos": "27.2.1",
   "app_bundle": {
-    "path": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/WinShot X.app",
-    "declared_source_commit": null,
+    "path": "~/Applications/WinShot X.app",
+    "declared_source_commit": "689cdf8a75056530a0f99bfdc033fbc294c56dd8",
     "Identifier": [
       "com.kalvoe.winshotx"
     ],
     "CDHash": [
-      "ecebb11c006bcbf5557eedff7512c7fe6b9ec442"
+      "8c3e93c2299507d940b2a9ba967cc158ddbdf62a"
     ],
-    "Signature": [
-      "adhoc"
+    "Authority": [
+      "Apple Development",
+      "Apple Worldwide Developer Relations Certification Authority",
+      "Apple Root CA"
     ],
     "TeamIdentifier": [
-      "not set"
+      "T3KR4X5869"
     ],
     "strict_signature_verified": true,
-    "certificate_signature_verified": false
+    "certificate_signature_verified": true
   },
-  "evidence_root": "/Users/isaiahcalvo/winshot-evals/m4-computer-use/20261221T162458.569911Z",
+  "evidence_root": "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z",
   "input": "CGEvent HID mouse and keyboard events",
   "window_evidence": "PID-owned on-screen CGWindowID mapped from AX or capture overlay",
   "swift_build": {
@@ -34,485 +36,684 @@
   },
   "preflight": {
     "accessibility": true,
-    "blockers": [
-      "The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)"
-    ],
+    "blockers": [],
     "canPostEvents": true,
-    "consoleReady": false,
-    "consoleUID": 0,
+    "consoleReady": true,
+    "consoleUID": 501,
     "loginDone": true,
-    "runnerUID": 502,
+    "runnerUID": 501,
     "screenRecording": true,
-    "sessionOnConsole": false
+    "sessionOnConsole": true
   },
   "isolated_profile_removed": true,
-  "blockers": [
-    "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.",
-    "No signed bundle was identified as a build of the exact baseline commit",
-    "The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)"
-  ],
+  "blockers": [],
   "counts": {
-    "PASS": 0,
+    "PASS": 65,
     "FAIL": 0,
-    "BLOCKED": 65
+    "BLOCKED": 0
   },
-  "live_app_launched": false,
+  "live_app_launched": true,
   "results": [
     {
+      "detail": "Observed expected live behavior\ntray CGWindowID=50888, 894×1582\nAX rows: <version> | <separator> | Capture region | Capture window | Capture fullscreen | Capture previous region | Capture fullscreen (self-timer) | All-in-one… | Measure on screen | Pick screen color | More ways to capture | <separator> | Record screen | Record display… | Capture text (OCR) | Scrolling capture | <separator> | Open image… | Restore recently closed | Hide desktop icons | Pins | Recent captures | <separator> | History… | Settings… | <separator> | Check for updates… | About WinShot… | Exit\nOpening tray submenu More ways to capture\nmore-ways-to-capture CGWindowID=50892, 1398×1582\nAX rows: Capture window with background | Capture display… | Capture region (self-timer) | Horizontal scrolling capture | Scrolling capture (upward) | Open clipboard image\nOpening tray submenu Pins\npins CGWindowID=50892, 1234×1582\nAX rows: Pin an image… | Pin last screenshot | Toggle pins visibility | Close all pins | Unlock pinned windows\nOpening tray submenu Recent captures\nrecent-captures CGWindowID=50892, 1142×1582\nAX rows: No captures yet",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/tray-tray.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/tray-more-ways-to-capture.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/tray-pins.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/tray-recent-captures.png"
+      ],
       "feature": "Menu bar icon, rows, groups, and separators",
       "id": "tray",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nregistered-shortcuts CGWindowID=50905, 1520×1536\n11/11 registered, 0 conflicts",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-registration-registered-shortcuts.png"
+      ],
       "feature": "Real Carbon hotkey registration with isolated Option-W mapping",
       "id": "hotkey-registration",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=50923, 3012×1956",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-region-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for region",
       "id": "hotkey-region",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncapture CGWindowID=50938, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-fullscreen-capture.png"
+      ],
       "feature": "OS global shortcut dispatch for fullscreen",
       "id": "hotkey-fullscreen",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=50952, 3016×1960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-record-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for record",
       "id": "hotkey-record",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=50967, 3012×1956",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-ocr-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for ocr",
       "id": "hotkey-ocr",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=50982, 3020×1960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-scrolling-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for scrolling",
       "id": "hotkey-scrolling",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncapture CGWindowID=50999, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-previous-capture.png"
+      ],
       "feature": "OS global shortcut dispatch for previous",
       "id": "hotkey-previous",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=51014, 3020×1960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-all-in-one-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for all-in-one",
       "id": "hotkey-all-in-one",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nwindow-picker CGWindowID=51031, 3012×1956\nwindow-capture CGWindowID=51032, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-option-w-window-picker.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-option-w-window-capture.png"
+      ],
       "feature": "OS global shortcut dispatch for option-w",
       "id": "hotkey-option-w",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=51047, 3020×1960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-measure-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for measure",
       "id": "hotkey-measure",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nhistory CGWindowID=51062, 2404×1580",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-history-history.png"
+      ],
       "feature": "OS global shortcut dispatch for history",
       "id": "hotkey-history",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselector CGWindowID=51079, 3016×1960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/hotkey-color-selector.png"
+      ],
       "feature": "OS global shortcut dispatch for color",
       "id": "hotkey-color",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nidle CGWindowID=51095, 384×240\nhover CGWindowID=51095, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-hover-idle.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-hover-hover.png"
+      ],
       "feature": "Bottom-right Quick Access hover and controls",
       "id": "card-hover",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncard CGWindowID=51111, 384×240\ncontext-menu CGWindowID=51113, 742×1390\nCard (1304.0, 763.0, 192.0, 120.0), visible menu rows (1075.0, 338.0, 221.0, 535.0), WindowServer frame (1000.0, 258.0, 371.0, 695.0)",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-placement-card.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-placement-context-menu.png"
+      ],
       "feature": "Quick Access right-click opens an adjacent context menu",
       "id": "card-context-placement",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncard CGWindowID=51131, 384×240\ncontext-menu CGWindowID=51133, 742×1390\nAX rows: Open Annotate tool | Pin to the screen | Extract text | Add background | <separator> | Rotate left | Rotate right | Flip horizontal | Flip vertical | Resize… | <separator> | Print… | Save | Save as… | <separator> | Open with… | Show in Finder | Move to Trash | <separator> | Share… | <separator> | Save all… | Close all | Temporarily hide | Close",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-parity-card.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-parity-context-menu.png"
+      ],
       "feature": "Quick Access right-click menu has all 20 rows in Windows order",
       "id": "card-context-parity",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncard CGWindowID=51151, 384×240\ncontext-menu CGWindowID=51153, 742×1390\neditor-from-context CGWindowID=51154, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-action-card.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-action-context-menu.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-context-action-editor-from-context.png"
+      ],
       "feature": "Quick Access right-click menu action opens Annotate",
       "id": "card-context-action",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-double-click CGWindowID=51171, 384×240\neditor-from-double-click CGWindowID=51172, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-double-click-before-double-click.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-double-click-editor-from-double-click.png"
+      ],
       "feature": "Quick Access body double-click opens Annotate",
       "id": "card-double-click",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nReceived 1098×676 PNG through NSFilePromiseReceiver\nafter-drag CGWindowID=51189, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-drag-promise-after-drag.png"
+      ],
       "feature": "Quick Access real drag delivers a PNG file promise",
       "id": "card-drag-promise",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51207, 384×240\neditor CGWindowID=51208, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-edit-before-key.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-edit-editor.png"
+      ],
       "feature": "Quick Access focused key ⌘E",
       "id": "card-key-edit",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51225, 384×240\npin CGWindowID=51226, 1690×1040",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-pin-before-key.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-pin-pin.png"
+      ],
       "feature": "Quick Access focused key P",
       "id": "card-key-pin",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51242, 384×240\nOCR clipboard result after 31.33932958333753 s\ntext-copied CGWindowID=51243, 924×496",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-ocr-before-key.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-ocr-text-copied.png"
+      ],
       "feature": "Quick Access focused key O",
       "id": "card-key-ocr",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51261, 384×240\ncomposer CGWindowID=51261, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-background-before-key.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-background-composer.png"
+      ],
       "feature": "Quick Access focused key B",
       "id": "card-key-background",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51281, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-save-before-key.png"
+      ],
       "feature": "Quick Access focused key ⌘S",
       "id": "card-key-save",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore-key CGWindowID=51297, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/card-key-close-before-key.png"
+      ],
       "feature": "Quick Access focused key ⌘W",
       "id": "card-key-close",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nopen CGWindowID=51311, 2160×1360\nOne AX window, top-to-Undo 7.0 pt, Undo-to-canvas 7.0 pt\nAX control roles at open: [\"AXTextField [\\\"Zoom percentage\\\", \\\"100%\\\"]\"]\nPNG dark samples between toolbar and canvas: 12/14",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-layout-open.png"
+      ],
       "feature": "Annotation Editor titlebar, toolbar gap, canvas and AX roles",
       "id": "editor-layout",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nstraight-arrow CGWindowID=51327, 2160×1360\nselection-quick-bar CGWindowID=51327, 2160×1360\ncurved-arrow-properties CGWindowID=51327, 2160×1360\nsave-Capture.winshot CGWindowID=51334, 740×408\nProperties center x=756.0, canvas center x=732.0, PNG dark sample=true, stroke AX role=",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-arrow-straight-arrow.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-arrow-selection-quick-bar.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-arrow-curved-arrow-properties.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-arrow-save-Capture.winshot.png"
+      ],
       "feature": "Real arrow drag, blue swatch, width 8, midpoint bend and dark centered properties",
       "id": "editor-arrow",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51351, 2160×1360\nsave-Capture.winshot CGWindowID=51356, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-pen-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-pen-save-Capture.winshot.png"
+      ],
       "feature": "Editor Pen creates a mark through real input",
       "id": "editor-pen",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51373, 2160×1360\nsave-Capture.winshot CGWindowID=51376, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-highlighter-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-highlighter-save-Capture.winshot.png"
+      ],
       "feature": "Editor Highlighter creates a mark through real input",
       "id": "editor-highlighter",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51393, 2160×1360\nsave-Capture.winshot CGWindowID=51396, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-rectangle-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-rectangle-save-Capture.winshot.png"
+      ],
       "feature": "Editor Rectangle creates a mark through real input",
       "id": "editor-rectangle",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51413, 2160×1360\nsave-Capture.winshot CGWindowID=51416, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-ellipse-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-ellipse-save-Capture.winshot.png"
+      ],
       "feature": "Editor Ellipse creates a mark through real input",
       "id": "editor-ellipse",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51433, 2160×1360\nsave-Capture.winshot CGWindowID=51436, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-polygon-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-polygon-save-Capture.winshot.png"
+      ],
       "feature": "Editor Polygon creates a mark through real input",
       "id": "editor-polygon",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51451, 2160×1360\nsave-Capture.winshot CGWindowID=51454, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-cloud-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-cloud-save-Capture.winshot.png"
+      ],
       "feature": "Editor Revision Cloud creates a mark through real input",
       "id": "editor-cloud",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51469, 2160×1360\nsave-Capture.winshot CGWindowID=51476, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-text-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-text-save-Capture.winshot.png"
+      ],
       "feature": "Editor Text creates a mark through real input",
       "id": "editor-text",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51493, 2160×1360\nsave-Capture.winshot CGWindowID=51498, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-callout-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-callout-save-Capture.winshot.png"
+      ],
       "feature": "Editor Callout creates a mark through real input",
       "id": "editor-callout",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51515, 2160×1360\nsave-Capture.winshot CGWindowID=51518, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-counter-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-counter-save-Capture.winshot.png"
+      ],
       "feature": "Editor Step Counter creates a mark through real input",
       "id": "editor-counter",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51533, 2160×1360\nsave-Capture.winshot CGWindowID=51536, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-spotlight-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-spotlight-save-Capture.winshot.png"
+      ],
       "feature": "Editor Spotlight creates a mark through real input",
       "id": "editor-spotlight",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmark CGWindowID=51553, 2160×1360\nsave-Capture.winshot CGWindowID=51556, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-magnifier-mark.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-magnifier-save-Capture.winshot.png"
+      ],
       "feature": "Editor Magnifier creates a mark through real input",
       "id": "editor-magnifier",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nredaction CGWindowID=51571, 2160×1360\nsave-Capture.winshot CGWindowID=51578, 744×408\nreopened-v1 CGWindowID=51582, 2160×1360\nexport-menu CGWindowID=51586, 2160×1684\nsave-Sanitized-Capture.png CGWindowID=51589, 744×408\n0 leaked pixels in 16800 masked pixels, 0 EXIF dictionaries",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blackout-redaction.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blackout-save-Capture.winshot.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blackout-reopened-v1.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blackout-export-menu.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blackout-save-Sanitized-Capture.png.png"
+      ],
       "feature": "Editor Blackout, .winshot v1 save/reopen, sanitized PNG pixels and EXIF",
       "id": "editor-redact-blackout",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nredaction CGWindowID=51605, 2160×1360\nsave-Capture.winshot CGWindowID=51610, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blur-redaction.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-blur-save-Capture.winshot.png"
+      ],
       "feature": "Editor Blur mark",
       "id": "editor-redact-blur",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nredaction CGWindowID=51627, 2160×1360\nsave-Capture.winshot CGWindowID=51634, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-mosaic-redaction.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-redact-mosaic-save-Capture.winshot.png"
+      ],
       "feature": "Editor Mosaic (Pixelate) mark",
       "id": "editor-redact-mosaic",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nbefore CGWindowID=51651, 2160×1360\ndrawn CGWindowID=51651, 2160×1360\nundo CGWindowID=51651, 2160×1360\nredo CGWindowID=51651, 2160×1360\nsave-Capture.winshot CGWindowID=51654, 744×408",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-undo-redo-before.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-undo-redo-drawn.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-undo-redo-undo.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-undo-redo-redo.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-undo-redo-save-Capture.winshot.png"
+      ],
       "feature": "Editor Undo and Redo change canvas pixels and saved marks",
       "id": "editor-undo-redo",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncomposer CGWindowID=51674, 2160×1472",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-composer-composer.png"
+      ],
       "feature": "Editor Background Composer controls",
       "id": "editor-composer",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nshortcuts-sheet CGWindowID=51694, 2160×1382",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-shortcuts-shortcuts-sheet.png"
+      ],
       "feature": "Editor Shortcut Sheet controls",
       "id": "editor-shortcuts",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\neditor CGWindowID=51711, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/editor-copy-done-editor.png"
+      ],
       "feature": "Editor Copy and Done produce a PNG and Done closes the window",
       "id": "editor-copy-done",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nhover-toolbar CGWindowID=51730, 1680×960\ncontext-menu CGWindowID=51732, 532×582\nAX rows: Edit | Copy | Save… | Lock | <separator> | Close",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-context-hover-toolbar.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-context-context-menu.png"
+      ],
       "feature": "Pinned capture hover and OS context menu, including Copy dispatch",
       "id": "pin-context",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nhover-toolbar CGWindowID=51749, 1680×960\neditor-from-pin CGWindowID=51752, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-double-click-hover-toolbar.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-double-click-editor-from-pin.png"
+      ],
       "feature": "Pinned capture OS double-click opens Annotate",
       "id": "pin-double-click",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nhover-toolbar CGWindowID=51770, 1680×960\nzoomed-translucent CGWindowID=51770, 1512×864",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-controls-hover-toolbar.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/pin-controls-zoomed-translucent.png"
+      ],
       "feature": "Pinned capture hover, scroll zoom, opacity, lock, unlock and close",
       "id": "pin-controls",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselection-overlay CGWindowID=51794, 3020×1960\ndelivered-card CGWindowID=51795, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-region-selection-overlay.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-region-delivered-card.png"
+      ],
       "feature": "Region capture overlay and delivered thumbnail",
       "id": "capture-region",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nselection-overlay CGWindowID=51810, 3016×1960\ndelivered-card CGWindowID=51811, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-window-selection-overlay.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-window-delivered-card.png"
+      ],
       "feature": "Window capture overlay and delivered thumbnail",
       "id": "capture-window",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ndisplay-chooser CGWindowID=51827, 1024×740\ndelivered-card CGWindowID=51830, 384×240",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-display-display-chooser.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-display-delivered-card.png"
+      ],
       "feature": "Display chooser and capture",
       "id": "capture-display",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nmeasurement-before CGWindowID=51845, 3012×1956\nmeasurement-guide CGWindowID=51845, 3024×1964",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-measure-measurement-before.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-measure-measurement-guide.png"
+      ],
       "feature": "Measurement overlay guide and confirmation",
       "id": "capture-measure",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nscrolling CGWindowID=51867, 720×190\noverlap-found CGWindowID=51867, 720×190\n1,320/1,320 exact rows",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-scroll-scrolling.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-scroll-overlap-found.png"
+      ],
       "feature": "Live scroll stitch with 1,320 exact rows",
       "id": "capture-scroll",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nocr-region CGWindowID=51884, 3016×1960\nocr-result CGWindowID=51885, 924×496\nOCR and QR clipboard result after 31.95057175005786 s",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-ocr-qr-ocr-region.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-ocr-qr-ocr-result.png"
+      ],
       "feature": "Live Vision OCR and Rust QR recognition",
       "id": "capture-ocr-qr",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nsample-overlay CGWindowID=51902, 3016×1960\nfour-formats CGWindowID=51903, 880×622",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-color-sample-overlay.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/capture-color-four-formats.png"
+      ],
       "feature": "Live four-format Color Picker and clipboard values",
       "id": "capture-color",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nrecording-options CGWindowID=51920, 956×370\nlive-recording CGWindowID=51921, 476×80\nvideo-trimmer CGWindowID=51922, 1524×1260\nH.264 selector 1635148593, (1928.0, 1086.0), 59.90698 nominal fps\ntrimmed-range CGWindowID=51922, 1520×1256\nsave-Frame.png CGWindowID=51930, 744×408\nsave-Capture.mp4 CGWindowID=51935, 740×408\nTrim export duration: 0.7666666666666667 s",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-recording-options.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-live-recording.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-video-trimmer.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-trimmed-range.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-save-Frame.png.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-trimmer-save-Capture.mp4.png"
+      ],
       "feature": "Live 1080p60 H.264 recording and Video Trimmer",
       "id": "record-trimmer",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nrecording-options CGWindowID=51951, 956×370\nlive-recording CGWindowID=51952, 476×80\ngif-editor CGWindowID=51953, 1404×1180\nH.264 selector 1635148593, (644.0, 362.0), 19.690403 nominal fps\nsave-Capture.gif CGWindowID=51958, 744×408\n40 frames at 0.05 s with matching reverse leg",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-gif-recording-options.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-gif-live-recording.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-gif-gif-editor.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/record-gif-save-Capture.gif.png"
+      ],
       "feature": "Live recording and GIF Editor 2N−2 output",
       "id": "record-gif",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ncopy-selection CGWindowID=51978, 2400×1576",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-copy-copy-selection.png"
+      ],
       "feature": "History filter, search, bulk Select and Copy",
       "id": "history-copy",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\npin-selection CGWindowID=51994, 2400×1576\nbulk-pin CGWindowID=52000, 1684×960",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-pin-pin-selection.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-pin-bulk-pin.png"
+      ],
       "feature": "History filter, search, bulk Select and Pin",
       "id": "history-pin",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nshare-selection CGWindowID=52014, 2400×1576\nshare-services CGWindowID=52018, 2400×1576",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-share-share-selection.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-share-share-services.png"
+      ],
       "feature": "History filter, search, bulk Select and Share",
       "id": "history-share",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ndelete-selection CGWindowID=52032, 2400×1576\ndelete-confirmation CGWindowID=52032, 2400×1576",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-delete-delete-selection.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/history-delete-delete-confirmation.png"
+      ],
       "feature": "History filter, search, bulk Select and Delete",
       "id": "history-delete",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\ngeneral CGWindowID=52050, 1520×1536\nshortcuts CGWindowID=52050, 1520×1536\nquick-access CGWindowID=52050, 1520×1536\nrecording CGWindowID=52050, 1520×1536\nscreenshots CGWindowID=52050, 1520×1536\nannotate CGWindowID=52050, 1520×1536\nadvanced CGWindowID=52050, 1520×1536\nabout CGWindowID=52050, 1520×1536\nreopened-placement CGWindowID=52055, 1520×1536",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-general.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-shortcuts.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-quick-access.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-recording.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-screenshots.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-annotate.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-advanced.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-about.png",
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/settings-reopened-placement.png"
+      ],
       "feature": "Settings v2 eight tabs and persistent placement",
       "id": "settings",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nfinder-service-editor CGWindowID=52078, 2160×1360",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/finder-service-finder-service-editor.png"
+      ],
       "feature": "Finder Services dispatch through the real service",
       "id": "finder-service",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Observed expected live behavior\nurl-settings CGWindowID=52093, 1524×1540",
+      "evidence": [
+        "~/winshot-evals/mbp-live-computer-use/20261221T191748.575879Z/url-url-settings.png"
+      ],
       "feature": "winshot://settings Launch Services dispatch",
       "id": "url",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     },
     {
+      "detail": "Clipboard restored and verified: true. WinShot preference values restored and verified: true. Isolated app stopped: true.",
+      "evidence": [],
       "feature": "Restore and verify clipboard, isolated settings and isolated process cleanup",
       "id": "cleanup",
-      "status": "BLOCKED",
-      "detail": "App bundle did not pass the WinShot certificate-signature check: WinShot X requires a certificate-based designated requirement.. No signed bundle was identified as a build of the exact baseline commit. The runner is outside an unlocked GUI console session (console UID 0, runner UID 502)",
-      "evidence": []
+      "status": "PASS"
     }
   ],
-  "completed_utc": "2026-12-21T16:25:04.491879+00:00"
+  "completed_utc": "2026-12-21T19:22:37.579590+00:00",
+  "release_artifacts": {
+    "app_bytes": 2585340,
+    "dmg_bytes": 1325668,
+    "dmg_sha256": "c6d57f1bc52eebdb4913283ad669172d5d22fd4bbed2cde289cd292ff2d4b010"
+  },
+  "normal_profile_data_verified": [
+    "settings.json",
+    "history.json",
+    "WinShot preference values"
+  ]
 }
