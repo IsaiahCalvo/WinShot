@@ -4,6 +4,30 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 11
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | The accepted checkpoint holds at 102/102 contract checks. The merged Dell workspace passes 129/129 release tests and 86/86 shared fixture cases. |
+| Dell XPS, native Windows | Passes 175/380 contract checks, up from 145/380, including all 57 deterministic fixtures. Standalone and Rust-linked self-tests pass 172/172 and 223/223. |
+| MacBook Pro M3, native macOS | Passes 232/380 contract checks, up from 215/380, including all 69 editor checks and all 57 deterministic fixtures. The locked-console suite passes 246 of 260 XCTests with 14 skipped, zero failures, and zero warnings. ARM64 Rust passes 127/127 release tests and 86/86 shared fixtures. |
+| Mac mini M4, native macOS | Passes 232 Swift debug tests with 14 skipped and 243 live release tests with one skipped and two excluded. Both runs report zero failures and zero warnings. ARM64 Rust passes 127/127 release tests and 86/86 shared fixtures. |
+
+On the Dell, launch to input readiness takes 47.93 ms at the median and 56.35 ms at p95 standalone, and 64.01 ms at the median and 82.99 ms at p95 with Rust linked. The linked build uses 6.117 MiB of idle private memory at 0% CPU. The generated 4K60 H.264/AAC encode reaches 95.428 fps standalone and 73.758 fps linked, both with zero drops. From Round 10, the linked executable grows from 1.609 to 1.670 MiB and linked encode CPU rises from 5.653% to 20.168% of one core. [Windows results](../evals/candidates/windows-native-wave4.json) · [Rust checkpoint](../evals/candidates/rust-core.json)
+
+On the M3, the signed logical bundle shrinks from 2,419,868 to 2,419,372 bytes and allocated size holds at 2,428,928 bytes. The saved CleanShot X reference gives ratios of 31.80× for logical size, 31.84× for allocated size, and 18.06× for idle footprint. Settled footprint rises from 11.173 to 11.235 MiB, with 0% settled idle CPU and 0.000096% CPU in the first minute. Warm editor receipt-to-draw improves from 18.08 to 17.53 ms, while request-to-visible time rises from 122.65 to 130.71 ms. Warm OCR median rises from 35.68 to 35.95 ms and p95 falls from 40.30 to 39.91 ms. The generated 4K H.264 encode reaches 56.88 fps at 1.682% of one core with zero reported drops. [MacBook Pro M3 results](../evals/candidates/macos-rust-linked.json)
+
+The M4 runs 50 alternating fresh capture-and-save pairs per size against Apple Screenshot on macOS 26.3 with a 1× display. Apple timing includes command startup and exit. The locked console and display leave global hotkey dispatch and Retina coverage out of the live run.
+
+| PNG workload | WinShot median / p95 | Apple median / p95 | Apple time / WinShot time |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 full display | 21.578 / 29.072 ms | 139.555 / 144.939 ms | 6.47× / 4.99× |
+| 800 × 600 region | 13.346 / 14.355 ms | 140.648 / 143.893 ms | **10.54× / 10.02×** |
+
+Against a fresh Round 10 build, median lossless PNG encode time falls from 8.209 to 5.793 ms at 1080p and from 1.460 to 0.890 ms for the region. Median PNG size rises by 0.38% and 1.10%, respectively. The ad hoc signed bundle uses 2,538,747 logical bytes and 2,547,712 allocated bytes. The saved Shottr reference gives ratios of 2.86× for logical bundle size, 64.77× for the 91,824-byte executable, and 5.73× for the 10.282 MiB idle footprint. The 30-second footprint falls by 96 KiB compared with the fresh Round 10 build. The host lacks a certificate identity for release signing. All 19 accepted historical M4 observations stay in the scorecard. [Mac mini M4 results](../evals/candidates/macos-m4-matched.json)
+
+The hill-climb tracker finds zero regressions against the accepted history. Windows and macOS gain coverage and evidence, with Rust level at its accepted checkpoint. The assessment is blocked by 29 missing or incomparable measurements against the released Windows and macOS probe checkpoints. The accepted history stays in place.
+
 ### Round 10
 
 | Build | Verified result |
