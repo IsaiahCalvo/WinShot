@@ -62,20 +62,14 @@ enum Renderer {
     static func flattened(_ project: Project, sanitized: Bool = false, frame: CGRect? = nil) throws -> CGImage {
         var project = project
         let rect = frame ?? canvasBounds(project)
-        let masks = sanitized ? project.marks.filter { $0.kind == "redact" && $0.rect != nil }.map { $0.bounds.integral } : []
-        if !masks.isEmpty {
-            let blackouts = masks.compactMap { mask -> Mark? in
-                let area = mask.intersection(project.sourceBounds)
-                guard !area.isEmpty else { return nil }
-                return Mark(fields: ["type": "redact", "style": "BlackOut", "rect": Mark.rectangle(area)])
-            }
-            let source = try Project(source: project.source, marks: blackouts).makeRustProject()
-            guard let image = Images.decode(try source.flatten()) else {
-                throw WinShotError.message("Could not sanitize the source.")
-            }
-            project.source = image
-            project.marks.removeAll { $0.kind == "redact" }
+        let masks = sanitized ? project.marks.flatMap { $0.concealMasks(sanitized: true) } : []
+        if !sanitized, project.hasPendingConcealText {
+            throw WinShotError.message("Wait for WinShot to finish finding text before exporting.")
         }
+        if !masks.isEmpty {
+            project.source = try blackedOutSource(project, masks: masks)
+        }
+        if sanitized { project.marks.removeAll { $0.kind == "redact" } }
         guard let cg = Images.context(Int(rect.width), Int(rect.height)) else {
             throw WinShotError.message("The canvas is too large to export.")
         }
@@ -88,6 +82,19 @@ enum Renderer {
         cg.setFillColor(gray: 0, alpha: 1)
         masks.forEach(cg.fill)
         guard let image = cg.makeImage() else { throw WinShotError.message("Could not render this image.") }
+        return image
+    }
+
+    private static func blackedOutSource(_ project: Project, masks: [CGRect]) throws -> CGImage {
+        guard let context = Images.context(project.source.width, project.source.height) else {
+            throw WinShotError.message("Could not sanitize the source.")
+        }
+        context.draw(project.source, in: project.sourceBounds)
+        context.translateBy(x: 0, y: project.sourceBounds.height)
+        context.scaleBy(x: 1, y: -1)
+        context.setFillColor(gray: 0, alpha: 1)
+        masks.forEach(context.fill)
+        guard let image = context.makeImage() else { throw WinShotError.message("Could not sanitize the source.") }
         return image
     }
 
@@ -119,8 +126,13 @@ enum Renderer {
         } else {
             drawImage(project.source, in: project.sourceBounds)
         }
-        for mark in project.marks { draw(mark, on: project, cg: cg) }
-        if let draft { draw(draft, on: project, cg: cg) }
+        let marks = draft.map { project.marks + [$0] } ?? project.marks
+        let eraseMasks = marks.filter { $0.concealEffect == .erase }
+            .flatMap { $0.concealMasks(sanitized: true) }
+        for mark in marks {
+            if mark.kind == "redact" { drawConceal(mark, on: project, excluding: eraseMasks, cg: cg) }
+            else { draw(mark, on: project, cg: cg) }
+        }
     }
 
     static func exportImage(_ project: Project, to url: URL) throws {
@@ -156,7 +168,7 @@ enum Renderer {
         cg.saveGState()
         defer { cg.restoreGState() }
         cg.concatenate(mark.transform)
-        if mark.kind != "redact" { cg.setAlpha(min(1, max(0, mark.number("macOpacity", default: 1)))) }
+        cg.setAlpha(min(1, max(0, mark.number("macOpacity", default: 1))))
         let stroke = color(mark.fields["color"] as? String)
         stroke.setStroke()
         stroke.setFill()
@@ -194,18 +206,6 @@ enum Renderer {
                 mask.windingRule = .evenOdd
                 NSColor.black.withAlphaComponent(0.65).setFill()
                 mask.fill()
-            case "redact":
-                let pixels = r.offsetBy(dx: mark.dx, dy: mark.dy).integral.intersection(project.sourceBounds)
-                guard !pixels.isEmpty else { return }
-                let location = pixels.offsetBy(dx: -mark.dx, dy: -mark.dy)
-                if let effect = redaction(project.source, rect: pixels, style: mark.fields["style"] as? String,
-                                          strength: mark.number("strength", default: 50),
-                                          radius: mark.number("macRedactionRadius")) {
-                    drawImage(effect, in: location)
-                } else {
-                    NSColor.black.setFill()
-                    cg.fill(location)
-                }
             case "magnifier":
                 let target = points.first ?? CGPoint(x: r.midX, y: r.midY)
                 let zoom = min(8, max(1.5, mark.number("zoom", default: 2)))
@@ -395,25 +395,59 @@ enum Renderer {
         path.close()
     }
 
-    private static func redaction(_ source: CGImage, rect: CGRect, style: String?, strength: CGFloat, radius: CGFloat) -> CGImage? {
-        let style = style?.lowercased() ?? ""
-        guard let crop = source.cropping(to: rect) else { return nil }
-        let area = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
-        let level = min(100, max(1, strength))
+    private static func drawConceal(_ mark: Mark, on project: Project, excluding masks: [CGRect], cg: CGContext) {
+        let areas = mark.concealMasks().map { $0.intersection(project.sourceBounds) }.filter { !$0.isEmpty }
+        guard let first = areas.first else { return }
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.clip(to: areas)
+        if let rect = mark.rect, mark.number("angle").truncatingRemainder(dividingBy: 90) != 0 {
+            var transform = mark.transform
+            cg.addPath(CGPath(rect: rect, transform: &transform))
+            cg.clip()
+        }
+        let effect = mark.concealEffect
+        if effect == .erase {
+            cg.setBlendMode(.copy)
+            // Each patch reads the same source and excludes every erase mask.
+            for area in areas {
+                if let patch = BackgroundErase.patch(in: project.source, rect: area, excluding: masks) {
+                    drawImage(patch, in: area)
+                }
+            }
+            return
+        }
+        if effect == .blackOut && !mark.legacySecureBlur {
+            cg.setFillColor(gray: 0, alpha: 1)
+            areas.forEach(cg.fill)
+            return
+        }
+
+        let active = areas.dropFirst().reduce(first) { $0.union($1) }
+        let strength = mark.concealStrength(effect)
+        let padding = mark.textOnly ? CGFloat(strength) * (effect == .blur ? 3 : 1) : 0
+        let sample = active.insetBy(dx: -padding, dy: -padding).intersection(project.sourceBounds)
+        if let crop = project.source.cropping(to: sample),
+           let filtered = concealImage(crop, mark: mark, strength: UInt32(strength)) {
+            cg.setBlendMode(.copy)
+            drawImage(filtered, in: sample)
+        } else {
+            cg.setFillColor(gray: 0, alpha: 1)
+            areas.forEach(cg.fill)
+        }
+    }
+
+    private static func concealImage(_ image: CGImage, mark: Mark, strength: UInt32) -> CGImage? {
+        let area = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         do {
-            if style.contains("secure") {
-                let mosaic = try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(max(8, level / 2)), seed: 0))
+            if mark.legacySecureBlur {
+                let level = min(100, max(1, mark.number("strength", default: 50)))
+                let mosaic = try RustCore.effect(image, area: area, .mosaic(cell: UInt32(max(8, level / 2)), seed: 0))
                 return try RustCore.effect(mosaic, area: area, .blur(radius: UInt32(max(3, level / 4))))
             }
-            if style.contains("blur") {
-                return try RustCore.effect(crop, area: area, .blur(radius: UInt32(radius >= 1 && radius <= 64 ? radius : max(3, level / 3))))
-            }
-            if style.contains("pixel") {
-                return try RustCore.effect(crop, area: area, .mosaic(cell: UInt32(radius >= 1 && radius <= 64 ? radius : max(4, level / 2)), seed: 0))
-            }
-            return try RustCore.effect(crop, area: area, .blackout)
+            let effect: RustCore.Effect = mark.concealEffect == .blur ? .blur(radius: strength) : .mosaic(cell: strength, seed: 0)
+            return try RustCore.effect(image, area: area, effect)
         } catch {
-            // The caller uses opaque black if it cannot render a redaction.
             return nil
         }
     }

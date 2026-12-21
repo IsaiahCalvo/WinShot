@@ -33,6 +33,56 @@ struct TextResult {
 enum TextRecognition {
     private static let requestLock = NSLock()
     private static var spareRequest: VNRecognizeTextRequest?
+    private static let concealQueue = DispatchQueue(label: "com.kalvoe.winshotx.conceal-ocr", qos: .userInitiated)
+    private static let tokens = try! NSRegularExpression(pattern: #"\S+"#)
+
+    static func textRects(in image: CGImage, region: CGRect) async throws -> [CGRect] {
+        try await withCheckedThrowingContinuation { continuation in
+            concealQueue.async {
+                continuation.resume(with: Result { try textRectsSync(in: image, region: region) })
+            }
+        }
+    }
+
+    static func textRectsSync(in image: CGImage, region: CGRect) throws -> [CGRect] {
+        let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let cropRect = region.integral.intersection(imageBounds)
+        guard !cropRect.isEmpty, let crop = image.cropping(to: cropRect) else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: crop).perform([request])
+        let clip = region.intersection(imageBounds)
+        var runs: [CGRect] = []
+        for observation in request.results ?? [] {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let string = candidate.string
+            let range = NSRange(string.startIndex..., in: string)
+            let ranges = tokens.matches(in: string, range: range).map(\.range)
+            for token in ranges.count > 1 ? ranges : [range] {
+                guard let span = Range(token, in: string), !span.isEmpty else { continue }
+                let box = (try? candidate.boundingBox(for: span))?.boundingBox ?? observation.boundingBox
+                var pixels = CGRect(x: cropRect.minX + box.minX * cropRect.width,
+                                    y: cropRect.minY + (1 - box.maxY) * cropRect.height,
+                                    width: box.width * cropRect.width, height: box.height * cropRect.height).integral
+                // Merge overlapping runs on a line before padding, so padding
+                // alone does not turn separate words into a single long box.
+                for index in runs.indices.reversed() {
+                    let other = runs[index]
+                    let overlap = other.intersection(pixels)
+                    if !overlap.isEmpty && overlap.height >= min(other.height, pixels.height) * 0.8 {
+                        pixels = pixels.union(runs.remove(at: index))
+                    }
+                }
+                runs.append(pixels)
+            }
+        }
+        return runs.compactMap { pixels in
+            let pad = min(4, max(1, ceil(pixels.height * 0.12)))
+            let padded = pixels.insetBy(dx: -pad, dy: -pad).intersection(clip)
+            return padded.isEmpty ? nil : padded.offsetBy(dx: -region.minX, dy: -region.minY)
+        }
+    }
 
     static let availableLanguages = (try? VNRecognizeTextRequest().supportedRecognitionLanguages()) ?? []
 
