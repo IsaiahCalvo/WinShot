@@ -54,6 +54,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var projectURL: URL?
     private let saveFolder: URL?
     private let report: (Error) -> Void
+    var captureRegion: ((@escaping (CGImage, Bool) throws -> Void) -> Void)?
+    var applyToCard: ((CGImage) -> Void)?
 
     final class EditorWindow: NSWindow {
         let scroller = NSScrollView()
@@ -333,7 +335,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         guard let index = openGroup else { return }
         if index == 4 {
             for (title, icon, action) in [
-                ("Add image", "AddImage", #selector(addImage)), ("Add capture", "AddCapture", #selector(addClipboardImage)),
+                ("Add image", "AddImage", #selector(addImage)), ("Add capture", "AddCapture", #selector(addCapture)),
                 ("Add background", "Background", #selector(background)),
                 ("Extract text", "ExtractText", #selector(selectText)),
                 ("Export before/after GIF", "Gif", #selector(exportGIF))
@@ -374,10 +376,23 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ commands: NSMenu) {
-        guard commands.items.count == 1 else { return }
+        while commands.items.count > 1 { commands.removeItem(at: 1) }
+        let swatches = NSMenu()
+        for hex in canvas.project.documentFields["macSwatches"] as? [String] ?? [] {
+            swatches.addItem(PropertyMenuItem(title: hex) { [weak self] in self?.applyColor(Renderer.color(hex)) })
+        }
+        if !swatches.items.isEmpty {
+            let item = NSMenuItem(title: "Sampled Colors", action: nil, keyEquivalent: "")
+            item.submenu = swatches
+            commands.addItem(item)
+        }
+        commands.addItem(withTitle: "Paste Image", action: #selector(addClipboardImage), keyEquivalent: "").target = self
+        if captureRegion != nil { commands.addItem(withTitle: "Add Capture…", action: #selector(addCapture), keyEquivalent: "").target = self }
+        if applyToCard != nil { commands.addItem(withTitle: "Apply to Quick Access", action: #selector(applyEdit), keyEquivalent: "").target = self }
         for (title, action) in [("Save project…", #selector(saveProject)), ("Background…", #selector(background)), ("Export Image…", #selector(exportPNG)),
                                 ("Irreversible Sanitized Export…", #selector(exportSanitized)),
                                 ("Before/After GIF…", #selector(exportGIF)), ("Pin", #selector(pinImage)),
+                                ("Insert Emoji…", #selector(insertEmoji)),
                                 ("Snap to Edges", #selector(toggleSnap)), ("Ruler", #selector(toggleRuler)),
                                 ("Crop Aspect…", #selector(cropAspect)), ("Counter Series…", #selector(counterSeries)),
                                 ("Annotation Style…", #selector(annotationStyle)), ("Lock or Unlock", #selector(toggleLock)),
@@ -575,6 +590,33 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func undo() { canvas.undoChange() }
     @objc private func redo() { canvas.redoChange() }
 
+    @objc private func insertEmoji() {
+        let alert = NSAlert()
+        alert.messageText = "Insert Emoji"
+        let field = NSTextField(string: "")
+        field.frame.size.width = 230
+        field.placeholderString = "Choose an emoji with Control–Command–Space"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Insert")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { canvas.insertEmoji(field.stringValue) }
+    }
+
+    @objc private func addCapture() {
+        guard let captureRegion else { addClipboardImage(); return }
+        captureRegion { [weak self] image, expand in
+            try self?.canvas.addCapture(image, expand: expand)
+        }
+    }
+
+    @objc private func applyEdit() {
+        do {
+            applyToCard?(try Renderer.flattened(canvas.project))
+            close()
+        } catch { report(error) }
+    }
+
     @objc private func addImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -717,6 +759,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let thickness = NSTextField(string: String(describing: values["thickness"] ?? 4))
         let opacity = NSTextField(string: String(Int((values["macOpacity"] as? Double ?? 1) * 100)))
         let size = NSTextField(string: String(describing: values["fontSize"] ?? 24))
+        let cloudIntensity = NSTextField(string: String(describing: values["cloudIntensity"] ?? 2))
         let text = NSTextField(string: values["text"] as? String ?? "")
         let borders = ["solid", "dashed", "dotted", "longDash", "dashDot", "cloud"]
         let border = NSPopUpButton()
@@ -726,34 +769,62 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let head = NSPopUpButton()
         head.addItems(withTitles: ["Solid Triangle", "Open V", "Open Triangle", "Circle", "Bar", "None"])
         head.selectItem(at: heads.firstIndex(of: values["head"] as? String ?? "") ?? 0)
-        let fills = ["None", "Quarter", "Solid"]
+        let fills = ["None", "Quarter", "Solid", "Hatch"]
         let fill = NSPopUpButton()
         fill.addItems(withTitles: fills)
         fill.selectItem(at: fills.firstIndex(of: values["fill"] as? String ?? "") ?? 0)
+        let family = NSTextField(string: values["fontFamily"] as? String ?? "")
+        family.placeholderString = "System font"
+        let fontColor = NSColorWell()
+        fontColor.color = Renderer.color(values["fontColor"] as? String ?? values["color"] as? String)
+        let horizontal = NSPopUpButton()
+        let vertical = NSPopUpButton()
+        horizontal.addItems(withTitles: ["Left", "Center", "Right"])
+        vertical.addItems(withTitles: ["Top", "Middle", "Bottom"])
+        horizontal.selectItem(withTitle: (values["align"] as? String ?? "left").capitalized)
+        vertical.selectItem(withTitle: (values["verticalAlign"] as? String ?? "top").capitalized)
+        let traits = [("Bold", "bold"), ("Italic", "italic"), ("Underline", "underline"), ("Strike", "strike")]
+        let traitButtons = traits.map { title, key in
+            let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+            button.state = values[key] as? Bool == true ? .on : .off
+            return button
+        }
         let smooth = NSButton(checkboxWithTitle: "Curve polyline segments", target: nil, action: nil)
         smooth.state = values["polylineCurved"] as? Bool == true ? .on : .off
         let stack = NSGridView(views: [
             [NSTextField(labelWithString: "Stroke width"), thickness],
             [NSTextField(labelWithString: "Opacity (%)"), opacity],
             [NSTextField(labelWithString: "Line style"), border],
+            [NSTextField(labelWithString: "Cloud bump size"), cloudIntensity],
             [NSTextField(labelWithString: "Arrowhead"), head],
             [NSTextField(labelWithString: "Shape fill"), fill],
             [NSTextField(labelWithString: "Font size"), size],
             [NSTextField(labelWithString: "Text or caption"), text],
+            [NSTextField(labelWithString: "Font family"), family],
+            [NSTextField(labelWithString: "Font color"), fontColor],
+            [NSTextField(labelWithString: "Horizontal"), horizontal],
+            [NSTextField(labelWithString: "Vertical"), vertical],
+            [NSView(), NSStackView(views: traitButtons)],
             [NSView(), smooth]
         ])
-        stack.frame = CGRect(x: 0, y: 0, width: 340, height: 235)
+        stack.frame = CGRect(x: 0, y: 0, width: 404, height: 410)
         alert.accessoryView = stack
         alert.addButton(withTitle: "Apply")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        canvas.setStyle([
+        var fields: [String: Any] = [
             "thickness": min(256, max(0.5, thickness.doubleValue)),
             "macOpacity": min(1, max(0.01, opacity.doubleValue / 100)),
+            "cloudIntensity": min(5, max(1, cloudIntensity.doubleValue)),
             "lineStyle": borders[border.indexOfSelectedItem], "head": heads[head.indexOfSelectedItem],
             "fill": fills[fill.indexOfSelectedItem], "fontSize": min(512, max(4, size.doubleValue)),
-            "polylineCurved": smooth.state == .on
-        ], text: text.stringValue)
+            "polylineCurved": smooth.state == .on,
+            "fontFamily": family.stringValue, "fontColor": Renderer.hex(fontColor.color),
+            "align": horizontal.titleOfSelectedItem?.lowercased() ?? "left",
+            "verticalAlign": vertical.titleOfSelectedItem?.lowercased() ?? "top"
+        ]
+        for ((_, key), button) in zip(traits, traitButtons) { fields[key] = button.state == .on }
+        canvas.setStyle(fields, text: text.stringValue)
     }
     @objc private func group() { canvas.groupSelection() }
     @objc private func ungroup() { canvas.groupSelection(clear: true) }

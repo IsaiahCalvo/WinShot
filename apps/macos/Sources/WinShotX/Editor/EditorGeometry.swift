@@ -14,7 +14,11 @@ extension Mark {
     }
 
     var bend: CGPoint? {
-        guard kind == "arrow" || kind == "curvedArrow", let a = points.first, let b = points.last else { return nil }
+        guard ["line", "arrow", "curvedArrow"].contains(kind), let a = points.first, let b = points.last else { return nil }
+        if fields["macBendThroughMidpoint"] as? Bool == true, let control = controlPoint {
+            return CGPoint(x: (a.x + b.x + 6 * control.x) / 8, y: (a.y + b.y + 6 * control.y) / 8)
+                .applying(transform)
+        }
         return (controlPoint ?? CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)).applying(transform)
     }
 
@@ -36,7 +40,7 @@ extension Mark {
         guard localBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p) else { return false }
         if kind == "rectangle", let rect, (fields["lineStyle"] as? String) != "cloud" {
             let reach = tolerance + max(0.5, number("thickness", default: 4)) / 2
-            let hasFill = fields["fillColor"] is String || ["Solid", "Quarter"].contains(fields["fill"] as? String ?? "")
+            let hasFill = fields["fillColor"] is String || ["Solid", "Quarter", "Hatch"].contains(fields["fill"] as? String ?? "")
             let interior = rect.insetBy(dx: reach, dy: reach)
             return rect.insetBy(dx: -reach, dy: -reach).contains(p) && (hasFill || interior.isEmpty || !interior.contains(p))
         }
