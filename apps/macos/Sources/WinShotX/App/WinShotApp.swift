@@ -4,7 +4,6 @@ import WinShotCoreBridge
 import AVFoundation
 import ScreenCaptureKit
 import UniformTypeIdentifiers
-import os
 import Carbon
 import ImageIO
 
@@ -48,35 +47,45 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         menu.addItem(withTitle: "WinShot X \(version)", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        add(.region, "Capture region", to: menu)
-        add(.window, "Capture window", to: menu)
-        add(.fullscreen, "Capture fullscreen", to: menu)
-        add(.previous, "Capture previous region", to: menu)
-        add(.timer, "Capture fullscreen (self-timer)", to: menu)
-        add(.allInOne, "All-in-one…", to: menu)
-        add(.measure, "Measure on screen", to: menu)
-        add(.color, "Pick screen color", to: menu)
+        add([
+            (.region, "Capture region"),
+            (.window, "Capture window"),
+            (.fullscreen, "Capture fullscreen"),
+            (.previous, "Capture previous region"),
+            (.timer, "Capture fullscreen (self-timer)"),
+            (.allInOne, "All-in-one…"),
+            (.measure, "Measure on screen"),
+            (.color, "Pick screen color")
+        ], to: menu)
         let more = NSMenu()
-        add(.windowBackground, "Capture window with background", to: more)
-        add(.display, "Capture display…", to: more)
-        add(.regionTimer, "Capture region (self-timer)", to: more)
-        add(.scrollHorizontal, "Horizontal scrolling capture", to: more)
-        add(.scrollUp, "Scrolling capture (upward)", to: more)
-        add(.clipboard, "Open clipboard image", to: more)
+        add([
+            (.windowBackground, "Capture window with background"),
+            (.display, "Capture display…"),
+            (.regionTimer, "Capture region (self-timer)"),
+            (.scrollHorizontal, "Horizontal scrolling capture"),
+            (.scrollUp, "Scrolling capture (upward)"),
+            (.clipboard, "Open clipboard image")
+        ], to: more)
         submenu("More ways to capture", more, to: menu)
         menu.addItem(.separator())
-        add(.record, "Record screen", to: menu)
-        add(.recordDisplay, "Record display…", to: menu)
+        add([
+            (.record, "Record screen"),
+            (.recordDisplay, "Record display…")
+        ], to: menu)
         if recorder != nil {
             menu.addItem(PropertyMenuItem(title: "Stop recording") { [weak self] in
                 if let self { finishRecord(discard: false, gif: recordingGIF) }
             })
         }
-        add(.ocr, "Capture text (OCR)", to: menu)
-        add(.scrolling, "Scrolling capture", to: menu)
+        add([
+            (.ocr, "Capture text (OCR)"),
+            (.scrolling, "Scrolling capture")
+        ], to: menu)
         menu.addItem(.separator())
-        add(.open, "Open image…", to: menu)
-        add(.restore, "Restore recently closed", to: menu)
+        add([
+            (.open, "Open image…"),
+            (.restore, "Restore recently closed")
+        ], to: menu)
         let pinned = NSMenu()
         pinned.addItem(PropertyMenuItem(title: "Pin an image…") { [weak self] in
             let dialog = NSOpenPanel()
@@ -85,9 +94,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
             if dialog.runModal() == .OK, let url = dialog.url, let bytes = try? Data(contentsOf: url),
                let image = Images.decode(bytes) { self?.pin(image) }
         })
-        add(.pin, "Pin last screenshot", to: pinned)
-        add(.togglePins, "Toggle pins visibility", to: pinned)
-        add(.closePins, "Close all pins", to: pinned)
+        add([
+            (.pin, "Pin last screenshot"),
+            (.togglePins, "Toggle pins visibility"),
+            (.closePins, "Close all pins")
+        ], to: pinned)
         let unlock = NSMenuItem(title: "Unlock pinned windows", action: #selector(unlockPins), keyEquivalent: "")
         unlock.target = self
         pinned.addItem(unlock)
@@ -112,8 +123,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
         submenu("Recent captures", recent, to: menu)
         if !settings.recentColors.isEmpty { submenu("Recent colors", recentColors(), to: menu) }
         menu.addItem(.separator())
-        add(.history, "History…", to: menu)
-        add(.settings, "Settings…", to: menu)
+        add([
+            (.history, "History…"),
+            (.settings, "Settings…")
+        ], to: menu)
         menu.addItem(.separator())
         menu.addItem(PropertyMenuItem(title: "About WinShot…") {
             NSApp.activate(ignoringOtherApps: true)
@@ -134,13 +147,17 @@ final class WinShotApp: NSObject, FeatureDelegate {
         return menu
     }
 
-    private func submenu(_ title: String, _ child: NSMenu, to menu: NSMenu) {
+    @inline(never) private func submenu(_ title: String, _ child: NSMenu, to menu: NSMenu) {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = child
         menu.addItem(item)
     }
 
-    private func add(_ command: Command, _ title: String, to menu: NSMenu) {
+    private func add(_ entries: [(Command, String)], to menu: NSMenu) {
+        for (command, title) in entries { add(command, title, to: menu) }
+    }
+
+    @inline(never) private func add(_ command: Command, _ title: String, to menu: NSMenu) {
         let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command
@@ -736,8 +753,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let alert = NSAlert()
         alert.messageText = "Add a backdrop to this capture"
         var applied = false
-        let composer = BackgroundComposer(project: project, apply: { fields in
-            project.backdrop = fields
+        let composer = BackgroundComposer(project: project, apply: { result in
+            project = result
             applied = true
         }, close: { NSApp.stopModal(withCode: applied ? .OK : .cancel) })
         alert.accessoryView = composer.view
@@ -773,11 +790,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
         return try handle.readToEnd().flatMap { Images.decode($0) }
     }
 
-    private func copy(_ image: CGImage) {
+    @inline(never) private func copy(_ image: CGImage) {
         do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
     }
 
-    private func save(_ image: CGImage, kind: String? = nil, foreground: CaptureForeground = .desktop) {
+    @inline(never) private func save(_ image: CGImage, kind: String? = nil, foreground: CaptureForeground = .desktop) {
         do { try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind, foreground: foreground) }
         catch { report(error) }
     }
@@ -809,7 +826,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func pin(_ image: CGImage) {
+    @inline(never) private func pin(_ image: CGImage) {
         let manager = pins ?? Pins()
         pins = manager
         manager.add(image, rounded: settings.pinRoundedCorners ?? true, shadow: settings.pinShadow ?? true,
@@ -846,7 +863,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func offerColor(_ color: ScreenColor) {
+    func offerColor(_ color: ScreenColor) {
         putString(color.hex)
         settings.recentColors.removeAll { $0 == color }
         settings.recentColors.insert(color, at: 0)
@@ -878,23 +895,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
             case "winshot":
                 let profile = startup.editorProfile
                 startup.editorProfile = nil
-                let loaded = OSAllocatedUnfairLock(uncheckedState: Optional<(Result<Project, Error>, [String: UInt64])>.none)
-                let trace = profile != nil
-                let load = DispatchWorkItem {
-                    var timings: [String: UInt64] = [:]
-                    let project = Result {
-                        try Project.read(url) { phase in
-                            if trace { timings[phase] = DispatchTime.now().uptimeNanoseconds }
-                        }
-                    }
-                    loaded.withLockUnchecked { $0 = (project, timings) }
-                }
-                DispatchQueue.global(qos: .userInitiated).async(execute: load)
-                let window = AnnotationEditor.makeWindow(url: url, profile: profile)
-                load.wait()
-                let (project, timings) = loaded.withLockUnchecked { $0! }
-                for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
-                showEditor(try project.get(), url: url, window: window, profile: profile)
+                // Read the project before creating the native window. A failed
+                // read has no window to clean up, and opening needs no worker wait.
+                let project = try Project.read(url) { profile?.mark($0) }
+                showEditor(project, url: url, profile: profile)
             case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, saveFolder: settings.saveFolder, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
@@ -927,7 +931,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                                                name: NSWindow.willCloseNotification, object: window)
     }
 
-    private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil,
+    @inline(never) private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil,
                             profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil) {
         var project = project
         if url == nil { project.documentFields["macPaddedCanvas"] = true }
@@ -935,7 +939,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       inverseArrow: settings.inverseArrow ?? false, smoothPencil: settings.smoothPencil ?? true,
-                                      saveFolder: settings.saveFolder,
+                                      saveFolder: settings.saveFolder, clipboard: pasteboard,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         editor.applyToCard = applyToCard
         editor.captureRegion = { [weak self, weak editor] receive in
@@ -966,7 +970,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         controller.showWindow(nil)
     }
 
-    private func report(_ error: Error) {
+    @inline(never) private func report(_ error: Error) {
         guard !(error is CancellationError) else { return }
         let alert = NSAlert(error: error)
         NSApp.activate(ignoringOtherApps: true)

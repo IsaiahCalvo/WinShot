@@ -40,7 +40,7 @@ func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas) -> NS
 }
 
 @MainActor
-final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelegate {
+final class QuickAccess: NSObject, NSWindowDelegate {
     private struct Card {
         let panel: NSPanel
         let screen: NSRect
@@ -117,13 +117,13 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelega
         panel.hasShadow = true
         panel.acceptsMouseMovedEvents = true
         let card = QuickAccessCard(frame: rect, light: light, showControls: !present)
-        let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL, delegate: self)
+        let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL)
         if backing.file != nil {
             imageView.onImageChanged = { image in
                 backing.file = try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))
             }
         }
-        func onImage(_ run: @escaping (CGImage) -> Void) -> () -> Void {
+        @inline(never) func onImage(_ run: @escaping (CGImage) -> Void) -> () -> Void {
             { [weak imageView] in
                 if let source = imageView?.source { run(source) }
             }
@@ -147,7 +147,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelega
         tint.autoresizingMask = [.width, .height]
         card.addSubview(tint)
         card.hoverViews = [tint]
-        func action(_ title: String, icon: String, rect: CGRect, run: @escaping () -> Void) {
+        @inline(never) func action(_ title: String, icon: String, rect: CGRect, run: @escaping () -> Void) {
             let button = ChromeButton(title, glyph: "quick-access-\(icon)", width: rect.width,
                                       height: rect.height, glyphOnly: title != "Copy", run: run)
             button.frame = rect
@@ -263,7 +263,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelega
         }
     }
 
-    private func scheduleTimeout(_ panel: NSPanel, hovering: Bool) {
+    @inline(never) private func scheduleTimeout(_ panel: NSPanel, hovering: Bool) {
         guard let index = cards.firstIndex(where: { $0.panel === panel }), cards[index].duration > 0 else { return }
         cards[index].timeout?.cancel()
         cards[index].timeout = nil
@@ -278,12 +278,13 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelega
         }
     }
 
-    private func positionCards() {
+    @inline(never) private func positionCards() {
         var heights: [String: [ScreenCorner: CGFloat]] = [:]
-        for card in cards {
+        for (index, card) in cards.enumerated() {
             let frame = card.screen
+            (card.panel.contentView as? QuickAccessCard)?.setStackCount(index == 0 ? cards.count : 1)
             let key = NSStringFromRect(frame)
-            let offset = heights[key]?[card.corner] ?? 16
+            let offset = min(heights[key]?[card.corner] ?? 16, max(0, frame.height - card.panel.frame.height - 16))
             card.panel.setFrameOrigin(card.corner.origin(in: frame, size: card.panel.frame.size, inset: 16,
                                                         verticalInset: offset))
             heights[key, default: [:]][card.corner] = offset + card.panel.frame.height + 12
@@ -358,18 +359,6 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelega
         if let panel = notification.object as? NSPanel { releaseCard(panel, remember: true) }
     }
 
-    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-        "WinShot Capture.png"
-    }
-
-    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
-                                         completionHandler: @escaping (Error?) -> Void) {
-        do {
-            guard let payload = provider.userInfo as? PromiseImage else { throw WinShotError.message("The capture is unavailable.") }
-            try Images.png(payload.image).write(to: url, options: .atomic)
-            completionHandler(nil)
-        } catch { completionHandler(error) }
-    }
 }
 
 private final class QuickAccessTint: NSView {
@@ -378,6 +367,20 @@ private final class QuickAccessTint: NSView {
 
 private final class QuickAccessCard: NSView {
     var hoverViews: [NSView] = []
+    private lazy var countLabel = ShippedChrome.label("", size: 11, weight: .semibold)
+
+    func setStackCount(_ count: Int) {
+        if count > 1 {
+            countLabel.stringValue = "\(count)"
+            countLabel.alignment = .center
+            countLabel.setAccessibilityLabel("\(count) captures")
+            countLabel.frame = CGRect(x: bounds.midX - 15, y: bounds.maxY - 28, width: 30, height: 18)
+            countLabel.wantsLayer = true
+            countLabel.layer?.backgroundColor = ShippedChrome.chrome.cgColor
+            countLabel.layer?.cornerRadius = 8
+            if countLabel.superview == nil { addSubview(countLabel) }
+        } else { countLabel.removeFromSuperview() }
+    }
     private var tracking: NSTrackingArea?
     private let showControls: Bool
     var onHover: ((Bool) -> Void)?
@@ -423,15 +426,37 @@ private final class QuickAccessCard: NSView {
     }
 }
 
-final class PromiseImage {
-    let image: CGImage
-    init(_ image: CGImage) { self.image = image }
+@MainActor
+final class ImageFilePromise: NSObject, NSFilePromiseProviderDelegate {
+    private static let shared = ImageFilePromise()
+    private struct Payload { let image: CGImage }
+
+    static func make(_ image: CGImage) -> NSFilePromiseProvider {
+        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: shared)
+        provider.userInfo = Payload(image: image)
+        return provider
+    }
+
+    static func preview(_ provider: NSFilePromiseProvider) -> NSImage? {
+        (provider.userInfo as? Payload).map { Images.appKit($0.image) }
+    }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        "WinShot Capture.png"
+    }
+
+    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                                         completionHandler: @escaping (Error?) -> Void) {
+        do {
+            guard let payload = provider.userInfo as? Payload else { throw WinShotError.message("The capture is unavailable.") }
+            try Images.png(payload.image).write(to: url, options: .atomic)
+            completionHandler(nil)
+        } catch { completionHandler(error) }
+    }
 }
 
 private final class PromiseThumbnail: NSImageView, NSDraggingSource {
-    private var payload: PromiseImage?
-    var source: CGImage? { payload?.image }
-    private weak var promiseDelegate: NSFilePromiseProviderDelegate?
+    private(set) var source: CGImage?
     private let previewSize: CGSize
     private let mediaURL: URL?
     private var original: NSImage?
@@ -439,18 +464,17 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     var onSuccessfulDrag: (() -> Void)?
     var onImageChanged: ((CGImage) -> Void)?
 
-    init(image: CGImage, displaySize: CGSize, mediaURL: URL?, delegate: NSFilePromiseProviderDelegate) {
+    init(image: CGImage, displaySize: CGSize, mediaURL: URL?) {
         previewSize = displaySize
         self.mediaURL = mediaURL
-        promiseDelegate = delegate
         super.init(frame: .zero)
         replaceImage(image)
         imageScaling = .scaleProportionallyUpOrDown
     }
 
     func replaceImage(_ image: CGImage) {
-        guard mediaURL == nil || payload == nil else { return }
-        payload = PromiseImage(image)
+        guard mediaURL == nil || source == nil else { return }
+        source = image
         original = nil
         frosted = nil
         let scale = min(1, previewSize.width * 2 / CGFloat(image.width), previewSize.height * 2 / CGFloat(image.height))
@@ -474,7 +498,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
         image = nil
         original = nil
         frosted = nil
-        payload = nil
+        source = nil
         layer?.contents = nil
         menu = nil
         onSuccessfulDrag = nil
@@ -482,7 +506,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     func setFrosted(_ hover: Bool) {
-        if hover, frosted == nil, let source = payload?.image {
+        if hover, frosted == nil, let source = source {
             let scale = min(previewSize.width / CGFloat(source.width), previewSize.height / CGFloat(source.height))
             let width = max(1, Int(CGFloat(source.width) * scale * 2))
             let height = max(1, Int(CGFloat(source.height) * scale * 2))
@@ -502,14 +526,8 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let promiseDelegate, let payload else { return }
-        let writer: NSPasteboardWriting
-        if let mediaURL { writer = mediaURL as NSURL }
-        else {
-            let promise = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: promiseDelegate)
-            promise.userInfo = payload
-            writer = promise
-        }
+        guard let source else { return }
+        let writer: NSPasteboardWriting = mediaURL.map { $0 as NSURL } ?? ImageFilePromise.make(source)
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
         beginDraggingSession(with: [item], event: event, source: self)

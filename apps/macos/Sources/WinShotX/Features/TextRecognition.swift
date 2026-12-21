@@ -60,25 +60,13 @@ enum TextRecognition {
         let imageBounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         let cropRect = region.integral.intersection(imageBounds)
         guard !cropRect.isEmpty, let crop = image.cropping(to: cropRect) else { return [] }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: crop).perform([request])
         let clip = region.intersection(imageBounds)
         var runs: [CGRect] = []
-        for observation in request.results ?? [] {
-            guard let candidate = observation.topCandidates(1).first else { continue }
-            let string = candidate.string
-            let range = NSRange(string.startIndex..., in: string)
-            let ranges = tokens.matches(in: string, range: range).map(\.range)
-            for token in ranges.count > 1 ? ranges : [range] {
-                guard let span = Range(token, in: string), !span.isEmpty else { continue }
-                let box = (try? candidate.boundingBox(for: span))?.boundingBox ?? observation.boundingBox
-                var pixels = CGRect(x: cropRect.minX + box.minX * cropRect.width,
-                                    y: cropRect.minY + (1 - box.maxY) * cropRect.height,
-                                    width: box.width * cropRect.width, height: box.height * cropRect.height).integral
-                // Merge overlapping runs on a line before padding, so padding
-                // alone does not turn separate words into a single long box.
+        let size = CGAffineTransform(scaleX: cropRect.width, y: cropRect.height)
+        for line in try words(crop) {
+            for word in line {
+                var pixels = word.bounds.applying(size).offsetBy(dx: cropRect.minX, dy: cropRect.minY).integral
+                // Merge overlapping runs before adding the safety margin.
                 for index in runs.indices.reversed() {
                     let other = runs[index]
                     let overlap = other.intersection(pixels)
@@ -114,6 +102,24 @@ enum TextRecognition {
         spareRequests = nil
         requestLock.unlock()
         return spare ?? Requests()
+    }
+
+    static func words(_ image: CGImage) throws -> [[RecognizedLine]] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let string = candidate.string
+            let range = NSRange(string.startIndex..., in: string)
+            return tokens.matches(in: string, range: range).compactMap { match in
+                guard let span = Range(match.range, in: string) else { return nil }
+                let box = (try? candidate.boundingBox(for: span))?.boundingBox ?? observation.boundingBox
+                return RecognizedLine(text: String(string[span]), bounds: CGRect(x: box.minX, y: 1 - box.maxY,
+                                      width: box.width, height: box.height), confidence: candidate.confidence)
+            }
+        }
     }
 
     private static func recognizedLines(_ request: VNRecognizeTextRequest) -> [RecognizedLine] {

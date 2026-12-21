@@ -3,7 +3,7 @@ import AppKit
 extension Mark {
     var origin: CGPoint { CGPoint(x: dx, y: dy) }
 
-    var transform: CGAffineTransform {
+    @inline(never) var transform: CGAffineTransform {
         let center = localBounds
         guard !center.isNull else { return .identity }
         return CGAffineTransform(translationX: center.midX + dx, y: center.midY + dy)
@@ -27,7 +27,7 @@ extension Mark {
         return CGPoint(x: center.x + size * 0.7 * cos(angle), y: center.y + size * 0.7 * sin(angle))
     }
 
-    var controlPoint: CGPoint? {
+    @inline(never) var controlPoint: CGPoint? {
         if kind == "curvedArrow", points.count >= 3 { return points[1] }
         if let values = fields["mid"] as? [CGFloat], values.count == 2, values.allSatisfy(\.isFinite) {
             return CGPoint(x: values[0], y: values[1])
@@ -35,7 +35,35 @@ extension Mark {
         return nil
     }
 
-    func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
+    @inline(never) var curve: [PolylineSegment] {
+        guard kind == "polyline", fields["polylineCurved"] as? Bool == true else { return [] }
+        let vertices = points
+        let controls = fields["polylineCurveControls"] as? [[String: NSNumber]] ?? []
+        return vertices.dropLast().indices.map { i in
+            let a = vertices[i], b = vertices[i + 1]
+            let left = vertices[max(0, i - 1)]
+            let right = vertices[min(i + 2, vertices.count - 1)]
+            let c = i < controls.count ? controls[i] : [:]
+            func component(_ key: String) -> CGFloat? {
+                guard let n = c[key]?.doubleValue, n.isFinite, abs(n) < 1_000_000 else { return nil }
+                return CGFloat(n)
+            }
+            return PolylineSegment(a: a, b: b,
+                out: CGPoint(x: a.x + (component("outX") ?? (b.x - left.x) / 6),
+                             y: a.y + (component("outY") ?? (b.y - left.y) / 6)),
+                incoming: CGPoint(x: b.x + (component("inX") ?? (a.x - right.x) / 6),
+                                  y: b.y + (component("inY") ?? (a.y - right.y) / 6)))
+        }
+    }
+
+    mutating func setCurve(_ segments: [PolylineSegment]) {
+        fields["polylineCurveControls"] = segments.map {
+            ["outX": $0.out.x - $0.a.x, "outY": $0.out.y - $0.a.y,
+             "inX": $0.incoming.x - $0.b.x, "inY": $0.incoming.y - $0.b.y]
+        }
+    }
+
+    @inline(never) func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         let p = point.applying(transform.inverted())
         guard localBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p) else { return false }
         if kind == "rectangle", let rect, (fields["lineStyle"] as? String) != "cloud" {
@@ -45,6 +73,15 @@ extension Mark {
             return rect.insetBy(dx: -reach, dy: -reach).contains(p) && (hasFill || interior.isEmpty || !interior.contains(p))
         }
         if rect != nil || kind == "step" || kind == "text" || kind == "emoji" || kind == "polygon" { return true }
+        let segments = curve
+        if let first = segments.first {
+            let path = CGMutablePath()
+            path.move(to: first.a)
+            for c in segments { path.addCurve(to: c.b, control1: c.out, control2: c.incoming) }
+            let hit = path.copy(strokingWithWidth: 2 * tolerance + max(0.5, number("thickness", default: 4)),
+                                lineCap: .round, lineJoin: .round, miterLimit: 1)
+            return NSBezierPath(cgPath: hit).contains(p)
+        }
         var path = points
         if let control = controlPoint, let a = points.first, let b = points.last {
             path = (0...20).map { index -> CGPoint in
@@ -67,7 +104,7 @@ extension Mark {
         }
     }
 
-    mutating func scale(from anchor: CGPoint, x: CGFloat, y: CGFloat) {
+    @inline(never) mutating func scale(from anchor: CGPoint, x: CGFloat, y: CGFloat) {
         let localAnchor = anchor.applying(transform.inverted())
         func apply(_ p: CGPoint) -> CGPoint {
             CGPoint(x: localAnchor.x + (p.x - localAnchor.x) * x, y: localAnchor.y + (p.y - localAnchor.y) * y)
@@ -78,6 +115,11 @@ extension Mark {
             self.textRects = textRects.map { $0.applying(CGAffineTransform(scaleX: x, y: y)) }
         }
         if let mid = controlPoint, kind != "curvedArrow" { fields["mid"] = Mark.point(apply(mid)) }
+        let segments = curve
+        if !segments.isEmpty {
+            setCurve(segments.map { PolylineSegment(a: apply($0.a), b: apply($0.b),
+                                                   out: apply($0.out), incoming: apply($0.incoming)) })
+        }
         if !points.isEmpty { fields["points"] = points.map { Mark.point(apply($0)) } }
         if kind == "text" || kind == "callout" || kind == "emoji" {
             fields["fontSize"] = max(4, min(512, number("fontSize", default: 24) * min(x, y)))
@@ -133,7 +175,7 @@ extension Mark {
 }
 
 enum EditorGeometry {
-    static func area(_ a: CGPoint, _ b: CGPoint) -> CGRect {
+    @inline(never) static func area(_ a: CGPoint, _ b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
@@ -260,5 +302,20 @@ extension EditorGeometry {
         var transform = mark.transform
         guard let outline = shape.copy(using: &transform) else { return false }
         return crossing ? loop.intersects(outline, using: .winding) : outline.subtracting(loop, using: .winding).isEmpty
+    }
+}
+
+struct PolylineSegment {
+    var a, b, out, incoming: CGPoint
+
+    func split(at t: CGFloat) -> (PolylineSegment, PolylineSegment) {
+        func mix(_ p: CGPoint, _ q: CGPoint) -> CGPoint {
+            CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
+        }
+        let first = mix(a, out), middle = mix(out, incoming), last = mix(incoming, b)
+        let left = mix(first, middle), right = mix(middle, last)
+        let center = mix(left, right)
+        return (PolylineSegment(a: a, b: center, out: first, incoming: left),
+                PolylineSegment(a: center, b: b, out: right, incoming: last))
     }
 }

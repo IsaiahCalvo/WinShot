@@ -31,15 +31,15 @@ enum ConcealMode: String, CaseIterable {
 struct Mark {
     var fields: [String: Any]
 
-    var kind: String { fields["type"] as? String ?? "" }
-    var points: [CGPoint] {
+    @inline(never) var kind: String { fields["type"] as? String ?? "" }
+    @inline(never) var points: [CGPoint] {
         (fields["points"] as? [[NSNumber]] ?? []).compactMap { pair in
             let values = pair.map { CGFloat($0.doubleValue) }
             guard values.count == 2, values.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
             return CGPoint(x: values[0], y: values[1])
         }
     }
-    var rect: CGRect? {
+    @inline(never) var rect: CGRect? {
         guard let raw = fields["rect"] as? [NSNumber] else { return nil }
         let a = raw.map { CGFloat($0.doubleValue) }
         guard a.count == 4, a.allSatisfy({ $0.isFinite && abs($0) < 1_000_000 }) else { return nil }
@@ -47,12 +47,15 @@ struct Mark {
     }
     var dx: CGFloat { number("tx") }
     var dy: CGFloat { number("ty") }
-    var bounds: CGRect { localBounds.isNull ? .null : localBounds.applying(transform) }
+    @inline(never) var bounds: CGRect { localBounds.isNull ? .null : localBounds.applying(transform) }
 
-    var localBounds: CGRect {
+    @inline(never) var localBounds: CGRect {
         let line = max(0.5, number("thickness", default: 4))
         let inset = (kind == "rectangle" && fields["lineStyle"] as? String == "cloud" ? 20 : 0) + line / 2 + 1
-        let vertices = points + (controlPoint.map { [$0] } ?? [])
+        var vertices = points + (controlPoint.map { [$0] } ?? [])
+        if kind == "polyline" {
+            for segment in curve { vertices += [segment.out, segment.incoming] }
+        }
         let vertexBounds = vertices.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
         if let rect {
             switch kind {
@@ -140,19 +143,19 @@ struct Mark {
         return CGRect(x: left, y: top, width: ceil(snap(rect.maxX)) - left, height: ceil(snap(rect.maxY)) - top)
     }
 
-    func number(_ key: String, default fallback: CGFloat = 0) -> CGFloat {
+    @inline(never) func number(_ key: String, default fallback: CGFloat = 0) -> CGFloat {
         guard let value = fields[key] as? NSNumber else { return fallback }
         let number = CGFloat(value.doubleValue)
         return number.isFinite && abs(number) < 1_000_000 ? number : fallback
     }
 
-    mutating func shift(_ x: CGFloat, _ y: CGFloat) {
+    @inline(never) mutating func shift(_ x: CGFloat, _ y: CGFloat) {
         fields["tx"] = dx + x
         fields["ty"] = dy + y
     }
 
-    static func point(_ point: CGPoint) -> [CGFloat] { [point.x, point.y] }
-    static func rectangle(_ rect: CGRect) -> [CGFloat] { [rect.minX, rect.minY, rect.width, rect.height] }
+    @inline(never) static func point(_ point: CGPoint) -> [CGFloat] { [point.x, point.y] }
+    @inline(never) static func rectangle(_ rect: CGRect) -> [CGFloat] { [rect.minX, rect.minY, rect.width, rect.height] }
 }
 
 struct Project {
@@ -161,10 +164,23 @@ struct Project {
     var images: [Int: CGImage] = [:]
     var backdrop: [String: Any]?
     var documentFields: [String: Any] = [:]
-    var sourceBounds: CGRect { CGRect(x: 0, y: 0, width: source.width, height: source.height) }
+    @inline(never) var sourceBounds: CGRect { CGRect(x: 0, y: 0, width: source.width, height: source.height) }
     var hasPendingConcealText: Bool { marks.contains { $0.textOnly && $0.textRects == nil } }
 
     private static let badFile = WinShotError.message("The WinShot project is incomplete, invalid or too large.")
+
+    mutating func applyBackdrop(_ fields: [String: Any]?, wallpaper: CGImage?) {
+        if let index = backdrop?["wallpaper"] as? Int,
+           !marks.contains(where: { $0.fields["image"] as? Int == index }) {
+            images.removeValue(forKey: index)
+        }
+        backdrop = fields
+        backdrop?.removeValue(forKey: "wallpaper")
+        if let wallpaper, let index = (0..<1024).first(where: { images[$0] == nil }) {
+            images[index] = wallpaper
+            backdrop?["wallpaper"] = index
+        }
+    }
 
     func makeRustProject() throws -> RustProject {
         let rust = try RustProject(image: source)

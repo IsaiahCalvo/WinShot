@@ -147,8 +147,20 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         }
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        window.center()
+        let saved = store.load("history-window.json", fallback: CGRect.null)
+        if saved.isNull { window.center() }
+        if let visible = NSScreen.screens.first(where: { $0.visibleFrame.intersects(saved) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame, !saved.isNull {
+            window.setFrame(Self.fit(saved, in: visible), display: false)
+        }
         reload()
+    }
+
+    static func fit(_ frame: CGRect, in screen: CGRect) -> CGRect {
+        let width = min(screen.width, max(720, frame.width))
+        let height = min(screen.height, max(480, frame.height))
+        return CGRect(x: min(screen.maxX - width, max(screen.minX, frame.minX)),
+                      y: min(screen.maxY - height, max(screen.minY, frame.minY)), width: width, height: height)
     }
 
     private weak var selectionButton: ChromeButton?
@@ -163,7 +175,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         "\(item.ext.uppercased()) · \(item.date.formatted(date: .abbreviated, time: .shortened))"
     }
 
-    private func reload() {
+    @inline(never) private func reload() {
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = store.load("history.json", fallback: [HistoryItem]()).filter { item in
             let type = item.ext == "mp4" ? 3 : item.ext == "gif" ? 4 : item.kind == "scrolling" ? 2 : 1
@@ -180,10 +192,13 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         updateStatus()
     }
 
-    private func updateStatus() {
+    @inline(never) private func updateStatus() {
         let count = selection.count
         let total = "\(matchedCount) captures"
-        status.stringValue = selectMode ? "\(count) selected · \(total)" : total
+        if selectMode { status.stringValue = "\(count) selected · \(total)" }
+        else if matchedCount == 0 {
+            status.stringValue = search.stringValue.isEmpty && filter == 0 ? "No captures yet" : "No matching captures"
+        } else { status.stringValue = total }
         for (index, button) in bulkButtons.enumerated() { button.isEnabled = index == 0 ? !items.isEmpty : count > 0 }
     }
 
@@ -311,6 +326,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             self.previewPanel = nil
             IdleMemory.schedule()
         } else {
+            if let window { try? store.write(window.frame, as: "history-window.json") }
             previewPanel?.close()
             thumbnails.removeAllObjects()
         }
