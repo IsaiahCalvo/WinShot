@@ -107,7 +107,10 @@ def assess(checkpoint, proposed):
             if new is None:
                 missing.append(f"{check}: validated measurement missing")
                 continue
-            if (not live.compatible(new, old, current["environment"], prior["environment"])
+            # Match the scorecard's same-machine rule for macOS bundle sizes.
+            different_mac_bundle = (platform == "macos" and old["profile"] == "macos-app-bundle-logical"
+                                    and current["environment"] != prior["environment"])
+            if (different_mac_bundle or not live.compatible(new, old, current["environment"], prior["environment"])
                     or old.get("attempts") != new.get("attempts")):
                 missing.append(f"{check}: environment, workload or sample counts differ")
                 continue

@@ -19,6 +19,10 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Build | Measured result |
 | --- | --- |
+| Native Windows Round 10, Dell XPS | 145/380 contract checks, 57/57 deterministic fixtures, and 193/193 Rust-linked self-tests. The linked build reaches input readiness in a median of 78.17 ms and encodes the 4K60 H.264/AAC fixture at 72.35 fps with zero drops. |
+| macOS Round 10, M3 | 215/380 contract checks, 57/57 deterministic fixtures, and 231 of 245 XCTests passed with 14 skipped. Warm OCR takes a median of 35.68 ms. The saved CleanShot X reference uses 18.16× the settled footprint. |
+| macOS Round 10, M4 | In 50 alternating pairs per size, Apple Screenshot takes 5.54× as long to capture and save a 1080p PNG and 8.70× as long for an 800 × 600 region, using medians. The ad hoc signed build uses 10.20 MiB at 30 seconds idle. |
+| Shared Rust core, Round 10 | The accepted checkpoint holds at 102/102 contract checks. The integrated Dell workspace passes 129/129 release tests and 86/86 shared fixtures. |
 | Native Windows Round 9, Dell XPS | 114/380 contract checks, 57/57 deterministic fixtures, and 163/163 Rust-linked self-tests. The Rust-linked build uses 6.156 MiB of idle private memory and encodes the 4K60 H.264/AAC fixture at 78.42 fps with zero drops. |
 | macOS Round 9, M3 | 177/380 contract checks, 57/57 deterministic fixtures, and 207/208 XCTests with one skipped. Warm OCR takes a median of 37.50 ms. CleanShot X uses 16.10× the settled physical footprint in the simultaneous run. |
 | macOS Round 9, M4 | In 50 alternating pairs per size, Apple Screenshot takes 5.30× as long to capture and save a 1080p PNG and 8.56× as long for an 800 × 600 region, using medians. The ad hoc signed build uses 10.25 MiB at 30 seconds idle. |
@@ -33,7 +37,7 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 | Shared Rust core, Round 7 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and scroll stitching drops from 2.283 to 1.301 ms. The stripped Windows DLL is 581,120 bytes. |
 | macOS Round 7, M4 | The adaptive-PNG benchmark uses 50 timed pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. ARM64 Rust passes 117/117 tests. |
 
-Round 9 adds 14 Windows and 21 macOS contract passes. Both platforms pass all 57 deterministic fixtures. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md)
+Round 10 adds 31 Windows and 38 macOS contract passes. Both platforms pass all 57 deterministic fixtures. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md)
 
 ### Same-machine macOS comparisons
 

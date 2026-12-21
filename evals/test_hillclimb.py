@@ -101,6 +101,23 @@ class HillClimb(unittest.TestCase):
         checked = tracker.assess({"windows": candidate(0, 60)}, {"windows": candidate(1, 59)})
         self.assertEqual(len(checked["regressions"]), 2)
 
+    def test_macos_bundle_size_requires_the_same_environment(self):
+        size = {"value": 168331, "unit": "bytes", "statistic": "total", "direction": "lower",
+                "profile": "macos-app-bundle-logical", "valid": True, "evidence": "fixture"}
+
+        def bundle(environment, value):
+            metric = {**size, "value": value}
+            report = {"version": "fixture", "environment": environment, "sources": [], "metrics": {"size": metric}}
+            return {"macos": tracker.snapshot(report, {"expanded_size": {**metric, "value_exact": str(value)}})}
+
+        checkpoint = bundle("M4 probe", 168331)
+        different_rig = tracker.assess(checkpoint, bundle("M3 native", 2419868))
+        self.assertEqual(different_rig["regressions"], [])
+        self.assertEqual(len(different_rig["missing_evidence"]), 2)
+        same_rig = tracker.assess(checkpoint, bundle("M4 probe", 168332))
+        self.assertEqual(len(same_rig["regressions"]), 2)
+        self.assertEqual(same_rig["missing_evidence"], [])
+
     def test_discovery_loads_both_fixed_paths_and_candidates_directory(self):
         self.report("fixture", 10)
         self.rust.write_text(json.dumps({
@@ -182,10 +199,10 @@ class HillClimb(unittest.TestCase):
         inputs = self.inputs()
         score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, False)
         observations = score["candidate_observations"]
-        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "207")
-        self.assertEqual(observations["macos"]["xctests_total"]["value_exact"], "208")
-        self.assertEqual(observations["macos"]["expanded_size"]["value_exact"], "2355788")
-        self.assertEqual(observations["macos"]["allocated_size"]["value_exact"], "2367488")
+        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "231")
+        self.assertEqual(observations["macos"]["xctests_total"]["value_exact"], "245")
+        self.assertEqual(observations["macos"]["expanded_size"]["value_exact"], "2419868")
+        self.assertEqual(observations["macos"]["allocated_size"]["value_exact"], "2428928")
         self.assertEqual(observations["macos"]["shared_fixtures_passed"]["value_exact"], "86")
         self.assertEqual(observations["macos"]["rust_release_tests_passed"]["value_exact"], "127")
         self.assertEqual(observations["macos"]["rust_release_tests_total"]["value_exact"], "127")
@@ -202,9 +219,9 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(native_track_a["self_test_total_rust_linked_track_a_round7"]["value_exact"], "124")
         self.assertEqual(Fraction(native_track_a["inputs_ready_rust_linked_track_a_round7"]["value_exact"]),
                          Fraction("56.225"))
-        for build, passed in [("standalone", "112"), ("linked", "163")]:
-            self.assertEqual(observations["windows"][f"self_test_passed_{build}_round9"]["value_exact"], passed)
-            self.assertEqual(observations["windows"][f"self_test_total_{build}_round9"]["value_exact"], passed)
+        for build, passed in [("standalone", "142"), ("linked", "193")]:
+            self.assertEqual(observations["windows"][f"self_test_passed_{build}_round10"]["value_exact"], passed)
+            self.assertEqual(observations["windows"][f"self_test_total_{build}_round10"]["value_exact"], passed)
         rust = scorecard.read(scorecard.CANDIDATE_DIR / "rust-core.json")
         windows = scorecard.read(scorecard.CANDIDATE_DIR / "windows-native-wave4.json")
         release_tests = observations["rust"]["rust_release_tests_passed"]["value_exact"]
@@ -214,8 +231,10 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
         native_mapped = sum(feature["status"] == "pass" for feature in windows["features"].values())
-        self.assertEqual(native_mapped, 114)
-        for platform, passed, required in [("rust", 102, 102), ("macos", 177, 380), ("windows", 114, 380)]:
+        self.assertEqual(native_mapped, 145)
+        self.assertEqual(windows["round10_conformance"]["rust_workspace_release_tests"], 129)
+        self.assertEqual(windows["round10_conformance"]["shared_fixture_cases"], 86)
+        for platform, passed, required in [("rust", 102, 102), ("macos", 215, 380), ("windows", 145, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
         for platform, expected in [("windows", 57), ("macos", 57)]:
@@ -243,10 +262,15 @@ class HillClimb(unittest.TestCase):
         self.assertIn("fresh_full_1080p_median", observations["macos-m4-kernels"])
         comparisons = score["live_comparisons"]
         m4 = score["versions"]["candidate"]["macos-m4-matched"]
+        m4_round = scorecard.read(scorecard.CANDIDATE_DIR / "macos-m4-matched.json")["round_10_verification"]
+        live_tests = m4_round["verification"]["swift_release_live"]
+        self.assertEqual((live_tests["passed"], live_tests["skipped_by_test"], len(live_tests["excluded"]),
+                          live_tests["failed"]), (210, 1, 2, 0))
+        self.assertFalse(m4_round["acceptance"]["replaced_accepted_observations"])
         for peer, build, metric, ratio, status in [
-            ("cleanshot-x", "candidate", "expanded_size", 32.66, "pass"),
-            ("cleanshot-x", "candidate", "allocated_size", 32.67, "pass"),
-            ("cleanshot-x", "candidate", "idle_footprint", 18.08, "pass"),
+            ("cleanshot-x", "candidate", "expanded_size", 31.79, "pass"),
+            ("cleanshot-x", "candidate", "allocated_size", 31.84, "pass"),
+            ("cleanshot-x", "candidate", "idle_footprint", 18.16, "pass"),
             ("shottr", m4, "expanded_size", 3.47, "below-target"),
             ("shottr", m4, "executable_size", 54.12, "pass"),
             ("shottr", m4, "idle_footprint", 5.15, "below-target"),

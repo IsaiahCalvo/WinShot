@@ -46,6 +46,17 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 10 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks at the accepted checkpoint, with 129/129 release tests and 86/86 shared fixtures on the integrated Dell workspace. |
+| Dell XPS native Windows | 145/380 contract checks, 57/57 deterministic fixtures, and 193/193 Rust-linked self-tests. Median launch-to-inputs-ready is 78.17 ms. The 4K60 H.264/AAC fixture encodes at 72.35 fps with 5.65% CPU and zero dropped frames. |
+| MacBook Pro M3 | 215/380 contract checks and 57/57 deterministic fixtures. The default suite passes 231 of 245 XCTests with 14 skipped. Warm OCR takes a median of 35.68 ms. The saved CleanShot X reference uses 18.16× the settled footprint. |
+| Mac mini M4 | In 50 alternating pairs per size, Apple Screenshot takes 5.54× as long to capture and save a 1080p PNG and 8.70× as long for an 800 × 600 region, using medians. The 10.20 MiB idle sample comes from an ad hoc signed development build. |
+
+[Round 10 benchmark methods and limits](benchmarks.md#round-10)
+
 ### Hill-Climb Round 9 development benchmarks
 
 | Build | Recorded result |
