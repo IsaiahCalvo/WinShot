@@ -15,10 +15,13 @@ namespace ws {
 namespace {
 struct Result {
     HRESULT error{S_OK};
-    template<class Function> void Run(Function&& action) {
-        try { action(); }
+    __declspec(noinline) void Run(void (*callback)(void*), void* context) {
+        try { callback(context); }
         catch (HRESULT hr) { error = hr; }
         catch (...) { error = E_FAIL; }
+    }
+    template<class Function> void Run(Function action) {
+        Run([](void* context) { (*static_cast<Function*>(context))(); }, &action);
     }
     void Print(FILE* out, const char* name) const {
         fprintf(out, "\"%s\": {\"ok\": %s, \"hresult\": \"0x%08lx\"}", name,
@@ -587,6 +590,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CLR-004", [] { CheckColorRow(1); }},
         {"CLR-005", [] { CheckColorRow(2); }},
         {"CLR-006", [] { CheckColorRow(3); }},
+        {"CLR-007", TestDisplayP3},
         {"REC-003", CheckAspects},
         {"SCR-001", [] { CheckScroll(L"vertical", {29, 29, 26}); }},
         {"SCR-002", [] { CheckScroll(L"upward", {-27, -30, -27}); }},
@@ -605,9 +609,13 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
             CheckScroll(L"animated-sidebar", {31, 29, 26}, WINSHOT_VERTICAL, 84);
             CheckScroll(L"ambiguous-refusal", {0, 0}, WINSHOT_VERTICAL, 0, WINSHOT_AMBIGUOUS);
         }},
+        {"OCR-004", [] { TestOcrFormatting(false); }},
+        {"OCR-005", [] { TestOcrFormatting(true); }},
         {"OCR-006", CheckQr},
         {"EDT-065", CheckProjectArchive},
         {"EDT-067", CheckBlackout},
+        {"VID-003", [] { TestVideoRange(false); }},
+        {"VID-007", [] { TestVideoRange(true); }},
         {"GIF-002", [] { CheckGif(1, 3, false, {1,2,3}); CheckGif(3, 3, false, {3}); }},
         {"GIF-004", CheckGifSpeed},
         {"GIF-005", TestGifLoops},
@@ -649,10 +657,14 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-009",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,9,Action::Previous); TestPreviousRegion(); }},
         {"CFG-010",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,6,Action::All); }},
         {"CFG-011",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,8,Action::History); }},
+        {"CFG-014",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,10,Action::Measure); }},
         {"CFG-015",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,4,Action::Color); }},
         {"CFG-017",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,false); }},
         {"CFG-018",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,true); }},
         {"CFG-021",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,21); }},
+        {"CAP-022",[](ID3D11Device* device,PCWSTR){ TestMixedDpiGeometry(device); }},
+        {"CAP-023",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,false); }},
+        {"CFG-022",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,true); }},
         {"CFG-039",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,39); }},
         {"CFG-040",[](ID3D11Device*,PCWSTR report){ TestEditorTopmost(report); }},
         {"CFG-044",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,44); }},
@@ -670,6 +682,20 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-078",[](ID3D11Device*,PCWSTR report){ TestCardPlacement(report,true); }},
         {"CAP-005",[](ID3D11Device*,PCWSTR){ TestPreviousRegion(); }},
         {"CFG-100",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,100); }},
+        {"MSR-001",[](ID3D11Device* device,PCWSTR){ TestMeasurement(device,false); }},
+        {"MSR-004",[](ID3D11Device* device,PCWSTR){ TestMeasurement(device,true); }},
+        {"GIF-003",[](ID3D11Device*,PCWSTR report){ TestGifOutput(report,false); }},
+        {"GIF-008",[](ID3D11Device*,PCWSTR report){ TestGifOutput(report,true); }},
+        {"SET-008",[](ID3D11Device*,PCWSTR report){ TestFilenameTemplate(report); }},
+        {"OS-010",[](ID3D11Device*,PCWSTR report){ TestCaptureUri(report,false); }},
+        {"OS-011",[](ID3D11Device*,PCWSTR report){ TestCaptureUri(report,true); }},
+        {"EDT-033",[](ID3D11Device* device,PCWSTR){ TestEditorCrop(device); }},
+        {"EDT-035",[](ID3D11Device* device,PCWSTR){ TestEditorFlip(device); }},
+        {"EDT-036",[](ID3D11Device* device,PCWSTR){ TestEditorResize(device); }},
+        {"EDT-052",[](ID3D11Device*,PCWSTR){ TestMarkCommands(52); }},
+        {"EDT-053",[](ID3D11Device*,PCWSTR){ TestMarkCommands(53); }},
+        {"EDT-054",[](ID3D11Device*,PCWSTR){ TestMarkCommands(54); }},
+        {"EDT-056",[](ID3D11Device*,PCWSTR){ TestMarkCommands(56); }},
         {"EDT-001",[](ID3D11Device*,PCWSTR report){ TestEditorOpenFile(report); }},
         {"HIS-002",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,2); TestHistoryModel(); }},
         {"HIS-003",[](ID3D11Device*,PCWSTR report){ TestHistorySort(report); }},

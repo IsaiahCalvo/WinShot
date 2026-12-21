@@ -4153,6 +4153,36 @@
           "nb_read_packets": "94"
         }
       ]
+    },
+    "round8-rust-linked": {
+      "timestamp_utc": "2026-12-21T02:09:57.5704104Z",
+      "source": "apps/windows-native/bench-native.ps1 -NoPublish",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "out/MT-Size-Rust/WinShotX.Native.exe",
+        "bytes": 1506816,
+        "kib": 1471.5,
+        "mib": 1.437012,
+        "sha256": "b79df8a1d4c1bb154f744f9ee1fd330f8d7c69b2e346cd362a6b36ab3da78cd2"
+      },
+      "self_test_total": 147,
+      "self_test_passed": 147,
+      "self_test_exit_code": 0,
+      "fixture_dropped_frames": 0,
+      "measurement": "evals/candidates/windows-native-v8.json#/round8_measurement"
     }
   },
   "limitations": [
@@ -4860,6 +4890,123 @@
       "direction": "lower",
       "valid": true,
       "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "executable_size_rust_linked_round8": {
+      "value": 1506816,
+      "unit": "bytes",
+      "statistic": "total",
+      "profile": "windows-v8-rust-linked-x64-executable",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/build/bytes"
+    },
+    "idle_private_rust_linked_round8": {
+      "value": 6447104,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-v8-rust-linked-private-bytes-after-10s",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/idle/private_bytes"
+    },
+    "entry_to_hotkeys_ready_round8": {
+      "value": 3.9552,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-v8-rust-linked-entry-to-global-hotkeys",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/startup/phases_ms_from_entry/hotkeys_registered/median_ms"
+    },
+    "entry_to_inputs_ready_round8": {
+      "value": 4.0323,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-v8-rust-linked-entry-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_round8": {
+      "value": 66.1204,
+      "unit": "ms",
+      "statistic": "median",
+      "profile": "windows-v8-rust-linked-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/startup/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_p95_round8": {
+      "value": 80.1004,
+      "unit": "ms",
+      "statistic": "p95",
+      "profile": "windows-v8-rust-linked-launch-to-hotkeys-and-command-pipe",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/startup/inputs_ready/p95_ms"
+    },
+    "self_test_passed_rust_linked_round8": {
+      "value": 147,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-v8-rust-linked-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/self_test_passed"
+    },
+    "self_test_total_rust_linked_round8": {
+      "value": 147,
+      "unit": "checks",
+      "statistic": "count",
+      "profile": "windows-v8-rust-linked-headless-self-tests",
+      "direction": "higher",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/self_test_total"
+    },
+    "idle_working_set_rust_linked_round8": {
+      "value": 19730432,
+      "unit": "bytes",
+      "statistic": "sample",
+      "profile": "windows-v8-rust-linked-working_set_bytes",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/idle/working_set_bytes"
+    },
+    "idle_cpu_rust_linked_round8": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "sample",
+      "profile": "windows-v8-rust-linked-cpu_percent_of_one_core",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_round8": {
+      "value": 75.46,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-v8-rust-linked-hardware-fixture-h264-aac-fps-including-finalize",
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/self_test/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_round8": {
+      "value": 16.703,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-v8-rust-linked-hardware-fixture-h264-aac-mean-cpu",
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/self_test/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_dropped_frames_round8": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "profile": "windows-v8-rust-linked-hardware-fixture-dropped-video-frames",
+      "direction": "lower",
+      "valid": true,
+      "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/fixture_dropped_frames"
     }
   },
   "features": {
@@ -5258,5 +5405,123 @@
       "eval_type": "live-os-harness",
       "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test/checks/HIS-001"
     }
+  },
+  "round8_conformance": {
+    "status": "verified-pending-scorecard-integration",
+    "base_passed": 79,
+    "verified_with_round8": 100,
+    "required": 380,
+    "features": {
+      "CAP-022": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/overlay_dcomp.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-022"
+      },
+      "CAP-023": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/dxgi_capture.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-023"
+      },
+      "CLR-007": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CLR-007"
+      },
+      "EDT-033": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-033"
+      },
+      "EDT-035": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-035"
+      },
+      "EDT-036": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-036"
+      },
+      "EDT-052": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-052"
+      },
+      "EDT-053": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-053"
+      },
+      "EDT-054": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-054"
+      },
+      "EDT-056": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-056"
+      },
+      "GIF-003": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-003"
+      },
+      "GIF-008": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-008"
+      },
+      "MSR-001": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-001"
+      },
+      "MSR-004": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-004"
+      },
+      "OCR-004": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-004"
+      },
+      "OCR-005": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-005"
+      },
+      "OS-010": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-010"
+      },
+      "OS-011": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-011"
+      },
+      "SET-008": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/SET-008"
+      },
+      "VID-003": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-003"
+      },
+      "VID-007": {
+        "status": "pass",
+        "eval_type": "deterministic-fixture",
+        "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-007"
+      }
+    },
+    "settings_native_ini_checks": [
+      "CFG-014",
+      "CFG-022"
+    ],
+    "integration_note": "The shared regression suite pins the accepted Windows snapshot at 79 features. Promote the Round 8 rows with the shared regression expectations at integration."
   }
 }

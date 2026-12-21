@@ -208,7 +208,7 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
     Check(MFCreateSinkWriterFromURL(output.path.c_str(), nullptr, attributes.Get(), &writer));
     DWORD video{}, audio{};
     auto h264 = VideoType(MFVideoFormat_H264, w, h, fps);
-    Check(h264->SetUINT32(MF_MT_AVG_BITRATE, std::max(100000u, w * h * fps / 12)));
+    Check(h264->SetUINT32(MF_MT_AVG_BITRATE, VideoExportBitrate(w, h, fps)));
     Check(writer->AddStream(h264.Get(), &video));
     auto rgb = VideoType(MFVideoFormat_RGB32, w, h, fps);
     Check(rgb->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 4));
@@ -234,7 +234,7 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
         Check(MFCreateMediaType(&aac));
         Check(pcm->CopyAllItems(aac.Get()));
         Check(aac->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC));
-        Check(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000));
+        Check(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, VideoAudioBytesPerSecond));
         Check(aac->DeleteItem(MF_MT_AUDIO_BLOCK_ALIGNMENT));
         Check(writer->AddStream(aac.Get(), &audio));
         Check(writer->SetInputMediaType(audio, pcm.Get(), nullptr));

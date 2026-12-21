@@ -35,11 +35,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 else code = ws::RunFileEditor(edit ? argv[2] : editUri.c_str());
             }
         } else if (argc == 3 && wcscmp(argv[1], L"--probe-start") == 0) {
-            code = ws::RunTray(ws::Action::None, argv[2], true, entry);
+            code = ws::RunTray({}, argv[2], true, entry);
         } else if (argc == 4 && wcscmp(argv[1], L"--probe-forward") == 0) {
-            code = ws::RunTray(ws::ParseAction(argv[3]), argv[2], true);
+            code = ws::RunTray(ws::ParseCaptureCommand(argv[3]), argv[2], true);
         } else {
-            auto action = ws::ParseAction(argc < 2 ? L"" :
+            auto action = ws::ParseCaptureCommand(argc < 2 ? L"" :
                 (argc == 3 && wcscmp(argv[1], L"--action") == 0 ? argv[2] : argv[1]));
             code = ws::RunTray(action, nullptr, false);
         }

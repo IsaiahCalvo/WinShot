@@ -14,7 +14,7 @@
 namespace ws {
 namespace {
 constexpr const wchar_t* Fields[]{L"Capture region",L"Copy full desktop",L"Record region",L"Copy text",
-    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region"};
+    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region",L"Measure screen"};
 std::optional<Shortcut> ParseShortcut(std::wstring text) {
     std::erase_if(text, [](wchar_t c) { return std::iswspace(c); });
     std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){ return wchar_t(std::towupper(c)); });
@@ -69,6 +69,8 @@ const Option Options[]{
 };
 struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
 constexpr NumberSetting NewSettings[]{
+    {L"DownscaleHiDpi",&NativeSettings::downscaleHiDpi,0,1},
+    {L"OcrDetectLinks",&NativeSettings::ocrDetectLinks,0,1},
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
     {L"QuickScale",&NativeSettings::quickScale,75,150},
     {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
@@ -156,25 +158,91 @@ std::wstring ShortcutText(Shortcut shortcut) {
     else text += wchar_t(shortcut.key);
     return text;
 }
-std::wstring CaptureFilename(std::wstring_view pattern, std::wstring_view kind, std::wstring_view extension,
-    SYSTEMTIME time) {
+namespace {
+std::wstring SanitizeFilename(std::wstring text,size_t maximum) {
+    for (auto& c : text)
+        if (c<32 || std::wstring_view(L"<>:\"/\\|?*").find(c)!=std::wstring_view::npos) c=L'-';
+    const auto first=std::find_if_not(text.begin(),text.end(),[](wchar_t c) { return iswspace(c); });
+    text.erase(text.begin(),first);
+    if (text.size()>maximum) text.resize(maximum);
+    if (!text.empty() && text.back()>=0xd800 && text.back()<=0xdbff) text.pop_back();
+    while (!text.empty() && (iswspace(text.back()) || text.back()==L'.')) text.pop_back();
+    return text;
+}
+}
+std::wstring CaptureFilename(std::wstring_view pattern,std::wstring_view kind,std::wstring_view extension,
+    SYSTEMTIME time,unsigned* counter,PCWSTR app,PCWSTR title) {
     wchar_t date[16]{}, clock[16]{};
     swprintf_s(date,L"%04u-%02u-%02u",unsigned(time.wYear),unsigned(time.wMonth),unsigned(time.wDay));
     swprintf_s(clock,L"%02u.%02u.%02u",unsigned(time.wHour),unsigned(time.wMinute),unsigned(time.wSecond));
-    std::wstring result(pattern);
-    for (const auto& [token,value] : std::array<std::pair<std::wstring_view,std::wstring_view>,3>{
-        {{L"{kind}",kind},{L"{date}",date},{L"{time}",clock}}}) {
-        size_t offset{};
-        while (offset+token.size()<=result.size()) {
-            if (_wcsnicmp(result.c_str()+offset,token.data(),token.size())) { ++offset; continue; }
-            result.replace(offset,token.size(),value);
-            offset += value.size();
+    const auto fallback=std::wstring(L"WinShot ")+date+L" at "+clock;
+    const auto application=SanitizeFilename(app,60);
+    const auto windowTitle=SanitizeFilename(title,60);
+    const auto appName=application.empty() ? L"Desktop" : application.c_str();
+    std::wstring result;
+    bool counted=false;
+    const auto number=std::to_wstring(counter ? *counter : 1u);
+    const std::pair<std::wstring_view,std::wstring_view> tokens[]{
+        {L"{kind}",kind},{L"{date}",date},{L"{time}",clock},{L"{n}",number},
+        {L"{app}",appName},{L"{title}",windowTitle.empty() ? appName : windowTitle.c_str()}};
+    for (size_t i=0;i<pattern.size();) {
+        bool replaced=false;
+        if (pattern[i]==L'{') for (const auto& [token,value] : tokens) {
+            if (pattern.size()-i<token.size() || _wcsnicmp(pattern.data()+i,token.data(),token.size())) continue;
+            result.append(value);
+            counted|=token==L"{n}";
+            i+=token.size();
+            replaced=true;
+            break;
         }
+        if (!replaced) result+=pattern[i++];
     }
-    if (result.empty() || result.size() > 220 || result.find_first_of(L"<>:\"/\\|?*\r\n") != std::wstring::npos)
-        result = L"WinShot X";
-    result.append(extension);
-    return result;
+    if (counted && counter) ++*counter;
+    result=SanitizeFilename(std::move(result),220);
+    if (std::none_of(result.begin(),result.end(),[](wchar_t c) { return iswalnum(c); })) result=fallback;
+    return CaptureCollisionName(result,extension,1,false);
+}
+std::wstring CaptureCollisionName(std::wstring_view stem,std::wstring_view extension,unsigned index,bool explicitName) {
+    std::wstring filename(stem);
+    auto device=stem.substr(0,stem.find(L'.'));
+    while (!device.empty() && device.back()==L' ') device.remove_suffix(1);
+    const auto matches=[&](PCWSTR candidate) {
+        return device.size()==wcslen(candidate) && !_wcsnicmp(device.data(),candidate,device.size());
+    };
+    if (matches(L"CON") || matches(L"PRN") || matches(L"NUL") || matches(L"AUX") ||
+        (device.size()==4 && (!_wcsnicmp(device.data(),L"COM",3) || !_wcsnicmp(device.data(),L"LPT",3)) &&
+        std::wstring_view(L"123456789\u00b9\u00b2\u00b3").find(device[3])!=device.npos)) filename.insert(0,1,L'_');
+    if (index>1) filename+=(explicitName ? L" (" : L" ")+std::to_wstring(index)+(explicitName ? L")" : L"");
+    if (!extension.empty()) {
+        if (extension.front()!=L'.') filename+=L'.';
+        filename.append(extension);
+    }
+    return filename;
+}
+std::wstring SuggestCaptureName(const std::wstring& folder,std::wstring_view stem,std::wstring_view extension) {
+    for (UINT index=1;index<10000;++index) {
+        auto name=CaptureCollisionName(stem,extension,index,true);
+        if (folder.empty() || GetFileAttributesW((folder+L"\\"+name).c_str())==INVALID_FILE_ATTRIBUTES) return name;
+    }
+    Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    return {};
+}
+std::wstring CaptureFilenameForSave(std::wstring_view pattern,std::wstring_view kind,std::wstring_view extension,
+    SYSTEMTIME time,HWND foreground) {
+    static unsigned counter=1;
+    wchar_t app[32768]{},title[256]{};
+    if (foreground) {
+        GetWindowTextW(foreground,title,int(std::size(title)));
+        DWORD pid{};
+        GetWindowThreadProcessId(foreground,&pid);
+        Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
+        DWORD length=DWORD(std::size(app));
+        if (process) QueryFullProcessImageNameW(process.value,0,app,&length);
+    }
+    auto name=wcsrchr(app,L'\\');
+    name=name ? name+1 : app;
+    if (auto ext=wcsrchr(name,L'.')) *ext=L'\0';
+    return CaptureFilename(pattern,kind,extension,time,&counter,name,title);
 }
 void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings) {
     auto text = std::wstring(L"\uFEFF[Native]\r\nFolder=")+settings.folder+L"\r\nName="+settings.name+L"\r\n";

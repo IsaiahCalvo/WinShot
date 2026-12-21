@@ -4,6 +4,7 @@
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <cmath>
 
 namespace ws {
 namespace {
@@ -11,6 +12,7 @@ constexpr wchar_t ClassName[] = L"WinShotX.Native.Selector";
 struct Pane {
     HWND window{};
     RECT bounds{};
+    UINT dpi{96};
     Graphics graphics;
     ComPtr<IDXGISwapChain1> swap;
     ComPtr<IDCompositionDevice> compositor;
@@ -74,15 +76,23 @@ RECT DragHandles(RECT r, RECT bounds, POINT delta, int edge) {
     if (r.top == r.bottom) { if (r.bottom < bounds.bottom) ++r.bottom; else --r.top; }
     return r;
 }
-RECT Toolbar(RECT selected, RECT monitor) {
-    const LONG right = std::clamp(selected.right, monitor.left + ToolbarWidth + 8, monitor.right - 8);
-    LONG top = selected.bottom + 10;
-    if (top + 36 > monitor.bottom - 8) top = selected.top - 46;
-    top = std::clamp(top, monitor.top + 8, monitor.bottom - 44);
-    return {right - ToolbarWidth, top, right, top + 36};
+RECT MonitorPixels(RECT bounds,UINT dpi,D2D1_RECT_F logical) {
+    const auto edge=[dpi](float value) { return LONG(std::nearbyint(double(value)*dpi/96)); };
+    return {bounds.left+edge(logical.left),bounds.top+edge(logical.top),
+        bounds.left+edge(logical.right),bounds.top+edge(logical.bottom)};
+}
+RECT Toolbar(RECT selected,const Pane& pane) {
+    const auto monitor=pane.bounds;
+    const auto pixel=MonitorPixels({0,0,0,0},pane.dpi,{8,10,float(ToolbarWidth),36});
+    const auto margin=pixel.left, gap=pixel.top, width=pixel.right, height=pixel.bottom;
+    const LONG right=std::clamp(selected.right,monitor.left+width+margin,monitor.right-margin);
+    LONG top=selected.bottom+gap;
+    if (top+height>monitor.bottom-margin) top=selected.top-gap-height;
+    top=std::clamp(top,monitor.top+margin,monitor.bottom-margin-height);
+    return {right-width,top,right,top+height};
 }
 int ToolbarHit(RECT bar, POINT p) {
-    return PtInRect(&bar, p) ? int((p.x - bar.left) / ButtonWidth) : -1;
+    return PtInRect(&bar,p) ? int((p.x-bar.left)*std::size(Actions)/Width(bar)) : -1;
 }
 
 struct Selector {
@@ -188,16 +198,19 @@ struct Selector {
             swprintf_s(dimensions, L"   %ld × %ld px    X %ld   Y %ld", Width(selected), Height(selected),
                 selected.left, selected.top);
             g.Label(mode == Action::Color ? L"   Click to sample   ·   Esc to cancel" :
+                mode == Action::Measure ? L"   Drag from foreground to background to measure" :
                 HasArea(selected) ? dimensions : L"   Drag a region   ·   Click a window   ·   Esc to cancel", label);
         }
         RECT visibleBar{};
         if (IntersectRect(&visibleBar, &bar, &pane.bounds)) {
             const float bx = float(bar.left - pane.bounds.left), by = float(bar.top - pane.bounds.top);
-            g.Round({bx, by, bx + ToolbarWidth, by + 36}, 9, Panel);
+            const auto scale=float(Height(bar))/36;
+            const auto buttonWidth=float(Width(bar))/std::size(Actions);
+            g.Round({bx,by,bx+Width(bar),by+Height(bar)},9*scale,Panel);
             const int hovered = ToolbarHit(bar, point);
             for (int i = 0; i < int(std::size(Actions)); ++i) {
-                const float x0 = bx + i * ButtonWidth;
-                const D2D1_RECT_F r{x0+4, by+4, x0+ButtonWidth-4, by+32};
+                const float x0=bx+i*buttonWidth;
+                const D2D1_RECT_F r{x0+4*scale,by+4*scale,x0+buttonWidth-4*scale,by+32*scale};
                 g.Round(r,6,hovered == i ? ui::Accent : ui::Field);
                 g.Label(Labels[i], {r.left+8, r.top, r.right+3, r.bottom});
             }
@@ -231,9 +244,11 @@ struct Selector {
         bar = {};
         if (placed && !dragging && (mode == Action::Region || mode == Action::All || mode == Action::Window)) {
             const POINT corner{selected.right-1, selected.bottom-1};
-            for (const auto pane : panes) if (PtInRect(&pane->bounds, corner) &&
-                Width(pane->bounds) >= ToolbarWidth + 16 && Height(pane->bounds) >= 52) {
-                bar = Toolbar(selected, pane->bounds);
+            for (const auto pane : panes) {
+                if (!PtInRect(&pane->bounds,corner)) continue;
+                const auto required=MonitorPixels({0,0,0,0},pane->dpi,{0,0,float(ToolbarWidth+16),52});
+                if (Width(pane->bounds)>=required.right && Height(pane->bounds)>=required.bottom)
+                    bar=Toolbar(selected,*pane);
                 break;
             }
         }
@@ -275,13 +290,13 @@ struct Selector {
         dragging = false;
         placed = HasArea(selected);
         if (GetCapture() == hwnd) ReleaseCapture();
-        if (placed && !adjust && mode==Action::Region) Confirm(mode);
+        if (placed && (mode==Action::Measure || (!adjust && mode==Action::Region))) Confirm(mode);
         else Move(p);
     }
 
     void Confirm(Action action) {
         if (!HasArea(selected)) return;
-        result = {selected, action};
+        result = {selected,action,start,point};
         done = true;
     }
 
@@ -367,6 +382,7 @@ std::unique_ptr<Pane> CreatePane(Selector& state, Display& display) {
     auto result = std::make_unique<Pane>();
     auto& pane = *result;
     pane.bounds = display.bounds;
+    pane.dpi = display.dpi;
     const auto w = Width(pane.bounds), h = Height(pane.bounds);
     pane.window = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, ClassName, L"",
         WS_POPUP, pane.bounds.left, pane.bounds.top, w, h, nullptr, nullptr, GetModuleHandleW(nullptr), &state);
@@ -562,6 +578,38 @@ void TestSelectorGeometry() {
     if (moved.left != -500 || moved.bottom != 800 || Width(moved) != Width(box) ||
         DragTarget(box, {10,40}) != Top || DragTarget(box, {0,80}) != Inside) Check(E_FAIL);
 }
+void TestMixedDpiGeometry(ID3D11Device* device) {
+    const auto retina=MonitorPixels({-2880,-180,0,0},192,{12,15,52,35});
+    const RECT expectedRetina{-2856,-150,-2776,-110};
+    const auto windows=MonitorPixels({1920,-300,0,0},144,{8,14,44,36});
+    const RECT expectedWindows{1932,-279,1986,-246};
+    if (!EqualRect(&retina,&expectedRetina) || !EqualRect(&windows,&expectedWindows)) Check(E_FAIL);
+    Desktop desktop;
+    desktop.bounds={-4,-3,3,0};
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    for (const auto left : {true,false}) {
+        Display display;
+        display.bounds=left ? RECT{-4,-3,0,0} : RECT{0,-3,3,0};
+        display.dpi=left ? 192 : 144;
+        display.device=device;
+        display.context=context;
+        const auto width=Width(display.bounds);
+        display.snapshot=Texture(device,width,3,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_SHADER_RESOURCE);
+        const std::vector<uint32_t> pixels(size_t(width)*3,left ? 0xff0000ff : 0xffff0000);
+        context->UpdateSubresource(display.snapshot.Get(),0,nullptr,pixels.data(),UINT(width)*4,0);
+        desktop.displays.push_back(std::move(display));
+    }
+    const auto left=MonitorPixels(desktop.displays[0].bounds,192,{1,.5f,2,1.5f});
+    const auto right=MonitorPixels(desktop.displays[1].bounds,144,{0,2.0f/3,4.0f/3,2});
+    if (left.right!=right.left || left.top!=right.top || left.bottom!=right.bottom) Check(E_FAIL);
+    const auto crop=desktop.Crop({left.left,left.top,right.right,right.bottom});
+    if (crop.width!=4 || crop.height!=2) Check(E_FAIL);
+    for (size_t i=0;i<crop.pixels.size();i+=4) {
+        const bool blue=(i/4)%4<2;
+        if (crop.pixels[i]!=(blue ? 255 : 0) || crop.pixels[i+2]!=(blue ? 0 : 255)) Check(E_FAIL);
+    }
+}
 void TestSelectorNudge() {
     Selector state(Action::Region);
     state.bounds = {-100,-50,100,50};
@@ -601,7 +649,9 @@ void TestSelectorEdges() {
 }
 void TestSelectorActions() {
     const RECT monitor{-800,0,0,680}, selected{-300,526,-10,663};
-    const auto bar = Toolbar(selected, monitor);
+    Pane pane;
+    pane.bounds=monitor;
+    const auto bar=Toolbar(selected,pane);
     if (bar.bottom > selected.top || bar.left < monitor.left || ToolbarHit(bar, {bar.left-1,bar.top}) != -1) Check(E_FAIL);
     for (int i = 0; i < int(std::size(Actions)); ++i)
         if (ToolbarHit(bar, {bar.left + i*ButtonWidth + 5, bar.top+8}) != i) Check(E_FAIL);

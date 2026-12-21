@@ -3,6 +3,7 @@
 #include <wincodec.h>
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 
 namespace ws {
 namespace {
@@ -44,9 +45,49 @@ std::vector<Step> Timeline(UINT first, UINT last, UINT fps, bool reverse) {
 #endif
     return result;
 }
+unsigned RoundEven(double value) {
+    const auto whole=unsigned(value);
+    const auto fraction=value-whole;
+    return whole + (fraction>.5 || (fraction==.5 && whole%2));
+}
+Image GifTransform(const Image& image, GifOutput output) {
+    auto w=image.width, h=image.height;
+    if (output.aspect>0) {
+        if (w>h*output.aspect) w=std::max(1u,RoundEven(h*output.aspect));
+        else h=std::max(1u,RoundEven(w/output.aspect));
+    }
+    const auto left=(image.width-w)/2, top=(image.height-h)/2;
+    const auto width=std::max(1u,RoundEven(w*output.scale)), height=std::max(1u,RoundEven(h*output.scale));
+    Image resized{width,height,std::vector<BYTE>(size_t(width)*height*4)};
+    for (UINT y=0;y<height;++y) for (UINT x=0;x<width;++x)
+        memcpy(resized.pixels.data()+(size_t(y)*width+x)*4,
+            image.pixels.data()+(size_t(top+uint64_t(y)*h/height)*image.width+left+uint64_t(x)*w/width)*4,4);
+    return resized;
+}
+std::vector<BYTE> SelectPalette(IWICPalette* palette,IWICBitmap* bitmap,const Image& image,UINT limit) {
+    std::array<WICColor,256> colors{};
+    std::vector<BYTE> indices(image.pixels.size()/4);
+    UINT count{};
+    for (size_t i=0;i<indices.size();++i) {
+        const auto* p=image.pixels.data()+i*4;
+        const WICColor color=0xff000000u | (UINT(p[2])<<16) | (UINT(p[1])<<8) | p[0];
+        const auto end=colors.begin()+count;
+        const auto found=std::find(colors.begin(),end,color);
+        if (found==end) {
+            if (count==limit) {
+                Check(palette->InitializeFromBitmap(bitmap,limit,FALSE));
+                return {};
+            }
+            colors[count++]=color;
+        }
+        indices[i]=BYTE(found-colors.begin());
+    }
+    Check(palette->InitializeCustom(colors.data(),std::max(2u,count)));
+    return indices;
+}
 std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
-    const std::function<const Image&(UINT)>& imageAt) {
-    if (timeline.empty() || repeats > USHRT_MAX) Check(E_INVALIDARG);
+    const std::function<const Image&(UINT)>& imageAt, GifOutput outputOptions={}) {
+    if (timeline.empty() || repeats > USHRT_MAX || outputOptions.palette<2 || outputOptions.palette>256) Check(E_INVALIDARG);
     auto factory = Wic();
     ComPtr<IStream> stream;
     Check(CreateStreamOnHGlobal(nullptr, TRUE, &stream));
@@ -55,21 +96,20 @@ std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
     Check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
     ComPtr<IWICPalette> palette;
     Check(factory->CreatePalette(&palette));
-    Check(palette->InitializePredefined(WICBitmapPaletteTypeFixedHalftone256, FALSE));
-    Check(encoder->SetPalette(palette.Get()));
     for (const auto step : timeline) {
-        const auto& image = imageAt(step.index);
+        const auto& source=imageAt(step.index);
+        Image transformed;
+        if (outputOptions.aspect>0 || outputOptions.scale!=1) transformed=GifTransform(source,outputOptions);
+        const auto& image=transformed.pixels.empty() ? source : transformed;
         ComPtr<IWICBitmap> bitmap;
         Check(factory->CreateBitmapFromMemory(image.width, image.height, GUID_WICPixelFormat32bppBGRA,
             image.width * 4, static_cast<UINT>(image.pixels.size()), const_cast<BYTE*>(image.pixels.data()), &bitmap));
-        ComPtr<IWICFormatConverter> indexed;
-        Check(factory->CreateFormatConverter(&indexed));
-        Check(indexed->Initialize(bitmap.Get(), GUID_WICPixelFormat8bppIndexed, WICBitmapDitherTypeNone,
-            palette.Get(), 0, WICBitmapPaletteTypeCustom));
+        auto indices=SelectPalette(palette.Get(),bitmap.Get(),image,outputOptions.palette);
         ComPtr<IWICBitmapFrameEncode> frame;
         Check(encoder->CreateNewFrame(&frame, nullptr));
         Check(frame->Initialize(nullptr));
         Check(frame->SetSize(image.width, image.height));
+        Check(frame->SetPalette(palette.Get()));
         auto format = GUID_WICPixelFormat8bppIndexed;
         Check(frame->SetPixelFormat(&format));
         if (format != GUID_WICPixelFormat8bppIndexed) Check(E_FAIL);
@@ -79,7 +119,13 @@ std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
         delay.vt = VT_UI2;
         delay.uiVal = step.delay;
         Check(metadata->SetMetadataByName(L"/grctlext/Delay", &delay));
-        Check(frame->WriteSource(indexed.Get(), nullptr));
+        if (indices.empty()) {
+            ComPtr<IWICFormatConverter> indexed;
+            Check(factory->CreateFormatConverter(&indexed));
+            Check(indexed->Initialize(bitmap.Get(),GUID_WICPixelFormat8bppIndexed,WICBitmapDitherTypeNone,
+                palette.Get(),0,WICBitmapPaletteTypeCustom));
+            Check(frame->WriteSource(indexed.Get(),nullptr));
+        } else Check(frame->WritePixels(image.height,image.width,UINT(indices.size()),indices.data()));
         Check(frame->Commit());
     }
     Check(encoder->Commit());
@@ -160,11 +206,64 @@ void SaveGifFrames(const wchar_t* path, UINT count, UINT fps, const std::functio
     const auto bytes=EncodeGif(Timeline(0,count-1,fps,false),0,frame);
     WriteLocalFile(path,bytes.data(),bytes.size());
 }
-void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats) const {
+void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats, GifOutput output) const {
     if (last >= Count()) Check(E_INVALIDARG);
     const auto bytes = EncodeGif(Timeline(first, last, fps, pingPong), repeats,
-        [&](UINT index) -> const Image& { return state->images.at(index); });
+        [&](UINT index) -> const Image& { return state->images.at(index); },output);
     WriteLocalFile(path, bytes.data(), bytes.size());
+}
+
+void TestGifOutput(PCWSTR base,bool paletteTest) {
+    const auto path=std::wstring(base)+L".gif-output.gif";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    const auto verify=[&](const Image& input,GifOutput options,UINT maxPalette) {
+        const auto encode=[&] { return EncodeGif({{0,5}},1,[&](UINT) -> const Image& { return input; },options); };
+        const auto bytes=encode();
+        if (encode()!=bytes) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+        WriteLocalFile(path.c_str(),bytes.data(),bytes.size());
+        auto factory=Wic();
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICPalette> palette;
+        Check(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+        Check(decoder->GetFrame(0,&frame));
+        Check(factory->CreatePalette(&palette));
+        Check(frame->CopyPalette(palette.Get()));
+        UINT count{};
+        Check(palette->GetColorCount(&count));
+        if (count<2 || count>maxPalette || (count & (count-1))) Check(HRESULT_FROM_WIN32(ERROR_INVALID_INDEX));
+        return GifFile(path.c_str()).Frame(0);
+    };
+    if (paletteTest) {
+        const Image flat{5,1,{4,31,99,255,2,11,33,255,8,6,5,255,4,31,99,255,2,11,33,255}};
+        if (verify(flat,{},4).pixels!=flat.pixels) Check(HRESULT_FROM_WIN32(ERROR_BAD_FORMAT));
+        Image gradient{32,32,std::vector<BYTE>(32*32*4,255)};
+        for (UINT i=0;i<1024;++i) {
+            gradient.pixels[i*4]=BYTE(i%32*8);
+            gradient.pixels[i*4+1]=BYTE(i/32*8);
+            gradient.pixels[i*4+2]=100;
+        }
+        const auto high=verify(gradient,{},256);
+        const auto low=verify(gradient,{0,1,32},32);
+        if (high.pixels==low.pixels || high.width!=32 || high.height!=32 || low.width!=32 || low.height!=32) Check(E_FAIL);
+        unsigned totalError{};
+        for (size_t i=0;i<gradient.pixels.size();i+=4) {
+            if (abs(int(high.pixels[i+2])-100)>8) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+            totalError+=unsigned(abs(int(high.pixels[i])-gradient.pixels[i])+
+                abs(int(high.pixels[i+1])-gradient.pixels[i+1]));
+        }
+        if (totalError>12*2*1024) Check(HRESULT_FROM_WIN32(ERROR_INVALID_PIXEL_FORMAT));
+    } else {
+        Image input{203,101,std::vector<BYTE>(203*101*4,255)};
+        for (UINT y=0;y<input.height;++y) for (UINT x=0;x<input.width;++x)
+            input.pixels[(size_t(y)*input.width+x)*4]=x<51 ? 10 : x>=152 ? 20 : 30;
+        const auto crop=verify(input,{1,0.5},4);
+        if (crop.width!=50 || crop.height!=50) Check(HRESULT_FROM_WIN32(ERROR_BAD_LENGTH));
+        for (size_t i=0;i<crop.pixels.size();i+=4)
+            if (crop.pixels[i]!=30) Check(HRESULT_FROM_WIN32(ERROR_INVALID_PIXEL_FORMAT));
+        const auto native=verify(input,{},4);
+        if (native.width!=203 || native.height!=101 || native.pixels!=input.pixels) Check(E_FAIL);
+    }
 }
 
 void TestGifLoops() {

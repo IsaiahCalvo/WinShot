@@ -1,5 +1,7 @@
 #include "chrome.hpp"
 #include "settings.hpp"
+#include <cwctype>
+#include <iterator>
 #include <shellapi.h>
 #include <sddl.h>
 #include <roapi.h>
@@ -53,10 +55,11 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::Scroll,L"Scrolling capture", '6'},
     {Action::All,L"All-in-one\u2026", '7'}, {Action::Window,L"Capture window", '8'},
     {Action::History,L"History\u2026", 0}, {Action::Previous,L"Capture previous region",0},
+    {Action::Measure,L"Measure screen",0},
     {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0}};
 
 constexpr UINT MenuTitle=40;
-constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,0,12};
+constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,12,0,13};
 struct UserAcl {
     std::wstring sid;
     SECURITY_ATTRIBUTES attributes{sizeof(attributes)};
@@ -129,6 +132,8 @@ struct Tray {
     NativeSettings options;
     RECT previous{};
     HMENU menu{};
+    std::vector<std::pair<UINT_PTR,CaptureCommand>> scheduled;
+    UINT_PTR nextTimer{};
     ~Tray() {
         for (UINT i = 0; i < std::size(Commands); ++i)
             if (hotkeys[i]) UnregisterHotKey(nullptr, i + 1);
@@ -204,9 +209,20 @@ struct Tray {
         wcscpy_s(notice.szInfo, message);
         Shell_NotifyIconW(NIM_MODIFY, &notice);
     }
-    void Dispatch(Action action) {
+    void Dispatch(Action action) { Dispatch(CaptureCommand{action}); }
+    void Dispatch(CaptureCommand command) {
+        const auto action=command.action;
         if (action == Action::Exit) { quit = true; PostQuitMessage(0); return; }
         if (action == Action::None || busy || probe) return;
+        if (command.delay) {
+            const auto id = ++nextTimer;
+            const auto milliseconds = command.delay * 1000u;
+            command.delay = 0;
+            if (SetTimer(window,id,milliseconds,nullptr)) {
+                scheduled.emplace_back(id,command);
+            } else Error(L"Could not schedule the capture.");
+            return;
+        }
         busy = true;
         try {
             if (!apartment) {
@@ -248,6 +264,7 @@ struct Tray {
                 busy = false;
                 return;
             }
+            const auto foreground=GetForegroundWindow();
             const DesktopIcons icons(Settings().hideDesktopIcons);
             UINT wait{};
             if (!desktop) {
@@ -271,6 +288,7 @@ struct Tray {
                 selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds));
                 if (selection.action!=Action::None && action!=Action::Color) previous=selection.area;
             }
+            const auto screenshot=[&] { return desktop->Screenshot(selection.area,Settings().downscaleHiDpi!=0); };
             switch (selection.action) {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
@@ -280,19 +298,22 @@ struct Tray {
                 PresentColor(std::move(sample),window);
                 break;
             }
+            case Action::Measure: ShowMeasurement(window,*desktop,selection.start,selection.end); break;
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
-                const auto text = RecognizeCapture(desktop->Crop(selection.area));
-                if (text.empty()) Error(L"No text found in the selection.");
-                else CopyText(window, text);
+                if (!CopyOcrCapture(window,desktop->Crop(selection.area))) Error(L"No text found in the selection.");
                 break;
             }
             case Action::Copy:
-            case Action::Fullscreen: CopyImage(window, desktop->Crop(selection.area)); break;
-            case Action::Edit: Edit(desktop->Crop(selection.area)); break;
-            case Action::Save: SaveFlatImage(window, desktop->Crop(selection.area)); break;
-            case Action::Pin: Pin(desktop->Crop(selection.area)); break;
-            default: FinishScreenshot(window,desktop->Crop(selection.area)); break;
+                CopyImage(window,screenshot()); break;
+            case Action::Fullscreen:
+                if (!command.then) CopyImage(window,screenshot());
+                else FinishScreenshot(window,screenshot(),command.then,foreground);
+                break;
+            case Action::Edit: Edit(screenshot()); break;
+            case Action::Save: SaveFlatImage(window,screenshot()); break;
+            case Action::Pin: Pin(screenshot()); break;
+            default: FinishScreenshot(window,screenshot(),command.then,foreground); break;
             }
         } catch (...) {
             desktop.reset();
@@ -340,6 +361,17 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     if (!tray) return DefWindowProcW(hwnd, message, wp, lp);
+    if (message == WM_TIMER) {
+        const auto match = std::find_if(tray->scheduled.begin(),tray->scheduled.end(),
+            [wp](const auto& entry) { return entry.first == wp; });
+        if (match != tray->scheduled.end()) {
+            const auto command = match->second;
+            KillTimer(hwnd,wp);
+            tray->scheduled.erase(match);
+            tray->Dispatch(command);
+        }
+        return 0;
+    }
     if (message == TrayActionMessage) { tray->Dispatch(static_cast<Action>(wp)); return 0; }
     if (message == WM_HOTKEY && wp > 0 && wp <= std::size(Commands)) {
         tray->Dispatch(Commands[wp - 1].action);
@@ -409,13 +441,24 @@ std::wstring PipeName(const UserAcl& access, const wchar_t* probe) {
     return name;
 }
 
-bool Forward(const std::wstring& name, Action action) {
-    if (action == Action::None) return true;
+DWORD EncodeCommand(CaptureCommand command) {
+    return static_cast<DWORD>(command.action) | (command.then << 8) | (command.delay << 16);
+}
+CaptureCommand DecodeCommand(DWORD value) {
+    const auto action = static_cast<Action>(value & 255);
+    const auto then = (value >> 8) & 255;
+    const auto delay = value >> 16;
+    if ((action > Action::History && action != Action::Settings && action != Action::Previous && action != Action::Measure) ||
+        then > 31 || delay > 60) return {};
+    return {action,then,delay};
+}
+bool Forward(const std::wstring& name, CaptureCommand command) {
+    if (command.action == Action::None) return true;
     for (int attempt = 0; attempt < 5; ++attempt) {
         Handle pipe(CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr));
         if (pipe) {
             DWORD bytes{};
-            const auto value = static_cast<DWORD>(action);
+            const auto value = EncodeCommand(command);
             return WriteFile(pipe.value, &value, sizeof(value), &bytes, nullptr) && bytes == sizeof(value);
         }
         if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(name.c_str(), 100)) break;
@@ -450,28 +493,27 @@ struct PipeServer {
         if (error == ERROR_PIPE_CONNECTED) SetEvent(event.value);
         else if (error != ERROR_IO_PENDING) Check(HRESULT_FROM_WIN32(error));
     }
-    Action Receive() {
+    CaptureCommand Receive() {
         if (phase == Connect) {
             Reset(Read);
             command = 0;
             DWORD read{};
             if (ReadFile(pipe.value, &command, sizeof(command), &read, &operation)) {
                 SetEvent(event.value);
-                return Action::None;
+                return {};
             }
-            if (GetLastError() == ERROR_IO_PENDING) return Action::None;
+            if (GetLastError() == ERROR_IO_PENDING) return {};
         } else {
             DWORD read{};
             const bool received = GetOverlappedResult(pipe.value, &operation, &read, FALSE) &&
-                read == sizeof(command) && (command <= static_cast<DWORD>(Action::History) ||
-                command == static_cast<DWORD>(Action::Settings) || command == static_cast<DWORD>(Action::Previous));
+                read == sizeof(command);
             DisconnectNamedPipe(pipe.value);
             BeginConnect();
-            return received ? static_cast<Action>(command) : Action::None;
+            return received ? DecodeCommand(command) : CaptureCommand{};
         }
         DisconnectNamedPipe(pipe.value);
         BeginConnect();
-        return Action::None;
+        return {};
     }
 };
 }
@@ -512,28 +554,127 @@ Action ParseAction(std::wstring command) {
     if (command.starts_with(L"--")) command.erase(0, 2);
     if (command.ends_with(L"/")) command.pop_back();
     const std::pair<std::wstring_view, Action> actions[]{
-        {L"region",Action::Region},{L"window",Action::Window},{L"fullscreen",Action::Fullscreen},
+        {L"region",Action::Region},{L"capture-area",Action::Region},{L"window",Action::Window},{L"fullscreen",Action::Fullscreen},
         {L"all",Action::All},{L"all-in-one",Action::All},{L"ocr",Action::Ocr},
-        {L"record",Action::Record},{L"color",Action::Color},{L"scroll",Action::Scroll},
+        {L"measure",Action::Measure},{L"record",Action::Record},{L"color",Action::Color},{L"scroll",Action::Scroll},
         {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"previous",Action::Previous},{L"settings",Action::Settings}};
     for (const auto& [name, action] : actions) if (_wcsicmp(command.c_str(), name.data()) == 0) return action;
     if (!command.empty()) Check(E_INVALIDARG);
     return Action::None;
 }
 
-int RunTray(Action initial, const wchar_t* readyEvent, bool probe, Clock entry) {
+CaptureCommand ParseCaptureCommand(std::wstring command) {
+    if (_wcsnicmp(command.c_str(),L"winshot://",10)) return {ParseAction(std::move(command))};
+    std::wstring_view uri(command);
+    uri = uri.substr(0,uri.find(L'#'));
+    const auto question = uri.find(L'?');
+    CaptureCommand result{ParseAction(std::wstring(uri.substr(0,question)))};
+    if (question == uri.npos) return result;
+    auto query = uri.substr(question+1);
+    constexpr auto equal=[](std::wstring_view a,PCWSTR b) {
+        return a.size() == wcslen(b) && _wcsnicmp(a.data(),b,a.size()) == 0;
+    };
+    const auto trim=[](std::wstring_view value) {
+        while (!value.empty() && iswspace(value.front())) value.remove_prefix(1);
+        while (!value.empty() && iswspace(value.back())) value.remove_suffix(1);
+        return value;
+    };
+    const auto hex=[](wchar_t c) {
+        return c>=L'0' && c<=L'9' ? c-L'0' : c>=L'a' && c<=L'f' ? c-L'a'+10 :
+            c>=L'A' && c<=L'F' ? c-L'A'+10 : -1;
+    };
+    while (!query.empty()) {
+        const auto end=query.find_first_of(L"&;");
+        const auto field=query.substr(0,end);
+        query=end==query.npos ? std::wstring_view{} : query.substr(end+1);
+        const auto separator=field.find(L'=');
+        if (separator==field.npos) continue;
+        const auto key=trim(field.substr(0,separator));
+        const bool then=equal(key,L"then");
+        if (!then && !equal(key,L"delay") && !equal(key,L"delayed")) continue;
+        std::wstring value(trim(field.substr(separator+1)));
+        bool valid=true;
+        for (size_t i=0;i<value.size();++i) {
+            if (value[i]!=L'%') continue;
+            if (i+2>=value.size() || hex(value[i+1])<0 || hex(value[i+2])<0) { valid=false; break; }
+            value.replace(i,3,1,wchar_t(hex(value[i+1])*16+hex(value[i+2])));
+        }
+        if (!valid) continue;
+        if (then) {
+            unsigned mask{};
+            size_t start{};
+            for (size_t i=0;i<=value.size();++i) {
+                if (i<value.size() && value[i]!=L',' && value[i]!=L'+' && !iswspace(value[i])) continue;
+                const auto token=std::wstring_view(value).substr(start,i-start);
+                if (equal(token,L"copy")) mask|=PostCopy;
+                if (equal(token,L"save")) mask|=PostSave;
+                if (equal(token,L"edit") || equal(token,L"annotate")) mask|=PostEdit;
+                if (equal(token,L"pin")) mask|=PostPin;
+                if (equal(token,L"thumbnail") || equal(token,L"overlay")) mask|=PostCard;
+                start=i+1;
+            }
+            if (mask) result.then=mask;
+        } else {
+            unsigned seconds{};
+            bool digits=!value.empty();
+            for (const auto c : value) {
+                if (c<L'0' || c>L'9') { digits=false; break; }
+                seconds=std::min(60u,seconds*10+unsigned(c-L'0'));
+            }
+            result.delay=digits ? seconds : 0;
+        }
+    }
+    return result;
+}
+
+void TestCaptureUri(PCWSTR base,bool delay) {
+    const auto path=std::wstring(base)+L".uri.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    auto settings=DefaultSettings();
+    settings.screenshot={true,false,false,false};
+    WriteSettingsFile(path,settings);
+    const auto parse=[](PCWSTR query) {
+        const auto parsed=ParseCaptureCommand(std::wstring(L"WINSHOT://capture-area?")+query);
+        const auto decoded=DecodeCommand(EncodeCommand(parsed));
+        if (decoded.action!=Action::Region || decoded.then!=parsed.then || decoded.delay!=parsed.delay) Check(E_FAIL);
+        return decoded;
+    };
+    if (delay) {
+        for (const auto& [query,seconds] : std::initializer_list<std::pair<PCWSTR,unsigned>>{
+            {L"delayed=1",1},{L"DELAY=60",60},{L"delayed=99",60},{L"delayed=0",0},{L"delay=-2",0},
+            {L"delay=1.5",0},{L"delay=3#&delay=9",3},{L"future=4#?delayed=5",0},{L"future=delay%3D5",0}}) {
+            const auto command=parse(query);
+            if (command.delay!=seconds || command.then) Check(E_FAIL);
+        }
+    } else {
+        for (const auto& [query,mask] : std::initializer_list<std::pair<PCWSTR,unsigned>>{
+            {L"then=copy%2Csave+edit%20pin,THUMBNAIL,unknown",31},{L"then=annotate,overlay",PostEdit|PostCard},
+            {L"Then=save&then=unrecognized",PostSave},{L"then=unrecognized",0},{L"then=",0}}) {
+            const auto command=parse(query);
+            if (command.then!=mask || command.delay) Check(E_FAIL);
+            auto options=ReadSettingsFile(path);
+            ApplyCaptureOverride(options,command.then);
+            const std::array expected{bool((mask ? mask : PostCard)&PostCard),bool(mask&PostCopy),
+                bool(mask&PostSave),bool(mask&PostEdit)};
+            if (options.screenshot!=expected || bool(options.screenshotPin)!=bool(mask&PostPin)) Check(E_FAIL);
+        }
+    }
+    if (ReadSettingsFile(path).screenshot!=settings.screenshot || ReadSettingsFile(path).screenshotPin) Check(E_FAIL);
+}
+
+int RunTray(CaptureCommand initial, const wchar_t* readyEvent, bool probe, Clock entry) {
     StartupTrace trace{entry};
     trace.Mark(StartupTrace::Entry);
     trace.Mark(StartupTrace::EntrySinceProcessCreation);
     UserAcl access;
     const auto name = PipeName(access, readyEvent);
-    if (probe && initial != Action::None) return Forward(name, initial) ? 0 : 2;
+    if (probe && initial.action != Action::None) return Forward(name, initial) ? 0 : 2;
     auto handle = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, sizeof(DWORD), 0, &access.attributes);
     if (handle == INVALID_HANDLE_VALUE) return !probe && Forward(name, initial) ? 0 : 2;
     PipeServer server(handle);
     trace.Mark(StartupTrace::Pipe);
-    if (initial == Action::Exit) return 0;
+    if (initial.action == Action::Exit) return 0;
     Tray tray;
     tray.probe = probe;
     MSG initializeQueue{};

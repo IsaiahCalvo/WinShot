@@ -7,6 +7,9 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <algorithm>
+#include <cwctype>
+#include <shellapi.h>
+#include "rust_core.hpp"
 
 namespace ws {
 namespace {
@@ -20,9 +23,108 @@ std::vector<std::wstring> OcrLanguages() {
         tags.emplace_back(language.LanguageTag().c_str());
     return tags;
 }
+std::wstring OcrClipboardText(const std::vector<std::wstring>& lines,
+    const std::vector<std::wstring>& codes,bool join) {
+    std::wstring text;
+    for (size_t i=0;i<lines.size();++i) {
+        if (i) text+=join ? L' ' : L'\n';
+        text+=lines[i];
+    }
+    while (!text.empty() && iswspace(text.back())) text.pop_back();
+    text.erase(text.begin(),std::find_if_not(text.begin(),text.end(),[](wchar_t c) { return iswspace(c); }));
+    if (!text.empty() && !codes.empty()) text+=L"\n\n";
+    for (size_t i=0;i<codes.size();++i) {
+        if (i) text+=L'\n';
+        text+=codes[i];
+    }
+    return text;
+}
+std::vector<std::wstring_view> OcrLinks(std::wstring_view text,bool enabled) {
+    std::vector<std::wstring_view> links;
+    if (!enabled) return links;
+    for (size_t i=0;i<text.size();++i) {
+        if (text[i]!=L'h' && text[i]!=L'H') continue;
+        if (i && (iswalnum(text[i-1]) || std::wstring_view(L"_/@").find(text[i-1])!=text.npos)) continue;
+        auto span=text.substr(i);
+        const auto prefix=span.size()>=8 && !_wcsnicmp(span.data(),L"https://",8) ? 8u :
+            span.size()>=7 && !_wcsnicmp(span.data(),L"http://",7) ? 7u : 0u;
+        if (!prefix) continue;
+        const auto end=std::find_if(span.begin(),span.end(),[](wchar_t c) {
+            return iswspace(c) || std::wstring_view(L"<>\"\u201c\u201d").find(c)!=std::wstring_view::npos;
+        });
+        span=span.substr(0,end-span.begin());
+        while (span.size()>prefix) {
+            const auto c=span.back();
+            const auto open=c==L')' ? L'(' : c==L']' ? L'[' : c==L'}' ? L'{' : 0;
+            if (std::wstring_view(L".,;:!?'\u2019").find(c)==span.npos &&
+                (!open || std::count(span.begin(),span.end(),c)<=std::count(span.begin(),span.end(),open))) break;
+            span.remove_suffix(1);
+        }
+        auto host=span.substr(prefix);
+        host=host.substr(0,host.find_first_of(L"/?#"));
+        if (host.find_first_of(L"@\\%()")!=host.npos ||
+            std::none_of(host.begin(),host.end(),[](wchar_t c) { return iswalnum(c); })) continue;
+        links.push_back(span);
+        i+=span.size()-1;
+    }
+    return links;
+}
+bool CopyOcrCapture(HWND owner,const Image& image) {
+    const auto text=RecognizeCapture(image);
+    if (text.empty()) return false;
+    CopyText(owner,text);
+    const auto links=OcrLinks(text,Settings().ocrDetectLinks!=0);
+    if (links.empty()) return true;
+    const auto menu=CreatePopupMenu();
+    if (!menu) return true;
+    for (size_t i=0;i<links.size();++i) {
+        std::wstring label(links[i]);
+        for (size_t at=0;(at=label.find(L'&',at))!=label.npos;at+=2) label.insert(at,1,L'&');
+        AppendMenuW(menu,MF_STRING,i+1,label.c_str());
+    }
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    SetForegroundWindow(owner);
+    const auto picked=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,cursor.x,cursor.y,0,owner,nullptr);
+    DestroyMenu(menu);
+    PostMessageW(owner,WM_NULL,0,0);
+    if (picked && size_t(picked)<=links.size()) {
+        const auto link=std::wstring(links[picked-1]);
+        ShellExecuteW(owner,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    }
+    return true;
+}
+void TestOcrFormatting(bool links) {
+    const std::vector<std::wstring> lines{L"alpha",L"beta"},codes{L"https://example.com",L"asset-14"};
+    if (links) {
+        const std::wstring text=L"See (https://example.com/wiki/Example_(topic)). Then HTTP://example.org/a?q=1, or ftp://example.net.";
+        const auto ranges=OcrLinks(text,true);
+        if (ranges!=std::vector<std::wstring_view>{L"https://example.com/wiki/Example_(topic)",L"HTTP://example.org/a?q=1"} ||
+            std::wstring_view(ranges[0].data()+ranges[0].size(),ranges[1].data()-ranges[0].data()-ranges[0].size())!=L"). Then " ||
+            !OcrLinks(text,false).empty() || !OcrLinks(L"https://, javascript:alert(1)",true).empty()) Check(E_FAIL);
+    } else if (OcrClipboardText(lines,codes,false)!=L"alpha\nbeta\n\nhttps://example.com\nasset-14" ||
+        OcrClipboardText(lines,codes,true)!=L"alpha beta\n\nhttps://example.com\nasset-14" ||
+        OcrClipboardText({},codes,false)!=L"https://example.com\nasset-14" ||
+        OcrClipboardText(lines,{},false)!=L"alpha\nbeta" || !OcrClipboardText({},{},false).empty()) Check(E_FAIL);
+}
 std::wstring RecognizeCapture(const Image& image) {
     const auto& options=Settings();
-    return Recognize(image,options.ocrLanguage,options.ocrJoin!=0);
+    auto text=Recognize(image,options.ocrLanguage,options.ocrJoin!=0);
+#ifdef WINSHOT_USE_RUST_CORE
+    CoreBuffer payload;
+    winshot_rect bounds{};
+    if (winshot_qr_decode(CoreImage(image),0,&payload.value,&bounds)==WINSHOT_OK) {
+        const auto raw=reinterpret_cast<const char*>(payload.value.data);
+        const auto length=int(payload.value.len);
+        const auto chars=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,raw,length,nullptr,0);
+        if (chars) {
+            std::wstring code(chars,L'\0');
+            if (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,raw,length,code.data(),chars))
+                return OcrClipboardText({std::move(text)},{std::move(code)},false);
+        }
+    }
+#endif
+    return text;
 }
 std::wstring Recognize(const Image& image, std::wstring_view language, bool join) {
     auto engine = language.empty() ? OcrEngine::TryCreateFromUserProfileLanguages() :
@@ -55,16 +157,15 @@ std::wstring Recognize(const Image& image, std::wstring_view language, bool join
             static_cast<int>(w), static_cast<int>(h), BitmapAlphaMode::Ignore);
         auto result = engine.RecognizeAsync(bitmap).get();
         size_t score{};
-        std::wstring text;
+        std::vector<std::wstring> lines;
         for (auto&& line : result.Lines()) {
-            if (!text.empty()) text += join ? L' ' : L'\n';
-            text += line.Text().c_str();
+            lines.emplace_back(line.Text().c_str());
             for (auto&& word : line.Words()) {
                 const auto length = word.Text().size();
                 if (length > 1) score += length;
             }
         }
-        return std::pair{score, std::move(text)};
+        return std::pair{score, OcrClipboardText(lines,{},join)};
     };
     auto best = rotate(0);
     for (unsigned turn = 1; turn < 4; ++turn) {

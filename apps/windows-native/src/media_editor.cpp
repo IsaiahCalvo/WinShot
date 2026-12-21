@@ -9,7 +9,7 @@
 
 namespace ws {
 namespace {
-enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput, PlayId, CancelId };
+enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput, PlayId, CancelId, GifAspect, GifScale, GifQuality };
 constexpr auto MediaClass = L"WinShotX.Native.MediaEditor";
 struct MediaWindow {
     std::wstring path;
@@ -26,14 +26,50 @@ struct MediaWindow {
         if (position == max) return video.duration;
         return LONGLONG(position) * MediaSecond / 1000;
     }
+    void SetTrim(int start, int end, bool moveEnd = false) {
+        if (gif) {
+            first = std::clamp(start, 0, max);
+            last = std::clamp(end, first, max);
+        } else {
+            const int minimum = std::min(100, max);
+            if (moveEnd) {
+                last = std::clamp(end, minimum, max);
+                first = std::clamp(start, 0, last - minimum);
+            } else {
+                first = std::clamp(start, 0, max - minimum);
+                last = std::clamp(end, first + minimum, max);
+            }
+        }
+    }
+    std::pair<double, uint64_t> Estimate(UINT w, UINT h, UINT fps, bool audio) const {
+        const auto seconds = (Time(last) - Time(first)) / double(MediaSecond);
+        const auto bytesPerSecond = VideoExportBitrate(w, h, fps) / 8.0 +
+            (video.audio && audio ? VideoAudioBytesPerSecond : 0);
+        return {seconds, uint64_t(std::ceil(seconds * bytesPerSecond))};
+    }
+    void UpdateStatus() {
+        if (!status) return;
+        wchar_t text[256]{};
+        if (gif) swprintf_s(text,L"Frame %d of %d    Trim %d-%d",cursor+1,max+1,first+1,last+1);
+        else {
+            const auto w = GetDlgItemInt(window, WidthInput, nullptr, FALSE);
+            const auto h = GetDlgItemInt(window, HeightInput, nullptr, FALSE);
+            const auto fps = GetDlgItemInt(window, FpsInput, nullptr, FALSE);
+            const bool valid = w >= 16 && w <= 3840 && h >= 16 && h <= 2160 &&
+                !(w & 1) && !(h & 1) && fps && fps <= 60;
+            if (valid) {
+                const auto [seconds, bytes] = Estimate(w,h,fps,IsDlgButtonChecked(window, Audio) == BST_CHECKED);
+                swprintf_s(text,L"%.3f s    Trim %.3f-%.3f s    Estimated %.2f MiB (%.3f s)",
+                    Time(cursor)/double(MediaSecond),Time(first)/double(MediaSecond),Time(last)/double(MediaSecond),
+                    bytes / 1048576.0, seconds);
+            } else swprintf_s(text,L"%.3f s    Trim %.3f-%.3f s",
+                Time(cursor)/double(MediaSecond),Time(first)/double(MediaSecond),Time(last)/double(MediaSecond));
+        }
+        SetWindowTextW(status, text);
+    }
     void Read() {
         preview = gif ? gif->Frame(cursor) : VideoFrame(path.c_str(), Time(cursor));
-        wchar_t text[180]{};
-        if (gif) swprintf_s(text, L"Frame %d of %d    Trim %d–%d", cursor + 1, max + 1, first + 1, last + 1);
-        else swprintf_s(text, L"%.3f s    Trim %.3f–%.3f s    Source %u × %u at %.2f fps%s",
-            Time(cursor) / double(MediaSecond), Time(first) / double(MediaSecond), Time(last) / double(MediaSecond),
-            video.width, video.height, double(video.fps) / video.denominator, video.audio ? L" + audio" : L"");
-        SetWindowTextW(status, text);
+        UpdateStatus();
         InvalidateRect(window, nullptr, FALSE);
     }
 };
@@ -105,9 +141,17 @@ void Export(MediaWindow& editor) {
         return;
     }
     UINT w{}, h{}, repeats{};
+    GifOutput gifOutput;
     if (editor.gif) {
         repeats = GetDlgItemInt(window, LoopsInput, &valid, FALSE);
         if (!valid || repeats > USHRT_MAX || editor.first > editor.last) Check(E_INVALIDARG);
+        const auto selected=[&](UINT id) {
+            const auto index=SendDlgItemMessageW(window,id,CB_GETCURSEL,0,0);
+            return index==CB_ERR ? 0u : UINT(index);
+        };
+        constexpr double aspects[]{0,1,4.0/3,16.0/9,9.0/16}, scales[]{1,.75,.5,.25};
+        constexpr UINT palettes[]{256,128,64,32};
+        gifOutput={aspects[selected(GifAspect)],scales[selected(GifScale)],palettes[selected(GifQuality)]};
     } else {
         w = GetDlgItemInt(window, WidthInput, &valid, FALSE);
         if (!valid) Check(E_INVALIDARG);
@@ -134,7 +178,7 @@ void Export(MediaWindow& editor) {
     const auto old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
     struct Cursor { HCURSOR value; ~Cursor() { SetCursor(value); } } cursor{old};
     if (editor.gif) editor.gif->Save(file.c_str(), editor.first, editor.last, fps,
-        IsDlgButtonChecked(window, PingPong) == BST_CHECKED, repeats);
+        IsDlgButtonChecked(window, PingPong) == BST_CHECKED, repeats,gifOutput);
     else SaveVideo(editor.path.c_str(), file.c_str(), editor.Time(editor.first), editor.Time(editor.last), w, h, fps,
         IsDlgButtonChecked(window, Audio) == BST_CHECKED);
     RememberLocalFile(file);
@@ -148,8 +192,15 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         switch (message) {
         case WM_COMMAND:
             switch (LOWORD(wp)) {
-            case Start: editor->first=editor->cursor; editor->last=std::max(editor->first,editor->last); editor->Read(); break;
-            case End: editor->last=editor->cursor; editor->first=std::min(editor->first,editor->last); editor->Read(); break;
+            case Start: editor->SetTrim(editor->cursor, editor->last); editor->Read(); break;
+            case End:
+                if (editor->gif) editor->SetTrim(std::min(editor->first, editor->cursor),editor->cursor);
+                else editor->SetTrim(editor->first,editor->cursor,true);
+                editor->Read(); break;
+            case WidthInput: case HeightInput: case FpsInput:
+                if (HIWORD(wp) == EN_CHANGE) editor->UpdateStatus();
+                break;
+            case Audio: editor->UpdateStatus(); break;
             case Save: Export(*editor); break;
             case FramePng: SaveFlatImage(window,editor->preview); break;
             case CancelId: DestroyWindow(window); break;
@@ -219,9 +270,10 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             if (editor->trimDrag) {
                 RECT client{}; GetClientRect(window,&client);
                 const int value=PositionAt(Timeline(client),GET_X_LPARAM(lp),editor->max);
-                if (editor->trimDrag==1) editor->first=std::min(value,editor->last);
-                else if (editor->trimDrag==2) editor->last=std::max(value,editor->first);
+                if (editor->trimDrag==1) editor->SetTrim(editor->gif ? std::min(value,editor->last) : value,editor->last);
+                else if (editor->trimDrag==2) editor->SetTrim(editor->first,value,true);
                 else editor->cursor=value;
+                editor->UpdateStatus();
                 if (message==WM_LBUTTONUP) {
                     editor->cursor=std::clamp(editor->cursor,editor->first,editor->last);
                     editor->trimDrag=0; ReleaseCapture(); editor->Read();
@@ -231,7 +283,7 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED: editor->trimDrag=0; return 0;
         case WM_SIZE: Layout(*editor); InvalidateRect(window,nullptr,FALSE); return 0;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {620, 480};
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {700, 480};
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
@@ -274,7 +326,15 @@ void AddControls(MediaWindow& editor) {
     if (editor.gif) {
         number(L"FPS",16,34,12,FpsInput);
         number(L"Plays (0 = forever)",119,112,0,LoopsInput);
-        child(L"BUTTON",L"Ping-pong",WS_TABSTOP|BS_AUTOCHECKBOX,318,80,106,26,PingPong);
+        child(L"BUTTON",L"Ping-pong",WS_TABSTOP|BS_AUTOCHECKBOX,318,80,100,26,PingPong);
+        const auto choices=[&](UINT id,int x,int width,std::initializer_list<PCWSTR> items) {
+            const auto list=child(L"COMBOBOX",L"",WS_TABSTOP|CBS_DROPDOWNLIST,x,80,width,160,id);
+            for (auto item : items) SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(item));
+            SendMessageW(list,CB_SETCURSEL,0,0);
+        };
+        choices(GifAspect,418,93,{L"Source aspect",L"1:1",L"4:3",L"16:9",L"9:16"});
+        choices(GifScale,515,62,{L"100%",L"75%",L"50%",L"25%"});
+        choices(GifQuality,581,94,{L"256 colors",L"128 colors",L"64 colors",L"32 colors"});
     } else {
         number(L"Width",16,40,std::min(editor.video.width,3840u)&~1u,WidthInput);
         number(L"Height",119,44,std::min(editor.video.height,2160u)&~1u,HeightInput);
@@ -286,6 +346,30 @@ void AddControls(MediaWindow& editor) {
     editor.status=child(L"STATIC",L"",SS_NOPREFIX,16,35,402,25);
     Layout(editor);
 }
+}
+
+void TestVideoRange(bool estimate) {
+    MediaWindow editor;
+    editor.video = {1920, 1080, 30, 1, 9 * MediaSecond, true};
+    editor.max = 9000;
+    if (estimate) {
+        editor.SetTrim(3000,8000);
+        if (editor.Estimate(1920,1080,30,true) != std::pair{5.0,uint64_t(3320000)} ||
+            editor.Estimate(1920,1080,30,false) != std::pair{5.0,uint64_t(3240000)}) Check(E_FAIL);
+        editor.SetTrim(3000,5500);
+        if (editor.Estimate(960,540,30,false) != std::pair{2.5,uint64_t(405000)}) Check(E_FAIL);
+        return;
+    }
+    const auto check = [&](int start, int end) {
+        if (editor.first != start || editor.last != end || editor.Time(end) > editor.video.duration) Check(E_FAIL);
+    };
+    editor.SetTrim(-1000,20000); check(0,9000);
+    editor.SetTrim(5000,4000); check(5000,5100);
+    editor.SetTrim(10000,0); check(8900,9000);
+    editor.SetTrim(6000,0,true); check(0,100);
+    editor.max = 50;
+    editor.video.duration = MediaSecond / 20;
+    editor.SetTrim(10000,0); check(0,50);
 }
 
 bool EditMediaFile(const wchar_t* path, bool standalone) {

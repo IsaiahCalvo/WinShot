@@ -1,7 +1,7 @@
 constexpr int SettingsWidth=936, SettingsHeight=724;
 constexpr D2D1_RECT_F SliderBox{558,385,842,418};
 constexpr PCWSTR Corners[]{L"Top left",L"Top right",L"Bottom left",L"Bottom right"};
-constexpr PCWSTR Tokens[]{L"{kind}",L"{date}",L"{time}"};
+constexpr PCWSTR Tokens[]{L"{kind}",L"{date}",L"{time}",L"{n}",L"{app}",L"{title}"};
 constexpr PCWSTR Actions[]{L"Show Quick Access",L"Copy to clipboard",L"Save to export folder",L"Open editor"};
 struct Tab { PCWSTR name, subtitle, file; ui::Icon icon; };
 constexpr Tab Tabs[]{
@@ -18,10 +18,10 @@ struct Hit {
     D2D1_RECT_F box;
     std::function<void()> act;
 };
-constexpr int NoEdit=-1, EditName=10, EditFolder=11;
+constexpr int NoEdit=-1, EditName=20, EditFolder=21;
 struct Dialog {
     NativeSettings values;
-    std::array<std::wstring,10> keys;
+    std::array<std::wstring,std::tuple_size_v<decltype(NativeSettings::shortcuts)>> keys;
     std::vector<std::wstring> languages;
     std::vector<Hit> hits;
     unsigned page{};
@@ -181,13 +181,13 @@ Image SettingsPixels(Dialog& d) {
                 else text(L"Always saves",rect(746,y-12,120,24),middle.Get(),ui::Muted);
             }
         } else if (d.page==Shortcuts) {
-            constexpr unsigned order[]{0,1,7,5,6,9,2,3,4,8};
+            constexpr unsigned order[]{0,1,7,5,6,9,2,3,4,8,10};
             constexpr PCWSTR titles[]{L"Capture",L"Recording",L"Tools"};
-            constexpr float tops[]{116,392,494}, bottoms[]{380,482,649};
+            constexpr float tops[]{116,392,494}, bottoms[]{380,482,684};
             unsigned occurrence{};
             for (unsigned group=0;group<3;++group) {
                 card(tops[group],bottoms[group],titles[group]);
-                const auto count=group==0 ? 6u : group==1 ? 1u : 3u;
+                const auto count=group==0 ? 6u : group==1 ? 1u : 4u;
                 for (unsigned j=0;j<count;++j) {
                     const auto i=order[occurrence++];
                     const auto y=tops[group]+56+float(j)*35;
@@ -318,8 +318,10 @@ Image SettingsPixels(Dialog& d) {
                 const auto folder=PickFolder(d.window,L"Choose an export folder");
                 if (!folder.empty()) v.folder=folder;
             });
-            card(525,628,L"After capture");
-            row(L"Pin screenshots to the screen",583,v.screenshotPin!=0,[&v]{v.screenshotPin^=1;});
+            card(525,650,L"After capture");
+            row(L"Pin screenshots to the screen",579,v.screenshotPin!=0,[&v]{v.screenshotPin^=1;});
+            line(602);
+            row(L"Save high-DPI captures at 1x",624,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
         } else if (d.page==Annotate) {
             card(116,293,L"Drawing");
             text(L"Default color",rect(252,161,380,33));
@@ -352,7 +354,7 @@ Image SettingsPixels(Dialog& d) {
             row(L"Adjust region before capture",295,v.adjustSelection!=0,[&v]{v.adjustSelection^=1;});
             line(314);
             row(L"Reuse region in All-in-one",334,v.rememberAllInOne!=0,[&v]{v.rememberAllInOne^=1;});
-            card(376,514,L"Text recognition");
+            card(376,551,L"Text recognition");
             text(L"OCR language",rect(252,420,380,30));
             pill(v.ocrLanguage.empty() ? L"Auto  ▾" : v.ocrLanguage+L"  ▾",rect(658,420,226,30),[&d,&v] {
                 if (!d.window) return;
@@ -371,6 +373,8 @@ Image SettingsPixels(Dialog& d) {
             });
             line(458);
             row(L"Join OCR text into one line",483,v.ocrJoin!=0,[&v]{v.ocrJoin^=1;});
+            line(505);
+            row(L"Offer links from OCR text",527,v.ocrDetectLinks!=0,[&v]{v.ocrDetectLinks^=1;});
         } else {
             const auto box=rect(232,116,672,456);
             g.Round(box,13,ui::Chrome);

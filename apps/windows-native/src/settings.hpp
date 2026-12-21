@@ -9,16 +9,16 @@ struct Shortcut {
 enum class ImageFormat { Png, Bmp, WebP, Jpeg };
 inline constexpr unsigned AnnotationColors[]{0xFF453A,0x30D158,0x0A84FF,0xFF9F0A,0x1C1C1E,0xFFFFFF};
 struct NativeSettings {
-    std::array<Shortcut,10> shortcuts{};
+    std::array<Shortcut,11> shortcuts{};
     std::wstring folder;
     bool startAtLogin{}, checkUpdates{true}, playSounds{}, showIcon{true}, hideDesktopIcons{};
     unsigned shutterSound{};
     // Card, clipboard, export, editor. Recording always saves a file.
     std::array<bool,4> screenshot{true,true,false,false};
     std::array<bool,4> recording{true,false,true,false};
-    unsigned imageFormat{}, historyAge{}, recordingRate{}, gifRate{};
+    unsigned imageFormat{}, downscaleHiDpi{}, historyAge{}, recordingRate{}, gifRate{};
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
-    unsigned historyEnabled{1}, ocrJoin{}, editorTopmost{}, screenshotPin{};
+    unsigned historyEnabled{1}, ocrJoin{}, ocrDetectLinks{}, editorTopmost{}, screenshotPin{};
     unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
     unsigned recordingQuality{}, cameraCorner{3};
     std::array<unsigned,5> recordingInputs{};
@@ -35,7 +35,11 @@ NativeSettings& Settings();
 std::wstring SettingsFolder();
 std::wstring ShortcutText(Shortcut shortcut);
 std::wstring CaptureFilename(std::wstring_view pattern, std::wstring_view kind, std::wstring_view extension,
-    SYSTEMTIME time);
+    SYSTEMTIME time,unsigned* counter=nullptr,PCWSTR app=L"",PCWSTR title=L"");
+std::wstring CaptureFilenameForSave(std::wstring_view pattern,std::wstring_view kind,
+    std::wstring_view extension,SYSTEMTIME time,HWND foreground);
+std::wstring CaptureCollisionName(std::wstring_view stem,std::wstring_view extension,unsigned index,bool explicitName);
+std::wstring SuggestCaptureName(const std::wstring& folder,std::wstring_view stem,std::wstring_view extension);
 std::wstring PickFolder(HWND owner, PCWSTR title);
 bool EditSettings(HWND owner, NativeSettings& candidate);
 void StoreSettings(const NativeSettings& settings);

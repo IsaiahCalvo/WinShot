@@ -875,6 +875,7 @@ void TestRecordingAspects() {
 
 void Record(Desktop& desktop, HWND owner, RECT area) {
     Hud hud;
+    const auto foreground=GetForegroundWindow();
     const auto& options=Settings();
     for (size_t i=0;i<std::size(HudOptions);++i) hud.options[i]=options.recordingInputs[i]!=0;
     hud.area=area; hud.desktop=desktop.bounds;
@@ -899,7 +900,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    const auto name = CaptureFilename(Settings().name,L"recording",hud.gif ? L".gif" : L".mp4",time);
+    const auto stem=CaptureFilenameForSave(Settings().name,L"recording",L"",time,foreground);
+    const auto name=SuggestCaptureName(options.folder,stem,hud.gif ? L".gif" : L".mp4");
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = hud.window;

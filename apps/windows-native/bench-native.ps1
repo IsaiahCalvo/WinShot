@@ -5,7 +5,8 @@ param(
     [string]$RustLibrary,
     [switch]$CompareRuntimes,
     [switch]$UseExistingBinary,
-    [switch]$NoPublish
+    [switch]$NoPublish,
+    [string]$ArtifactDirectory
 )
 $ErrorActionPreference = 'Stop'
 $build = @{ Runtime = $Runtime; Optimize = $Optimize }
@@ -32,11 +33,11 @@ function Measure-Samples([double[]]$Samples) {
     }
 }
 
-function Start-NativeProcess([string]$Executable, [string]$Arguments) {
+function Start-NativeProcess([string]$Executable, [string]$Arguments, [string]$WorkingDirectory) {
     $info = [Diagnostics.ProcessStartInfo]::new($Executable, $Arguments)
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
-    $info.WorkingDirectory = Split-Path -Parent $Executable
+    $info.WorkingDirectory = if ($WorkingDirectory) { $WorkingDirectory } else { Split-Path -Parent $Executable }
     [Diagnostics.Process]::Start($info)
 }
 
@@ -142,12 +143,15 @@ public static class WinShotNativeMemoryProbe {
 '@
 }
 $artifactDir = $binary.DirectoryName
+if ($ArtifactDirectory) {
+    $artifactDir = (New-Item -ItemType Directory -Force -Path $ArtifactDirectory).FullName
+}
 $diagnostics = Join-Path $artifactDir 'self-test.json'
 $recording = Join-Path $artifactDir 'synthetic-4k60.mp4'
 foreach ($file in @($diagnostics, $recording)) {
     if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
 }
-$selfTest = Start-NativeProcess $binary.FullName "--self-test ""$diagnostics"" ""$recording"""
+$selfTest = Start-NativeProcess $binary.FullName "--self-test ""$diagnostics"" ""$recording""" $artifactDir
 try {
     if (!$selfTest.WaitForExit(90000)) {
         $selfTest.Kill()

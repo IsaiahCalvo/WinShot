@@ -1,4 +1,5 @@
 #include "native.hpp"
+#include "settings.hpp"
 #include "rust_core.hpp"
 #include <d2d1_1.h>
 #include <d3d11_4.h>
@@ -60,6 +61,7 @@ void Desktop::Initialize() {
             Display display;
             display.bounds = desc.DesktopCoordinates;
             display.monitor = desc.Monitor;
+            display.dpi = MonitorDpi(desc.Monitor);
             display.rotation = desc.Rotation;
             display.device = device;
             display.context = context;
@@ -198,6 +200,62 @@ static std::vector<std::uint8_t> EncodeWic(const Image& image,bool jpeg) {
     return result;
 }
 std::vector<std::uint8_t> EncodeJpeg(const Image& image) { return EncodeWic(image,true); }
+Image Desktop::Screenshot(RECT area,bool downscale) const {
+    auto image=Crop(area);
+    if (!downscale || image.pixels.empty()) return image;
+    const POINT anchor{area.left+Width(area)/2,area.top+Height(area)/2};
+    const auto monitor=std::find_if(displays.begin(),displays.end(),[&](const Display& item) {
+        return PtInRect(&item.bounds,anchor);
+    });
+    const auto dpi=monitor==displays.end() ? 96u : monitor->dpi;
+    if (dpi<=96) return image;
+    const auto scale=[dpi](UINT dimension) {
+        const auto numerator=dimension*96;
+        const auto quotient=numerator/dpi, remainder=numerator%dpi;
+        return std::max(1u,quotient+(remainder*2>dpi || (remainder*2==dpi && quotient%2)));
+    };
+    const auto w=scale(image.width), h=scale(image.height);
+    Image resized{w,h,std::vector<BYTE>(size_t(w)*h*4)};
+    for (UINT y=0;y<h;++y) for (UINT x=0;x<w;++x)
+        memcpy(resized.pixels.data()+(size_t(y)*w+x)*4,
+            image.pixels.data()+(size_t(uint64_t(y)*image.height/h)*image.width+uint64_t(x)*image.width/w)*4,4);
+    return resized;
+}
+
+void TestScreenshotScale(ID3D11Device* device,PCWSTR base,bool persist) {
+    const auto path=std::wstring(base)+L".scale.ini";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    Desktop desktop;
+    Display fixture;
+    fixture.device=device;
+    device->GetImmediateContext(&fixture.context);
+    desktop.displays.push_back(std::move(fixture));
+    auto& display=desktop.displays.front();
+    for (const auto& [width,height,dpi,wantedWidth,wantedHeight] :
+        {std::array{301u,303u,192u,150u,152u},std::array{300u,156u,144u,200u,104u},
+        std::array{301u,303u,96u,301u,303u}}) {
+        display.bounds=desktop.bounds={-400,-400,LONG(width)-400,LONG(height)-400};
+        display.dpi=dpi;
+        display.snapshot=Texture(device,width,height,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_SHADER_RESOURCE);
+        const std::vector<uint32_t> source(size_t(width)*height,0x00ff8000);
+        display.context->UpdateSubresource(display.snapshot.Get(),0,nullptr,source.data(),width*4,0);
+        for (const auto enabled : {0u,1u}) {
+            auto settings=DefaultSettings();
+            settings.downscaleHiDpi=enabled;
+            if (persist) {
+                WriteSettingsFile(path,settings);
+                settings=ReadSettingsFile(path);
+                if (settings.downscaleHiDpi!=enabled) Check(E_FAIL);
+            }
+            const auto output=desktop.Screenshot(desktop.bounds,settings.downscaleHiDpi!=0);
+            if (output.width!=(enabled ? wantedWidth : width) || output.height!=(enabled ? wantedHeight : height)) Check(E_FAIL);
+            for (size_t i=0;i<output.pixels.size();i+=4)
+                if (output.pixels[i] || output.pixels[i+1]!=128 || output.pixels[i+2]!=255 || output.pixels[i+3]!=255)
+                    Check(E_FAIL);
+        }
+    }
+}
+
 std::vector<std::uint8_t> EncodePng(const Image& image) {
 #ifdef WINSHOT_USE_RUST_CORE
     CoreBuffer png;

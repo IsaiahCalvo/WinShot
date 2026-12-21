@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <utility>
+#include <cmath>
 
 namespace ws {
 std::array<std::wstring, 4> ColorRows(const Image& image) {
@@ -35,7 +36,7 @@ HWND Control(HWND parent, PCWSTR kind, PCWSTR label, DWORD style, int x, int y, 
     return control;
 }
 
-constexpr UINT OcrId = 14, CloseId = 15, NewColorId = 16, ColorSettingsId = 17, RecentId = 30;
+constexpr UINT OcrId = 14, CloseId = 15, NewColorId = 16, ColorSettingsId = 17, P3Id = 18, RecentId = 30;
 constexpr int CardWidth = 192, CaptureHeight = 120, ColorWidth = 440, ColorHeight = 259;
 constexpr UINT_PTR DismissCardTimer=1;
 struct CardButton { UINT id; ui::Icon icon; RECT box; };
@@ -43,6 +44,7 @@ constexpr CardButton CaptureButtons[]{
     {PinId,ui::Icon::CardPin,{9,9,37,37}}, {CloseId,ui::Icon::CardClose,{155,9,183,37}},
     {EditId,ui::Icon::CardEdit,{9,83,37,111}}, {SaveId,ui::Icon::CardSave,{155,83,183,111}},
     {CopyId,ui::Icon::CardCopy,{57,46,135,73}}};
+constexpr RECT P3Box{50,221,426,250};
 constexpr RECT NewColorBox{14,11,82,34}, ColorSettingsBox{392,8,424,36};
 D2D1_RECT_F FloatBox(RECT r) {
     return {float(r.left),float(r.top),float(r.right),float(r.bottom)};
@@ -56,12 +58,89 @@ void AddColor(std::vector<DWORD>& colors, DWORD value) {
     colors.insert(colors.begin(), value);
     if (colors.size() > 8) colors.pop_back();
 }
+#ifdef WINSHOT_USE_RUST_CORE
+struct P3Sample {
+    std::array<double,4> components{0,0,0,1};
+    std::array<double,4> srgb{};
+    Image Preview() const {
+        const auto channel=[&](size_t i) { return BYTE(std::lround(std::clamp(srgb[i],0.0,1.0)*255)); };
+        return {1,1,{channel(2),channel(1),channel(0),255}};
+    }
+};
+P3Sample ConvertP3(const std::wstring& text) {
+    constexpr PCWSTR tag=L"color(display-p3";
+    constexpr size_t prefix=16;
+    if (text.size()<=prefix || _wcsnicmp(text.c_str(),tag,prefix) || !iswspace(text[prefix])) Check(E_INVALIDARG);
+    P3Sample sample;
+    const auto* cursor=text.c_str()+prefix;
+    for (size_t i=0;i<3;++i) {
+        if (!iswspace(*cursor)) Check(E_INVALIDARG);
+        do { ++cursor; } while (iswspace(*cursor));
+        const auto digit=[](wchar_t c) { return c>=L'0' && c<=L'9'; };
+        double value{};
+        bool seen=false;
+        while (digit(*cursor)) {
+            seen=true;
+            value=value*10+(*cursor++-L'0');
+            if (value>1) Check(E_INVALIDARG);
+        }
+        if (*cursor==L'.') {
+            ++cursor;
+            double fraction{}, scale=1;
+            while (digit(*cursor)) {
+                seen=true;
+                if (scale<1e16) { fraction=fraction*10+(*cursor-L'0'); scale*=10; }
+                ++cursor;
+            }
+            value+=fraction/scale;
+        }
+        if (!seen || value>1) Check(E_INVALIDARG);
+        sample.components[i]=value;
+    }
+    while (iswspace(*cursor)) ++cursor;
+    if (*cursor++!=L')') Check(E_INVALIDARG);
+    while (iswspace(*cursor)) ++cursor;
+    if (*cursor || winshot_color_convert(WINSHOT_P3_TO_SRGB,sample.components.data(),sample.srgb.data())!=WINSHOT_OK)
+        Check(E_INVALIDARG);
+    const bool neutral=sample.components[0]==sample.components[1] && sample.components[1]==sample.components[2];
+    for (unsigned i=0;i<3;++i)
+        sample.srgb[i]=neutral ? sample.components[i] : std::clamp(sample.srgb[i],0.0,1.0);
+    return sample;
+}
+void ImportP3(HWND window,Image& preview) {
+    std::wstring source;
+    {
+        if (!OpenClipboard(window)) Check(HRESULT_FROM_WIN32(GetLastError()));
+        struct Close { ~Close() { CloseClipboard(); } } close;
+        const auto data=GetClipboardData(CF_UNICODETEXT);
+        if (!data) Check(E_INVALIDARG);
+        const auto value=static_cast<PCWSTR>(GlobalLock(data));
+        if (!value) Check(E_FAIL);
+        struct Unlock { HGLOBAL data; ~Unlock() { GlobalUnlock(data); } } unlock{data};
+        const auto limit=std::min<size_t>(GlobalSize(data)/sizeof(wchar_t),256);
+        const auto length=wcsnlen(value,limit);
+        if (length==limit) Check(E_INVALIDARG);
+        source.assign(value,length);
+    }
+    try {
+        preview=ConvertP3(source).Preview();
+        const auto label=source+L"\n\nClipped sRGB: "+ColorRows(preview)[0]+L"   "+ColorRows(preview)[1];
+        MessageBoxW(window,label.c_str(),L"Display-P3 conversion",MB_OK);
+    } catch (HRESULT error) {
+        if (error!=E_INVALIDARG) throw;
+        MessageBoxW(window,L"Copy a CSS color(display-p3 r g b) value first.",L"Display-P3 conversion",MB_OK);
+    }
+}
+#endif
 int CardHit(POINT p, bool color, size_t recent) {
     if (!color) {
         for (const auto& button : CaptureButtons) if (PtInRect(&button.box, p)) return button.id;
     } else {
         if (PtInRect(&NewColorBox,p)) return NewColorId;
         if (PtInRect(&ColorSettingsBox,p)) return ColorSettingsId;
+#ifdef WINSHOT_USE_RUST_CORE
+        if (PtInRect(&P3Box,p)) return P3Id;
+#endif
         for (int i = 0; i < 4; ++i) {
             const RECT r{50,54+i*41,426,91+i*41};
             if (PtInRect(&r,p)) return ColorId+i;
@@ -89,6 +168,10 @@ Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, boo
             if (active==ColorSettingsId) g.Round(FloatBox(ColorSettingsBox),6,ui::Hairline);
             ui::Glyph(g,ui::Icon::Gear,FloatBox(ColorSettingsBox),18);
             g.Round({14,54,40,214},7,D2D1::ColorF(rgb));
+#ifdef WINSHOT_USE_RUST_CORE
+            g.Round(FloatBox(P3Box),6,active==P3Id ? ui::Selected : ui::Field);
+            ui::Text(g,L"Convert Display-P3 from clipboard",{62,221,415,250},copy.Get());
+#endif
             const auto rows = ColorRows(image);
             constexpr PCWSTR names[]{L"HEX",L"RGB",L"HSL",L"CMYK"};
             for (int i=0; i<4; ++i) {
@@ -166,6 +249,9 @@ struct Card {
     void Invoke(HWND window, int id) {
         if (id == NewColorId) { const auto target=owner; DestroyWindow(window); PostMessageW(target,TrayActionMessage,WPARAM(Action::Color),0); }
         else if (id == ColorSettingsId) { const auto target=owner; DestroyWindow(window); PostMessageW(target,TrayActionMessage,WPARAM(Action::Settings),0); }
+#ifdef WINSHOT_USE_RUST_CORE
+        else if (id==P3Id) { ImportP3(window,image); Refresh(window); }
+#endif
         else if (id == CloseId) DestroyWindow(window);
         else if (!recording.empty()) {
             if (id==EditId) {
@@ -186,9 +272,7 @@ struct Card {
         else if (id == PinId) { Pin(image); DestroyWindow(window); }
         else if (id == SaveId) SaveFlatImage(window, image);
         else if (id == OcrId) {
-            const auto text = RecognizeCapture(image);
-            if (text.empty()) MessageBoxW(window, L"No text found in this capture.", L"WinShot X", MB_OK);
-            else CopyText(window, text);
+            if (!CopyOcrCapture(window,image)) MessageBoxW(window,L"No text found in this capture.",L"WinShot X",MB_OK);
         } else if (id >= ColorId && id < ColorId+4) CopyText(window, ColorRows(image)[id-ColorId]);
         else if (id >= RecentId && size_t(id-RecentId) < RecentColors().size()) {
             const DWORD rgb = RecentColors()[id-RecentId];
@@ -333,6 +417,9 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 std::vector<int> ids;
                 if (card->color) {
                     ids.push_back(NewColorId); ids.push_back(ColorSettingsId);
+#ifdef WINSHOT_USE_RUST_CORE
+                    ids.push_back(P3Id);
+#endif
                     for (int i = 0; i < 4; ++i) ids.push_back(ColorId+i);
                     for (int i = 0; i < int(RecentColors().size()); ++i) ids.push_back(RecentId+i);
                 } else for (const auto& button : CaptureButtons) ids.push_back(button.id);
@@ -482,11 +569,13 @@ bool WebPExportAvailable() {
     return false;
 #endif
 }
-static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time) {
+static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time,
+    unsigned* counter=nullptr,HWND foreground=nullptr) {
     auto format=ImageFormat(settings.imageFormat);
     if (format==ImageFormat::WebP && !WebPExportAvailable()) format=ImageFormat::Png;
     const auto extension=ScreenshotExtension(unsigned(format));
-    const auto name=CaptureFilename(settings.name,L"capture",L"",time);
+    const auto name=counter ? CaptureFilename(settings.name,L"capture",L"",time,counter) :
+        CaptureFilenameForSave(settings.name,L"capture",L"",time,foreground);
     std::vector<std::uint8_t> bytes;
     if (format==ImageFormat::Bmp) {
         const auto size=image.pixels.size();
@@ -508,23 +597,28 @@ static std::wstring ExportScreenshot(const NativeSettings& settings,const Image&
     }
 #endif
     else bytes=EncodePng(image);
-    for (unsigned suffix=0;suffix<100;++suffix) {
-        const auto stem=suffix ? name+L" ("+std::to_wstring(suffix)+L")" : name;
-        const auto path=settings.folder+L"\\"+stem+extension;
+    for (unsigned suffix=1;suffix<10000;++suffix) {
+        const auto path=settings.folder+L"\\"+CaptureCollisionName(name,extension,suffix,false);
         if (WriteFileAtomically(path.c_str(),bytes.data(),bytes.size(),false)) return path;
     }
     Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
     return {};
 }
-static std::wstring SaveAfterCapture(HWND owner, const NativeSettings& settings, const Image& image, SYSTEMTIME time) {
+static std::wstring SaveAfterCapture(HWND owner, const NativeSettings& settings, const Image& image, SYSTEMTIME time,HWND foreground=nullptr) {
     if (!settings.screenshot[2]) return {};
-    if (!settings.folder.empty()) return ExportScreenshot(settings,image,time);
+    if (!settings.folder.empty()) return ExportScreenshot(settings,image,time,nullptr,foreground);
     auto chosen=settings;
     chosen.folder=PickFolder(owner,L"Choose an export folder in Settings to save captures automatically");
-    return chosen.folder.empty() ? std::wstring{} : ExportScreenshot(chosen,image,time);
+    return chosen.folder.empty() ? std::wstring{} : ExportScreenshot(chosen,image,time,nullptr,foreground);
 }
-void FinishScreenshot(HWND owner,Image image) {
-    const auto& options=Settings();
+void ApplyCaptureOverride(NativeSettings& options,unsigned then) {
+    if (!then) return;
+    options.screenshot = {bool(then & PostCard), bool(then & PostCopy), bool(then & PostSave), bool(then & PostEdit)};
+    options.screenshotPin = bool(then & PostPin);
+}
+void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
+    auto options=Settings();
+    ApplyCaptureOverride(options,then);
     constexpr UINT sounds[]{MB_ICONASTERISK,MB_ICONEXCLAMATION,MB_OK};
     if (options.playSounds && options.shutterSound<std::size(sounds)) MessageBeep(sounds[options.shutterSound]);
     bool failed{};
@@ -533,7 +627,7 @@ void FinishScreenshot(HWND owner,Image image) {
     run([&] {
         SYSTEMTIME time{};
         GetLocalTime(&time);
-        auto path=SaveAfterCapture(owner,options,image,time);
+        auto path=SaveAfterCapture(owner,options,image,time,foreground);
         if (!path.empty()) RememberLocalFile(std::move(path));
     });
     run([&] { PinScreenshot(image,options.screenshotPin!=0); });
@@ -550,7 +644,9 @@ void SaveFlatImage(HWND owner, const Image& image, bool webp) {
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    const auto name = CaptureFilename(Settings().name,L"capture",webp ? L".webp" : L".png",time);
+    const auto extension=webp ? L".webp" : L".png";
+    const auto stem=CaptureFilenameForSave(Settings().name,L"capture",L"",time,GetForegroundWindow());
+    const auto name=SuggestCaptureName(Settings().folder,stem,extension);
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = owner;
@@ -654,7 +750,7 @@ void TestConfiguredExport(PCWSTR base, unsigned control) {
     if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
     const auto ini=folder+L"\\settings.ini";
     const auto png=folder+L"\\capture 03.04.05.png";
-    const auto collision=folder+L"\\capture 03.04.05 (1).png";
+    const auto collision=folder+L"\\capture 03.04.05 2.png";
     const auto bmp=folder+L"\\capture 03.04.05.bmp";
     const auto jpg=folder+L"\\capture 03.04.05.jpg";
     const auto webp=folder+L"\\capture 03.04.05.webp";
@@ -718,6 +814,63 @@ void TestConfiguredExport(PCWSTR base, unsigned control) {
             DecodeLocalImage(path.c_str()).pixels!=scene.pixels ||
             DecodeLocalImage(collision.c_str()).pixels!=second.pixels) Check(E_FAIL);
     }
+}
+#ifdef WINSHOT_USE_RUST_CORE
+void TestDisplayP3() {
+    struct Case { PCWSTR source; std::array<double,4> input, srgb; PCWSTR hex; };
+    for (const auto& item : {
+        Case{L"color(display-p3 1 0 0)",{1,0,0,1},{1,0,0,1},L"#FF0000"},
+        Case{L"color(display-p3 1 0.5 0)",{1,.5,0,1},{1,.4625329111,0,1},L"#FF7600"},
+        Case{L"color(display-p3 0.65 0.4 0.25)",{.65,.4,.25,1},{.6912714934,.3848132499,.2149760838,1},L"#B06237"},
+        Case{L"color(display-p3 0.5 0.5 0.5)",{.5,.5,.5,1},{.5,.5,.5,1},L"#808080"}}) {
+        const auto sample=ConvertP3(item.source);
+        if (sample.components!=item.input || ColorRows(sample.Preview())[0]!=item.hex) Check(E_FAIL);
+        for (unsigned i=0;i<3;++i) if (std::abs(sample.srgb[i]-item.srgb[i])>1e-8) Check(E_FAIL);
+    }
+    for (auto invalid : {L"color(srgb 1 0 0)",L"color(display-p3 .1 nan .3)",L"color(display-p3 1 .5 .2) extra"}) {
+        try { ConvertP3(invalid); }
+        catch (HRESULT error) { if (error==E_INVALIDARG) continue; throw; }
+        Check(E_FAIL);
+    }
+}
+#endif
+void TestFilenameTemplate(PCWSTR base) {
+    const SYSTEMTIME time{2026,12,0,19,14,3,22,0};
+    unsigned counter=7;
+    const auto name=[&](PCWSTR pattern,PCWSTR extension,PCWSTR app=L"",PCWSTR title=L"") {
+        return CaptureFilename(pattern,L"capture",extension,time,&counter,app,title);
+    };
+    if (name(L"",L".png")!=L"WinShot 2026-12-19 at 14.03.22.png" || counter!=7 ||
+        name(L"{DATE} {time} [{n}-{N}] {app} - {title}",L"jpg",L"Browser",L"Report: East/West?")!=
+            L"2026-12-19 14.03.22 [7-7] Browser - Report- East-West-.jpg" || counter!=8 ||
+        name(L"...  ",L"png")!=L"WinShot 2026-12-19 at 14.03.22.png" ||
+        name(L"Shot-{other}",L"png")!=L"Shot-{other}.png" ||
+        name(L"{app} - {title}",L"webp")!=L"Desktop - Desktop.webp" ||
+        name(L"{title}",L"png",L"Viewer",(std::wstring(59,L'A')+L". tail").c_str())!=std::wstring(59,L'A')+L".png" ||
+        name(L" A<>:\"/\\|?*\tB... ",L"png")!=L"A----------B.png" ||
+        CaptureCollisionName(L"Shot",L".png",3,true)!=L"Shot (3).png" ||
+        CaptureCollisionName(L"Shot",L"png",1,true)!=L"Shot.png") Check(E_FAIL);
+    const auto folder=std::wstring(base)+L".names";
+    if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    static constexpr PCWSTR names[]{L"Shot 2.png",L"Shot 2 2.png",L"Shot 2 3.png",L"Shot 2 4.png",L"Shot.png",L"Shot (2).png"};
+    struct Cleanup {
+        const std::wstring& folder;
+        ~Cleanup() { for (auto name : names) DeleteFileW((folder+L"\\"+name).c_str()); RemoveDirectoryW(folder.c_str()); }
+    } cleanup{folder};
+    const Image prior{1,1,{1,2,3,255}},capture{1,1,{4,5,6,255}};
+    const auto png=EncodePng(prior);
+    for (UINT i=0;i<3;++i) WriteLocalFile((folder+L"\\"+names[i]).c_str(),png.data(),png.size());
+    if (SuggestCaptureName(folder,L"Shot",L"png")!=L"Shot.png") Check(E_FAIL);
+    for (UINT i=4;i<std::size(names);++i) WriteLocalFile((folder+L"\\"+names[i]).c_str(),png.data(),png.size());
+    if (SuggestCaptureName(folder,L"Shot",L".png")!=L"Shot (3).png") Check(E_FAIL);
+    auto options=DefaultSettings();
+    options.name=L"Shot {n}";
+    options.folder=folder;
+    counter=2;
+    const auto saved=ExportScreenshot(options,capture,time,&counter);
+    if (saved!=folder+L"\\"+names[3] || counter!=3 || DecodeLocalImage(saved.c_str()).pixels!=capture.pixels) Check(E_FAIL);
+    for (UINT i=0;i<3;++i)
+        if (DecodeLocalImage((folder+L"\\"+names[i]).c_str()).pixels!=prior.pixels) Check(E_FAIL);
 }
 void TestCaptureActions() {
     const auto rows = ColorRows({1, 1, {0, 0, 255, 255}});
