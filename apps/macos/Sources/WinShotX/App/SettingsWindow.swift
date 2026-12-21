@@ -247,6 +247,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let ocr = card("Text capture", in: stack, pair: extras)
         switchRow(toggle("Join recognized lines", \.ocrJoinLines), in: ocr)
         switchRow(toggle("Detect links in recognized text", \.ocrDetectLinks, fallback: true), in: ocr)
+        switchRow(toggle("Show copied text after OCR", \.showCopiedText, fallback: true), in: ocr)
 
         let quick = settings.quickAccess ?? .standard
         quickPage.addArrangedSubview(SettingsPlacementView(label: "Quick Access position", corner: quick.placement) { [weak self] corner in
@@ -287,6 +288,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }, in: quickPage)
         switchRow(ToggleButton("Close card after a successful drag", isOn: quick.closeAfterDrag ?? false) { enabled in
             quickPreference { $0.closeAfterDrag = enabled }
+        }, in: quickBehavior)
+        switchRow(ToggleButton("Ask where to save Quick Access images", isOn: quick.promptOnSave ?? false) { enabled in
+            quickPreference { $0.promptOnSave = enabled }
         }, in: quickBehavior)
         choices("When Quick Access times out", QuickAccessTimeoutAction.allCases.map { ($0.rawValue, $0) },
                 selected: quick.timeoutAction ?? .close, in: quickBehavior) { action in
@@ -413,6 +417,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             commitTemplate()
         }
 
+        let windowCapture = card("Window with background", in: screenshotTab)
+        switchRow(toggle("Include desktop wallpaper", \.windowWallpaper, fallback: true), in: windowCapture)
+        choices("Window padding", [0, 24, 48, 96].map { ("\($0) pt", $0) },
+                selected: settings.windowPadding ?? 24, in: windowCapture) { [weak self] padding in
+            self?.value.windowPadding = padding
+            self?.apply()
+        }
+
         let initial = settings.recording ?? .standard
         let videoSummary = ShippedChrome.label("", size: 12, color: ShippedChrome.muted)
         let updateVideoSummary: (RecordingOptions) -> Void = { [weak videoSummary] options in
@@ -489,6 +501,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         switchRow(toggle("Keep editors above other windows", \.editorAlwaysOnTop), in: annotate)
         switchRow(toggle("Draw arrows toward the start of the drag", \.inverseArrow), in: annotate)
         switchRow(toggle("Smooth pencil strokes", \.smoothPencil, fallback: true), in: annotate)
+        switchRow(toggle("Add captures to the base image", \.expandForAddedCapture), in: annotate)
         let editorKeys = card("Annotation shortcuts", in: annotateTab)
         editorKeys.addArrangedSubview(ShippedChrome.label("Change tool shortcuts in the annotation editor.", size: 13))
         row("Custom tool shortcuts", ActionButton("Restore annotation shortcuts") {
@@ -702,6 +715,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.pinBorder = nil
             value.ocrJoinLines = nil
             value.ocrDetectLinks = nil
+            value.showCopiedText = nil
             value.ocrLanguage = nil
             let login = SMAppService.mainApp
             if login.status == .enabled || login.status == .requiresApproval {
@@ -733,11 +747,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.screenshotBackgroundColor = nil
             value.screenshotBackgroundShadow = nil
             value.screenshotCursor = nil
+            value.windowWallpaper = nil
+            value.windowPadding = nil
             value.selector = nil
         case "Annotate":
             value.editorAlwaysOnTop = nil
             value.inverseArrow = nil
             value.smoothPencil = nil
+            value.expandForAddedCapture = nil
             UserDefaults.standard.removeObject(forKey: "editorToolShortcuts")
         default: return
         }

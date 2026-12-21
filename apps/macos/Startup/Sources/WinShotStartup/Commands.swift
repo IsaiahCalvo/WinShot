@@ -9,6 +9,7 @@ public enum Command: String, CaseIterable, Codable {
     case timer = "self-timer", regionTimer = "self-timer-region", clipboard = "load-clipboard"
     case restore = "restore-last", exit, color = "color-picker", gif = "record-gif"
     case open = "open-image", pin = "pin-last"
+    case togglePins = "toggle-pins", closePins = "close-pins"
 }
 
 public enum AfterCapture: String, CaseIterable, Codable {

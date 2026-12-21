@@ -8,6 +8,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private let exportFolder: URL?
     private let open: (URL) -> Void
     private let pin: (CGImage) -> Void
+    var historyChanged: (() -> Void)?
     private var items: [HistoryItem] = []
     private let grid = HistoryGrid()
     private let search = NSSearchField()
@@ -235,6 +236,21 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             { NSWorkspace.shared.activateFileViewerSelecting([url]) },
             { [weak self] in self?.delete([item]) }
         ]
+        let menu = NSMenu()
+        menu.addItem(PropertyMenuItem(title: "Edit in WinShot") { [weak self] in self?.open(url) })
+        if item.ext != "mp4" {
+            menu.addItem(PropertyMenuItem(title: "Print…") {
+                guard let image = CGImageSourceCreateWithURL(url as CFURL, nil)
+                    .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) else { return }
+                CaptureFileActions.printImage(image)
+            })
+        }
+        menu.addItem(PropertyMenuItem(title: "Share…") { [weak card] in
+            guard let view = card?.view else { return }
+            NSSharingServicePicker(items: [url]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        })
+        CaptureFileActions.addOpenActions(for: url, to: menu)
+        card.view.menu = menu
         if let image = thumbnails.object(forKey: url as NSURL) {
             card.thumbnail.image = image
         } else if item.ext == "mp4" {
@@ -360,7 +376,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         alert.beginSheetModal(for: window) { [weak self] result in
             guard let self, result == .alertFirstButtonReturn else { return }
             defer { self.reload() }
-            do { try self.store.delete(items) }
+            do {
+                try self.store.delete(items)
+                self.historyChanged?()
+            }
             catch { NSApp.presentError(error) }
         }
     }

@@ -6,6 +6,7 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 import os
 import Carbon
+import ImageIO
 
 @MainActor
 final class WinShotApp: NSObject, FeatureDelegate {
@@ -85,18 +86,27 @@ final class WinShotApp: NSObject, FeatureDelegate {
                let image = Images.decode(bytes) { self?.pin(image) }
         })
         add(.pin, "Pin last screenshot", to: pinned)
-        for (title, selector) in [("Toggle pins visibility", #selector(togglePins)),
-                                  ("Close all pins", #selector(closePins)), ("Unlock pinned windows", #selector(unlockPins))] {
-            let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
-            entry.target = self
-            pinned.addItem(entry)
-        }
+        add(.togglePins, "Toggle pins visibility", to: pinned)
+        add(.closePins, "Close all pins", to: pinned)
+        let unlock = NSMenuItem(title: "Unlock pinned windows", action: #selector(unlockPins), keyEquivalent: "")
+        unlock.target = self
+        pinned.addItem(unlock)
         submenu("Pins", pinned, to: menu)
         let recent = NSMenu()
-        for item in store.load("history.json", fallback: [HistoryItem]()).prefix(8) {
-            recent.addItem(PropertyMenuItem(title: HistoryWindow.label(item)) { [weak self] in
-                if let self { openFile(store.url(for: item)) }
-            })
+        for item in store.load("history.json", fallback: [HistoryItem]())
+            .lazy.filter({ FileManager.default.fileExists(atPath: self.store.url(for: $0).path) }).prefix(8) {
+            let url = store.url(for: item)
+            let entry = PropertyMenuItem(title: HistoryWindow.label(item)) { [weak self] in self?.openFile(url) }
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 36
+               ] as CFDictionary) {
+                entry.image = Images.appKit(preview)
+            } else {
+                entry.image = NSImage(systemSymbolName: "film", accessibilityDescription: "Recording")
+            }
+            recent.addItem(entry)
         }
         if recent.items.isEmpty { recent.addItem(withTitle: "No recent captures", action: nil, keyEquivalent: "") }
         submenu("Recent captures", recent, to: menu)
@@ -170,8 +180,6 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if let color = item.representedObject as? ScreenColor { offerColor(color) }
     }
     @objc private func unlockPins() { pins?.unlock() }
-    @objc private func togglePins() { pins?.toggleVisibility() }
-    @objc private func closePins() { pins?.closeAll() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
@@ -205,7 +213,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             return
         }
         guard commandTask == nil else { NSSound.beep(); return }
-        runningCapture = ![.settings, .history, .open, .clipboard, .restore, .pin].contains(request.command)
+        runningCapture = ![.settings, .history, .open, .clipboard, .restore, .pin, .togglePins, .closePins].contains(request.command)
         commandTask = Task {
             defer {
                 commandTask = nil
@@ -234,8 +242,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
             })
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
-            show(HistoryWindow(store: store, exportFolder: settings.saveFolder,
-                               pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) })
+            let history = HistoryWindow(store: store, exportFolder: settings.saveFolder,
+                                        pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) }
+            history.historyChanged = { [weak self] in self?.menuNeedsItems = true }
+            show(history)
         case .open:
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
@@ -252,6 +262,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
         case .pin:
             guard let last = try readLastCapture() else { throw WinShotError.message("Take a screenshot before pinning it.") }
             pin(last)
+        case .togglePins: pins?.toggleVisibility()
+        case .closePins: pins?.closeAll()
         case .exit: break
         default: try await capture(request)
         }
@@ -277,7 +289,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         return conflicts
     }
 
-    func capture(_ request: CommandRequest) async throws {
+    func capture(_ request: CommandRequest, receiveImage: ((CGImage) throws -> Void)? = nil) async throws {
         let command = request.command
         let isTimer = command == .timer || command == .regionTimer
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
@@ -286,12 +298,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let actions = request.actions ?? settings.after
         try await CapturePermissions.ScreenAccess.perform(
             preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
-            capture: { try await captureScreen(request, actions: actions, delay: delay) },
+            capture: { try await captureScreen(request, actions: actions, delay: delay, receiveImage: receiveImage) },
             recover: { Task { CapturePermissions.showScreenRecovery() } }
         )
     }
 
-    private func captureScreen(_ request: CommandRequest, actions: Set<AfterCapture>, delay: Int?) async throws {
+    private func captureScreen(_ request: CommandRequest, actions: Set<AfterCapture>, delay: Int?,
+                               receiveImage: ((CGImage) throws -> Void)?) async throws {
         let command = request.command
         let template = settings.filenameTemplate?.lowercased() ?? ""
         let usesTitle = template.contains("{title}")
@@ -330,20 +343,21 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 guard let window = content.windows.first(where: { $0.windowID == id }) else {
                     throw WinShotError.message("The selected window is no longer available.")
                 }
-                let withBackground = command == .windowBackground
-                var filter = SCContentFilter(desktopIndependentWindow: window)
-                var rect: CGRect?
-                if withBackground, let display = content.displays.max(by: {
-                    overlap($0.frame, window.frame) < overlap($1.frame, window.frame)
-                }), overlap(display.frame, window.frame) > 0 {
-                    filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
-                    rect = window.frame.insetBy(dx: -24, dy: -24).intersection(display.frame)
-                        .offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
-                } else if withBackground {
-                    throw WinShotError.message("The window is off screen.")
+                let filter = SCContentFilter(desktopIndependentWindow: window)
+                let scale = CGFloat(filter.pointPixelScale)
+                var image = try await screenshot(filter, cursor: cursor)
+                if command == .windowBackground {
+                    let screen = NSScreen.screens.max { a, b in
+                        func covered(_ screen: NSScreen) -> CGFloat {
+                            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return 0 }
+                            return overlap(CGDisplayBounds(id.uint32Value), window.frame)
+                        }
+                        return covered(a) < covered(b)
+                    }
+                    let backgroundURL = screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
+                    image = try settings.windowCaptureAppearance.render(image, scale: scale, wallpaperURL: backgroundURL)
                 }
-                let image = try await screenshot(filter, rect: rect, cursor: cursor)
-                try deliverScreenshot(image, scale: CGFloat(filter.pointPixelScale), actions: actions, foreground: foreground)
+                try deliverScreenshot(image, scale: scale, actions: actions, foreground: foreground)
             }
         case .display, .recordDisplay:
             let display = try await ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
@@ -393,7 +407,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
             case .region(let region, let image, let mode):
                 settings.previousRegion = region
                 persist()
-                if (mode ?? command) == .ocr { recognize(image) }
+                if let receiveImage { try receiveImage(image) }
+                else if (mode ?? command) == .ocr { recognize(image) }
                 else if let frame = geometry.first(where: { $0.id == region.displayID }) {
                     try deliverScreenshot(image, scale: frame.pixelScale, actions: actions, foreground: foreground)
                 }
@@ -444,7 +459,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+    private nonisolated func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
         let box = a.intersection(b)
         return box.isNull ? 0 : box.width * box.height
     }
@@ -702,9 +717,36 @@ final class WinShotApp: NSObject, FeatureDelegate {
                        restoreImage: lastCapture, copy: { [weak self] in self?.copy($0) },
                        save: { [weak self] in self?.save($0, kind: kind, foreground: foreground) },
                        edit: { [weak self] in self?.showEditor(Project(source: $0)) },
-                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) })
+                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
+                       saveAs: { [weak self] in self?.saveQuickAccessAs($0) },
+                       editCard: { [weak self] image, apply in self?.showEditor(Project(source: image), applyToCard: apply) },
+                       backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) })
         }
         IdleMemory.schedule()
+    }
+
+    private func saveQuickAccessAs(_ image: CGImage) {
+        NSApp.activate()
+        do { try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename()) }
+        catch { report(error) }
+    }
+
+    private func editQuickAccessBackdrop(_ image: CGImage, apply: @escaping (CGImage) -> Void) {
+        var project = Project(source: image)
+        let alert = NSAlert()
+        alert.messageText = "Add a backdrop to this capture"
+        var applied = false
+        let composer = BackgroundComposer(project: project, apply: { fields in
+            project.backdrop = fields
+            applied = true
+        }, close: { NSApp.stopModal(withCode: applied ? .OK : .cancel) })
+        alert.accessoryView = composer.view
+        alert.accessoryView?.setFrameSize(composer.preferredContentSize)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .OK else { return }
+        do { try apply(Renderer.flattened(project)) }
+        catch { report(error) }
     }
 
     static func spoolLastCapture(_ png: Data) throws -> FileHandle {
@@ -791,6 +833,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 let text = result.copyView()
                 guard !text.string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
                 putString(text.string)
+                guard settings.showCopiedText ?? true else { return }
                 let alert = NSAlert()
                 alert.messageText = "Text Copied"
                 let scroll = NSScrollView(frame: text.frame)
@@ -884,13 +927,30 @@ final class WinShotApp: NSObject, FeatureDelegate {
                                                name: NSWindow.willCloseNotification, object: window)
     }
 
-    private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil, profile: EditorProfile? = nil) {
+    private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil,
+                            profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil) {
+        var project = project
+        if url == nil { project.documentFields["macPaddedCanvas"] = true }
         let window = window ?? AnnotationEditor.makeWindow(url: url, profile: profile)
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       inverseArrow: settings.inverseArrow ?? false, smoothPencil: settings.smoothPencil ?? true,
                                       saveFolder: settings.saveFolder,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
+        editor.applyToCard = applyToCard
+        editor.captureRegion = { [weak self, weak editor] receive in
+            guard let self, let editor, let window = editor.window else { return }
+            window.orderOut(nil)
+            Task { [weak self, weak editor] in
+                guard let self else { return }
+                defer { editor?.window?.makeKeyAndOrderFront(nil) }
+                do {
+                    try await capture(CommandRequest(.region)) { image in
+                        try receive(image, self.settings.expandForAddedCapture == true)
+                    }
+                } catch is CancellationError {} catch { report(error) }
+            }
+        }
         windows.append(editor)
         observeClose(window)
         window.makeKeyAndOrderFront(nil)

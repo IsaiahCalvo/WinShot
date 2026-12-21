@@ -13,7 +13,10 @@ if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
 fi
 repo="$(cd ../.. && pwd)"
 cargo build --locked --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target" --release -p winshot-ffi >&2
-build_flags=(-c release -Xswiftc -cross-module-optimization -Xlinker -dead_strip_dylibs)
+# Use size optimization for the whole shipped app, including the Rust bridge.
+# The AppKit UI and typed Codable models do not use Swift Mirror metadata.
+build_flags=(-c release -Xswiftc -Osize -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata
+             -Xlinker -dead_strip_dylibs)
 swift build "${build_flags[@]}" >&2
 bin="$(swift build "${build_flags[@]}" --show-bin-path)"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources"

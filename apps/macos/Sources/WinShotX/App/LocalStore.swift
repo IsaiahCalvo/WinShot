@@ -21,6 +21,11 @@ struct Settings: Codable {
     var screenshotBackgroundColor: String?
     var screenshotBackgroundShadow: Bool?
     var screenshotCursor: Bool?
+    var windowWallpaper: Bool?
+    var windowPadding: Int?
+    var windowCaptureAppearance: WindowCaptureAppearance {
+        WindowCaptureAppearance(wallpaper: windowWallpaper ?? true, padding: windowPadding ?? 24)
+    }
     var rememberRecordingSelection: Bool?
     var previousRecordingRegion: CaptureRegion?
     var recording: RecordingOptions?
@@ -37,11 +42,13 @@ struct Settings: Codable {
     var pinBorder: Bool?
     var ocrJoinLines: Bool?
     var ocrDetectLinks: Bool?
+    var showCopiedText: Bool?
     var historyRetentionDays: Int?
     var imageExportFormat: ImageExportFormat?
     var selector: SelectorPreferences?
     var ocrLanguage: String?
     var smoothPencil: Bool?
+    var expandForAddedCapture: Bool?
     var gifFPS: Int32?
     var gifWidth: Int?
     var gifPaletteSize: Int?
@@ -179,6 +186,7 @@ struct QuickAccessPreferences: Codable, Equatable {
     var followPointerDisplay: Bool?
     var timeoutAction: QuickAccessTimeoutAction?
     var closeAfterDrag: Bool?
+    var promptOnSave: Bool?
 
     var placement: ScreenCorner { corner ?? (onLeft ? .bottomLeft : .bottomRight) }
 

@@ -2796,9 +2796,10 @@ extension ContractParityTests {
         _ = NSApplication.shared
         let store = LocalStore(directory: try scratch())
         let commands: [Command] = [.region, .window, .fullscreen, .record, .ocr, .scrolling, .previous,
-                                   .allInOne, .history, .timer, .clipboard, .measure, .color, .pin]
+                                   .allInOne, .history, .timer, .clipboard, .measure, .color, .pin, .togglePins, .closePins]
         let keys = [kVK_ANSI_R, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7,
-                    kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0, kVK_ANSI_M, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L]
+                    kVK_ANSI_8, kVK_ANSI_9, kVK_ANSI_0, kVK_ANSI_M, kVK_ANSI_J, kVK_ANSI_K, kVK_ANSI_L,
+                    kVK_ANSI_U, kVK_ANSI_I]
         let flags: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         let carbon = UInt32(shiftKey | controlKey | optionKey | cmdKey)
         let cgFlags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
@@ -2808,7 +2809,7 @@ extension ContractParityTests {
         try store.write(settings, as: "settings.json")
 
         let beforeKeys = StartupContext(enabled: true)
-        beforeKeys.startHotkeys { _ in }
+        beforeKeys.startHotkeys(settingsDirectory: store.directory) { _ in }
         XCTAssertEqual(beforeKeys.install([:]), [])
         let panel = SettingsWindow(settings: settings, conflicts: []) { settings in
             let conflicts = beforeKeys.install(settings.shortcuts)
@@ -2842,7 +2843,7 @@ extension ContractParityTests {
 
         var actions: [Command] = []
         let afterKeys = StartupContext(enabled: true)
-        afterKeys.startHotkeys { actions.append($0) }
+        afterKeys.startHotkeys(settingsDirectory: store.directory) { actions.append($0) }
         let reload = store.load("settings.json", fallback: Settings())
         XCTAssertEqual(afterKeys.install(reload.shortcuts), [])
         XCTAssertEqual(afterKeys.registeredHotkeyCount, commands.count)
@@ -3954,5 +3955,783 @@ extension ContractParityTests {
         sounds.forEach { $0.stop() }
         WinShotApp(startup: StartupContext(enabled: false), store: store).deliver(image, actions: [])
         XCTAssertFalse(sounds.contains(where: \.isPlaying))
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testQuickAccessTransformsIndependentCardsAndRestoresEditedPayload() throws {
+        _ = NSApplication.shared
+        let quick = QuickAccess()
+        defer { quick.dismiss() }
+        let image = try pattern(width: 18, height: 12)
+        var copied: CGImage?
+        quick.show(image, preferences: QuickAccessPreferences(timeout: 0), restoreImage: nil,
+                   copy: { copied = $0 }, save: { _ in }, edit: { _ in }, pin: { _ in }, text: { _ in })
+        let first = try XCTUnwrap(quick.panel)
+        quick.show(image, preferences: QuickAccessPreferences(timeout: 0), restoreImage: nil,
+                   copy: { copied = $0 }, save: { _ in }, edit: { _ in }, pin: { _ in }, text: { _ in })
+        let second = try XCTUnwrap(quick.panel)
+        for (action, x, y) in [("Rotate Right", 9, 3), ("Rotate Left", 3, 2),
+                               ("Flip Horizontal", 14, 2), ("Flip Vertical", 14, 9)] {
+            let root = try XCTUnwrap(second.contentView)
+            try invoke(action, in: root.menu)
+            try press("Copy", in: root)
+            let edited = try XCTUnwrap(copied)
+            XCTAssertEqual(hex(edited, x, y), hex(image, 3, 2), action)
+        }
+        let current = try XCTUnwrap(copied)
+        try press("Copy", in: XCTUnwrap(first.contentView))
+        try assertPixels(XCTUnwrap(copied), image)
+        quick.dismiss(second)
+        quick.dismiss(first, remember: false)
+        XCTAssertTrue(quick.restore())
+        try press("Copy", in: XCTUnwrap(quick.panel?.contentView))
+        try assertPixels(XCTUnwrap(copied), current)
+    }
+
+    @MainActor
+    func testQuickAccessResizeUsesPixelDimensionsAndAspectLock() throws {
+        let image = try pattern(width: 20, height: 10)
+        let proportional = try CaptureFileActions.resized(image, width: 30, height: 9, keepRatio: true)
+        let unlocked = try CaptureFileActions.resized(image, width: 30, height: 9, keepRatio: false)
+        XCTAssertEqual(proportional.width, 30)
+        XCTAssertEqual(proportional.height, 15)
+        XCTAssertEqual(unlocked.width, 30)
+        XCTAssertEqual(unlocked.height, 9)
+        XCTAssertThrowsError(try CaptureFileActions.resized(image, width: -10, height: 9, keepRatio: false))
+    }
+
+    @MainActor
+    func testQuickAccessSaveAsUsesSelectedFolderFormatAndCancelKeepsExistingFile() throws {
+        _ = NSApplication.shared
+        let image = try pattern(width: 22, height: 20)
+        let folder = try scratch()
+        let existing = folder.appendingPathComponent("Capture.png")
+        try Data([9]).write(to: existing)
+        try CaptureFileActions.saveAs(image, folder: folder, named: "Capture") { panel in
+            XCTAssertEqual(panel.directoryURL, folder)
+            XCTAssertEqual(panel.allowedContentTypes, [.png, .webP])
+            return nil
+        }
+        XCTAssertEqual(try Data(contentsOf: existing), Data([9]))
+        for ext in ["png", "webp"] {
+            let output = folder.appendingPathComponent("Export.\(ext)")
+            try CaptureFileActions.saveAs(image, folder: folder, named: "Export") { _ in output }
+            try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: output))), image)
+        }
+    }
+
+    @MainActor
+    func testQuickAccessSaveButtonChoosesPersistedPromptAndLeavesTimeoutIndependent() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let image = try solid()
+        for prompt in [true, false] {
+            try roundTripToggle("Ask where to save Quick Access images", enabled: prompt, tab: "Quick Access", store: store)
+            let settings = store.load("settings.json", fallback: Settings())
+            let quick = QuickAccess()
+            var routed: String?
+            quick.show(image, preferences: settings.quickAccess ?? .standard, present: false, restoreImage: nil,
+                       copy: { _ in }, save: { _ in routed = "direct" }, edit: { _ in }, pin: { _ in }, text: { _ in },
+                       saveAs: { _ in routed = "prompt" })
+            try press("Save", in: XCTUnwrap(quick.panel?.contentView))
+            XCTAssertEqual(routed, prompt ? "prompt" : "direct")
+            quick.dismiss()
+        }
+    }
+
+    @MainActor
+    func testPrintOperationFitsCaptureWithinNativePrintableBounds() throws {
+        let image = try solid(width: 800, height: 200)
+        let info = try XCTUnwrap(NSPrintInfo.shared.copy() as? NSPrintInfo)
+        let operation = CaptureFileActions.printOperation(image, info: info)
+        let frame = try XCTUnwrap(operation.view?.frame)
+        XCTAssertLessThanOrEqual(frame.width, info.imageablePageBounds.width)
+        XCTAssertLessThanOrEqual(frame.height, info.imageablePageBounds.height)
+        XCTAssertEqual(frame.width / frame.height, 4, accuracy: 0.05)
+    }
+
+    @MainActor
+    func testCanvasGrowthUsesSixteenWhitePixelsAndRecomputesOnDeleteAndUndo() throws {
+        let image = try solid(110, width: 100, height: 80)
+        let left = Mark(fields: ["type": "image", "image": 0, "rect": [-8, 12, 8, 8]])
+        let right = Mark(fields: ["type": "image", "image": 0, "rect": [100, 12, 8, 8]])
+        let project = Project(source: image, marks: [left, right], images: [0: image],
+                              documentFields: ["macPaddedCanvas": true])
+        let view = canvas(project)
+        XCTAssertEqual(Renderer.canvasBounds(view.project), CGRect(x: -24, y: 0, width: 148, height: 80))
+        for zoom in [75.0, 200.0] {
+            view.setZoomPercent(zoom)
+            let output = try Renderer.flattened(view.project)
+            XCTAssertEqual(output.width, 148)
+            XCTAssertEqual(output.height, 80)
+            XCTAssertEqual(hex(output, 0, 14), "#FFFFFF")
+            XCTAssertEqual(hex(output, 147, 14), "#FFFFFF")
+            XCTAssertEqual(hex(output, 24, 14), "#6E6E6E")
+        }
+        view.setZoomPercent(100)
+        try click(view, -4, 16)
+        try key(view, "", code: 51)
+        XCTAssertEqual(Renderer.canvasBounds(view.project), CGRect(x: 0, y: 0, width: 124, height: 80))
+        view.undoChange()
+        XCTAssertEqual(Renderer.canvasBounds(view.project), CGRect(x: -24, y: 0, width: 148, height: 80))
+    }
+
+    @MainActor
+    func testEditorPasteKeepsOriginalMarksAndRoundTripsCutImageResources() throws {
+        let source = try solid(40)
+        let pasted = try solid(170, width: 20, height: 20)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let origin = canvas(Project(source: source, marks: [rectangle(30, 25)]))
+        try Images.copyPNG(Images.png(pasted), to: pasteboard)
+        origin.paste(from: pasteboard)
+        XCTAssertEqual(origin.project.marks.count, 2)
+        try click(origin, 10, 10)
+        XCTAssertTrue(origin.copyAnnotations(to: pasteboard, cut: true))
+        XCTAssertEqual(origin.project.marks.count, 1)
+        let destination = canvas(Project(source: source, images: [0: source]))
+        destination.paste(from: pasteboard)
+        XCTAssertEqual(destination.project.marks.count, 1)
+        let id = try XCTUnwrap(destination.project.marks.first?.fields["image"] as? Int)
+        XCTAssertNotEqual(id, 0)
+        try assertPixels(XCTUnwrap(destination.project.images[id]), pasted)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("Clipboard text", forType: .string))
+        destination.paste(from: pasteboard)
+        XCTAssertEqual(destination.project.marks.map(\.kind), ["image", "text"])
+        XCTAssertEqual(destination.project.marks.last?.text, "Clipboard text")
+    }
+
+    @MainActor
+    func testAddCaptureSettingChangesBetweenFloatingLayerAndCombinedSource() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let source = try solid(40, width: 80, height: 50)
+        let capture = try solid(200, width: 30, height: 20)
+        for expand in [false, true] {
+            try roundTripToggle("Add captures to the base image", enabled: expand, tab: "Annotate", store: store)
+            let reopened = store.load("settings.json", fallback: Settings())
+            let view = canvas(Project(source: source, marks: [rectangle(8, 8)]))
+            try view.addCapture(capture, expand: reopened.expandForAddedCapture == true)
+            XCTAssertEqual(view.project.source.width, expand ? 110 : 80)
+            XCTAssertEqual(view.project.marks.map(\.kind), expand ? ["rectangle"] : ["rectangle", "image"])
+            if expand { XCTAssertEqual(hex(view.project.source, 100, 10), "#C8C8C8") }
+            view.undoChange()
+            try assertPixels(view.project.source, source)
+            XCTAssertEqual(view.project.marks.count, 1)
+        }
+    }
+
+    @MainActor
+    func testBendLineAndReopenedArrowRenderThroughDraggedMidpointAndSnapStraight() throws {
+        let source = try solid()
+        let folder = try scratch()
+        for type in ["line", "curvedArrow"] {
+            let points = type == "line" ? [[20, 25], [140, 25]] : [[20, 25], [80, 41], [140, 25]]
+            let mark = Mark(fields: ["type": type, "points": points, "thickness": 6, "color": "#FF0000"])
+            let file = folder.appendingPathComponent("\(type).winshot")
+            try Project(source: source, marks: [mark]).write(to: file)
+            let view = canvas(try Project.read(file))
+            try click(view, 25, 25)
+            let midpoint = try XCTUnwrap(view.project.marks[0].bend)
+            try drag(view, midpoint, CGPoint(x: 80, y: 70))
+            XCTAssertEqual(hex(try Renderer.flattened(view.project), 80, 70), "#FF0000")
+            XCTAssertEqual(view.project.marks[0].bend, CGPoint(x: 80, y: 70))
+            try drag(view, CGPoint(x: 80, y: 70), CGPoint(x: 80, y: 26))
+            XCTAssertNil(view.project.marks[0].controlPoint)
+            XCTAssertEqual(hex(try Renderer.flattened(view.project), 80, 25), "#FF0000")
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testMagnifierLensAndSampleHandleMoveIndependentlyAndRenderSourcePixels() throws {
+        let source = try bitmap(width: 250, height: 160) { x, _ in x < 125 ? [0, 0, 255, 255] : [255, 0, 0, 255] }
+        let mark = Mark(fields: ["type": "magnifier", "rect": [140, 65, 50, 45], "points": [[65, 48]], "zoom": 2])
+        let view = canvas(Project(source: source, marks: [mark]))
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 165, 85), "#FF0000")
+        try click(view, 155, 80)
+        try drag(view, CGPoint(x: 65, y: 48), CGPoint(x: 165, y: 48))
+        XCTAssertEqual(view.project.marks[0].rect, mark.rect)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 165, 85), "#0000FF")
+        try drag(view, CGPoint(x: 153, y: 85), CGPoint(x: 143, y: 100))
+        XCTAssertEqual(view.project.marks[0].dx, -10)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 155, 100), "#0000FF")
+    }
+
+    @MainActor
+    func testCounterPointerAndCalloutKneeRemainEditableAndKeepAnchorPixels() throws {
+        let step = Mark(fields: ["type": "step", "points": [[25, 30], [95, 45]], "color": "#FF0000", "thickness": 4])
+        let note = Mark(fields: ["type": "callout", "rect": [126, 70, 100, 44], "points": [[77, 112], [100, 90]],
+                                 "color": "#00FF00", "text": "Note", "thickness": 4])
+        let view = canvas(Project(source: try solid(width: 250, height: 170), marks: [step, note]))
+        try click(view, 30, 44)
+        try drag(view, CGPoint(x: 95, y: 45), CGPoint(x: 100, y: 62))
+        XCTAssertEqual(view.project.marks[0].points.first, CGPoint(x: 25, y: 30))
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 99, 62), "#FF0000")
+        try click(view, 143, 82)
+        try drag(view, CGPoint(x: 100, y: 90), CGPoint(x: 110, y: 124))
+        let changed = view.project.marks[1]
+        XCTAssertEqual(changed.rect, note.rect)
+        XCTAssertEqual(changed.points[0], note.points[0])
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 109, 123), "#00FF00")
+    }
+
+    @MainActor
+    func testEmojiExportsVisibleGlyphAndCanMoveAfterProjectReload() throws {
+        let source = try solid(width: 210, height: 160)
+        let view = canvas(Project(source: source))
+        view.insertEmoji("🙂")
+        let path = try scratch().appendingPathComponent("Emoji.winshot")
+        try view.project.write(to: path)
+        let reopened = canvas(try Project.read(path))
+        let first = try Renderer.flattened(reopened.project)
+        let old = try XCTUnwrap(reopened.project.marks.first)
+        func changed(_ image: CGImage, x: Int, y: Int) -> Bool {
+            (y..<(y + 28)).contains { row in (x..<(x + 27)).contains { hex(image, $0, row) != "#FFFFFF" } }
+        }
+        XCTAssertTrue(changed(first, x: 20, y: 20))
+        try drag(reopened, CGPoint(x: 27, y: 29), CGPoint(x: 94, y: 66))
+        XCTAssertEqual(reopened.project.marks.first?.text, "🙂")
+        XCTAssertEqual(reopened.project.marks.first?.bounds.minX, old.bounds.minX + 67)
+        let second = try Renderer.flattened(reopened.project)
+        XCTAssertFalse(changed(second, x: 20, y: 20))
+        XCTAssertTrue(changed(second, x: 87, y: 57))
+    }
+
+    @MainActor
+    func testHighlighterCurvesLegacySamplesAndMultipliesOverSource() throws {
+        let source = try solid(180, width: 180, height: 140)
+        let fields: [String: Any] = ["type": "highlighter", "points": [[16, 25], [76, 100], [145, 25]],
+                                     "color": "#70E8A04D", "thickness": 18]
+        let mark = Mark(fields: fields)
+        var angular = mark
+        angular.fields["smooth"] = false
+        let smooth = try Renderer.flattened(Project(source: source, marks: [mark]))
+        let straight = try Renderer.flattened(Project(source: source, marks: [angular]))
+        XCTAssertNotEqual(smooth.dataProvider?.data, straight.dataProvider?.data)
+        let one = try XCTUnwrap(ScreenColor.sample(smooth, x: 38, y: 53))
+        let two = try XCTUnwrap(ScreenColor.sample(Renderer.flattened(Project(source: source, marks: [mark, mark])), x: 38, y: 53))
+        XCTAssertLessThan(one.red, 180)
+        XCTAssertLessThan(two.red, one.red)
+        XCTAssertEqual(hex(smooth, 150, 115), "#B4B4B4")
+    }
+
+    @MainActor
+    func testTextGoldenWrapsAfterWidthChangesAndKeepsFontFillAndTraitsInArchive() throws {
+        let source = try solid(width: 240, height: 175)
+        let wide = Mark(fields: ["type": "text", "rect": [16, 16, 200, 130], "text": "One two three four",
+                                 "fontFamily": "Menlo", "fontSize": 18, "align": "center", "verticalAlign": "middle",
+                                 "bold": true, "italic": true, "underline": true, "strike": true,
+                                 "fontColor": "#0000FF", "fillColor": "#DDEEFF"])
+        var narrow = wide
+        narrow.fields["rect"] = [16, 16, 92, 130]
+        let project = Project(source: source, marks: [narrow])
+        let path = try scratch().appendingPathComponent("Text.winshot")
+        try project.write(to: path)
+        let reopened = try Project.read(path)
+        for key in ["fontFamily", "fontSize", "align", "verticalAlign", "bold", "italic", "underline", "strike", "fontColor", "fillColor"] {
+            XCTAssertEqual(reopened.marks[0].fields[key] as? NSObject, wide.fields[key] as? NSObject, key)
+        }
+        let output = try Renderer.flattened(reopened)
+        let original = try Renderer.flattened(Project(source: source, marks: [wide]))
+        XCTAssertEqual(hex(output, 20, 20), "#DDEEFF")
+        XCTAssertEqual(hex(output, 125, 20), "#FFFFFF")
+        func blueRows(_ image: CGImage) -> [Int] {
+            (20..<140).filter { y in
+                (22..<105).contains { x in
+                    guard let color = ScreenColor.sample(image, x: x, y: y) else { return false }
+                    return color.blue > 245 && color.red < 50
+                }
+            }
+        }
+        XCTAssertGreaterThan(blueRows(output).count, blueRows(original).count)
+    }
+
+    @MainActor
+    func testPixelateSeedAndMaskRemainEditableAfterArchiveAndDoNotAffectOutsidePixels() throws {
+        let source = try pattern(width: 150, height: 100)
+        var mark = Mark(fields: ["type": "redact", "rect": [16, 20, 65, 48], "seed": 531])
+        mark.setConceal(.pixelate, textOnly: false)
+        let path = try scratch().appendingPathComponent("Mosaic.winshot")
+        try Project(source: source, marks: [mark]).write(to: path)
+        let view = canvas(try Project.read(path))
+        let first = try Renderer.flattened(view.project)
+        XCTAssertEqual(view.project.marks[0].number("seed"), 531)
+        XCTAssertEqual(hex(first, 10, 10), hex(source, 10, 10))
+        XCTAssertNotEqual(hex(first, 40, 40), hex(source, 40, 40))
+        try drag(view, CGPoint(x: 35, y: 40), CGPoint(x: 78, y: 40))
+        let moved = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(moved, 40, 40), hex(source, 40, 40))
+        XCTAssertNotEqual(hex(moved, 95, 40), hex(source, 95, 40))
+        let corner = CGPoint(x: view.selectionBounds.maxX, y: view.selectionBounds.maxY)
+        try drag(view, corner, CGPoint(x: corner.x + 12, y: corner.y + 8))
+        XCTAssertGreaterThan(view.project.marks[0].bounds.width, 65)
+        XCTAssertEqual(view.project.marks[0].number("seed"), 531)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testWindowWallpaperAndPaddingPersistAndRenderAtRetinaScale() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let source = try solid(85, width: 60, height: 50)
+        let wallpaper = store.directory.appendingPathComponent("wallpaper.png")
+        try Images.png(solid(180, width: 100, height: 70)).write(to: wallpaper)
+        for padding in [0, 24, 48, 96] {
+            try roundTripPopup("Window padding", choice: "\(padding) pt", tab: "Screenshots", store: store)
+            for enabled in [true, false] {
+                try roundTripToggle("Include desktop wallpaper", enabled: enabled, tab: "Screenshots", store: store)
+                let settings = store.load("settings.json", fallback: Settings())
+                let result = try settings.windowCaptureAppearance.render(source, scale: 2, wallpaperURL: wallpaper)
+                XCTAssertEqual(result.width, 60 + 4 * padding)
+                XCTAssertEqual(result.height, 50 + 4 * padding)
+                XCTAssertEqual(hex(result, 2 * padding + 12, 2 * padding + 12), "#555555")
+                if padding > 0 {
+                    XCTAssertEqual(hex(result, 0, 0), enabled ? "#B4B4B4" : "#000000")
+                    XCTAssertEqual(try XCTUnwrap(result.dataProvider?.data as Data?).prefix(4).last, enabled ? 255 : 0)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testRecentMenuShowsAvailableThumbnailsAndOpensTheChosenRecord() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let image = try solid(200, width: 64, height: 48)
+        try store.addToHistory("png", limit: 10) { try Images.png(image).write(to: $0) }
+        try store.addToHistory("png", limit: 10) { try Images.png(solid(100)).write(to: $0) }
+        let records = store.load("history.json", fallback: [HistoryItem]())
+        try FileManager.default.removeItem(at: store.url(for: XCTUnwrap(records.first)))
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let recent = try XCTUnwrap(menu.item(withTitle: "Recent captures")?.submenu)
+        XCTAssertEqual(recent.items.count, 1)
+        let item = try XCTUnwrap(recent.items.first)
+        XCTAssertEqual(item.image?.size.width, 36)
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: before).forEach { $0.close() } }
+        try invoke(item.title, in: recent)
+        let window = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title == "WinShot X — Annotate" })
+        let view = try XCTUnwrap(views(XCTUnwrap(window.contentView), EditorCanvas.self).first)
+        try assertPixels(view.project.source, image)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testCloudBumpSizeRendersStableDistinctScallopsAfterProjectReload() throws {
+        let source = try solid(width: 300, height: 180)
+        let mark = Mark(fields: ["type": "rectangle", "rect": [35, 26, 200, 118], "lineStyle": "cloud",
+                                 "color": "#FF0000", "thickness": 4, "cloudIntensity": 2.0])
+        let view = canvas(Project(source: source, marks: [mark]))
+        let original = try Renderer.flattened(view.project)
+        try click(view, 90, 27)
+        view.setStyle(["cloudIntensity": 5.0])
+        let altered = try Renderer.flattened(view.project)
+        XCTAssertNotEqual(original.dataProvider?.data, altered.dataProvider?.data)
+        let path = try scratch().appendingPathComponent("Scallops.winshot")
+        try view.project.write(to: path)
+        let reopened = try Project.read(path)
+        XCTAssertEqual(reopened.marks[0].number("cloudIntensity"), 5)
+        try assertPixels(altered, Renderer.flattened(reopened))
+        view.undoChange()
+        try assertPixels(original, Renderer.flattened(view.project))
+    }
+
+    @MainActor
+    func testShapeFillGoldensAndHollowHitTesting() throws {
+        let source = try solid()
+        let box: [Int] = [20, 18, 110, 75]
+        for fill in ["None", "Solid", "Hatch"] {
+            let mark = Mark(fields: ["type": "rectangle", "rect": box, "fill": fill,
+                                     "color": "#FF0000", "thickness": 4])
+            let result = try Renderer.flattened(Project(source: source, marks: [mark]))
+            XCTAssertEqual(hex(result, 3, 3), "#FFFFFF")
+            let interior = Set((48..<64).compactMap { hex(result, $0, 46) })
+            switch fill {
+            case "None": XCTAssertEqual(interior, ["#FFFFFF"])
+            case "Solid": XCTAssertEqual(interior, ["#FF0000"])
+            default: XCTAssertTrue(interior.contains("#FFFFFF")); XCTAssertGreaterThan(interior.count, 1)
+            }
+            XCTAssertEqual(mark.contains(CGPoint(x: 50, y: 45), tolerance: 3), fill != "None")
+        }
+    }
+
+    @MainActor
+    func testPolygonAddsMovesAndRemovesVerticesWhileKeepingClosedFill() throws {
+        let mark = Mark(fields: ["type": "polygon", "points": [[25, 25], [125, 25], [125, 85]],
+                                 "color": "#FF0000", "fill": "Solid"])
+        let view = canvas(Project(source: try solid(), marks: [mark]))
+        try click(view, 90, 40)
+        let add = try mouse(view, .rightMouseDown, CGPoint(x: 75, y: 25))
+        try invoke("Add Vertex", in: view.menu(for: add))
+        XCTAssertEqual(view.project.marks[0].points.count, 4)
+        try drag(view, CGPoint(x: 75, y: 25), CGPoint(x: 75, y: 12))
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 75, 20), "#FF0000")
+        let remove = try mouse(view, .rightMouseDown, CGPoint(x: 75, y: 12))
+        try invoke("Remove Vertex", in: view.menu(for: remove))
+        XCTAssertEqual(view.project.marks[0].points, mark.points)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 75, 20), "#FFFFFF")
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 90, 40), "#FF0000")
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testHistoryConfirmedBulkDeleteKeepsUnselectedAndCancelKeepsAll() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        for shade: UInt8 in [40, 80, 120, 160, 200] {
+            try store.addToHistory("png", limit: 10) { try Images.png(solid(shade)).write(to: $0) }
+        }
+        let original = store.load("history.json", fallback: [HistoryItem]())
+        let history = HistoryWindow(store: store) { _ in }
+        let window = try XCTUnwrap(history.window)
+        let root = try XCTUnwrap(window.contentView)
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        history.showWindow(nil)
+        defer { window.close() }
+        history.toggleSelectMode()
+        let selected = Set([0, 1, 3].map { IndexPath(item: $0, section: 0) })
+        grid.selectItems(at: selected, scrollPosition: [])
+        history.collectionView(grid, didSelectItemsAt: selected)
+        XCTAssertEqual(grid.selectionIndexPaths, selected)
+        try press("Delete", in: root)
+        let cancel = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(cancel, returnCode: .alertSecondButtonReturn)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(store.load("history.json", fallback: [HistoryItem]()).map(\.id), original.map(\.id))
+        try press("Delete", in: root)
+        let confirm = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(confirm, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<20 where store.load("history.json", fallback: [HistoryItem]()).count == 5 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(store.load("history.json", fallback: [HistoryItem]()).map(\.id),
+                       [original[2].id, original[4].id])
+        for index in original.indices {
+            XCTAssertEqual(FileManager.default.fileExists(atPath: store.url(for: original[index]).path),
+                           !selected.contains(IndexPath(item: index, section: 0)))
+        }
+    }
+
+    @MainActor
+    func testQuickAccessArtworkReturnsToTheSelectedCard() throws {
+        _ = NSApplication.shared
+        let image = try solid(195)
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.quickAccess = QuickAccessPreferences(timeout: 0)
+        try store.write(settings, as: "settings.json")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+        app.deliver(image, actions: [.thumbnail])
+        let firstCard = try XCTUnwrap(newVisibleWindows(since: baseline).first)
+        app.deliver(image, actions: [.thumbnail])
+        let selected = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0 !== firstCard })
+        let card = try XCTUnwrap(selected.contentView)
+        try press("Edit", in: card)
+        let editor = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "WinShot X — Annotate" })
+        let root = try XCTUnwrap(editor.contentView)
+        let canvas = try XCTUnwrap(views(root, EditorCanvas.self).first)
+        canvas.currentTool = .rectangle
+        try drag(canvas, CGPoint(x: 20, y: 25), CGPoint(x: 70, y: 55))
+        let expected = try Renderer.flattened(canvas.project)
+        try XCTUnwrap(editor.windowController as? AnnotationEditor).installToolbar()
+        let action = NSMenuItem(title: "", action: NSSelectorFromString("applyEdit"), keyEquivalent: "")
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(action.action), to: editor.windowController, from: action))
+        XCTAssertFalse(editor.isVisible)
+        try press("Copy", in: card)
+        try assertPixels(XCTUnwrap(Images.clipboard(from: board)), expected)
+        try press("Copy", in: XCTUnwrap(firstCard.contentView))
+        try assertPixels(XCTUnwrap(Images.clipboard(from: board)), image)
+    }
+
+    @MainActor
+    func testNativePasteboardPreservesAlphaAndFilePayloads() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let source = try solid(90, alpha: 148, width: 30, height: 25)
+        try Images.copyPNG(Images.png(source), to: board)
+        try assertPixels(XCTUnwrap(Images.clipboard(from: board)), source)
+        let folder = try scratch()
+        let file = folder.appendingPathComponent("Alpha export.png")
+        try Images.png(source).write(to: file)
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects([file as NSURL]))
+        XCTAssertEqual(board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], [file])
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: file))), source)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testQuickAccessOCRCopiesOnlySelectedCardAndHonorsSavedFeedbackOption() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.quickAccess = QuickAccessPreferences(timeout: 0)
+        try store.write(settings, as: "settings.json")
+        try roundTripToggle("Show copied text after OCR", enabled: false, tab: "General", store: store)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: before).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+        app.deliver(TextRecognition.fixture(lines: ["One local capture"]), actions: [.thumbnail])
+        let first = try XCTUnwrap(newVisibleWindows(since: before).first)
+        app.deliver(TextRecognition.fixture(lines: ["Another local capture"]), actions: [.thumbnail])
+        let second = try XCTUnwrap(newVisibleWindows(since: before).first { $0 !== first })
+        try invoke("Extract text", in: second.contentView?.menu)
+        for _ in 0..<20 where board.string(forType: .string) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(board.string(forType: .string), "Another local capture")
+        XCTAssertNil(NSApp.modalWindow)
+        try invoke("Extract text", in: first.contentView?.menu)
+        for _ in 0..<20 where board.string(forType: .string) == "Another local capture" {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(board.string(forType: .string), "One local capture")
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testStartupReadsSavedUpdatePolicyBeforeFeatureLoad() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var preferences = Settings()
+        preferences.shortcuts = [:]
+        try store.write(preferences, as: "settings.json")
+        for enabled in [true, false] {
+            try roundTripToggle("Check for updates on startup", enabled: enabled, tab: "General", store: store)
+            let startup = StartupContext(enabled: true)
+            startup.startHotkeys(settingsDirectory: store.directory) { _ in XCTFail("No shortcut is bound") }
+            XCTAssertEqual(startup.checkForUpdates, enabled)
+            XCTAssertEqual(startup.registeredHotkeyCount, 0)
+        }
+    }
+
+    @MainActor
+    func testPinCommandsHideRestoreAndCloseTheActualPinnedCapture() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let image = try solid(40)
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: before).forEach { $0.close() } }
+        app.deliver(image, actions: [.pin])
+        let pin = try XCTUnwrap(newVisibleWindows(since: before).first)
+        XCTAssertEqual(pin.level, .floating)
+        for visible in [false, true] {
+            app.runCommand(Command.togglePins.rawValue)
+            await app.commandTask?.value
+            XCTAssertEqual(pin.isVisible, visible)
+        }
+        app.runCommand(Command.closePins.rawValue)
+        await app.commandTask?.value
+        XCTAssertFalse(pin.isVisible)
+        XCTAssertNil(pin.contentView)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testEyedropperAppliesSourceColorToNewStrokeAndReopensSavedSwatches() throws {
+        let source = try bitmap(width: 175, height: 115) { x, _ in x < 35 ? [60, 110, 210, 255] : [255, 255, 255, 255] }
+        let view = canvas(Project(source: source))
+        view.currentTool = .rectangle
+        let point = CGPoint(x: 18, y: 18)
+        view.mouseDown(with: try mouse(view, .leftMouseDown, point, modifiers: .option))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, point, modifiers: .option))
+        XCTAssertTrue(view.project.marks.isEmpty)
+        try drag(view, CGPoint(x: 50, y: 28), CGPoint(x: 110, y: 75))
+        let expected = try XCTUnwrap(hex(source, 18, 18))
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 50, 45), expected)
+        let file = try scratch().appendingPathComponent("Sampled.winshot")
+        try view.project.write(to: file)
+        let project = try Project.read(file)
+        XCTAssertEqual(project.documentFields["macSwatches"] as? [String], [expected])
+        XCTAssertEqual(hex(try Renderer.flattened(project), 50, 45), expected)
+    }
+
+    @MainActor
+    func testSnapGuidesMatchSourceCenterAndOtherMarksAndClearWhenDisabled() throws {
+        let source = try solid(width: 200, height: 160)
+        let mark = Mark(fields: ["type": "rectangle", "rect": [50, 28, 32, 20], "thickness": 4,
+                                 "color": "#0000FF"])
+        let view = canvas(Project(source: source, marks: [mark]))
+        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        view.currentTool = .rectangle
+        view.snaps = true
+        let start = CGPoint(x: 3, y: 81), end = CGPoint(x: 97, y: 49)
+        view.mouseDown(with: try mouse(view, .leftMouseDown, start))
+        XCTAssertEqual(view.snapGuides.x, 0)
+        XCTAssertEqual(view.snapGuides.y, 80)
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, end))
+        XCTAssertEqual(view.snapGuides.x, 100)
+        XCTAssertEqual(view.snapGuides.y, mark.bounds.maxY)
+        let guideStrip = CGRect(x: 194, y: 206, width: 5, height: 25)
+        func pixels() throws -> Data {
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: guideStrip))
+            view.cacheDisplay(in: guideStrip, to: image)
+            return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        }
+        let guided = try pixels()
+        view.snaps = false
+        XCTAssertNil(view.snapGuides.x)
+        XCTAssertNil(view.snapGuides.y)
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, end))
+        XCTAssertNotEqual(try pixels(), guided)
+        view.mouseUp(with: try mouse(view, .leftMouseUp, end))
+        XCTAssertEqual(view.project.marks.last?.rect?.maxX, 97)
+    }
+
+    @MainActor
+    func testGroupResizeKeepsProportionsAndLockedAnchorWhenHandleCrosses() throws {
+        let image = try solid(width: 280, height: 220)
+        let marks = [
+            Mark(fields: ["type": "image", "image": 0, "rect": [30, 22, 50, 30], "macGroup": "a"]),
+            Mark(fields: ["type": "image", "image": 0, "rect": [97, 80, 70, 50], "macGroup": "a"])
+        ]
+        let view = canvas(Project(source: image, marks: marks, images: [0: try solid(80)]))
+        try click(view, 55, 40)
+        let before = view.selectionBounds
+        let corner = CGPoint(x: before.maxX, y: before.maxY)
+        try drag(view, corner, CGPoint(x: before.minX + before.width * 1.5, y: before.minY + before.height * 1.25))
+        XCTAssertEqual(view.selectionBounds.minX, before.minX, accuracy: 0.1)
+        XCTAssertEqual(view.selectionBounds.minY, before.minY, accuracy: 0.1)
+        XCTAssertEqual(view.selectionBounds.width / view.selectionBounds.height, before.width / before.height, accuracy: 0.01)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 88, 40), "#505050")
+        let moved = CGPoint(x: view.selectionBounds.maxX, y: view.selectionBounds.maxY)
+        try drag(view, moved, CGPoint(x: before.minX - 8, y: before.minY - 9))
+        XCTAssertEqual(view.selectionBounds.minX, before.minX, accuracy: 0.1)
+        XCTAssertGreaterThan(view.selectionBounds.width, 0)
+        XCTAssertGreaterThan(view.selectionBounds.height, 0)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 88, 40), "#FFFFFF")
+        view.undoChange()
+        XCTAssertEqual(view.selectionBounds.width, before.width * 1.25, accuracy: 0.1)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func handleModal(_ receive: @escaping (NSWindow) -> Bool, action: () throws -> Void) rethrows {
+        let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let modal = NSApp.modalWindow else { return }
+                if receive(modal) { timer.invalidate() }
+            }
+        }
+        let timeout = Timer(timeInterval: 3, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.stopModal(withCode: .cancel) }
+        }
+        RunLoop.current.add(timer, forMode: .modalPanel)
+        RunLoop.current.add(timeout, forMode: .modalPanel)
+        defer { timer.invalidate(); timeout.invalidate() }
+        try action()
+    }
+
+    @MainActor
+    func testQuickAccessNativeResizeAndBackdropReturnTheEditedCapture() throws {
+        _ = NSApplication.shared
+        let source = try solid(85, width: 60, height: 30)
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.quickAccess = QuickAccessPreferences(timeout: 0)
+        try store.write(settings, as: "settings.json")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+        app.deliver(source, actions: [.thumbnail])
+        let card = try XCTUnwrap(newVisibleWindows(since: baseline).first?.contentView)
+        var resized = false
+        try handleModal({ modal in
+            guard let content = modal.contentView,
+                  let width = self.views(content, NSTextField.self).first(where: { $0.isEditable && $0.stringValue == "60" })
+            else { return false }
+            width.integerValue = 36
+            resized = true
+            NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            return true
+        }, action: { try invoke("Resize…", in: card.menu) })
+        XCTAssertTrue(resized)
+        try press("Copy", in: card)
+        let resizedImage = try XCTUnwrap(Images.clipboard(from: board))
+        XCTAssertEqual(resizedImage.width, 36)
+        XCTAssertEqual(resizedImage.height, 18)
+
+        var applied = false
+        try handleModal({ modal in
+            guard let content = modal.contentView,
+                  let apply = self.views(content, ChromeButton.self).first(where: { $0.title == "Apply" })
+            else { return false }
+            applied = true
+            apply.performClick(nil)
+            return true
+        }, action: { try invoke("Add backdrop…", in: card.menu) })
+        XCTAssertTrue(applied)
+        try press("Copy", in: card)
+        let result = try XCTUnwrap(Images.clipboard(from: board))
+        XCTAssertEqual(result.width, 132)
+        XCTAssertEqual(result.height, 114)
+        XCTAssertEqual(hex(result, 65, 56), "#555555")
+        XCTAssertNotEqual(hex(result, 5, 5), "#555555")
+    }
+
+    @MainActor
+    func testNativeOpenReportsUnsupportedImageWithoutOpeningAnEditor() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let unknown = folder.appendingPathComponent("Invalid.png")
+        try Data("This is not an image.".utf8).write(to: unknown)
+        let store = LocalStore(directory: folder)
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let seen = Set(NSApp.windows.map(ObjectIdentifier.init))
+        var errorShown = false
+        handleModal({ modal in
+            guard let content = modal.contentView else { return false }
+            errorShown = self.views(content, NSTextField.self).contains { $0.stringValue.contains("Could not read this image") }
+            NSApp.stopModal(withCode: .cancel)
+            return true
+        }, action: { app.application(NSApp, open: [unknown]) })
+        XCTAssertTrue(errorShown)
+        XCTAssertTrue(newVisibleWindows(since: seen).isEmpty)
+    }
+
+    func testDestinationUsesUserPicturesByDefaultAndRejectsAFileAsFolder() throws {
+        let pictures = try XCTUnwrap(FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first)
+        XCTAssertEqual(Settings().saveFolder, pictures)
+        let folder = try scratch()
+        let target = folder.appendingPathComponent("New destination")
+        let store = LocalStore(directory: folder)
+        var settings = Settings()
+        settings.saveFolder = target
+        try store.write(settings, as: "settings.json")
+        let reopened = store.load("settings.json", fallback: Settings())
+        let capture = try store.saveCapture(Data([11]), in: reopened.saveFolder, name: "Capture", extension: "png")
+        XCTAssertEqual(capture.deletingLastPathComponent().standardizedFileURL.path, target.standardizedFileURL.path)
+        XCTAssertEqual(try Data(contentsOf: capture), Data([11]))
+        XCTAssertThrowsError(try store.saveCapture(Data([12]), in: capture, name: "Another", extension: "png"))
+        XCTAssertEqual(try Data(contentsOf: capture), Data([11]))
     }
 }

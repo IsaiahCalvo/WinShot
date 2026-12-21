@@ -32,7 +32,19 @@ struct TextResult {
 
 enum TextRecognition {
     private static let requestLock = NSLock()
-    private static var spareRequest: VNRecognizeTextRequest?
+    private static var spareRequests: Requests?
+    private struct Requests {
+        let text = VNRecognizeTextRequest()
+        let fast = VNRecognizeTextRequest()
+        let qr = VNDetectBarcodesRequest()
+        init() {
+            text.recognitionLevel = .accurate
+            text.usesLanguageCorrection = false
+            fast.recognitionLevel = .fast
+            fast.usesLanguageCorrection = false
+            qr.symbologies = [.qr]
+        }
+    }
     private static let concealQueue = DispatchQueue(label: "com.kalvoe.winshotx.conceal-ocr", qos: .userInitiated)
     private static let tokens = try! NSRegularExpression(pattern: #"\S+"#)
 
@@ -96,16 +108,12 @@ enum TextRecognition {
         }
     }
 
-    private static func accurateRequest() -> VNRecognizeTextRequest {
+    private static func requests() -> Requests {
         requestLock.lock()
-        let spare = spareRequest
-        spareRequest = nil
+        let spare = spareRequests
+        spareRequests = nil
         requestLock.unlock()
-        if let spare { return spare }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        return request
+        return spare ?? Requests()
     }
 
     private static func recognizedLines(_ request: VNRecognizeTextRequest) -> [RecognizedLine] {
@@ -176,30 +184,21 @@ enum TextRecognition {
 
     static func read(_ image: CGImage, rotations: Bool = true, joined: Bool = false, detectLinks: Bool = true,
                      language: String? = nil) throws -> TextResult {
-        let request: VNRecognizeTextRequest
-        if let language {
-            request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            try configureLanguage(language, on: request)
-        } else {
-            request = accurateRequest()
-        }
+        let pool = language == nil ? requests() : Requests()
+        let request = pool.text
+        let qr = pool.qr
+        if let language { try configureLanguage(language, on: request) }
         defer {
             if language == nil {
                 requestLock.lock()
-                spareRequest = request
+                spareRequests = pool
                 requestLock.unlock()
             }
         }
-        let qr = VNDetectBarcodesRequest()
-        qr.symbologies = [.qr]
         let handler = VNImageRequestHandler(cgImage: image)
         var chosen: [RecognizedLine]
         if language == nil, let crop = textCrop(image), let smaller = reduced(crop) {
-            let fast = VNRecognizeTextRequest()
-            fast.recognitionLevel = .fast
-            fast.usesLanguageCorrection = false
+            let fast = pool.fast
             try handler.perform([fast, qr])
             try VNImageRequestHandler(cgImage: smaller).perform([request])
             chosen = recognizedLines(request)

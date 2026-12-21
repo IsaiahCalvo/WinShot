@@ -209,6 +209,15 @@ struct Project {
         } catch let error as RustFailure where error.status == 2 || error.status == 3 {
             return try readLegacy(url, trace: trace)
         }
+        return try assemble(rust, trace: trace)
+    }
+
+    static func readArchive(_ data: Data) throws -> Project {
+        guard data.count <= 512 << 20 else { throw badFile }
+        return try assemble(RustProject(data: data), trace: nil)
+    }
+
+    private static func assemble(_ rust: RustProject, trace: ((String) -> Void)?) throws -> Project {
         trace?("zip_end")
         guard let source = try rust.image() else { throw badFile }
         var images: [Int: CGImage] = [:]

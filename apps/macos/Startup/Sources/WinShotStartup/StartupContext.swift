@@ -30,9 +30,9 @@ public final class StartupContext {
 
     public init(enabled: Bool) { self.enabled = enabled }
 
-    public func startHotkeys(_ action: @escaping (Command) -> Void) {
+    public func startHotkeys(settingsDirectory: URL = StartupContext.settingsDirectory, _ action: @escaping (Command) -> Void) {
         guard enabled else { return }
-        let url = Self.settingsDirectory.appendingPathComponent("settings.json")
+        let url = settingsDirectory.appendingPathComponent("settings.json")
         let preferences = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
         if let visible = preferences?.showMenuBar { setMenuBarVisible?(visible) }
         checkForUpdates = preferences?.checkForUpdates ?? false

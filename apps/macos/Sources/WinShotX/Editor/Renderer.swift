@@ -5,7 +5,15 @@ import UniformTypeIdentifiers
 
 enum Renderer {
     static func contentBounds(_ project: Project) -> CGRect {
-        project.marks.reduce(project.sourceBounds) { $0.union($1.bounds) }.integral
+        let source = project.sourceBounds
+        let art = project.marks.reduce(CGRect.null) { $0.union($1.bounds) }
+        guard !art.isNull else { return source }
+        guard project.documentFields["macPaddedCanvas"] as? Bool == true else { return source.union(art).integral }
+        let left = art.minX < source.minX ? art.minX - 16 : source.minX
+        let top = art.minY < source.minY ? art.minY - 16 : source.minY
+        let right = art.maxX > source.maxX ? art.maxX + 16 : source.maxX
+        let bottom = art.maxY > source.maxY ? art.maxY + 16 : source.maxY
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top).integral
     }
 
     static func canvasBounds(_ project: Project) -> CGRect {
@@ -126,7 +134,18 @@ enum Renderer {
             if shadow { cg.endTransparencyLayer() }
             cg.restoreGState()
         } else {
-            drawImage(project.source, in: project.sourceBounds)
+            let source = project.sourceBounds
+            let content = contentBounds(project)
+            if content != source, project.documentFields["macPaddedCanvas"] as? Bool == true {
+                cg.saveGState()
+                cg.addRect(content)
+                cg.addRect(source)
+                cg.clip(using: .evenOdd)
+                cg.setFillColor(gray: 1, alpha: 1)
+                cg.fill(content)
+                cg.restoreGState()
+            }
+            drawImage(project.source, in: source)
         }
         let marks = draft.map { project.marks + [$0] } ?? project.marks
         let eraseMasks = marks.filter { $0.concealEffect == .erase }
@@ -201,6 +220,20 @@ enum Renderer {
                 if let fill = mark.fields["fillColor"] as? String { color(fill).setFill(); path.fill() }
                 else if mark.fields["fill"] as? String == "Solid" { path.fill() }
                 else if mark.fields["fill"] as? String == "Quarter" { stroke.withAlphaComponent(0.25).setFill(); path.fill() }
+                else if mark.fields["fill"] as? String == "Hatch" {
+                    cg.saveGState()
+                    path.addClip()
+                    cg.setStrokeColor(stroke.cgColor)
+                    cg.setLineWidth(1)
+                    let count = min(16_384, Int(ceil((r.width + r.height) / 8)))
+                    for i in 0..<count {
+                        let x = r.minX - r.height + CGFloat(i * 8)
+                        cg.move(to: CGPoint(x: x, y: r.minY))
+                        cg.addLine(to: CGPoint(x: x + r.height, y: r.maxY))
+                    }
+                    cg.strokePath()
+                    cg.restoreGState()
+                }
                 path.stroke()
             case "spotlight":
                 let mask = NSBezierPath(rect: project.sourceBounds.offsetBy(dx: -mark.dx, dy: -mark.dy))
@@ -220,7 +253,11 @@ enum Renderer {
                 if let index = mark.fields["image"] as? Int, let image = project.images[index] {
                     drawImage(image, in: r, alpha: min(1, max(0, mark.number("alpha", default: 1) * mark.number("macOpacity", default: 1))))
                 }
-            case "text", "callout":
+            case "text", "callout", "emoji":
+                if mark.kind == "text", let fill = mark.fields["fillColor"] as? String {
+                    color(fill).setFill()
+                    r.fill()
+                }
                 if mark.kind == "callout" {
                     let box = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
                     color(mark.fields["fillColor"] as? String, fallback: NSColor.black.withAlphaComponent(0.8)).setFill()
@@ -317,12 +354,24 @@ enum Renderer {
         case "right": paragraph.alignment = .right
         default: paragraph.alignment = .left
         }
-        (mark.text as NSString).draw(in: rect, withAttributes: [
+        let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: color(mark.fields["fontColor"] as? String, fallback: foreground),
             .underlineStyle: mark.fields["underline"] as? Bool == true ? 1 : 0,
             .strikethroughStyle: mark.fields["strike"] as? Bool == true ? 1 : 0,
             .paragraphStyle: paragraph
-        ])
+        ]
+        let text = mark.text as NSString
+        var layout = rect
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let height = ceil(text.boundingRect(with: CGSize(width: rect.width, height: .greatestFiniteMagnitude),
+                                           options: options, attributes: attributes).height)
+        let free = max(0, rect.height - height)
+        switch mark.fields["verticalAlign"] as? String {
+        case "middle": layout.origin.y += free / 2; layout.size.height -= free / 2
+        case "bottom": layout.origin.y += free; layout.size.height -= free
+        default: break
+        }
+        text.draw(with: layout, options: options, attributes: attributes)
     }
 
     private static func arrow(from: CGPoint, to: CGPoint, width: CGFloat, style: String?) {
@@ -447,7 +496,7 @@ enum Renderer {
                 let mosaic = try RustCore.effect(image, area: area, .mosaic(cell: UInt32(max(8, level / 2)), seed: 0))
                 return try RustCore.effect(mosaic, area: area, .blur(radius: UInt32(max(3, level / 4))))
             }
-            let effect: RustCore.Effect = mark.concealEffect == .blur ? .blur(radius: strength) : .mosaic(cell: strength, seed: 0)
+            let effect: RustCore.Effect = mark.concealEffect == .blur ? .blur(radius: strength) : .mosaic(cell: strength, seed: Int32(mark.number("seed")))
             return try RustCore.effect(image, area: area, effect)
         } catch {
             return nil
