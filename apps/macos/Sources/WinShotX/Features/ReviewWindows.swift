@@ -39,7 +39,7 @@ func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas) -> NS
 }
 
 @MainActor
-final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
+final class QuickAccess: NSObject, NSFilePromiseProviderDelegate, NSWindowDelegate {
     private struct Card {
         let panel: NSPanel
         let screen: NSRect
@@ -60,6 +60,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
         let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Quick Access"
+        panel.delegate = self
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.becomesKeyOnlyIfNeeded = true
@@ -140,9 +141,7 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement, duration: preferences.timeout,
                           onTimeout: onTimeout), at: 0)
         if cards.count > 5 {
-            let old = cards.removeLast()
-            old.timeout?.cancel()
-            old.panel.close()
+            if let oldest = cards.last?.panel { dismiss(oldest) }
         }
         positionCards()
         if present {
@@ -160,9 +159,9 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         cards[index].timeout = Task { [weak self, weak panel] in
             do { try await Task.sleep(for: .seconds(duration)) }
             catch { return }
-            guard let self, let panel, let card = cards.first(where: { $0.panel === panel }) else { return }
+            guard let self, let panel, let action = cards.first(where: { $0.panel === panel })?.onTimeout else { return }
             dismiss(panel)
-            card.onTimeout()
+            action()
         }
     }
 
@@ -178,16 +177,27 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         }
     }
 
-    private func dismiss(_ panel: NSPanel) {
+    private func releaseCard(_ panel: NSPanel) {
         guard let index = cards.firstIndex(where: { $0.panel === panel }) else { return }
         cards.remove(at: index).timeout?.cancel()
-        panel.close()
+        panel.delegate = nil
+        if let card = panel.contentView as? QuickAccessCard { card.releaseImage() }
+        panel.contentView = nil
         positionCards()
+        IdleMemory.schedule()
+    }
+
+    func dismiss(_ panel: NSPanel) {
+        releaseCard(panel)
+        panel.dismissSurface()
     }
 
     func dismiss() {
-        for card in cards { card.timeout?.cancel(); card.panel.close() }
-        cards.removeAll()
+        for panel in cards.map(\.panel) { dismiss(panel) }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let panel = notification.object as? NSPanel { releaseCard(panel) }
     }
 
     nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
@@ -237,6 +247,17 @@ private final class QuickAccessCard: NSView {
     }
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
     override func mouseExited(with event: NSEvent) { setHovered(false) }
+    func releaseImage() {
+        onHover = nil
+        menu = nil
+        for view in subviews {
+            (view as? PromiseThumbnail)?.releaseImage()
+            view.removeFromSuperview()
+        }
+        hoverViews.removeAll()
+        layer?.contents = nil
+    }
+
     func setHovered(_ value: Bool) {
         let visible = value || showControls
         hoverViews.forEach { $0.isHidden = !visible }
@@ -250,7 +271,7 @@ final class PromiseImage {
 }
 
 private final class PromiseThumbnail: NSImageView, NSDraggingSource {
-    private let payload: PromiseImage
+    private var payload: PromiseImage?
     private weak var promiseDelegate: NSFilePromiseProviderDelegate?
     private let previewSize: CGSize
     private let mediaURL: URL?
@@ -264,16 +285,30 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
         self.mediaURL = mediaURL
         promiseDelegate = delegate
         super.init(frame: .zero)
-        original = Images.appKit(image)
+        let scale = min(1, displaySize.width * 2 / CGFloat(image.width), displaySize.height * 2 / CGFloat(image.height))
+        if let context = Images.context(max(1, Int(CGFloat(image.width) * scale)), max(1, Int(CGFloat(image.height) * scale))) {
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            original = context.makeImage().map(Images.appKit)
+        }
         self.image = original
         imageScaling = .scaleProportionallyUpOrDown
     }
 
     required init?(coder: NSCoder) { nil }
 
+    func releaseImage() {
+        image = nil
+        original = nil
+        frosted = nil
+        payload = nil
+        layer?.contents = nil
+        menu = nil
+        onSuccessfulDrag = nil
+    }
+
     func setFrosted(_ hover: Bool) {
-        if hover && frosted == nil {
-            let source = payload.image
+        if hover, frosted == nil, let source = payload?.image {
             let scale = min(previewSize.width / CGFloat(source.width), previewSize.height / CGFloat(source.height))
             let width = max(1, Int(CGFloat(source.width) * scale * 2))
             let height = max(1, Int(CGFloat(source.height) * scale * 2))
@@ -293,7 +328,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let promiseDelegate else { return }
+        guard let promiseDelegate, let payload else { return }
         let writer: NSPasteboardWriting
         if let mediaURL { writer = mediaURL as NSURL }
         else {
@@ -314,12 +349,11 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
 }
 
 @MainActor
-final class Pins {
+final class Pins: NSObject, NSWindowDelegate {
     private var panels: [NSPanel] = []
 
     func add(_ image: CGImage, rounded: Bool = true, shadow: Bool = true, border: Bool = false,
              edit: @escaping () -> Void, copy: @escaping () -> Void, save: @escaping () -> Void) {
-        panels.removeAll { ($0.contentView as? PinSurface)?.closed == true }
         let available = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame
             ?? CGRect(x: 0, y: 0, width: 900, height: 600)
         let scale = min(1, available.width * 0.6 / CGFloat(image.width), available.height * 0.6 / CGFloat(image.height))
@@ -327,6 +361,7 @@ final class Pins {
                           height: max(60, (CGFloat(image.height) * scale).rounded()))
         let panel = RecordingPanel.floating(size: size, canActivate: false)
         panel.title = "Pinned Capture"
+        panel.delegate = self
         panel.hasShadow = shadow
         panel.isMovableByWindowBackground = true
         let pin = PinSurface(size: size, image: image, rounded: rounded)
@@ -346,7 +381,7 @@ final class Pins {
             panel?.ignoresMouseEvents = true
             panel?.isMovable = false
         }
-        pin.close = { [weak pin, weak panel] in pin?.closed = true; panel?.close() }
+        pin.close = { [weak panel] in panel?.close() }
         pin.installToolbar()
         panel.installSurface(pin)
         panel.initialFirstResponder = pin
@@ -358,9 +393,8 @@ final class Pins {
     }
 
     func toggleVisibility() {
-        let live = panels.filter { ($0.contentView as? PinSurface)?.closed != true }
-        let hide = live.contains(where: \.isVisible)
-        for panel in live {
+        let hide = panels.contains(where: \.isVisible)
+        for panel in panels {
             if hide { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
         }
     }
@@ -371,7 +405,16 @@ final class Pins {
 
     func closeAll() {
         for panel in panels { panel.close() }
-        panels.removeAll()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let panel = notification.object as? NSPanel else { return }
+        panels.removeAll { $0 === panel }
+        panel.initialFirstResponder = nil
+        panel.makeFirstResponder(nil)
+        panel.contentView?.layer?.contents = nil
+        panel.contentView = nil
+        IdleMemory.schedule()
     }
 }
 
@@ -383,7 +426,6 @@ private final class PinSurface: NSView {
     var save: (() -> Void)?
     var lock: (() -> Void)?
     var close: (() -> Void)?
-    var closed = false
     private let toolbar = ShippedChrome.surface(ShippedChrome.color(0xF5262628), radius: 12, border: ShippedChrome.line)
     private var tracking: NSTrackingArea?
     override var acceptsFirstResponder: Bool { true }

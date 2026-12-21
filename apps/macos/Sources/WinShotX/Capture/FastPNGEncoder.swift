@@ -1,13 +1,16 @@
 import Accelerate
 import CoreGraphics
+import Darwin
 import Foundation
 import os
 import zlib
 
 enum FastPNGEncoder {
     static func capturePNG(_ image: CGImage) throws -> Data {
-        if let png = encodeOpaqueBGRA(image) { return png }
-        return try Images.png(image)
+        try autoreleasepool {
+            if let png = encodeOpaqueBGRA(image) { return png }
+            return try Images.png(image)
+        }
     }
 
     // ScreenCaptureKit returns 8-bit BGRA. Preserve its RGB values and color
@@ -41,7 +44,7 @@ enum FastPNGEncoder {
             png.appendChunk("sRGB", Data([0]))
         } else {
             guard let profile = colorSpace.copyICCData() as Data?, !profile.isEmpty,
-                  let compressedProfile = deflate(Array(profile), final: true, wrapped: true) else { return nil }
+                  let compressedProfile = deflate(profile, final: true, wrapped: true) else { return nil }
             var color = Data("ICC Profile".utf8)
             color.append(contentsOf: [0, 0]) // name terminator, deflate method
             color.append(compressedProfile)
@@ -59,7 +62,7 @@ enum FastPNGEncoder {
         let stride: Int
         let checkAlpha: Bool
 
-        func pngRows(_ rows: Range<Int>) -> [UInt8] {
+        func pngRows(_ rows: Range<Int>) -> Data {
             let source = bytes.advanced(by: rows.lowerBound * stride)
             if checkAlpha {
                 let alphaMask: UInt64 = 0xff00_0000_ff00_0000
@@ -70,25 +73,27 @@ enum FastPNGEncoder {
                     for x in Swift.stride(from: 0, to: pairEnd, by: 2) {
                         alpha &= row.loadUnaligned(fromByteOffset: x * 4, as: UInt64.self)
                     }
-                    if pairEnd < width, row.load(fromByteOffset: pairEnd * 4 + 3, as: UInt8.self) != 255 { return [] }
+                    if pairEnd < width, row.load(fromByteOffset: pairEnd * 4 + 3, as: UInt8.self) != 255 { return Data() }
                 }
-                guard alpha & alphaMask == alphaMask else { return [] }
+                guard alpha & alphaMask == alphaMask else { return Data() }
             }
             let rowBytes = 1 + width * 3
-            return [UInt8](unsafeUninitializedCapacity: rowBytes * rows.count) { buffer, count in
+            var data = FastPNGEncoder.scratch(rowBytes * rows.count)
+            let converted = data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
+                let packed = buffer.bindMemory(to: UInt8.self).baseAddress!
                 var input = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: source), height: vImagePixelCount(rows.count),
                                           width: vImagePixelCount(width), rowBytes: stride)
-                var output = vImage_Buffer(data: buffer.baseAddress!.advanced(by: 1), height: vImagePixelCount(rows.count),
+                var output = vImage_Buffer(data: packed.advanced(by: 1), height: vImagePixelCount(rows.count),
                                            width: vImagePixelCount(width), rowBytes: rowBytes)
-                guard vImageConvert_BGRA8888toRGB888(&input, &output, vImage_Flags(kvImageDoNotTile)) == kvImageNoError else { return }
-                let packed = buffer.baseAddress!
+                guard vImageConvert_BGRA8888toRGB888(&input, &output, vImage_Flags(kvImageDoNotTile)) == kvImageNoError else { return false }
                 for y in (0..<rows.count).reversed() {
                     let row = packed.advanced(by: y * rowBytes)
                     let prior = y == 0 ? nil : row.advanced(by: 1 - rowBytes)
                     row[0] = Self.filter(row.advanced(by: 1), prior: prior, count: rowBytes - 1)
                 }
-                count = rowBytes * rows.count
+                return true
             }
+            return converted ? data : Data()
         }
 
         private static func filter(_ row: UnsafeMutablePointer<UInt8>, prior: UnsafePointer<UInt8>?, count: Int) -> UInt8 {
@@ -164,7 +169,9 @@ enum FastPNGEncoder {
             let rows = height * index / workerCount ..< height * (index + 1) / workerCount
             let bytes = source.pngRows(rows)
             guard let data = deflate(bytes, final: index == workerCount - 1, wrapped: false) else { return }
-            let checksum = bytes.withUnsafeBufferPointer { adler32(1, $0.baseAddress, UInt32($0.count)) }
+            let checksum = bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
+                adler32(1, buffer.bindMemory(to: UInt8.self).baseAddress, UInt32(buffer.count))
+            }
             slots.withLock { $0[index] = Block(data: data, checksum: checksum, byteCount: bytes.count) }
         }
         let blocks = slots.withLock { $0.compactMap { $0 } }
@@ -181,7 +188,17 @@ enum FastPNGEncoder {
         return zlibStream
     }
 
-    private static func deflate(_ bytes: [UInt8], final: Bool, wrapped: Bool) -> Data? {
+    private static func scratch(_ size: Int) -> Data {
+        // Full-screen captures use several multi-MiB strips. Unmap them when
+        // encoding finishes instead of leaving their pages in malloc's large cache.
+        guard size >= 1 << 20, let address = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+              address != MAP_FAILED else { return Data(count: size) }
+        return Data(bytesNoCopy: address, count: size, deallocator: .custom { pointer, _ in
+            munmap(pointer, size)
+        })
+    }
+
+    private static func deflate(_ bytes: Data, final: Bool, wrapped: Bool) -> Data? {
         guard !bytes.isEmpty else { return nil }
         var stream = z_stream()
         guard deflateInit2_(&stream, Z_BEST_SPEED, Z_DEFLATED, wrapped ? 15 : -15, 8, Z_DEFAULT_STRATEGY,
@@ -189,10 +206,10 @@ enum FastPNGEncoder {
         defer { deflateEnd(&stream) }
         // Z_SYNC_FLUSH closes a nonfinal block and aligns to a byte boundary.
         // Each next encoder starts with an empty dictionary and adds new blocks.
-        var result = Data(count: Int(deflateBound(&stream, UInt(bytes.count))) + 6)
-        let code = bytes.withUnsafeBufferPointer { input in
+        var result = scratch(Int(deflateBound(&stream, UInt(bytes.count))) + 6)
+        let code = bytes.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
             result.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
-                stream.next_in = UnsafeMutablePointer(mutating: input.baseAddress)
+                stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: UInt8.self).baseAddress)
                 stream.avail_in = UInt32(input.count)
                 stream.next_out = output.baseAddress!.assumingMemoryBound(to: UInt8.self)
                 stream.avail_out = UInt32(output.count)
@@ -200,7 +217,12 @@ enum FastPNGEncoder {
             }
         }
         guard stream.avail_in == 0, stream.avail_out > 0, code == (final ? Z_STREAM_END : Z_OK) else { return nil }
-        result.count = Int(stream.total_out)
+        let count = Int(stream.total_out)
+        if result.count >= 1 << 20 {
+            // Keep only the compressed bytes alive while combining strips.
+            return result.withUnsafeBytes { Data(bytes: $0.baseAddress!, count: count) }
+        }
+        result.count = count
         return result
     }
 }

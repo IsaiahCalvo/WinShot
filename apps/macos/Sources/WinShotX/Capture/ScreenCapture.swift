@@ -52,7 +52,11 @@ enum ScreenCapture {
     }
 
     static func shareable() async throws -> SCShareableContent {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        try await CaptureReply.wait { reply in
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { content, error in
+                reply(CaptureReply.value(content, error))
+            }
+        }
     }
 
     static func filter(_ display: SCDisplay, content: SCShareableContent, hideIcons: Bool = false) -> SCContentFilter {
@@ -85,7 +89,11 @@ enum ScreenCapture {
         }
 
         func image() async throws -> CGImage {
-            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            try await CaptureReply.wait { reply in
+                SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
+                    reply(CaptureReply.value(image, error))
+                }
+            }
         }
     }
 
@@ -127,7 +135,12 @@ enum ScreenCapture {
         let points = CaptureRegion(displayID: displayID, pixels: crop)
             .sourceRect(imageSize: backing.size, displaySize: bounds.size)
             .offsetBy(dx: bounds.minX, dy: bounds.minY)
-        guard let image = try? await SCScreenshotManager.captureImage(in: points),
+        let capture: CGImage? = try? await CaptureReply.wait { reply in
+            SCScreenshotManager.captureImage(in: points) { image, error in
+                reply(CaptureReply.value(image, error))
+            }
+        }
+        guard let image = capture,
               NSApp?.windows.contains(where: \.isVisible) != true,
               CGFloat(image.width) == crop.width, CGFloat(image.height) == crop.height else { return nil }
         return image
@@ -161,18 +174,37 @@ enum ScreenCapture {
         return image
     }
 
-    static func choose<T>(_ items: [T], label: (T) -> String, title: String) throws -> T {
+    static func choose<T>(_ items: [T], label: (T) -> String, title: String) async throws -> T {
         guard !items.isEmpty else { throw WinShotError.message("No items are available.") }
         let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 330, height: 28))
         popup.addItems(withTitles: items.enumerated().map { "\($0.offset + 1). \(label($0.element))" })
         let alert = NSAlert()
         alert.messageText = title
         alert.accessoryView = popup
-        alert.addButton(withTitle: "Continue")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
-        return items[popup.indexOfSelectedItem]
+        let confirm = alert.addButton(withTitle: "Continue")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        let session = SelectorSession<Int?>(cancelled: nil)
+        // Use actions owned by the alert's window so no nested modal run loop can hold the command.
+        let confirmAction = PropertyMenuItem(title: "") { [weak session, weak popup] in
+            session?.finish(popup?.indexOfSelectedItem)
+        }
+        let cancelAction = PropertyMenuItem(title: "") { [weak session] in session?.cancel() }
+        confirm.target = confirmAction.target
+        confirm.action = confirmAction.action
+        cancel.target = cancelAction.target
+        cancel.action = cancelAction.action
+        let index = await session.run {
+            alert.layout()
+            let window = alert.window
+            window.isReleasedWhenClosed = false
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            return [window]
+        }
+        withExtendedLifetime((confirmAction, cancelAction)) {}
+        guard let index, items.indices.contains(index) else { throw CancellationError() }
+        return items[index]
     }
 
     static func windowTargets(_ content: SCShareableContent) -> [CaptureWindow] {

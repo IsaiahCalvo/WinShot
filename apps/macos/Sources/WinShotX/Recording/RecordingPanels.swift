@@ -14,7 +14,7 @@ final class RecordingPanel: NSPanel {
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.appearance = NSAppearance(named: .darkAqua)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         return panel
     }
 
@@ -106,7 +106,7 @@ final class RecordingChoice {
     private let pixelSize: CGSize
     private let gifFPS: Int32?
     private let dimensions = ShippedChrome.label("", size: 15, weight: .semibold)
-    private var result: (RecordingOptions, Bool)?
+    private let session = SelectorSession<(RecordingOptions, Bool)?>(cancelled: nil)
 
     init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool, gifFPS: Int32? = nil) {
         options = defaults
@@ -187,7 +187,7 @@ final class RecordingChoice {
         video.keyEquivalent = "\r"
         video.keyEquivalentModifierMask = []
         actions.addSubview(video)
-        let cancel = ChromeButton("Esc to cancel", width: 104, height: 24) { NSApp.stopModal(withCode: .cancel) }
+        let cancel = ChromeButton("Esc to cancel", width: 104, height: 24) { [weak session] in session?.cancel() }
         cancel.face = ShippedChrome.chrome
         cancel.edge = .clear
         cancel.radius = 12
@@ -215,11 +215,10 @@ final class RecordingChoice {
             chosen.camera = false
             chosen.shortcutOverlay = false
         }
-        result = (chosen, gif)
-        NSApp.stopModal(withCode: .OK)
+        session.finish((chosen, gif))
     }
 
-    func run(near region: CGRect?) throws -> (RecordingOptions, Bool) {
+    func run(near region: CGRect?) async throws -> (RecordingOptions, Bool) {
         if let region, let screen = NSScreen.screens.first(where: { $0.frame.intersects(region) }) {
             let work = screen.visibleFrame
             let size = panel.frame.size
@@ -231,9 +230,10 @@ final class RecordingChoice {
         } else {
             panel.center()
         }
-        NSApp.activate(ignoringOtherApps: true)
-        defer { panel.close() }
-        guard NSApp.runModal(for: panel) == .OK, let result else { throw CancellationError() }
+        guard let result = await session.run(present: {
+            panel.makeKeyAndOrderFront(nil)
+            return [panel]
+        }) else { throw CancellationError() }
         return result
     }
 }

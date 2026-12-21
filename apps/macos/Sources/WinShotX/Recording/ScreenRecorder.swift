@@ -40,11 +40,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var shortcutImage: CIImage?
     private var shortcutUntil = CMTime.invalid
     private var keyMonitor: Any?
-    private lazy var imageContext: CIContext = {
-        let options: [CIContextOption: Any] = [.cacheIntermediates: false]
-        if let device = MTLCreateSystemDefaultDevice() { return CIContext(mtlDevice: device, options: options) }
-        return CIContext(options: options)
-    }()
+    private var imageContext: CIContext?
     private var paused = false
     private var resuming = false
     private var lastVideo: CMTime?
@@ -135,13 +131,23 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
     }
 
+    @MainActor
     func start() async throws {
         guard writer.startWriting() else { throw writer.error ?? WinShotError.message("Could not start the recorder.") }
         do {
-            try await stream.startCapture()
+            try await CaptureReply<Void>.wait { reply in
+                stream.startCapture { error in reply(CaptureReply.value((), error)) }
+            }
+            try Task.checkCancellation()
             queue.async { self.cameraSession?.startRunning() }
         } catch {
-            writer.cancelWriting()
+            let stream = self.stream!
+            removeOutputs(from: stream)
+            Task { await Self.stopCapture(stream) }
+            queue.sync {
+                writer.cancelWriting()
+                releaseFrameResources()
+            }
             throw error
         }
     }
@@ -253,7 +259,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                                                           y: renderBounds.height * 0.06))
                         .composited(over: frame)
                 }
-                imageContext.render(frame, to: target, bounds: renderBounds, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+                if imageContext == nil {
+                    let options: [CIContextOption: Any] = [.cacheIntermediates: false]
+                    if let device = MTLCreateSystemDefaultDevice() {
+                        imageContext = CIContext(mtlDevice: device, options: options)
+                    } else {
+                        imageContext = CIContext(options: options)
+                    }
+                }
+                imageContext?.render(frame, to: target, bounds: renderBounds, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
                 appended = adapter.append(target, withPresentationTime: time)
             } else { appended = adapter.append(buffer, withPresentationTime: time) }
             if appended { lastVideo = time }
@@ -277,11 +291,34 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
     }
 
+    private func releaseFrameResources() {
+        cameraSession?.stopRunning()
+        cameraSession = nil
+        cameraImage = nil
+        shortcutImage = nil
+        imageContext?.clearCaches()
+        imageContext = nil
+    }
+
+    @MainActor
+    private static func stopCapture(_ stream: SCStream) async {
+        _ = try? await CaptureReply<Void>.wait { reply in
+            stream.stopCapture { error in reply(CaptureReply.value((), error)) }
+        }
+    }
+
+    private func removeOutputs(from stream: SCStream) {
+        try? stream.removeStreamOutput(self, type: .screen)
+        for type in audio.keys { try? stream.removeStreamOutput(self, type: type) }
+    }
+
+    @MainActor
     func stop(discard: Bool) async throws {
-        try? await stream.stopCapture()
+        await Self.stopCapture(stream)
+        removeOutputs(from: stream)
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             queue.async {
-                self.cameraSession?.stopRunning()
+                self.releaseFrameResources()
                 if discard || self.lastVideo == nil || self.failure != nil || self.writer.status != .writing {
                     if self.writer.status == .writing { self.writer.cancelWriting() }
                     try? FileManager.default.removeItem(at: self.url)

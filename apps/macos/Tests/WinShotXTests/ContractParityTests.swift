@@ -2903,7 +2903,7 @@ extension ContractParityTests {
                 timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: confirm ? 36 : 53))
             overlay.keyDown(with: key)
-            let pixels = CaptureRegion.pixels(from: rect, view: overlay.bounds.size, image: overlay.display.size)
+            let pixels = CaptureRegion.pixels(from: rect, view: overlay.bounds.size, image: overlay.imageSize)
             let expected = confirm ? ScreenMeasurement(width: Int(pixels.width), height: Int(pixels.height)).readout : "unchanged"
             for _ in 0..<10 where clipboard.string(forType: .string) != expected {
                 try await Task.sleep(for: .milliseconds(25))

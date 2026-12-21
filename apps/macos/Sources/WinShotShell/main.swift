@@ -43,8 +43,6 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.button?.image = Self.statusIcon()
             item.button?.toolTip = "WinShot X"
             let menu = NSMenu(title: "WinShot X")
-            let capture = menu.addItem(withTitle: "Capture Region", action: #selector(captureRegion), keyEquivalent: "")
-            capture.target = self
             menu.delegate = self
             item.menu = menu
             status = item
@@ -59,7 +57,11 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        _ = malloc_zone_pressure_relief(nil, 0)
+        // AppKit can allocate while it finishes launch. Trim those pages after
+        // the status item and global shortcuts are ready to use.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if NSApp.windows.allSatisfy({ !$0.isVisible }) { _ = malloc_zone_pressure_relief(nil, 0) }
+        }
         if startup.checkForUpdates {
             Task { await Self.checkForUpdate() }
         }
@@ -112,8 +114,6 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         features.editWithWinShot(pasteboard, userData: userData, error: error)
     }
-
-    @objc private func captureRegion() { loadFeatures()?.runCommand(Command.region.rawValue) }
 
     private func loadFeatures() -> FeatureDelegate? {
         if let features { return features }

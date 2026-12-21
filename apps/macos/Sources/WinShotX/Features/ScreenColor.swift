@@ -77,7 +77,7 @@ final class ColorPickerPanel: NSWindowController {
         }
 
         let again = ChromeButton("New", glyph: "Plus", width: 61, height: 28) { [weak panel] in
-            panel?.orderOut(nil)
+            panel?.close()
             pick()
         }
         again.face = ShippedChrome.raised

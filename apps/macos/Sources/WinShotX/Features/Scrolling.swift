@@ -27,10 +27,9 @@ struct ScrollStitcher {
 
 @MainActor
 final class ScrollingCapture: NSObject {
-    private var panel: NSPanel?
     private var task: Task<Void, Never>?
     private var automatic = false
-    private var result: CheckedContinuation<CGImage?, Never>?
+    private let session = SelectorSession(cancelled: false)
     private let stitcher: ScrollStitcher
     private let snapshot: ScreenCapture.ScrollSnapshot
     private let rect: CGRect
@@ -49,7 +48,8 @@ final class ScrollingCapture: NSObject {
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 76),
                             styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
-        panel.becomesKeyOnlyIfNeeded = true
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.title = "Scrolling Capture"
         let stack = NSStackView(views: [status, NSStackView(views: buttons)])
         stack.orientation = .vertical
@@ -59,9 +59,10 @@ final class ScrollingCapture: NSObject {
         return panel
     }
 
-    func run() async -> CGImage? {
-        await withCheckedContinuation { continuation in
-            result = continuation
+    func run() async throws -> CGImage? {
+        var failure: Error?
+        // Manual scrolling needs the underlying app to be able to take focus.
+        let accepted = await session.run(timeout: .seconds(300), keepOnFocusLoss: true) {
             let autoScroll = NSButton(title: "Auto-scroll", target: self, action: #selector(toggle(_:)))
             let panel = Self.makeHUD(status: status, buttons: [
                 autoScroll,
@@ -71,8 +72,7 @@ final class ScrollingCapture: NSObject {
             if let available = NSScreen.main?.visibleFrame {
                 panel.setFrameTopLeftPoint(CGPoint(x: available.maxX - 380, y: available.maxY - 16))
             }
-            self.panel = panel
-            panel.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
             task = Task {
                 var stepsWithoutMatch = 0
                 while !Task.isCancelled {
@@ -97,12 +97,23 @@ final class ScrollingCapture: NSObject {
                         }
                     } catch is CancellationError { return }
                     catch {
-                        status.stringValue = "Capture stopped. Choose Done to finish the stitch."
+                        failure = error
+                        session.cancel()
                         return
                     }
                 }
             }
+            return [panel]
         }
+        task?.cancel()
+        await task?.value
+        task = nil
+        if let failure { throw failure }
+        guard accepted else { return nil }
+        guard let image = stitcher.output() else {
+            throw WinShotError.message("Could not finish stitching. Try capturing with more overlap between scrolls.")
+        }
+        return image
     }
 
     private func postScroll() {
@@ -126,24 +137,6 @@ final class ScrollingCapture: NSObject {
         sender.title = "Pause Auto-scroll"
     }
 
-    @objc private func done() {
-        let image = stitcher.output()
-        finish(image)
-        if image == nil {
-            let alert = NSAlert()
-            alert.messageText = "WinShot could not finish stitching"
-            alert.informativeText = "Try the capture again with more overlap between scrolls."
-            alert.runModal()
-        }
-    }
-    @objc private func cancel() { finish(nil) }
-
-    private func finish(_ image: CGImage?) {
-        task?.cancel()
-        task = nil
-        panel?.close()
-        panel = nil
-        result?.resume(returning: image)
-        result = nil
-    }
+    @objc private func done() { session.finish(true) }
+    @objc private func cancel() { session.cancel() }
 }
