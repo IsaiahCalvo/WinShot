@@ -1,3 +1,4 @@
+import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import Carbon
@@ -332,7 +333,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             field.widthAnchor.constraint(equalToConstant: 60).isActive = true
             field.setAccessibilityLabel(label)
         }
-        let template = NSTextField(string: settings.filenameTemplate ?? "WinShot {date}-{id}")
+        let template = NSTextField(string: settings.filenameTemplate ?? CaptureFilename.defaultTemplate)
         template.widthAnchor.constraint(equalToConstant: 300).isActive = true
         template.setAccessibilityLabel("File name template")
         let preview = ShippedChrome.label("Example · " + Self.preview(settings), size: 12, color: ShippedChrome.muted)
@@ -360,8 +361,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         let tokens = NSStackView()
         tokens.spacing = 6
-        for token in ["{date}", "{time}", "{kind}", "{id}"] {
-            let chip = ChromeButton(token, width: 65, height: 26) { [weak self, weak template] in
+        for token in ["{date}", "{time}", "{n}", "{app}", "{title}", "{kind}", "{id}"] {
+            let chip = ChromeButton(token, width: 54, height: 26) { [weak self, weak template] in
                 guard let self, let template else { return }
                 if let editor = template.currentEditor() {
                     editor.insertText(token)
@@ -379,6 +380,21 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         files.addArrangedSubview(tokens)
         files.addArrangedSubview(preview)
+        switchRow(toggle("Save screenshots at 1× on Retina displays", \.downscaleHiDPI, fallback: false), in: files)
+        switchRow(toggle("Ask for a name when saving screenshots", \.askForFilename, fallback: false), in: files)
+        let backdrop = card("Screenshot backdrop", in: screenshotTab)
+        choices("Background", ScreenshotBackground.allCases.map { ($0.rawValue, $0) },
+                selected: settings.screenshotBackground ?? .none, in: backdrop) { [weak self] choice in
+            self?.value.screenshotBackground = choice
+            self?.apply()
+        }
+        choices("Background color", [("Blue", "#0A84FF"), ("Red", "#D04050"), ("White", "#FFFFFF"), ("Black", "#000000")],
+                selected: settings.screenshotBackgroundColor ?? "#0A84FF", in: backdrop) { [weak self] color in
+            self?.value.screenshotBackgroundColor = color
+            self?.apply()
+        }
+        switchRow(toggle("Add a shadow to the screenshot backdrop", \.screenshotBackgroundShadow), in: backdrop)
+        switchRow(toggle("Include the pointer in screenshots", \.screenshotCursor), in: selection)
         row("Capture timer (seconds)", timer, in: archive)
         switchRow(ToggleButton("Keep local history", isOn: settings.keepHistory) { [weak self] enabled in
             self?.value.keepHistory = enabled
@@ -433,6 +449,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         fps.selectItem(withTitle: "\(initial.fps) FPS")
         row("Frame rate", fps, in: recording)
+        switchRow(ToggleButton("Record at 1× on Retina displays", isOn: initial.scaleHiDPI ?? false) { [weak self] enabled in
+            self?.changeRecording { $0.scaleHiDPI = enabled }
+        }, in: recording)
+        switchRow(toggle("Remember the last recording region", \.rememberRecordingSelection), in: recordingOverlay)
         choices("GIF frame rate", [10, 15, 20, 24, 30].map { ("\($0) FPS", Int32($0)) },
                 selected: settings.gifFPS ?? 20, in: recording) { [weak self] fps in
             self?.value.gifFPS = fps
@@ -697,6 +717,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.gifPaletteSize = nil
             value.optimizeGIFs = nil
             value.recordingCountdown = nil
+            value.rememberRecordingSelection = nil
             value.showRecordingControls = nil
             value.showRecordingTimer = nil
         case "Screenshots":
@@ -706,6 +727,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.historyRetentionDays = nil
             value.imageExportFormat = nil
             value.filenameTemplate = baseline.filenameTemplate
+            value.downscaleHiDPI = nil
+            value.askForFilename = nil
+            value.screenshotBackground = nil
+            value.screenshotBackgroundColor = nil
+            value.screenshotBackgroundShadow = nil
+            value.screenshotCursor = nil
             value.selector = nil
         case "Annotate":
             value.editorAlwaysOnTop = nil

@@ -14,6 +14,15 @@ struct Settings: Codable {
     var previousRegion: CaptureRegion?
     var quickAccess: QuickAccessPreferences?
     var filenameTemplate: String?
+    var filenameCounter: Int32?
+    var downscaleHiDPI: Bool?
+    var askForFilename: Bool?
+    var screenshotBackground: ScreenshotBackground?
+    var screenshotBackgroundColor: String?
+    var screenshotBackgroundShadow: Bool?
+    var screenshotCursor: Bool?
+    var rememberRecordingSelection: Bool?
+    var previousRecordingRegion: CaptureRegion?
     var recording: RecordingOptions?
     var recordingAfter: Set<AfterCapture>?
     var checkForUpdates: Bool?
@@ -43,19 +52,66 @@ struct Settings: Codable {
 
     static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
+    func filenameStem(date: Date, id: UUID, kind: String, foreground: CaptureForeground = .desktop,
+                      timeZone: TimeZone = .current, counter: inout Int32) -> String {
+        let template = filenameTemplate ?? CaptureFilename.defaultTemplate
+        if template.contains("{id}") || template.contains("{kind}") {
+            // Preserve the timestamp and uniqueness of templates that use the original Mac tokens.
+            let stamp = date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
+            let shortID = String(id.uuidString.prefix(8))
+            let value = CaptureFilename.expand(template, date: stamp, time: String(stamp.dropFirst(11).prefix(8)),
+                                               app: foreground.app, title: foreground.title,
+                                               kind: kind, id: shortID, counter: &counter)
+            let stem = String(value.prefix(55)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+            return stem.contains(shortID) ? stem : "\(stem)-\(shortID)"
+        }
+        let local = date.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day()
+            .time(includingFractionalSeconds: false))
+        let parts = local.split(separator: "T", maxSplits: 1)
+        return CaptureFilename.expand(template, date: String(parts[0]),
+                                      time: parts.last.map { String($0.prefix(8)).replacingOccurrences(of: ":", with: ".") } ?? "",
+                                      app: foreground.app, title: foreground.title, kind: kind,
+                                      id: String(id.uuidString.prefix(8)), counter: &counter)
+    }
+
     func captureFilename(date: Date = .now, id: UUID = UUID(), kind: String = "screenshot") -> String {
-        let stamp = date.formatted(.iso8601).replacingOccurrences(of: ":", with: "-")
-        let shortID = String(id.uuidString.prefix(8))
-        let template = (filenameTemplate ?? "WinShot {date}-{id}").trimmingCharacters(in: .whitespacesAndNewlines)
-        let invalid = CharacterSet(charactersIn: "/:").union(.controlCharacters)
-        let filled = template.replacingOccurrences(of: "{date}", with: stamp)
-            .replacingOccurrences(of: "{time}", with: String(stamp.dropFirst(11).prefix(8)))
-            .replacingOccurrences(of: "{kind}", with: kind)
-            .replacingOccurrences(of: "{id}", with: shortID)
-            .components(separatedBy: invalid).joined(separator: "-")
-            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let stem = String((filled.isEmpty ? "WinShot" : filled).prefix(55))
-        return (stem.contains(shortID) ? stem : "\(stem)-\(shortID)") + "." + (imageExportFormat ?? .png).rawValue
+        var counter = filenameCounter ?? 1
+        let stem = filenameStem(date: date, id: id, kind: kind, counter: &counter)
+        return stem + "." + (imageExportFormat ?? .png).rawValue
+    }
+
+}
+
+struct CaptureForeground {
+    let app: String
+    let title: String
+
+    static let desktop = CaptureForeground(app: "", title: "")
+
+    @MainActor static func current(includeTitle: Bool) -> Self {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return .desktop }
+        guard includeTitle else { return Self(app: app.localizedName ?? "", title: "") }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]]
+        let title = windows?.first {
+            $0[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier
+                && $0[kCGWindowLayer as String] as? Int == 0
+                && ($0[kCGWindowName as String] as? String)?.isEmpty == false
+        }?[kCGWindowName as String] as? String
+        return Self(app: app.localizedName ?? "", title: title ?? "")
+    }
+}
+
+enum ScreenshotBackground: String, Codable, CaseIterable {
+    case none = "None", solid = "Solid", gradient = "Gradient"
+
+    func render(_ image: CGImage, color: String, shadow: Bool) throws -> CGImage {
+        guard self != .none else { return image }
+        let end = self == .solid ? color : "#6DD5ED"
+        let project = Project(source: image, backdrop: [
+            "start": color, "end": end, "padding": 48, "shadow": shadow
+        ])
+        return try Renderer.flattened(project)
     }
 }
 
@@ -141,6 +197,26 @@ struct LocalStore {
 
     init(directory: URL = StartupContext.settingsDirectory) {
         self.directory = directory
+    }
+
+    @discardableResult
+    func saveCapture(_ data: Data, in directory: URL, name: String, extension fileExtension: String,
+                     explicit: Bool = false) throws -> URL {
+        let manager = FileManager.default
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let pending = directory.appendingPathComponent(".winshot-\(UUID().uuidString)")
+        defer { try? manager.removeItem(at: pending) }
+        try data.write(to: pending, options: .withoutOverwriting)
+        return try CaptureFilename.claim(name, extension: fileExtension, explicit: explicit) { candidate in
+            let url = directory.appendingPathComponent(candidate)
+            do {
+                // Publishing a hard link makes the complete file visible in one exclusive step.
+                try manager.linkItem(at: pending, to: url)
+                return url
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                return nil
+            }
+        }
     }
 
     private var historyFolder: URL { directory.appendingPathComponent("History", isDirectory: true) }
@@ -279,8 +355,7 @@ enum Images {
         clipboard.setData(data, forType: .png)
     }
 
-    static func clipboard() -> CGImage? {
-        let clipboard = NSPasteboard.general
+    static func clipboard(from clipboard: NSPasteboard = .general) -> CGImage? {
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
             if let data = clipboard.data(forType: type), let image = decode(data) { return image }
         }

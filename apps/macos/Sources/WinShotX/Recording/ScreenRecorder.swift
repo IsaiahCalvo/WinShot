@@ -22,6 +22,7 @@ struct RecordingOptions: Codable {
     var shortcutOverlay: Bool = false
     var quality: RecordingQuality?
     var cameraCorner: ScreenCorner?
+    var scaleHiDPI: Bool?
 
     static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
@@ -63,7 +64,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         self.url = url
         cameraCorner = options.cameraCorner ?? .bottomRight
         self.interrupted = interrupted
-        let scale = CGFloat(filter.pointPixelScale)
+        let scale = options.scaleHiDPI == true ? 1 : CGFloat(filter.pointPixelScale)
         let crop = AspectPreset.crop(rect, ratio: options.ratio)
         let shrink = min(1, (options.quality ?? .full).maximumPixels / (max(crop.width, crop.height) * scale))
         let width = max(2, Int(crop.width * scale * shrink) / 2 * 2)

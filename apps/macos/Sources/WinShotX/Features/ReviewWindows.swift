@@ -1,3 +1,4 @@
+import WinShotCoreBridge
 import AppKit
 import UniformTypeIdentifiers
 import ImageIO
@@ -46,14 +47,18 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         let corner: ScreenCorner
         let duration: Int
         let onTimeout: () -> Void
+        let export: (URL) throws -> Void
         var timeout: Task<Void, Never>?
     }
 
     private var cards: [Card] = []
+    private var closed: Card?
+    private var hidden = false
     var panel: NSPanel? { cards.first?.panel }
 
     func show(_ image: CGImage, preferences: QuickAccessPreferences = .standard, present: Bool = true,
-              light: Bool = false, mediaURL: URL? = nil, copy: @escaping () -> Void, save: @escaping () -> Void,
+              light: Bool = false, mediaURL: URL? = nil, exportFolder: URL? = nil,
+              copy: @escaping () -> Void, save: @escaping () -> Void,
               edit: @escaping () -> Void, pin: @escaping () -> Void, text: @escaping () -> Void) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
         let width = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
@@ -108,7 +113,9 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         menu.addItem(PropertyMenuItem(title: "Extract text", run: text))
         menu.addItem(.separator())
         menu.addItem(PropertyMenuItem(title: "Save", run: save))
+        menu.addItem(PropertyMenuItem(title: "Save all…") { [weak self] in self?.chooseExportFolder(exportFolder) })
         menu.addItem(.separator())
+        menu.addItem(PropertyMenuItem(title: "Hide stack") { [weak self] in self?.hide() })
         menu.addItem(PropertyMenuItem(title: "Close all") { [weak self] in self?.dismiss() })
         menu.addItem(PropertyMenuItem(title: "Close") { [weak self, weak panel] in
             if let panel { self?.dismiss(panel) }
@@ -137,8 +144,25 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         case .save: onTimeout = save
         case .copy: onTimeout = copy
         }
+        let export: (URL) throws -> Void = { folder in
+            if let mediaURL {
+                let name = mediaURL.deletingPathExtension().lastPathComponent
+                let ext = mediaURL.pathExtension
+                _ = try CaptureFilename.claim(name, extension: ext) { candidate -> Bool? in
+                    do {
+                        try FileManager.default.copyItem(at: mediaURL, to: folder.appendingPathComponent(candidate))
+                        return true
+                    } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                        return nil
+                    }
+                }
+            } else {
+                try LocalStore(directory: folder).saveCapture(Images.png(image), in: folder,
+                                                               name: "WinShot Capture", extension: "png")
+            }
+        }
         cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement, duration: preferences.timeout,
-                          onTimeout: onTimeout), at: 0)
+                          onTimeout: onTimeout, export: export), at: 0)
         if cards.count > 5 {
             let old = cards.removeLast()
             old.timeout?.cancel()
@@ -146,8 +170,11 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         }
         positionCards()
         if present {
-            panel.orderFrontRegardless()
-            scheduleTimeout(panel, hovering: false)
+            if hidden { _ = restore() }
+            else {
+                panel.orderFrontRegardless()
+                scheduleTimeout(panel, hovering: false)
+            }
         }
     }
 
@@ -180,14 +207,70 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
 
     private func dismiss(_ panel: NSPanel) {
         guard let index = cards.firstIndex(where: { $0.panel === panel }) else { return }
-        cards.remove(at: index).timeout?.cancel()
-        panel.close()
+        var card = cards.remove(at: index)
+        card.timeout?.cancel()
+        card.timeout = nil
+        closed = card
+        panel.orderOut(nil)
         positionCards()
     }
 
     func dismiss() {
-        for card in cards { card.timeout?.cancel(); card.panel.close() }
-        cards.removeAll()
+        let recent = cards.first
+        for card in cards { dismiss(card.panel) }
+        closed = recent ?? closed
+        closed?.timeout = nil
+        hidden = false
+    }
+
+    private func hide() {
+        hidden = true
+        for index in cards.indices {
+            cards[index].timeout?.cancel()
+            cards[index].timeout = nil
+            cards[index].panel.orderOut(nil)
+        }
+    }
+
+    @discardableResult
+    func restore() -> Bool {
+        if hidden {
+            hidden = false
+            for card in cards {
+                card.panel.orderFrontRegardless()
+                scheduleTimeout(card.panel, hovering: false)
+            }
+            return !cards.isEmpty
+        }
+        guard let card = closed else { return false }
+        self.closed = nil
+        cards.insert(card, at: 0)
+        if cards.count > 5 {
+            let oldest = cards.removeLast()
+            oldest.timeout?.cancel()
+            oldest.panel.close()
+        }
+        positionCards()
+        card.panel.orderFrontRegardless()
+        scheduleTimeout(card.panel, hovering: false)
+        return true
+    }
+
+    private func chooseExportFolder(_ folder: URL?) {
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.canCreateDirectories = true
+        picker.directoryURL = folder
+        picker.prompt = "Save all"
+        NSApp.activate()
+        guard picker.runModal() == .OK, let destination = picker.url else { return }
+        do { try exportAll(to: destination) }
+        catch { NSApp.presentError(error) }
+    }
+
+    func exportAll(to folder: URL) throws {
+        for card in cards { try card.export(folder) }
     }
 
     nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
@@ -313,6 +396,28 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
+private final class PinPanel: RecordingPanel, NSWindowDelegate {
+    func constrainToVisibleDisplay() {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? self.screen ?? NSScreen.main else { return }
+        let available = screen.visibleFrame
+        let scale = min(1, available.width / frame.width, available.height / frame.height)
+        if scale < 1 {
+            resizeSurface(to: CGSize(width: floor(frame.width * scale), height: floor(frame.height * scale)))
+        }
+        let x = min(max(available.minX, frame.origin.x), max(available.minX, available.maxX - frame.width))
+        let y = min(max(available.minY, frame.origin.y), max(available.minY, available.maxY - frame.height))
+        let origin = CGPoint(x: x, y: y)
+        if origin != frame.origin { setFrameOrigin(origin) }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) { constrainToVisibleDisplay() }
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        if event.type == .leftMouseUp || event.type == .keyDown { constrainToVisibleDisplay() }
+    }
+}
+
 @MainActor
 final class Pins {
     private var panels: [NSPanel] = []
@@ -325,7 +430,8 @@ final class Pins {
         let scale = min(1, available.width * 0.6 / CGFloat(image.width), available.height * 0.6 / CGFloat(image.height))
         let size = CGSize(width: max(80, (CGFloat(image.width) * scale).rounded()),
                           height: max(60, (CGFloat(image.height) * scale).rounded()))
-        let panel = RecordingPanel.floating(size: size, canActivate: false)
+        let panel = PinPanel.floating(size: size, canActivate: false)
+        panel.delegate = panel
         panel.title = "Pinned Capture"
         panel.hasShadow = shadow
         panel.isMovableByWindowBackground = true
@@ -334,11 +440,17 @@ final class Pins {
         pin.layer?.borderColor = ShippedChrome.line.cgColor
         pin.changeScale = { [weak panel] factor in
             guard let panel else { return }
-            let scale = min(2500 / panel.frame.width, 2500 / panel.frame.height,
+            let visible = panel.screen?.visibleFrame ?? available
+            let scale = min(visible.width / panel.frame.width, visible.height / panel.frame.height,
                             max(factor, 80 / panel.frame.width, 60 / panel.frame.height))
             panel.resizeSurface(to: CGSize(width: panel.frame.width * scale, height: panel.frame.height * scale))
+            panel.constrainToVisibleDisplay()
         }
-        pin.reset = { [weak panel] in panel?.resizeSurface(to: size); panel?.alphaValue = 1 }
+        pin.reset = { [weak panel] in
+            panel?.resizeSurface(to: size)
+            panel?.alphaValue = 1
+            panel?.constrainToVisibleDisplay()
+        }
         pin.edit = edit
         pin.copy = copy
         pin.save = save
@@ -353,6 +465,7 @@ final class Pins {
         let offset = CGFloat(panels.count % 8) * 18
         panel.setFrameOrigin(CGPoint(x: (available.midX - size.width / 2 + offset).rounded(),
                                      y: (available.midY - size.height / 2 - offset).rounded()))
+        panel.constrainToVisibleDisplay()
         panel.orderFrontRegardless()
         panels.append(panel)
     }

@@ -1215,10 +1215,24 @@ extension ContractParityTests {
         panel.hasShadow = false
         panel.level = .screenSaver
         let image = try bitmap(width: 176, height: 112) { x, _ in x < 88 ? [0, 0, 255, 255] : [0, 255, 0, 255] }
-        panel.contentView = NSImageView(image: Images.appKit(image))
+        let surface = NSImageView(image: Images.appKit(image))
+        let marker = NSView(frame: CGRect(x: 4, y: 4, width: 8, height: 8))
+        marker.wantsLayer = true
+        surface.addSubview(marker)
+        panel.contentView = surface
         panel.center()
         panel.orderFrontRegardless()
-        defer { panel.close() }
+        // An unchanged native window can stop producing ScreenCaptureKit frames.
+        // Keep the test source moving without changing the two sampled color fields.
+        let animation = Task { @MainActor in
+            var bright = false
+            while !Task.isCancelled {
+                marker.layer?.backgroundColor = (bright ? NSColor.white : NSColor.black).cgColor
+                bright.toggle()
+                try? await Task.sleep(for: .milliseconds(67))
+            }
+        }
+        defer { animation.cancel(); panel.close() }
         try await Task.sleep(for: .milliseconds(180))
         let content = try await ScreenCapture.shareable()
         let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
@@ -1252,7 +1266,8 @@ extension ContractParityTests {
             let panel = settingsPanel(store)
             let root = try XCTUnwrap(panel.window?.contentView)
             try press("Screenshots", in: root)
-            let field = try XCTUnwrap(views(root, NSTextField.self).first { $0.isEditable && $0.stringValue == "WinShot {date}-{id}" })
+            let field = try XCTUnwrap(views(root, NSTextField.self).first { $0.isEditable && $0.accessibilityLabel() == "File name template" })
+            XCTAssertEqual(field.stringValue, CaptureFilename.defaultTemplate)
             field.stringValue = "Synthetic:{date}/{id}"
             try press("Done", in: root)
             let reopened = settingsPanel(store)
@@ -1290,6 +1305,13 @@ extension ContractParityTests {
                 let titles = windows.map(\.title)
                 XCTAssertEqual(titles.contains("Quick Access"), enabled && action == .thumbnail)
                 XCTAssertEqual(titles.contains("WinShot X — Annotate"), enabled && action == .edit)
+                if enabled && action == .edit {
+                    let editors = windows.filter { $0.title == "WinShot X — Annotate" }
+                    XCTAssertEqual(editors.count, 1)
+                    let content = try XCTUnwrap(editors.first?.contentView)
+                    let canvas = try XCTUnwrap(views(content, EditorCanvas.self).first)
+                    try assertPixels(canvas.project.source, image)
+                }
                 XCTAssertEqual(titles.contains("Pinned Capture"), enabled && action == .pin)
                 let copied = pasteboard.data(forType: .png)
                 if enabled && action == .copy {
@@ -2585,6 +2607,18 @@ extension ContractParityTests {
         settings.keepHistory = false
         settings.recordingAfter = [.copy]
         try store.write(settings, as: "settings.json")
+        // Turn an unexpected recording alert into a test failure instead of
+        // leaving the runner inside an AppKit modal loop.
+        let modalGuard = Timer(timeInterval: 0.15, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let window = NSApp.modalWindow else { return }
+                let labels = window.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+                XCTFail("Recording showed an error alert: \(labels.joined(separator: " "))")
+                NSApp.stopModal(withCode: .cancel)
+            }
+        }
+        RunLoop.main.add(modalGuard, forMode: .modalPanel)
+        defer { modalGuard.invalidate() }
         try await withCaptureDeliveryFixture { filter in
             for (index, state) in [(true, true), (true, false), (false, true)].enumerated() {
                 let (controls, timer) = state
@@ -3265,5 +3299,657 @@ extension ContractParityTests {
         for _ in 0..<20 where next.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(canvas.shortcuts.key(for: .ellipse), EditorTool.ellipse.key)
         XCTAssertTrue((defaults.dictionary(forKey: "editorToolShortcuts") ?? [:]).isEmpty)
+    }
+}
+
+extension ContractParityTests {
+    private struct CaptureVectors: Decodable {
+        struct Vector: Decodable {
+            let id: String
+            let operation: String
+            let key: String?
+            let shift: Bool?
+            let control: Bool?
+            let bounds_xywh: [Int]?
+            let region_xywh: [Int]?
+            let expect_xywh: [Int]?
+            let source_size: [Int]?
+            let scale: [Int]?
+            let expect_size: [Int]?
+            let expect_changed: Bool?
+        }
+        let cases: [Vector]
+    }
+
+    private func captureVectors(_ operation: String) throws -> [CaptureVectors.Vector] {
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("geometry-vectors.json"))
+        return try JSONDecoder().decode(CaptureVectors.self, from: data).cases.filter { $0.operation == operation }
+    }
+
+    @MainActor
+    func testPreviousPhysicalRegionSurvivesReloadAndClampsChangedDisplay() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.previousRegion = CaptureRegion(displayID: 7, pixels: CGRect(x: 13, y: 9, width: 11, height: 8))
+        try store.write(settings, as: "settings.json")
+        let saved = try XCTUnwrap(store.load("settings.json", fallback: Settings()).previousRegion)
+        let screen = try XCTUnwrap(NSScreen.main)
+        for (width, height, crop) in [(30, 30, saved.pixels), (20, 14, CGRect(x: 13, y: 9, width: 7, height: 5))] {
+            let frame = FrozenDisplay(screen: screen, id: 7, image: try pattern(width: width, height: height))
+            XCTAssertEqual(saved.clamped(to: frame.id, size: frame.size)?.pixels, crop)
+            try assertPixels(saved.repeated(in: frame), XCTUnwrap(frame.image.cropping(to: crop)))
+        }
+        XCTAssertNil(saved.clamped(to: 8, size: CGSize(width: 30, height: 30)))
+        XCTAssertNil(saved.clamped(to: 7, size: CGSize(width: 13, height: 30)))
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).previousRegion, settings.previousRegion)
+    }
+
+    @MainActor
+    private func selectorKey(_ view: SelectorView, _ text: String = "", code: UInt16 = 0,
+                             flags: NSEvent.ModifierFlags = []) throws {
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
+    }
+
+    @MainActor
+    func testPhysicalSelectionKeyboardMatchesSharedNudgeFixtures() throws {
+        _ = NSApplication.shared
+        let vectors = try captureVectors("nudge")
+        XCTAssertEqual(vectors.count, 9)
+        let codes: [String: UInt16] = ["Left": 123, "Right": 124, "Down": 125, "Up": 126]
+        let image = try pattern(width: 200, height: 100)
+        let display = FrozenDisplay(screen: try XCTUnwrap(NSScreen.main), id: 7, image: image)
+        var preferences = SelectorPreferences.standard
+        preferences.rememberAllInOne = true
+        for vector in vectors {
+            let boundary = try XCTUnwrap(vector.bounds_xywh)
+            func local(_ values: [Int]) -> CGRect {
+                CGRect(x: values[0] - boundary[0], y: values[1] - boundary[1], width: values[2], height: values[3])
+            }
+            let region = CaptureRegion(displayID: display.id, pixels: local(try XCTUnwrap(vector.region_xywh)))
+            let key = try XCTUnwrap(vector.key)
+            var result: Selection?
+            let view = SelectorView(frame: CGRect(x: 0, y: 0, width: 100, height: 50), display: display,
+                                    color: false, measure: false, windows: [], windowOnly: false, allInOne: true,
+                                    preferences: preferences, previousRegion: region) { result = $0 }
+            var flags: NSEvent.ModifierFlags = []
+            if vector.shift == true { flags.insert(.shift) }
+            if vector.control == true { flags.insert(.control) }
+            try selectorKey(view, key, code: codes[key] ?? 30, flags: flags)
+            try selectorKey(view, "\r", code: 36)
+            guard case .region(let actual, let pixels, _) = result else { return XCTFail(vector.id) }
+            let expected = local(try XCTUnwrap(vector.expect_xywh))
+            XCTAssertEqual(actual.pixels, expected, vector.id)
+            try assertPixels(pixels, XCTUnwrap(image.cropping(to: expected)))
+        }
+        let bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+        let area = CGRect(x: 4, y: 5, width: 5, height: 6)
+        XCTAssertEqual(CaptureGeometry.nudge(area, in: bounds, key: .shrink, shift: false, control: false),
+                       CGRect(x: 5, y: 6, width: 3, height: 4))
+        XCTAssertEqual(CaptureGeometry.nudge(area, in: bounds, key: .shrink, shift: true, control: false), area)
+    }
+
+    @MainActor
+    func testEveryRegionEdgeCrossesAndClampsWithHalfOpenPixelOutput() throws {
+        _ = NSApplication.shared
+        let image = try pattern(width: 100, height: 100)
+        let display = FrozenDisplay(screen: try XCTUnwrap(NSScreen.main), id: 7, image: image)
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let initial = CGRect(x: 20, y: 18, width: 30, height: 40)
+        let vectors: [(CGPoint, CGPoint, CGPoint, CGRect, CGRect)] = [
+            (.init(x: 20, y: 38), .init(x: 50, y: 38), .init(x: 200, y: 38),
+             .init(x: 49, y: 18, width: 1, height: 40), .init(x: 50, y: 18, width: 50, height: 40)),
+            (.init(x: 50, y: 38), .init(x: 20, y: 38), .init(x: -200, y: 38),
+             .init(x: 20, y: 18, width: 1, height: 40), .init(x: 0, y: 18, width: 20, height: 40)),
+            (.init(x: 35, y: 18), .init(x: 35, y: 58), .init(x: 35, y: 200),
+             .init(x: 20, y: 57, width: 30, height: 1), .init(x: 20, y: 58, width: 30, height: 42)),
+            (.init(x: 35, y: 58), .init(x: 35, y: 18), .init(x: 35, y: -200),
+             .init(x: 20, y: 18, width: 30, height: 1), .init(x: 20, y: 0, width: 30, height: 18))
+        ]
+        var preferences = SelectorPreferences.standard
+        preferences.rememberAllInOne = true
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for (start, opposite, end, minimum, expected) in vectors {
+            for (destination, target) in [(opposite, minimum), (end, expected)] {
+                var result: Selection?
+                let prior = CaptureRegion(displayID: display.id, pixels: initial)
+                let view = SelectorView(frame: bounds, display: display, color: false, measure: false, windows: [],
+                                        windowOnly: false, allInOne: true, preferences: preferences,
+                                        previousRegion: prior) { result = $0 }
+                window.contentView = view
+                func pointer(_ type: NSEvent.EventType, _ p: CGPoint) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil),
+                        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                        eventNumber: 0, clickCount: 1, pressure: 1))
+                }
+                view.mouseDown(with: try pointer(.leftMouseDown, start))
+                view.mouseDragged(with: try pointer(.leftMouseDragged, opposite))
+                view.mouseUp(with: try pointer(.leftMouseUp, destination))
+                try selectorKey(view, "\r", code: 36)
+                guard case .region(let actual, let pixels, _) = result else { return XCTFail("No region") }
+                XCTAssertEqual(actual.pixels, target)
+                try assertPixels(pixels, XCTUnwrap(image.cropping(to: target)))
+            }
+        }
+    }
+
+    @MainActor
+    func testHiDPIScreenshotDimensionsMatchSharedFixturesAfterSettingReload() throws {
+        _ = NSApplication.shared
+        let vectors = try captureVectors("downscale")
+        XCTAssertEqual(vectors.count, 3)
+        let store = LocalStore(directory: try scratch())
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var settings = Settings()
+        settings.keepHistory = false
+        try store.write(settings, as: "settings.json")
+        for enabled in [false, true] {
+            try roundTripToggle("Save screenshots at 1× on Retina displays", enabled: enabled,
+                                tab: "Screenshots", store: store)
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+            for vector in vectors {
+                let size = try XCTUnwrap(vector.source_size)
+                let scale = try XCTUnwrap(vector.scale)
+                let namedSize = try XCTUnwrap(vector.expect_size)
+                let image = try solid(120, width: size[0], height: size[1])
+                try app.deliverScreenshot(image, scale: CGFloat(scale[0]) / CGFloat(scale[1]), actions: [.copy])
+                let output = try XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png))))
+                let expected = enabled ? namedSize : size
+                XCTAssertEqual([output.width, output.height], expected, vector.id)
+                XCTAssertEqual([output.width, output.height] != size, enabled && vector.expect_changed == true)
+                XCTAssertEqual(hex(output, output.width / 2, output.height / 2), "#787878")
+            }
+        }
+    }
+
+    private struct FilenameVectors: Decodable {
+        struct Vector: Decodable {
+            let id: String
+            let operation: String
+            let template: String?
+            let base_name: String?
+            let `extension`: String
+            let counter: Int32?
+            let app: String?
+            let title: String?
+            let existing: [String]?
+            let expect_name: String
+            let expect_counter: Int32?
+        }
+        let local_time: String
+        let cases: [Vector]
+    }
+
+    @MainActor
+    func testFilenameVectorsAndPersistedCounterInCaptureSave() throws {
+        _ = NSApplication.shared
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("filename-template-vectors.json"))
+        let vectors = try JSONDecoder().decode(FilenameVectors.self, from: data)
+        XCTAssertEqual(vectors.cases.count, 10)
+        let clock = ISO8601DateFormatter()
+        let date = try XCTUnwrap(clock.date(from: vectors.local_time + "Z"))
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let id = UUID()
+        let store = LocalStore(directory: try scratch())
+        for vector in vectors.cases {
+            let folder = store.directory.appendingPathComponent(vector.id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for existing in vector.existing ?? [] {
+                try Data([33]).write(to: folder.appendingPathComponent(existing))
+            }
+            var settings = Settings()
+            settings.filenameTemplate = vector.template
+            var counter = vector.counter ?? 1
+            let context = CaptureForeground(app: vector.app ?? "", title: vector.title ?? "")
+            let name = vector.base_name ?? settings.filenameStem(date: date, id: id, kind: "screenshot",
+                                                                  foreground: context, timeZone: zone, counter: &counter)
+            let url = try store.saveCapture(Data([44]), in: folder, name: name, extension: vector.extension,
+                                            explicit: vector.operation == "explicit-unique")
+            XCTAssertEqual(url.lastPathComponent, vector.expect_name, vector.id)
+            if let expected = vector.expect_counter { XCTAssertEqual(counter, expected, vector.id) }
+            for existing in vector.existing ?? [] {
+                XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(existing)), Data([33]))
+            }
+        }
+
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.filenameTemplate = "{APP} {title} {n}-{N}"
+        settings.filenameCounter = 8
+        settings.saveFolder = store.directory.appendingPathComponent("Capture")
+        try store.write(settings, as: "settings.json")
+        let source = try solid()
+        for number in 8...9 {
+            let relaunched = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let foreground = CaptureForeground(app: "Browser", title: "Sales/West")
+            try relaunched.deliverScreenshot(source, scale: 1, actions: [.save], foreground: foreground)
+            let saved = settings.saveFolder.appendingPathComponent("Browser Sales-West \(number)-\(number).png")
+            try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: saved))), source)
+            XCTAssertEqual(store.load("settings.json", fallback: Settings()).filenameCounter, Int32(number + 1))
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testScreenshotBackdropSettingsChangeSavedMarginsColorsAndShadow() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var options = Settings()
+        options.keepHistory = false
+        options.saveFolder = store.directory.appendingPathComponent("Saved")
+        try store.write(options, as: "settings.json")
+        let image = try solid(250, width: 40, height: 36)
+        func capture() throws -> CGImage {
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+            try app.deliverScreenshot(image, scale: 1, actions: [.copy, .save])
+            let output = try XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png))))
+            let saved = try FileManager.default.contentsOfDirectory(at: options.saveFolder, includingPropertiesForKeys: nil)
+            XCTAssertTrue(try saved.map { try Data(contentsOf: $0) }.contains(XCTUnwrap(pasteboard.data(forType: .png))))
+            return output
+        }
+        try assertPixels(capture(), image)
+        try roundTripPopup("Background", choice: "Solid", tab: "Screenshots", store: store)
+        for (label, expected) in [("Red", "#D04050"), ("Blue", "#0A84FF")] {
+            try roundTripPopup("Background color", choice: label, tab: "Screenshots", store: store)
+            let output = try capture()
+            XCTAssertEqual([output.width, output.height], [136, 132])
+            XCTAssertEqual(hex(output, 5, 5), expected)
+            XCTAssertEqual(hex(output, 68, 66), "#FAFAFA")
+            XCTAssertEqual(hex(output, 68, 90), expected)
+        }
+        try roundTripToggle("Add a shadow to the screenshot backdrop", enabled: true, tab: "Screenshots", store: store)
+        let shadow = try capture()
+        XCTAssertEqual(hex(shadow, 5, 5), "#0A84FF")
+        XCTAssertEqual(hex(shadow, 68, 66), "#FAFAFA")
+        XCTAssertNotEqual(hex(shadow, 68, 90), "#0A84FF")
+        try roundTripToggle("Add a shadow to the screenshot backdrop", enabled: false, tab: "Screenshots", store: store)
+        try roundTripPopup("Background", choice: "Gradient", tab: "Screenshots", store: store)
+        let gradient = try capture()
+        XCTAssertNotEqual(hex(gradient, 5, 5), hex(gradient, 5, 126))
+    }
+
+    @MainActor
+    func testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.recordingAfter = []
+        settings.showRecordingControls = false
+        try store.write(settings, as: "settings.json")
+        try await withCaptureDeliveryFixture { filter in
+            let scale = CGFloat(filter.pointPixelScale)
+            XCTAssertGreaterThan(scale, 1)
+            let live = try await ScreenCapture.snapshot(filter)
+            for enabled in [true, false] {
+                try roundTripToggle("Record at 1× on Retina displays", enabled: enabled, tab: "Recording", store: store)
+                try roundTripToggle("Save screenshots at 1× on Retina displays", enabled: enabled, tab: "Screenshots", store: store)
+                let loaded = store.load("settings.json", fallback: Settings())
+                let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
+                try app.deliverScreenshot(live, scale: scale, actions: [.copy])
+                let screenshot = try XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png))))
+                let expectedScale = enabled ? 1 : scale
+                XCTAssertEqual(screenshot.width, Int((filter.contentRect.width * expectedScale).rounded(.toNearestOrEven)))
+                XCTAssertEqual(screenshot.height, Int((filter.contentRect.height * expectedScale).rounded(.toNearestOrEven)))
+                let content = CGRect(origin: .zero, size: filter.contentRect.size)
+                try await app.startRecord(filter: filter, rect: content, options: XCTUnwrap(loaded.recording), gif: false)
+                try await Task.sleep(for: .milliseconds(500))
+                try await app.endRecord(discard: false, gif: false)
+                let directory = store.directory.appendingPathComponent("Recordings")
+                let media = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                XCTAssertEqual(media.count, 1)
+                let movie = try XCTUnwrap(media.first)
+                let tracks = try await AVURLAsset(url: movie).loadTracks(withMediaType: .video)
+                let size = try await XCTUnwrap(tracks.first).load(.naturalSize)
+                XCTAssertEqual(size.width, CGFloat(Int(content.width * expectedScale) / 2 * 2))
+                XCTAssertEqual(size.height, CGFloat(Int(content.height * expectedScale) / 2 * 2))
+                try FileManager.default.removeItem(at: movie)
+            }
+        }
+    }
+
+    @MainActor
+    func testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1")
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.after = [.copy]
+        try store.write(settings, as: "settings.json")
+        let originalWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        for delay in [1, 2] {
+            let window = settingsPanel(store)
+            let root = try XCTUnwrap(window.window?.contentView)
+            try press("Screenshots", in: root)
+            try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Timer in seconds" }).integerValue = delay
+            try press("Done", in: root)
+            let reopened = settingsPanel(store)
+            let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
+            try press("Screenshots", in: reopenedRoot)
+            XCTAssertEqual(try XCTUnwrap(views(reopenedRoot, NSTextField.self).first { $0.accessibilityLabel() == "Timer in seconds" }).integerValue, delay)
+            board.clearContents()
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+            let started = ContinuousClock.now
+            let timer = Task { @MainActor in try await app.capture(CommandRequest(.timer)) }
+            try await Task.sleep(for: .milliseconds(200))
+            let countdown = try XCTUnwrap(newVisibleWindows(since: originalWindows).first { $0.contentView is NSTextField })
+            XCTAssertTrue(countdown.ignoresMouseEvents)
+            XCTAssertNil(board.data(forType: .png))
+            try await timer.value
+            let elapsed = started.duration(to: .now)
+            XCTAssertGreaterThanOrEqual(elapsed, .seconds(delay))
+            XCTAssertLessThan(elapsed, .seconds(delay + 2))
+            XCTAssertFalse(countdown.isVisible)
+            XCTAssertNotNil(board.data(forType: .png))
+        }
+    }
+
+    @MainActor
+    func testQuickAccessCloseHideRestoreAndExportStackPreservePayloads() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let quick = QuickAccess()
+        defer { quick.dismiss() }
+        var picked = [Int]()
+        for level: UInt8 in [20, 210] {
+            quick.show(try solid(level), preferences: QuickAccessPreferences(timeout: 0),
+                       copy: { picked.append(Int(level)) }, save: {}, edit: {}, pin: {}, text: {})
+        }
+        let newest = try XCTUnwrap(quick.panel)
+        let root = try XCTUnwrap(newest.contentView)
+        let existing = folder.appendingPathComponent("WinShot Capture.png")
+        try Data([0, 1, 2]).write(to: existing)
+        try quick.exportAll(to: folder)
+        XCTAssertEqual(try Data(contentsOf: existing), Data([0, 1, 2]))
+        let exported: [(Int, UInt8)] = [(2, 210), (3, 20)]
+        for (offset, level) in exported {
+            let url = folder.appendingPathComponent("WinShot Capture \(offset).png")
+            try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: url))), solid(level))
+        }
+
+        try invoke("Close", in: root.menu)
+        let older = try XCTUnwrap(quick.panel)
+        XCTAssertFalse(newest.isVisible)
+        XCTAssertTrue(older.isVisible)
+        XCTAssertTrue(quick.restore())
+        XCTAssertTrue(quick.panel === newest)
+        try press("Copy", in: root)
+        XCTAssertEqual(picked, [210])
+
+        try invoke("Hide stack", in: root.menu)
+        XCTAssertFalse(newest.isVisible)
+        XCTAssertFalse(older.isVisible)
+        XCTAssertTrue(quick.restore())
+        XCTAssertTrue(newest.isVisible)
+        XCTAssertTrue(older.isVisible)
+        try invoke("Close all", in: root.menu)
+        XCTAssertFalse(newest.isVisible)
+        XCTAssertFalse(older.isVisible)
+        XCTAssertTrue(quick.restore())
+        XCTAssertTrue(newest.isVisible)
+        XCTAssertFalse(older.isVisible)
+        try press("Copy", in: root)
+        XCTAssertEqual(picked, [210, 210])
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testScreenshotSavePromptCancellationKeepsFilesAndCounter() throws {
+        _ = NSApplication.shared
+        let policy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.accessory)
+        defer { NSApp.setActivationPolicy(policy) }
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.saveFolder = try scratch()
+        settings.filenameTemplate = "Capture {n}"
+        settings.filenameCounter = 1
+        settings.keepHistory = false
+        try store.write(settings, as: "settings.json")
+        try roundTripToggle("Ask for a name when saving screenshots", enabled: true, tab: "Screenshots", store: store)
+        let image = try solid(110)
+        let existing = settings.saveFolder.appendingPathComponent("Capture 1.png")
+        try Data([1, 2, 3]).write(to: existing)
+        var sawPrompt = false
+        let action = Timer(timeInterval: 0.2, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let panel = NSApp.modalWindow as? NSSavePanel else { return }
+                sawPrompt = true
+                XCTAssertEqual(panel.nameFieldStringValue, "Capture 1 (2).png")
+                panel.cancel(nil)
+                timer.invalidate()
+            }
+        }
+        let timeout = Timer(timeInterval: 4, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.stopModal(withCode: .cancel) }
+        }
+        RunLoop.current.add(action, forMode: .modalPanel)
+        RunLoop.current.add(timeout, forMode: .modalPanel)
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        app.deliver(image, actions: [.save])
+        action.invalidate()
+        timeout.invalidate()
+        XCTAssertTrue(sawPrompt)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).filenameCounter, 1)
+        XCTAssertEqual(try Data(contentsOf: existing), Data([1, 2, 3]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: settings.saveFolder.path), ["Capture 1.png"])
+
+        try roundTripToggle("Ask for a name when saving screenshots", enabled: false, tab: "Screenshots", store: store)
+        let reopened = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        reopened.deliver(image, actions: [.save])
+        let ordinary = settings.saveFolder.appendingPathComponent("Capture 1 2.png")
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: ordinary))), image)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).filenameCounter, 2)
+    }
+
+    @MainActor
+    func testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1")
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let source = try solid(160, width: 200, height: 140)
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 200, height: 140), styleMask: .borderless,
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.level = .screenSaver
+        panel.hasShadow = false
+        panel.contentView = NSImageView(image: Images.appKit(source))
+        panel.center()
+        panel.orderFrontRegardless()
+        let mainTop = try XCTUnwrap(NSScreen.screens.first).frame.maxY
+        let prior = NSEvent.mouseLocation
+        let hotspot = CGPoint(x: panel.frame.midX, y: mainTop - panel.frame.midY)
+        defer {
+            panel.close()
+            CGWarpMouseCursorPosition(CGPoint(x: prior.x, y: mainTop - prior.y))
+        }
+        XCTAssertEqual(CGWarpMouseCursorPosition(hotspot), .success)
+        try await Task.sleep(for: .milliseconds(180))
+        let content = try await ScreenCapture.shareable()
+        let display = try XCTUnwrap(content.displays.first { $0.frame.contains(hotspot) })
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let rect = CGRect(x: hotspot.x - display.frame.minX - 50, y: hotspot.y - display.frame.minY - 40,
+                          width: 100, height: 80)
+        let scale = CGFloat(filter.pointPixelScale)
+        try roundTripToggle("Include the pointer in screenshots", enabled: false, tab: "Screenshots", store: store)
+        let first = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let without = try await first.screenshot(filter, rect: rect)
+        try roundTripToggle("Include the pointer in screenshots", enabled: true, tab: "Screenshots", store: store)
+        let second = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let before = try XCTUnwrap(Images.context(without.width, without.height))
+        let imageBounds = CGRect(x: 0, y: 0, width: without.width, height: without.height)
+        before.draw(without, in: imageBounds)
+        let firstPixels = try XCTUnwrap(before.data).assumingMemoryBound(to: UInt8.self)
+
+        func changedBounds(_ actual: CGImage) throws -> CGRect {
+            XCTAssertEqual(actual.width, without.width)
+            XCTAssertEqual(actual.height, without.height)
+            let after = try XCTUnwrap(Images.context(actual.width, actual.height))
+            after.draw(actual, in: imageBounds)
+            let pixels = try XCTUnwrap(after.data).assumingMemoryBound(to: UInt8.self)
+            var bounds = CGRect.null
+            var count = 0
+            for y in 0..<actual.height {
+                for x in 0..<actual.width {
+                    let a = y * before.bytesPerRow + x * 4
+                    let b = y * after.bytesPerRow + x * 4
+                    if (0..<3).contains(where: { abs(Int(firstPixels[a + $0]) - Int(pixels[b + $0])) > 12 }) {
+                        count += 1
+                        bounds = bounds.union(CGRect(x: x, y: y, width: 1, height: 1))
+                    }
+                }
+            }
+            XCTAssertGreaterThan(count, 12)
+            XCTAssertLessThan(count, actual.width * actual.height / 8)
+            return bounds
+        }
+        let initial = try changedBounds(await second.screenshot(filter, rect: rect))
+        XCTAssertTrue(initial.insetBy(dx: -10 * scale, dy: -12 * scale)
+            .contains(CGPoint(x: 50 * scale, y: 40 * scale)))
+        XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: hotspot.x + 20, y: hotspot.y)), .success)
+        try await Task.sleep(for: .milliseconds(150))
+        // With the setting off, the pointer move does not change the captured pixels.
+        try assertPixels(await first.screenshot(filter, rect: rect), without)
+        let moved = try changedBounds(await second.screenshot(filter, rect: rect))
+        XCTAssertEqual(moved.minX - initial.minX, 20 * scale, accuracy: 3)
+        XCTAssertEqual(moved.minY, initial.minY, accuracy: 3)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testSelectorPresetsAndSizeFieldsMatchCapturedPixelBounds() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let source = try pattern(width: 1200, height: 800)
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
+        let viewBounds = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let region = CaptureRegion(displayID: display.id, pixels: CGRect(x: 200, y: 240, width: 512, height: 300))
+        var preferences = SelectorPreferences.standard
+        preferences.rememberAllInOne = true
+        let presets = [("1:1", CGSize(width: 240, height: 240)), ("16:9", CGSize(width: 320, height: 180)),
+                       ("Freeform", CGSize(width: 320, height: 240))]
+        for (ratio, expectedSize) in presets {
+            var result: Selection?
+            let view = SelectorView(frame: viewBounds, display: display, color: false, measure: false, windows: [],
+                                    windowOnly: false, allInOne: true, preferences: preferences,
+                                    previousRegion: region) { result = $0 }
+            let width = try XCTUnwrap(views(view, NSTextField.self).first { $0.accessibilityLabel() == "Width in pixels" })
+            let height = try XCTUnwrap(views(view, NSTextField.self).first { $0.accessibilityLabel() == "Height in pixels" })
+            XCTAssertEqual(width.integerValue, 512)
+            XCTAssertEqual(height.integerValue, 300)
+
+            let aspect = try popup("Aspect ratio", in: view)
+            aspect.selectItem(withTitle: ratio)
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(aspect.action), to: aspect.target, from: aspect))
+            width.integerValue = 320
+            height.integerValue = 240
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(width.action), to: width.target, from: width))
+            XCTAssertEqual(CGSize(width: width.integerValue, height: height.integerValue), expectedSize)
+            try press("Capture selection", in: view)
+            guard case .region(let selected, let output, .region?) = result else {
+                return XCTFail("The size fields did not yield a region")
+            }
+            XCTAssertEqual(selected.pixels.size, expectedSize)
+            try assertPixels(output, XCTUnwrap(source.cropping(to: selected.pixels)))
+        }
+    }
+
+    @MainActor
+    func testNativeSelectorCancelsStagedRegionWithoutDeliveringPixels() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let source = try pattern(width: 600, height: 400)
+        let frame = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
+        var preferences = SelectorPreferences.standard
+        preferences.adjustSelection = true
+        let original = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let overlay = FrozenOverlay()
+        let picking = Task { @MainActor in await overlay.pick([frame], preferences: preferences) }
+        try await Task.sleep(for: .milliseconds(120))
+        let panel = try XCTUnwrap(newVisibleWindows(since: original).first { $0.contentView is SelectorView })
+        let view = try XCTUnwrap(panel.contentView as? SelectorView)
+        func mouse(_ type: NSEvent.EventType, at p: CGPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 40, y: 40)))
+        view.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 200, y: 180)))
+        XCTAssertTrue(panel.isVisible)
+        try selectorKey(view, code: 53)
+        guard case .cancelled = await picking.value else { return XCTFail("Escape delivered a capture") }
+        XCTAssertFalse(panel.isVisible)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testMenuBarSettingChangesNativeStatusItemAndSettingsURLStillOpens() async throws {
+        _ = NSApplication.shared
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let store = LocalStore(directory: try scratch())
+        let startup = StartupContext(enabled: false)
+        startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
+        let app = WinShotApp(startup: startup, store: store)
+        let route = try XCTUnwrap(URL(string: "winshot://settings"))
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: before).forEach { $0.close() } }
+        for enabled in [false, true] {
+            app.application(NSApp, open: [route])
+            try await Task.sleep(for: .milliseconds(150))
+            let settings = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title.contains("Settings") })
+            let root = try XCTUnwrap(settings.contentView)
+            try press("General", in: root)
+            let control = try toggle("Show the menu bar icon", in: root)
+            XCTAssertEqual(control.state, enabled ? .off : .on)
+            control.performClick(nil)
+            XCTAssertEqual(item.isVisible, enabled)
+            XCTAssertEqual(store.load("settings.json", fallback: Settings()).showMenuBar, enabled)
+            settings.close()
+        }
+        XCTAssertTrue(item.isVisible)
+    }
+
+    @MainActor
+    func testShutterSettingsPlayChosenNativeSoundAndCanDisablePlayback() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let names = ["Tink", "Pop", "Morse"]
+        let sounds = try names.map { try XCTUnwrap(NSSound(named: NSSound.Name($0))) }
+        defer { sounds.forEach { $0.stop() } }
+        var preferences = Settings()
+        preferences.keepHistory = false
+        try store.write(preferences, as: "settings.json")
+        let image = try solid()
+        let choices = ShutterSound.allCases
+        for (index, choice) in choices.enumerated() {
+            try roundTripPopup("Shutter sound", choice: choice.rawValue, tab: "General", store: store)
+            try roundTripToggle("Play a capture sound", enabled: true, tab: "General", store: store)
+            sounds.forEach { $0.stop() }
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            app.deliver(image, actions: [])
+            XCTAssertEqual(sounds.indices.filter { sounds[$0].isPlaying }, choice == .silent ? [] : [index])
+        }
+        try roundTripPopup("Shutter sound", choice: ShutterSound.default.rawValue, tab: "General", store: store)
+        try roundTripToggle("Play a capture sound", enabled: false, tab: "General", store: store)
+        sounds.forEach { $0.stop() }
+        WinShotApp(startup: StartupContext(enabled: false), store: store).deliver(image, actions: [])
+        XCTAssertFalse(sounds.contains(where: \.isPlaying))
     }
 }

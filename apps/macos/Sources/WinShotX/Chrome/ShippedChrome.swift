@@ -113,28 +113,51 @@ enum ShippedGlyph {
         }
     }
 
-    private static let records: [String: String] = Dictionary(uniqueKeysWithValues:
-        shippedIconData.components(separatedBy: "@").dropFirst().map { entry in
+    private struct Artwork {
+        let width: CGFloat
+        let height: CGFloat
+        let parts: [Part]
+
+        init(_ record: Substring) {
+            let lines = record.split(separator: "\n")
+            let dimensions = lines[0].split(separator: " ").map { CGFloat(Double($0)!) }
+            width = dimensions[0]
+            height = dimensions[1]
+            parts = lines.dropFirst().map(Part.init)
+        }
+    }
+
+    private static let records: [Substring: Substring] = Dictionary(uniqueKeysWithValues:
+        shippedIconData.split(separator: "@").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { entry in
             let nameEnd = entry.firstIndex(of: " ")!
-            return (String(entry[..<nameEnd]), String(entry[entry.index(after: nameEnd)...]))
+            return (entry[..<nameEnd], entry[entry.index(after: nameEnd)...])
         }
     )
-    private static var cache: [String: NSImage] = [:]
+    private static var artwork: [String: Artwork] = [:]
+    private static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 256
+        return cache
+    }()
 
     static func image(_ name: String, size: CGFloat = 16, color: NSColor = ShippedChrome.ink) -> NSImage? {
-        guard let record = records[name] else { return nil }
-        let key = "\(name)/\(size)/\(color)"
-        if let cached = cache[key] { return cached }
-        let lines = record.components(separatedBy: "\n").filter { !$0.isEmpty }
-        let dimensions = lines[0].split(separator: " ").map { CGFloat(Double($0)!) }
-        let scale = size / max(dimensions[0], dimensions[1])
-        let parts = lines.dropFirst().map { Part($0[...]) }
+        guard let record = records[name[...]] else { return nil }
+        let key = "\(name)/\(size)/\(color)" as NSString
+        if let cached = images.object(forKey: key) { return cached }
+        let icon: Artwork
+        if let cached = artwork[name] {
+            icon = cached
+        } else {
+            icon = Artwork(record)
+            artwork[name] = icon
+        }
+        let scale = size / max(icon.width, icon.height)
         let image = NSImage(size: CGSize(width: size, height: size), flipped: true) { rect in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             cg.saveGState()
-            cg.translateBy(x: rect.midX - dimensions[0] * scale / 2, y: rect.midY - dimensions[1] * scale / 2)
+            cg.translateBy(x: rect.midX - icon.width * scale / 2, y: rect.midY - icon.height * scale / 2)
             cg.scaleBy(x: scale, y: scale)
-            for part in parts {
+            for part in icon.parts {
                 cg.saveGState()
                 cg.concatenate(part.transform)
                 cg.setAlpha(part.opacity)
@@ -151,7 +174,7 @@ enum ShippedGlyph {
             cg.restoreGState()
             return true
         }
-        cache[key] = image
+        images.setObject(image, forKey: key)
         return image
     }
 }
