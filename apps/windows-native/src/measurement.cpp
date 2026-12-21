@@ -1,4 +1,5 @@
 #include "native.hpp"
+#include "resource.h"
 #include <shellscalingapi.h>
 #include <algorithm>
 #include <cmath>
@@ -45,8 +46,7 @@ std::pair<double,double> MeasureContrast(const Desktop& desktop,POINT foreground
     const auto raw=1.14*value;
     return {wcag,raw<.1 ? 0 : (raw-.027)*(forward ? 100 : -100)};
 }
-}
-void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end) {
+std::wstring MeasurementReport(const Desktop& desktop,POINT start,POINT end) {
     const auto monitor=MonitorFromPoint(start,MONITOR_DEFAULTTONEAREST);
     const auto effective=MonitorDpi(monitor);
     const auto physical=MonitorDpi(monitor,true);
@@ -58,7 +58,55 @@ void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end) {
     }
     wchar_t contrast[100]{};
     swprintf_s(contrast,L"\nWCAG %.2f:1    APCA Lc %+.2f",wcag,apca);
-    MessageBoxW(owner,(report+contrast).c_str(),L"Screen measurement",MB_OK);
+    report+=contrast;
+    size_t startOfLine{};
+    while ((startOfLine=report.find(L'\n',startOfLine))!=std::wstring::npos) {
+        report.insert(startOfLine,1,L'\r');
+        startOfLine+=2;
+    }
+    return report;
+}
+INT_PTR CALLBACK MeasurementDialog(HWND dialog,UINT message,WPARAM wparam,LPARAM lparam) {
+    if (message==WM_INITDIALOG) {
+        SetWindowLongPtrW(dialog,DWLP_USER,lparam);
+        SetDlgItemTextW(dialog,IDC_MEASUREMENT_TEXT,reinterpret_cast<PCWSTR>(lparam));
+        return TRUE;
+    }
+    if (message!=WM_COMMAND) return FALSE;
+    if (LOWORD(wparam)==IDC_MEASUREMENT_COPY) {
+        const auto report=reinterpret_cast<PCWSTR>(GetWindowLongPtrW(dialog,DWLP_USER));
+        try { CopyText(dialog,report); }
+        catch (...) { MessageBeep(MB_ICONERROR); }
+        return TRUE;
+    }
+    if (LOWORD(wparam)==IDCANCEL) { EndDialog(dialog,0); return TRUE; }
+    return FALSE;
+}
+}
+void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end) {
+    const auto report=MeasurementReport(desktop,start,end);
+    DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_MEASUREMENT),owner,MeasurementDialog,LPARAM(report.c_str()));
+}
+void TestMeasurementCopy(HWND owner) {
+    constexpr PCWSTR report=L"12 px    5 px    13 px\r\nWCAG 21.00:1    APCA Lc +106.04";
+    static thread_local HWND found;
+    found=nullptr;
+    const auto hook=SetWindowsHookExW(WH_CALLWNDPROCRET,[](int code,WPARAM wp,LPARAM lp)->LRESULT {
+        if (code==HC_ACTION) {
+            const auto call=reinterpret_cast<const CWPRETSTRUCT*>(lp);
+            if (call->message==WM_INITDIALOG && GetDlgItem(call->hwnd,IDC_MEASUREMENT_COPY)) {
+                found=call->hwnd;
+                PostMessageW(found,WM_COMMAND,IDC_MEASUREMENT_COPY,0);
+                PostMessageW(found,WM_COMMAND,IDCANCEL,0);
+            }
+        }
+        return CallNextHookEx(nullptr,code,wp,lp);
+    },nullptr,GetCurrentThreadId());
+    if (!hook) Check(E_FAIL);
+    struct Unhook { HHOOK hook; ~Unhook() { UnhookWindowsHookEx(hook); } } unhook{hook};
+    if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_MEASUREMENT),owner,
+        MeasurementDialog,LPARAM(report))!=0 || !found || IsWindow(found) ||
+        ReadClipboardText(owner)!=report || !IsWindowEnabled(owner)) Check(E_FAIL);
 }
 void TestMeasurement(ID3D11Device* device,bool contrast) {
     if (!contrast) {

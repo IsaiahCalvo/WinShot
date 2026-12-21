@@ -262,7 +262,7 @@ Image SettingsPixels(Dialog& d) {
             toggle(844,605,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
             choices(L"History retention",637,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
         } else if (d.page==RecordingPage) {
-            card(116,283,L"Video");
+            card(116,294,L"Video and GIF");
             const auto badge=rect(689,128,195,29);
             g.Round(badge,14,d.hardware ? ui::Color(0x233C31) : ui::Field);
             text(d.hardware ? L"Hardware encoder detected" : L"No hardware encoder detected",badge,middle.Get(),
@@ -271,12 +271,16 @@ Image SettingsPixels(Dialog& d) {
             line(196);
             choices(L"Quality",216,554,106,v.recordingQuality,{L"Standard",L"Smaller",L"Higher"});
             line(234);
-            choices(L"GIF frame rate",255,608,88,v.gifRate,{L"6 fps",L"12 fps",L"24 fps"},{1,0,2});
-            card(293,384,L"Audio");
+            choices(L"GIF frame rate",248,608,88,v.gifRate,{L"6 fps",L"12 fps",L"24 fps"},{1,0,2});
+            choices(L"GIF quality",277,608,88,v.gifQuality,{L"Best",L"Medium",L"Small"});
+            card(300,410,L"");
+            text(L"Audio and GIF size",rect(252,303,610,25),heading.Get());
             row(L"Microphone",337,v.recordingInputs[0]!=0,[&v]{v.recordingInputs[0]^=1;});
             line(351);
             row(L"System audio",367,v.recordingInputs[1]!=0,[&v]{v.recordingInputs[1]^=1;});
-            card(394,654,L"Camera and overlays");
+            choices(L"GIF maximum edge",394,554,78,v.gifSize,{L"Auto",L"480 px",L"720 px",L"1080 px"});
+            card(418,654,L"");
+            text(L"Camera and overlays",rect(252,420,610,22),heading.Get());
             row(L"Webcam",449,v.recordingInputs[2]!=0,[&v]{v.recordingInputs[2]^=1;});
             choices(L"Webcam position",482,458,102,v.cameraCorner,
                 {Corners[0],Corners[1],Corners[2],Corners[3]});
@@ -288,6 +292,7 @@ Image SettingsPixels(Dialog& d) {
             row(L"Show cursor in recording",581,v.recordingCursor!=0,[&v]{v.recordingCursor^=1;});
             line(597);
             row(L"Show elapsed time",614,v.recordingTimer!=0,[&v]{v.recordingTimer^=1;});
+            row(L"Optimize GIF palettes",641,v.optimizeGif!=0,[&v]{v.optimizeGif^=1;});
         } else if (d.page==Screenshots) {
             card(116,222,L"Image files");
             constexpr unsigned webp=unsigned(ImageFormat::WebP);
@@ -331,7 +336,7 @@ Image SettingsPixels(Dialog& d) {
             choices(L"Self-timer delay",643,580,72,v.selfTimerSeconds,
                 {L"1 sec",L"3 sec",L"5 sec",L"10 sec"},{1,3,5,10});
         } else if (d.page==Annotate) {
-            card(116,293,L"Drawing");
+            card(116,319,L"Drawing");
             text(L"Default color",rect(252,161,380,33));
             for (unsigned i=0;i<std::size(AnnotationColors);++i) {
                 const auto box=rect(600+48.f*i,164,28,28);
@@ -345,7 +350,9 @@ Image SettingsPixels(Dialog& d) {
             choices(L"Default stroke",227,536,82,v.annotateStroke,{L"Auto",L"2 px",L"4 px",L"6 px"});
             line(248);
             row(L"Keep editor above other windows",269,v.editorTopmost!=0,[&v]{v.editorTopmost^=1;});
-            card(308,457,L"Redaction");
+            line(281);
+            row(L"Expand canvas when adding a capture",300,v.autoExpandCanvas!=0,[&v]{v.autoExpandCanvas^=1;});
+            card(327,457,L"Redaction");
             choices(L"Default style",368,550,107,v.redactionStyle,{L"Black Out",L"Blur",L"Pixelate"});
             line(392);
             row(L"Sanitize shared images",418,v.sanitizedExport!=0,[&v]{v.sanitizedExport^=1;});
@@ -434,9 +441,11 @@ Image SettingsPixels(Dialog& d) {
             case RecordingPage:
                 v.recordingInputs=defaults.recordingInputs; v.cameraCorner=defaults.cameraCorner;
                 v.recordingQuality=defaults.recordingQuality;
+                v.gifQuality=defaults.gifQuality; v.gifSize=defaults.gifSize; v.optimizeGif=defaults.optimizeGif;
                 break;
             case Screenshots: v.name=defaults.name; v.folder=defaults.folder; break;
             case Annotate:
+                v.autoExpandCanvas=defaults.autoExpandCanvas;
                 v.annotateColor=defaults.annotateColor; v.annotateStroke=defaults.annotateStroke;
                 v.redactionStyle=defaults.redactionStyle; v.sanitizedExport=defaults.sanitizedExport;
                 break;

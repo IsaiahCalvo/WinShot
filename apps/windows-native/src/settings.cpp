@@ -70,6 +70,10 @@ const Option Options[]{
 };
 struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
 constexpr NumberSetting NewSettings[]{
+    {L"AutoExpandCanvas",&NativeSettings::autoExpandCanvas,0,1},
+    {L"GifQuality",&NativeSettings::gifQuality,0,2},
+    {L"GifSize",&NativeSettings::gifSize,0,3},
+    {L"OptimizeGif",&NativeSettings::optimizeGif,0,1},
     {L"MeasureTolerance",&NativeSettings::measureTolerance,0,3},
     {L"SmoothPen",&NativeSettings::smoothPen,0,1},
     {L"InverseArrow",&NativeSettings::inverseArrow,0,1},

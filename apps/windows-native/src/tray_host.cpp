@@ -287,6 +287,7 @@ struct Tray {
                             throw;
                         }
                         if (next.showIcon!=options.showIcon) SetIconVisibility(next.showIcon);
+                        if (next.editorTopmost!=current.editorTopmost) ApplyEditorTopmost(next.editorTopmost);
                         options = next;
                         Settings() = std::move(next);
                         if (menu) { DestroyMenu(menu); menu = nullptr; }
@@ -577,7 +578,7 @@ void TestSelfTimer(PCWSTR base) {
     }
 }
 void TestShortcutBinding(PCWSTR base,UINT index,Action expected) {
-    const auto path=std::wstring(base)+L".shortcut.ini";
+    const auto path=std::wstring(base)+L".shortcut-"+std::to_wstring(index)+L".ini";
     struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
     auto settings=DefaultSettings();
     settings.shortcuts.fill({});

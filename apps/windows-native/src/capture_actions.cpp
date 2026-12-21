@@ -293,7 +293,7 @@ struct Card {
         layer.Present(window,frame,position);
     }
     void AutoDismiss(HWND window);
-    void Invoke(HWND window, int id) {
+    void Invoke(HWND window, int id,LPOFNHOOKPROC saveHook=nullptr) {
         struct Interaction {
             HWND window;
             Card* card;
@@ -336,7 +336,7 @@ struct Card {
         else if (id == CopyId) { CopyImage(window, image); DestroyWindow(window); }
         else if (id == PinId) { Pin(image); DestroyWindow(window); }
         else if (id == SaveId) SaveCardImage(window,image);
-        else if (id == SaveAsId) SaveFlatImage(window,image);
+        else if (id == SaveAsId) SaveFlatImageDialog(window,image,false,saveHook);
         else if (id == OcrId) {
             if (!CopyOcrCapture(window,image)) MessageBoxW(window,L"No text found in this capture.",L"WinShot X",MB_OK);
         } else if (id >= ColorId && id < ColorId+4) CopyText(window, ColorRows(image)[id-ColorId]);
@@ -702,13 +702,11 @@ bool WebPExportAvailable() {
     return false;
 #endif
 }
-static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time,
-    unsigned* counter=nullptr,HWND foreground=nullptr) {
-    auto format=ImageFormat(settings.imageFormat);
-    if (format==ImageFormat::WebP && !WebPExportAvailable()) format=ImageFormat::Png;
-    const auto extension=ScreenshotExtension(unsigned(format));
-    const auto name=counter ? CaptureFilename(settings.name,L"capture",L"",time,counter) :
-        CaptureFilenameForSave(settings.name,L"capture",L"",time,foreground);
+static ImageFormat EffectiveImageFormat(unsigned value) {
+    const auto format=ImageFormat(value);
+    return format==ImageFormat::WebP && !WebPExportAvailable() ? ImageFormat::Png : format;
+}
+static std::vector<BYTE> EncodeScreenshot(const Image& image,ImageFormat format) {
     std::vector<std::uint8_t> bytes;
     if (format==ImageFormat::Bmp) {
         const auto size=image.pixels.size();
@@ -730,6 +728,15 @@ static std::wstring ExportScreenshot(const NativeSettings& settings,const Image&
     }
 #endif
     else bytes=EncodePng(image);
+    return bytes;
+}
+static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time,
+    unsigned* counter=nullptr,HWND foreground=nullptr) {
+    const auto format=EffectiveImageFormat(settings.imageFormat);
+    const auto extension=ScreenshotExtension(unsigned(format));
+    const auto name=counter ? CaptureFilename(settings.name,L"capture",L"",time,counter) :
+        CaptureFilenameForSave(settings.name,L"capture",L"",time,foreground);
+    const auto bytes=EncodeScreenshot(image,format);
     for (unsigned suffix=1;suffix<10000;++suffix) {
         const auto path=settings.folder+L"\\"+CaptureCollisionName(name,extension,suffix,false);
         if (WriteFileAtomically(path.c_str(),bytes.data(),bytes.size(),false)) return path;
@@ -837,41 +844,54 @@ void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size) 
 }
 
 namespace {
-void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook) {
+std::wstring WriteDialogImage(HWND owner,const Image& image,ImageFormat format,PCWSTR path) {
+    std::wstring chosen(path);
+    const auto dot=chosen.find_last_of(L'.'), slash=chosen.find_last_of(L"\\/");
+    const auto suffix=ScreenshotExtension(unsigned(format));
+    if (dot==chosen.npos || (slash!=chosen.npos && dot<slash)) chosen+=suffix;
+    else if (_wcsicmp(chosen.c_str()+dot,suffix) &&
+        !(format==ImageFormat::Jpeg && !_wcsicmp(chosen.c_str()+dot,L".jpeg"))) {
+        MessageBoxW(owner,L"Choose a filename extension matching the selected image format.",L"Save capture",MB_ICONINFORMATION);
+        return {};
+    }
+    const auto bytes=EncodeScreenshot(image,format);
+    if (chosen!=path && GetFileAttributesW(chosen.c_str())!=INVALID_FILE_ATTRIBUTES &&
+        MessageBoxW(owner,L"Replace the existing file?",L"Save capture",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES)
+        return {};
+    return WriteFileAtomically(chosen.c_str(),bytes.data(),bytes.size()) ? chosen : std::wstring{};
+}
+std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook, std::wstring_view suggested={}) {
+    // Put the requested type first so the existing PNG and WebP commands keep their defaults.
+    constexpr PCWSTR png=L"PNG image\0*.png\0JPEG image\0*.jpg;*.jpeg\0Bitmap image\0*.bmp\0Lossless WebP\0*.webp\0\0";
+    constexpr PCWSTR standalone=L"PNG image\0*.png\0JPEG image\0*.jpg;*.jpeg\0Bitmap image\0*.bmp\0\0";
+    constexpr ImageFormat formats[]{ImageFormat::Png,ImageFormat::Jpeg,ImageFormat::Bmp,ImageFormat::WebP};
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
     const auto extension=webp ? L".webp" : L".png";
-    const auto stem=CaptureFilenameForSave(Settings().name,L"capture",L"",time,GetForegroundWindow());
-    const auto name=SuggestCaptureName(Settings().folder,stem,extension);
+    const auto stem=suggested.empty() ? CaptureFilenameForSave(Settings().name,L"capture",L"",time,GetForegroundWindow()) :
+        std::wstring(suggested);
+    auto name=SuggestCaptureName(Settings().folder,stem,extension);
+    if (name.ends_with(extension)) name.resize(name.size()-wcslen(extension));
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
-    dialog.hwndOwner = owner;
-    dialog.lpstrTitle = L"Save capture";
-    dialog.lpstrFilter = webp ? L"Lossless WebP\0*.webp\0\0" : L"PNG image\0*.png\0\0";
-    dialog.lpstrFile = path;
-    dialog.lpstrInitialDir = Settings().folder.empty() ? nullptr : Settings().folder.c_str();
-    dialog.nMaxFile = static_cast<DWORD>(std::size(path));
-    dialog.lpstrDefExt = webp ? L"webp" : L"png";
-    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
-    if (hook) {
-        dialog.Flags |= OFN_EXPLORER | OFN_ENABLEHOOK;
-        dialog.lpfnHook=hook;
-    }
-    if (!GetSaveFileNameW(&dialog)) return;
-#ifdef WINSHOT_USE_RUST_CORE
-    if (webp) {
-        CoreBuffer encoded;
-        if (winshot_pixels_encode(CoreImage(image), WINSHOT_LOSSLESS_WEBP, &encoded.value) != WINSHOT_OK) Check(E_FAIL);
-        WriteFileAtomically(path, encoded.value.data, encoded.value.len);
-        RememberLocalFile(path);
-        return;
-    }
-#endif
-    if (webp) Check(E_NOTIMPL);
-    const auto png = EncodePng(image);
-    WriteFileAtomically(path, png.data(), png.size());
-    RememberLocalFile(path);
+    dialog.hwndOwner=owner;
+    dialog.lpstrTitle=L"Save capture";
+    dialog.lpstrFilter=WebPExportAvailable() ? png : standalone;
+    dialog.nFilterIndex=webp && WebPExportAvailable() ? 4 : 1;
+    dialog.lpstrFile=path;
+    dialog.lpstrInitialDir=Settings().folder.empty() ? nullptr : Settings().folder.c_str();
+    dialog.nMaxFile=DWORD(std::size(path));
+    dialog.Flags=OFN_OVERWRITEPROMPT|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_EXPLORER;
+    if (hook) { dialog.Flags|=OFN_ENABLEHOOK; dialog.lpfnHook=hook; }
+    if (!GetSaveFileNameW(&dialog)) return {};
+    const auto format=formats[std::clamp(dialog.nFilterIndex,1ul,4ul)-1];
+    return WriteDialogImage(owner,image,format,path);
+
+}
+void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook) {
+    auto path=SaveImageDialog(owner,image,webp,hook);
+    if (!path.empty()) RememberLocalFile(std::move(path));
 }
 }
 void SaveFlatImage(HWND owner,const Image& image,bool webp) {
@@ -1176,6 +1196,44 @@ void TestCardEditing(PCWSTR base,PCWSTR recording,unsigned control) {
             InspectVideo(media.c_str()).width!=3840) Check(E_FAIL);
     }
 }
+void TestCardSaveAs(PCWSTR base) {
+    const auto path=std::wstring(base)+L".card-save-as.bmp";
+    struct Restore {
+        const std::wstring& path;
+        NativeSettings settings=Settings();
+        ~Restore() { Settings()=std::move(settings); DeleteFileW(path.c_str()); }
+    } restore{path};
+    Settings().historyEnabled=0;
+    static thread_local bool shown;
+    const auto hook=[](HWND dialog,UINT message,WPARAM,LPARAM data)->UINT_PTR {
+        if (message==WM_NOTIFY && reinterpret_cast<const NMHDR*>(data)->code==CDN_INITDONE) {
+            const auto notify=reinterpret_cast<const OFNOTIFYW*>(data);
+            const auto* filters=notify->lpOFN->lpstrFilter;
+            bool bmp{},jpeg{};
+            for (auto entry=filters;*entry;entry+=wcslen(entry)+1) {
+                bmp|=wcscmp(entry,L"*.bmp")==0;
+                jpeg|=wcscmp(entry,L"*.jpg;*.jpeg")==0;
+            }
+            shown=bmp && jpeg;
+            PostMessageW(GetParent(dialog),WM_COMMAND,IDCANCEL,0);
+        }
+        return 0;
+    };
+    struct Owner {
+        HWND window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+        ~Owner() { if (window) DestroyWindow(window); }
+    } owner;
+    if (!owner.window) Check(E_FAIL);
+    Card card;
+    card.image={2,1,{10,50,180,255,20,60,140,255}};
+    const auto original=card.image.pixels;
+    if (WriteDialogImage(owner.window,card.image,ImageFormat::Bmp,path.c_str())!=path ||
+        DecodeLocalImage(path.c_str()).pixels!=original) Check(E_FAIL);
+    card.image.pixels[0]=240;
+    shown=false;
+    card.Invoke(owner.window,SaveAsId,hook);
+    if (!shown || DecodeLocalImage(path.c_str()).pixels!=original) Check(E_FAIL);
+}
 void TestCardPin() {
     const Image image{3,2,std::vector<BYTE>(24,0xff)};
     QuickAccess(image);
@@ -1360,6 +1418,25 @@ int TestCaptureClipboard(PCWSTR base,PCWSTR recording,unsigned control) {
         GlobalUnlock(data);
         if (!valid || !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG"))) Check(E_FAIL);
     };
+    if (control==102) { TestEditorPaste(owner); return 0; }
+    if (control==105) { TestMeasurementCopy(owner); return 0; }
+    if (control==106) {
+        const auto pixels=OcrFixture();
+        Card card;
+        card.image=pixels;
+        auto prefs=DefaultSettings();
+        for (unsigned join=0;join<2;++join) {
+            prefs.ocrJoin=join;
+            WriteSettingsFile(ini,prefs);
+            Settings()=ReadSettingsFile(ini);
+            const auto clipboard=GetClipboardSequenceNumber();
+            card.Invoke(owner,OcrId);
+            const auto expected=join ? L"WINSHOT NATIVE TEST READ THE SECOND LINE" :
+                L"WINSHOT NATIVE TEST\nREAD THE SECOND LINE";
+            if (GetClipboardSequenceNumber()==clipboard || ReadClipboardText(owner)!=expected || !IsWindow(owner)) Check(E_FAIL);
+        }
+        return 0;
+    }
     if (control==14) {
         const Image alpha{2,1,{64,128,192,128,4,5,6,255}};
         CopyImage(owner,alpha);

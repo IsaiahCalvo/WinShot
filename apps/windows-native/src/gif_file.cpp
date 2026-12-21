@@ -1,4 +1,5 @@
 #include "media_files.hpp"
+#include "settings.hpp"
 #include "rust_core.hpp"
 #include <wincodec.h>
 #include <algorithm>
@@ -86,7 +87,7 @@ std::vector<BYTE> SelectPalette(IWICPalette* palette,IWICBitmap* bitmap,const Im
     return indices;
 }
 std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
-    const std::function<const Image&(UINT)>& imageAt, GifOutput outputOptions={}) {
+    const std::function<const Image&(UINT)>& imageAt, GifOutput outputOptions={},bool* usedExactPalette=nullptr) {
     if (timeline.empty() || repeats > USHRT_MAX || outputOptions.palette<2 || outputOptions.palette>256) Check(E_INVALIDARG);
     auto factory = Wic();
     ComPtr<IStream> stream;
@@ -104,7 +105,10 @@ std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
         ComPtr<IWICBitmap> bitmap;
         Check(factory->CreateBitmapFromMemory(image.width, image.height, GUID_WICPixelFormat32bppBGRA,
             image.width * 4, static_cast<UINT>(image.pixels.size()), const_cast<BYTE*>(image.pixels.data()), &bitmap));
-        auto indices=SelectPalette(palette.Get(),bitmap.Get(),image,outputOptions.palette);
+        std::vector<BYTE> indices;
+        if (outputOptions.optimize) indices=SelectPalette(palette.Get(),bitmap.Get(),image,outputOptions.palette);
+        else Check(palette->InitializeFromBitmap(bitmap.Get(),outputOptions.palette,FALSE));
+        if (usedExactPalette) *usedExactPalette=!indices.empty();
         ComPtr<IWICBitmapFrameEncode> frame;
         Check(encoder->CreateNewFrame(&frame, nullptr));
         Check(frame->Initialize(nullptr));
@@ -152,6 +156,7 @@ std::vector<BYTE> EncodeGif(const std::vector<Step>& timeline, UINT repeats,
 
 struct GifFile::State {
     std::vector<Image> images;
+    std::vector<UINT> delays;
 };
 GifFile::GifFile(const wchar_t* path) : state(std::make_shared<State>()) {
     auto factory = Wic();
@@ -176,6 +181,7 @@ GifFile::GifFile(const wchar_t* path) : state(std::make_shared<State>()) {
         Check(frame->GetMetadataQueryReader(&metadata));
         const auto left = Metadata(metadata.Get(), L"/imgdesc/Left"), top = Metadata(metadata.Get(), L"/imgdesc/Top");
         const auto disposal = Metadata(metadata.Get(), L"/grctlext/Disposal");
+        state->delays.push_back(Metadata(metadata.Get(),L"/grctlext/Delay"));
         UINT w{}, h{};
         Check(frame->GetSize(&w, &h));
         if (left > width || top > height || w > width - left || h > height - top) Check(E_INVALIDARG);
@@ -201,9 +207,10 @@ GifFile::GifFile(const wchar_t* path) : state(std::make_shared<State>()) {
 }
 UINT GifFile::Count() const { return static_cast<UINT>(state->images.size()); }
 Image GifFile::Frame(UINT index) const { return state->images.at(index); }
-void SaveGifFrames(const wchar_t* path, UINT count, UINT fps, const std::function<const Image&(UINT)>& frame) {
+UINT GifFile::Delay(UINT index) const { return state->delays.at(index); }
+void SaveGifFrames(const wchar_t* path, UINT count, UINT fps, const std::function<const Image&(UINT)>& frame,GifOutput options) {
     if (!count) Check(E_INVALIDARG);
-    const auto bytes=EncodeGif(Timeline(0,count-1,fps,false),0,frame);
+    const auto bytes=EncodeGif(Timeline(0,count-1,fps,false),0,frame,options);
     WriteLocalFile(path,bytes.data(),bytes.size());
 }
 void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats, GifOutput output) const {
@@ -213,6 +220,67 @@ void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pi
     WriteLocalFile(path, bytes.data(), bytes.size());
 }
 
+GifOutput RecordingGifOptions(const NativeSettings& settings,UINT w,UINT h) {
+    constexpr UINT edges[]{0,480,720,1080}, colors[]{256,128,32};
+    GifOutput options;
+    const auto ceiling=edges[settings.gifSize];
+    options.scale=ceiling ? std::min(1.,double(ceiling)/std::max(w,h)) :
+        std::min({1.,960./w,540./h});
+    options.palette=colors[settings.gifQuality];
+    options.optimize=settings.optimizeGif!=0;
+    return options;
+}
+void TestGifPreferences(PCWSTR base,unsigned control) {
+    const auto config=std::wstring(base)+L".recording-gif.ini";
+    const auto path=std::wstring(base)+L".recording-options.gif";
+    struct Cleanup {
+        PCWSTR config,path;
+        ~Cleanup() { DeleteFileW(config); DeleteFileW(path); }
+    } cleanup{config.c_str(),path.c_str()};
+    Image frame{640,40,std::vector<BYTE>(640*40*4,255)};
+    for (UINT y=0;y<40;++y) for (UINT x=0;x<640;++x) {
+        auto pixel=frame.pixels.data()+4*(y*640+x);
+        if (control==92) { pixel[0]=BYTE(x%3*127); pixel[1]=70; pixel[2]=120; }
+        else { pixel[0]=BYTE(x%256); pixel[1]=BYTE(y*5); pixel[2]=120; }
+    }
+    auto prefs=DefaultSettings();
+    Image before;
+    UINT previousColors{};
+    for (unsigned setting=0;setting<2;++setting) {
+        if (control==90) prefs.gifQuality=setting*2;
+        if (control==91) prefs.gifSize=setting;
+        if (control==92) prefs.optimizeGif=1-setting;
+        WriteSettingsFile(config,prefs);
+        const auto reopened=ReadSettingsFile(config);
+        if (reopened.gifQuality!=prefs.gifQuality || reopened.gifSize!=prefs.gifSize ||
+            reopened.optimizeGif!=prefs.optimizeGif) Check(E_FAIL);
+        const auto opts=RecordingGifOptions(reopened,frame.width,frame.height);
+        if (control==92) {
+            bool exact{};
+            const auto bytes=EncodeGif({{0,8}},0,[&](UINT)->const Image& { return frame; },opts,&exact);
+            if (exact!=!setting) Check(E_FAIL);
+            WriteLocalFile(path.c_str(),bytes.data(),bytes.size());
+        } else SaveGifFrames(path.c_str(),1,12,[&](UINT)->const Image& { return frame; },opts);
+        GifFile file(path.c_str());
+        auto output=file.Frame(0);
+        if (file.Count()!=1) Check(E_FAIL);
+        if (control==91 && (output.width!=(setting ? 480u : 640u) || output.height!=(setting ? 30u : 40u))) Check(E_FAIL);
+        auto factory=Wic();
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> decoded;
+        ComPtr<IWICPalette> palette;
+        Check(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+        Check(decoder->GetFrame(0,&decoded));
+        Check(factory->CreatePalette(&palette));
+        Check(decoded->CopyPalette(palette.Get()));
+        UINT colors{};
+        Check(palette->GetColorCount(&colors));
+        if (control==90 && setting && (colors>=previousColors || colors>32 || output.pixels==before.pixels)) Check(E_FAIL);
+        if (control==92 && (output.width!=frame.width || output.height!=frame.height ||
+            (!setting && (colors>4 || output.pixels!=frame.pixels)))) Check(E_FAIL);
+        previousColors=colors; before=std::move(output);
+    }
+}
 void TestGifOutput(PCWSTR base,bool paletteTest) {
     const auto path=std::wstring(base)+L".gif-output.gif";
     struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};

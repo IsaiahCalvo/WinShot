@@ -5430,6 +5430,222 @@
       "valid": true,
       "profile": "windows-round10-linked-self-test-total",
       "evidence": "evals/candidates/windows-native-wave4.json#/round10_measurements/linked/self_test_total"
+    },
+    "executable_size_standalone_round11": {
+      "value": 1032704,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-executable-size",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/build/bytes"
+    },
+    "launch_to_inputs_ready_standalone_round11": {
+      "value": 47.9344,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-launch-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/startup/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_p95_standalone_round11": {
+      "value": 56.3525,
+      "unit": "ms",
+      "statistic": "p95",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-launch-to-inputs-ready-p95",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/startup/inputs_ready/p95_ms"
+    },
+    "entry_to_inputs_ready_standalone_round11": {
+      "value": 2.6896,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-entry-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "idle_private_standalone_round11": {
+      "value": 6438912,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-idle-private",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/idle/private_bytes"
+    },
+    "idle_working_set_standalone_round11": {
+      "value": 19759104,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-idle-working-set",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/idle/working_set_bytes"
+    },
+    "idle_cpu_standalone_round11": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_standalone_round11": {
+      "value": 95.428,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-standalone-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_standalone_round11": {
+      "value": 21.123,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-h264-aac-4k-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_dropped_frames_standalone_round11": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-standalone-h264-aac-4k-dropped-frames",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/h264_aac_4k_dropped_frames"
+    },
+    "self_test_passed_standalone_round11": {
+      "value": 172,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-standalone-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/self_test_passed"
+    },
+    "self_test_total_standalone_round11": {
+      "value": 172,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-standalone-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/standalone/self_test_total"
+    },
+    "executable_size_linked_round11": {
+      "value": 1751040,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-executable-size",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/build/bytes"
+    },
+    "launch_to_inputs_ready_linked_round11": {
+      "value": 64.0078,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-launch-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/startup/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_p95_linked_round11": {
+      "value": 82.986,
+      "unit": "ms",
+      "statistic": "p95",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-launch-to-inputs-ready-p95",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/startup/inputs_ready/p95_ms"
+    },
+    "entry_to_inputs_ready_linked_round11": {
+      "value": 3.9411,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-entry-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "idle_private_linked_round11": {
+      "value": 6414336,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-idle-private",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/idle/private_bytes"
+    },
+    "idle_working_set_linked_round11": {
+      "value": 19726336,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-idle-working-set",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/idle/working_set_bytes"
+    },
+    "idle_cpu_linked_round11": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_linked_round11": {
+      "value": 73.758,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-linked-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_linked_round11": {
+      "value": 20.168,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-h264-aac-4k-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_dropped_frames_linked_round11": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round11-linked-h264-aac-4k-dropped-frames",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/h264_aac_4k_dropped_frames"
+    },
+    "self_test_passed_linked_round11": {
+      "value": 223,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-linked-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/self_test_passed"
+    },
+    "self_test_total_linked_round11": {
+      "value": 223,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round11-linked-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round11_measurements/linked/self_test_total"
     }
   },
   "features": {
@@ -6157,6 +6373,156 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round10_measurements/linked/checks/SET-006"
+    },
+    "CFG-038": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CFG-038"
+    },
+    "CFG-041": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CFG-041"
+    },
+    "CFG-090": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CFG-090"
+    },
+    "CFG-091": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CFG-091"
+    },
+    "CFG-092": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CFG-092"
+    },
+    "CLR-009": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/CLR-009"
+    },
+    "EDT-002": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-002"
+    },
+    "EDT-008": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-008"
+    },
+    "EDT-010": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-010"
+    },
+    "EDT-013": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-013"
+    },
+    "EDT-014": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-014"
+    },
+    "EDT-016": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-016"
+    },
+    "EDT-017": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-017"
+    },
+    "EDT-018": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-018"
+    },
+    "EDT-026": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-026"
+    },
+    "EDT-027": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-027"
+    },
+    "EDT-028": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-028"
+    },
+    "EDT-032": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-032"
+    },
+    "EDT-038": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-038"
+    },
+    "EDT-039": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-039"
+    },
+    "EDT-040": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-040"
+    },
+    "EDT-041": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-041"
+    },
+    "EDT-045": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-045"
+    },
+    "EDT-046": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-046"
+    },
+    "EDT-047": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-047"
+    },
+    "EDT-049": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-049"
+    },
+    "EDT-069": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/EDT-069"
+    },
+    "MSR-005": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/MSR-005"
+    },
+    "QAC-006": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/QAC-006"
+    },
+    "QAC-011": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round11_measurements/linked/checks/QAC-011"
     }
   },
   "round8_conformance": {
@@ -8114,6 +8480,2143 @@
       "REC-024",
       "SET-005",
       "SET-006"
+    ],
+    "rust_workspace_release_tests": 129,
+    "shared_fixture_cases": 86
+  },
+  "round11_measurements": {
+    "standalone": {
+      "timestamp_utc": "2026-12-21T10:51:12.3290388Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "target/round11/verified/MT-Size/WinShotX.Native.exe",
+        "bytes": 1032704,
+        "kib": 1008.5,
+        "mib": 0.984863,
+        "sha256": "6f6a2f9b2b018ff3a87c4eb57817aef8600ea317a41857ca07db7f5622132ef7"
+      },
+      "self_test_exit_code": 0,
+      "self_test_passed": 172,
+      "self_test_total": 172,
+      "checks": {
+        "hardware_d3d11": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "negative_origin_crop_hex_and_png": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "synthetic_gpu_portrait_rotation": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dcomp_hidden_commit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_fixture_and_opaque_pixel": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "ocr_horizontal_and_rotated_fixture": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "mf_hardware_h264_aac_4k60": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "native_four_format_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "winrt_text_conceal_and_background_erase": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "flattened_redaction_pixels_and_png_chunks": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wgc_monitor_gpu_frame": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recording_13_aspects_and_freeform": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_paths_counters_erasers_undo_redo": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_image_layer_spotlight_background_crop": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_magnifier_does_not_duplicate_redacted_pixels": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wic_image_import_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_edit_and_history_url_routes": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_history_order_deduplication_and_limit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "gif_ping_pong_loop_cumulative_delay_and_decode": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "video_preview_trim_resolution_fps_and_audio": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_resize_and_move_across_negative_origin": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_action_bar_hit_and_copy": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "card_hit_targets_and_recent_swatches": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "editor_bend_endpoint_resize_and_hit_testing": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recorder_hud_targets_and_saturating_mix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_editor_toolbar_and_document": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_recording_hud": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_hotkey_and_filename_template": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_general_settings_and_capture_matrix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_bulk_selection_and_render": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_recorder_setup_and_live_pill": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "app_icon_resource_16_32_48_256": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_general": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_shortcuts": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_quick_access": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_recording": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_screenshots": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_annotate": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_advanced": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_about": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_jpeg": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-083": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-026": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-027": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-028": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-032": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-046": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-047": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-049": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-090": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-091": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-092": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-070": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-072": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-074": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-075": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-076": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-078": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-100": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-035": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-036": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-052": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-053": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-054": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-056": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "clipboard_image_png_and_text": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-079": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 95.428,
+        "process_cpu_percent_of_one_core": 21.123,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 29.134,
+        "gpu_fixture_process_cpu_ms": 0.0,
+        "video_submit_wall_ms": 1152.094,
+        "audio_submit_wall_ms": 0.48,
+        "finalize_wall_ms": 104.895,
+        "fps_excluding_finalize": 104.115,
+        "sample_allocate_wall_ms": 1064.929,
+        "gpu_conversion_submit_wall_ms": 37.45,
+        "video_writer_wall_ms": 49.211
+      },
+      "source": "apps/windows-native/bench-native.ps1 -UseExistingBinary -NoPublish with isolated profiles and build directory",
+      "startup": {
+        "method": "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+        "ready": {
+          "count": 20,
+          "min_ms": 85.0137,
+          "median_ms": 92.7017,
+          "p95_ms": 99.4337,
+          "max_ms": 116.371
+        },
+        "samples_ms": [
+          116.371,
+          95.8542,
+          90.2669,
+          89.0935,
+          94.0976,
+          92.8394,
+          87.5872,
+          88.561,
+          88.2992,
+          94.491,
+          99.4337,
+          96.7245,
+          97.0364,
+          95.2759,
+          89.6382,
+          85.4021,
+          85.0137,
+          89.6177,
+          92.564,
+          93.9108
+        ],
+        "inputs_method": "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 42.3099,
+          "median_ms": 47.9344,
+          "p95_ms": 56.3525,
+          "max_ms": 59.589
+        },
+        "inputs_samples_ms": [
+          59.589,
+          46.2673,
+          47.2209,
+          44.9416,
+          49.1038,
+          50.488,
+          46.2701,
+          45.7802,
+          45.9699,
+          46.7137,
+          52.7652,
+          49.9274,
+          49.8768,
+          56.3525,
+          47.6699,
+          48.199,
+          47.0457,
+          42.3099,
+          49.6312,
+          51.1397
+        ],
+        "hotkey_conflict_retries": 0,
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 5.8058,
+          "median_ms": 7.2544,
+          "p95_ms": 8.5811,
+          "max_ms": 15.2311
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 2.2374,
+            "median_ms": 2.5731,
+            "p95_ms": 3.0328,
+            "max_ms": 3.1212
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 21.3015,
+            "median_ms": 24.277,
+            "p95_ms": 25.6253,
+            "max_ms": 25.7218
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 2.3005,
+            "median_ms": 2.6375,
+            "p95_ms": 3.1036,
+            "max_ms": 3.1908
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 24.0414,
+            "median_ms": 26.6666,
+            "p95_ms": 28.1018,
+            "max_ms": 28.3643
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 39.3969,
+            "median_ms": 45.7734,
+            "p95_ms": 51.756,
+            "max_ms": 59.8624
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 40.0645,
+            "median_ms": 46.3187,
+            "p95_ms": 52.3928,
+            "max_ms": 60.4267
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 37.5096,
+            "median_ms": 42.5227,
+            "p95_ms": 49.3153,
+            "max_ms": 50.6259
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 2.3532,
+            "median_ms": 2.6896,
+            "p95_ms": 3.1551,
+            "max_ms": 3.2457
+          }
+        },
+        "shell_load_duration": {
+          "count": 20,
+          "min_ms": 21.7208,
+          "median_ms": 23.8598,
+          "p95_ms": 25.6904,
+          "max_ms": 25.7082
+        },
+        "tray_ipc_duration": {
+          "count": 20,
+          "min_ms": 13.6178,
+          "median_ms": 19.7356,
+          "p95_ms": 23.7867,
+          "max_ms": 33.1003
+        }
+      },
+      "idle": {
+        "method": "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+        "private_bytes": 6438912,
+        "private_mib": 6.1406,
+        "working_set_bytes": 19759104,
+        "working_set_mib": 18.8438,
+        "trimmed_private_bytes": 6438912,
+        "trimmed_working_set_bytes": 0,
+        "trimmed_private_mib": 6.1406,
+        "trimmed_working_set_mib": 0,
+        "loaded_modules": [
+          "ADVAPI32.dll",
+          "bcryptPrimitives.dll",
+          "combase.dll",
+          "FLTLIB.DLL",
+          "GDI32.dll",
+          "gdi32full.dll",
+          "IconCodecService.dll",
+          "IMM32.DLL",
+          "InProcessClient64.dll",
+          "kern3l32.dll",
+          "KERNEL32.DLL",
+          "KERNELBASE.dll",
+          "MSCTF.dll",
+          "msvcp_win.dll",
+          "msvcrt.dll",
+          "ntd1l.dll",
+          "ntdll.dll",
+          "RPCRT4.dll",
+          "sechost.dll",
+          "shcore.dll",
+          "shell32.dll",
+          "shlwapi.dll",
+          "ucrtbase.dll",
+          "USER32.dll",
+          "uxtheme.dll",
+          "VERSION.dll",
+          "win32u.dll",
+          "windows.storage.dll",
+          "WindowsCodecs.dll",
+          "WinShotX.Native.exe"
+        ],
+        "cpu_sample_ms": 3004.178,
+        "cpu_time_ms": 0,
+        "cpu_percent_of_one_core": 0
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "h264_aac_4k_dropped_frames": 0
+    },
+    "linked": {
+      "timestamp_utc": "2026-12-21T10:50:00.6612680Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "target/round11/verified/MT-Size-Rust/WinShotX.Native.exe",
+        "bytes": 1751040,
+        "kib": 1710,
+        "mib": 1.669922,
+        "sha256": "115ba53c4107a4134e29e28fd2039cdc6f5842aab684ce35718755408e7e37f5"
+      },
+      "self_test_exit_code": 0,
+      "self_test_passed": 223,
+      "self_test_total": 223,
+      "checks": {
+        "hardware_d3d11": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "negative_origin_crop_hex_and_png": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "synthetic_gpu_portrait_rotation": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dcomp_hidden_commit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_fixture_and_opaque_pixel": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "ocr_horizontal_and_rotated_fixture": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "mf_hardware_h264_aac_4k60": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "native_four_format_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "winrt_text_conceal_and_background_erase": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "flattened_redaction_pixels_and_png_chunks": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wgc_monitor_gpu_frame": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recording_13_aspects_and_freeform": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_paths_counters_erasers_undo_redo": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_image_layer_spotlight_background_crop": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_magnifier_does_not_duplicate_redacted_pixels": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wic_image_import_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_edit_and_history_url_routes": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_history_order_deduplication_and_limit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "gif_ping_pong_loop_cumulative_delay_and_decode": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "video_preview_trim_resolution_fps_and_audio": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_resize_and_move_across_negative_origin": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_action_bar_hit_and_copy": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "card_hit_targets_and_recent_swatches": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "editor_bend_endpoint_resize_and_hit_testing": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recorder_hud_targets_and_saturating_mix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_editor_toolbar_and_document": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_recording_hud": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_hotkey_and_filename_template": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_general_settings_and_capture_matrix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_bulk_selection_and_render": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_scroll_document_webp_gif_bridge": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_v1_project_editable_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-029": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-031": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-034": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-037": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_gdiplus_bilinear_sampling": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_recorder_setup_and_live_pill": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "app_icon_resource_16_32_48_256": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_general": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_shortcuts": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_quick_access": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_recording": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_screenshots": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_annotate": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_advanced": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_about": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_jpeg": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_webp": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-083": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-026": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-027": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-028": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-032": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-046": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-047": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-049": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-090": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-091": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-092": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-070": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-072": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-074": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-075": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-076": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-078": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-100": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-035": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-036": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-052": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-053": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-054": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-056": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "clipboard_image_png_and_text": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-079": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 73.758,
+        "process_cpu_percent_of_one_core": 20.168,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 52.796,
+        "gpu_fixture_process_cpu_ms": 31.25,
+        "video_submit_wall_ms": 1505.789,
+        "audio_submit_wall_ms": 0.567,
+        "finalize_wall_ms": 120.562,
+        "fps_excluding_finalize": 79.662,
+        "sample_allocate_wall_ms": 1387.943,
+        "gpu_conversion_submit_wall_ms": 39.899,
+        "video_writer_wall_ms": 77.358
+      },
+      "source": "apps/windows-native/bench-native.ps1 -UseExistingBinary -NoPublish with isolated profiles and build directory",
+      "startup": {
+        "method": "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+        "ready": {
+          "count": 20,
+          "min_ms": 80.8198,
+          "median_ms": 125.7855,
+          "p95_ms": 152.9181,
+          "max_ms": 158.227
+        },
+        "samples_ms": [
+          113.0631,
+          80.8198,
+          95.8127,
+          97.0182,
+          89.8583,
+          86.0275,
+          86.5484,
+          107.5792,
+          132.3177,
+          112.9859,
+          124.3394,
+          152.9181,
+          148.2926,
+          152.65,
+          152.7813,
+          158.227,
+          147.7486,
+          142.7523,
+          127.2316,
+          137.8363
+        ],
+        "inputs_method": "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 45.2448,
+          "median_ms": 64.0078,
+          "p95_ms": 82.986,
+          "max_ms": 86.0131
+        },
+        "inputs_samples_ms": [
+          58.2088,
+          45.2448,
+          46.8815,
+          49.7981,
+          47.5465,
+          46.076,
+          46.8832,
+          54.2045,
+          76.4379,
+          54.8429,
+          61.6579,
+          82.8731,
+          79.2574,
+          82.986,
+          81.7967,
+          86.0131,
+          82.3043,
+          75.8278,
+          66.3576,
+          74.903
+        ],
+        "hotkey_conflict_retries": 0,
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 5.8239,
+          "median_ms": 8.5394,
+          "p95_ms": 11.1837,
+          "max_ms": 14.5799
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 2.5344,
+            "median_ms": 3.7966,
+            "p95_ms": 4.5505,
+            "max_ms": 4.5777
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 22.855,
+            "median_ms": 33.7891,
+            "p95_ms": 40.2285,
+            "max_ms": 43.0285
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 2.6011,
+            "median_ms": 3.8768,
+            "p95_ms": 5.7109,
+            "max_ms": 6.1896
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 24.865,
+            "median_ms": 36.626,
+            "p95_ms": 44.6826,
+            "max_ms": 47.2373
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 38.7742,
+            "median_ms": 62.7614,
+            "p95_ms": 75.3293,
+            "max_ms": 77.9849
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 39.7641,
+            "median_ms": 63.3304,
+            "p95_ms": 75.9983,
+            "max_ms": 78.67
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 38.8815,
+            "median_ms": 55.9547,
+            "p95_ms": 74.1662,
+            "max_ms": 76.4467
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 2.656,
+            "median_ms": 3.9411,
+            "p95_ms": 5.7925,
+            "max_ms": 6.2955
+          }
+        },
+        "shell_load_duration": {
+          "count": 20,
+          "min_ms": 21.3064,
+          "median_ms": 32.4964,
+          "p95_ms": 39.1349,
+          "max_ms": 41.5264
+        },
+        "tray_ipc_duration": {
+          "count": 20,
+          "min_ms": 13.9092,
+          "median_ms": 26.8014,
+          "p95_ms": 34.5696,
+          "max_ms": 36.5887
+        }
+      },
+      "idle": {
+        "method": "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+        "private_bytes": 6414336,
+        "private_mib": 6.1172,
+        "working_set_bytes": 19726336,
+        "working_set_mib": 18.8125,
+        "trimmed_private_bytes": 6414336,
+        "trimmed_working_set_bytes": 0,
+        "trimmed_private_mib": 6.1172,
+        "trimmed_working_set_mib": 0,
+        "loaded_modules": [
+          "ADVAPI32.dll",
+          "bcryptPrimitives.dll",
+          "combase.dll",
+          "FLTLIB.DLL",
+          "GDI32.dll",
+          "gdi32full.dll",
+          "IconCodecService.dll",
+          "IMM32.DLL",
+          "InProcessClient64.dll",
+          "kern3l32.dll",
+          "KERNEL32.DLL",
+          "KERNELBASE.dll",
+          "MSCTF.dll",
+          "msvcp_win.dll",
+          "msvcrt.dll",
+          "ntd1l.dll",
+          "ntdll.dll",
+          "RPCRT4.dll",
+          "sechost.dll",
+          "shcore.dll",
+          "shell32.dll",
+          "shlwapi.dll",
+          "ucrtbase.dll",
+          "USER32.dll",
+          "uxtheme.dll",
+          "VERSION.dll",
+          "win32u.dll",
+          "windows.storage.dll",
+          "WindowsCodecs.dll",
+          "WinShotX.Native.exe"
+        ],
+        "cpu_sample_ms": 3012.173,
+        "cpu_time_ms": 0,
+        "cpu_percent_of_one_core": 0
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "h264_aac_4k_dropped_frames": 0
+    }
+  },
+  "round11_conformance": {
+    "base_passed": 145,
+    "verified_with_round11": 175,
+    "required": 380,
+    "promoted": [
+      "CFG-038",
+      "CFG-041",
+      "CFG-090",
+      "CFG-091",
+      "CFG-092",
+      "CLR-009",
+      "EDT-002",
+      "EDT-008",
+      "EDT-010",
+      "EDT-013",
+      "EDT-014",
+      "EDT-016",
+      "EDT-017",
+      "EDT-018",
+      "EDT-026",
+      "EDT-027",
+      "EDT-028",
+      "EDT-032",
+      "EDT-038",
+      "EDT-039",
+      "EDT-040",
+      "EDT-041",
+      "EDT-045",
+      "EDT-046",
+      "EDT-047",
+      "EDT-049",
+      "EDT-069",
+      "MSR-005",
+      "QAC-006",
+      "QAC-011"
     ],
     "rust_workspace_release_tests": 129,
     "shared_fixture_cases": 86

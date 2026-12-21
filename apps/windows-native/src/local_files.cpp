@@ -510,6 +510,19 @@ Image DecodeLocalImage(const wchar_t* path) {
     Check(decoder->GetFrame(0,&frame));
     return DecodeBitmap(factory.Get(),frame.Get());
 }
+std::wstring ReadClipboardText(HWND owner) {
+    if (!OpenClipboard(owner)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Clipboard { ~Clipboard() { CloseClipboard(); } } clipboard;
+    const auto data=GetClipboardData(CF_UNICODETEXT);
+    if (!data) return {};
+    const auto chars=GlobalSize(data)/sizeof(wchar_t);
+    const auto text=static_cast<PCWSTR>(GlobalLock(data));
+    if (!text) return {};
+    struct Lock { HANDLE value; ~Lock() { GlobalUnlock(value); } } lock{data};
+    const auto end=std::find(text,text+chars,L'\0');
+    if (end==text+chars || end-text>65536) return {};
+    return {text,end};
+}
 Image ReadClipboardImage(HWND owner) {
     if (!OpenClipboard(owner)) Check(HRESULT_FROM_WIN32(GetLastError()));
     struct Clipboard { ~Clipboard() { CloseClipboard(); } } clipboard;

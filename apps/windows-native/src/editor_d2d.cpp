@@ -4,6 +4,7 @@
 #include "background_fill.hpp"
 #include "rust_core.hpp"
 #include "settings.hpp"
+#include "media_files.hpp"
 #include "resource.h"
 #include <d2d1effects.h>
 #include <dwmapi.h>
@@ -28,11 +29,11 @@ namespace ws {
 namespace {
 enum Tool { SelectTool, Pan, Pen, Highlighter, Rectangle, Ellipse, Line, Arrow, Cloud, Text,
     Callout, Step, Blur, Pixelate, Opaque, Crop, Polygon, Polyline, Eraser, PartialEraser,
-    Letter, Spotlight, Magnifier, ImageLayer, EraseRegion, BlurText, EraseText };
+    Letter, Spotlight, Magnifier, ImageLayer, EraseRegion, BlurText, EraseText, BlurSecure };
 constexpr const wchar_t* ToolNames[]{L"Select", L"Pan", L"Pen", L"Highlighter", L"Rectangle", L"Ellipse",
     L"Line", L"Bendable Arrow", L"Revision Cloud", L"Text", L"Callout", L"Numbered Steps",
-    L"Blur", L"Pixelate", L"Blackout", L"Crop", L"Polygon", L"Polyline",
-    L"Eraser", L"Partial Eraser", L"Letter Counter", L"Spotlight", L"Magnifier", L"Image Layer...", L"Erase", L"Blur Text", L"Erase Text"};
+    L"Soft Blur (visual effect)", L"Pixelate", L"Blackout", L"Crop", L"Polygon", L"Polyline",
+    L"Eraser", L"Partial Eraser", L"Letter Counter", L"Spotlight", L"Magnifier", L"Image Layer...", L"Erase", L"Blur Text", L"Erase Text", L"Mosaic and Blur"};
 constexpr float ToolbarHeight = 53, CanvasTop = ToolbarHeight + 6, RailWidth = 48, FooterHeight = 42;
 using ui::Icon;
 struct Chip { UINT id; Icon icon; D2D1_RECT_F box; bool selected{}, enabled{true}; };
@@ -41,18 +42,20 @@ constexpr UINT GroupBase = 260, ZoomInId = 270, ZoomOutId = 271, ZoomPercentId =
     FitWidthId = 274, FitHeightId = 275, ActualSizeId = 276, SnapId = 277, DoneId = 278,
     DragId = 279, RotateId = 280, FitMenuId = 281, MoreId = 282, ZoomCommitId = 283, ZoomCancelId = 284, TextSelectId = 285, LassoId = 286;
 constexpr UINT FlipHId=287, FlipVId=288, MarkLockId=289, MarkDuplicateId=290, MarkDeleteId=291,
-    MarkBackwardId=292, MarkForwardId=293, MarkBackId=294, MarkFrontId=295, ResizePageId=296, GroupMarksId=297, UngroupMarksId=298, CropPresetBase=300, StrokePatternBase=340, FillBase=344;
+    MarkBackwardId=292, MarkForwardId=293, MarkBackId=294, MarkFrontId=295, ResizePageId=296, GroupMarksId=297, UngroupMarksId=298, CropPresetBase=300, StrokePatternBase=340, FillBase=344,
+    PasteId=350, MarqueeId=351, AddVertexId=352, RemoveVertexId=353, EyedropperId=354,
+    CloudIntensityId=356, AddCaptureId=357, CompareGifId=358, MarkAlphaBase=360;
 constexpr Tool SelectTools[]{SelectTool};
 constexpr Tool DrawTools[]{Pen, Highlighter, Eraser, PartialEraser};
 constexpr Tool ShapeTools[]{Rectangle, Ellipse, Polygon, Cloud, Polyline, Line, Arrow, Step, Letter};
 constexpr Tool TextTools[]{Text, Callout};
-constexpr Tool EffectTools[]{Blur, BlurText, Pixelate, Opaque, EraseRegion, EraseText, Spotlight, Magnifier};
+constexpr Tool EffectTools[]{Blur, BlurSecure, BlurText, Pixelate, Opaque, EraseRegion, EraseText, Spotlight, Magnifier};
 constexpr Tool ImageTools[]{ImageLayer};
 constexpr std::span<const Tool> GroupTools[]{SelectTools, DrawTools, ShapeTools, TextTools, EffectTools, ImageTools};
 constexpr Icon ToolIcons[]{Icon::SelectBox, Icon::Pan, Icon::Pen, Icon::Highlighter, Icon::Rect, Icon::Ellipse,
     Icon::Line, Icon::Arrow, Icon::ShapeCloud, Icon::TextBox, Icon::Callout, Icon::Counter, Icon::Pixelate,
     Icon::Pixelate, Icon::Pixelate, Icon::Crop, Icon::Polygon, Icon::Polyline, Icon::Eraser, Icon::Eraser,
-    Icon::Counter, Icon::Spotlight, Icon::Magnifier, Icon::AddImage, Icon::Eraser, Icon::TextSelect, Icon::Eraser};
+    Icon::Counter, Icon::Spotlight, Icon::Magnifier, Icon::AddImage, Icon::Eraser, Icon::TextSelect, Icon::Eraser, Icon::Pixelate};
 int GroupFor(Tool tool) {
     for (int i = 0; i < int(std::size(GroupTools)); ++i)
         if (std::find(GroupTools[i].begin(), GroupTools[i].end(), tool) != GroupTools[i].end()) return i;
@@ -122,6 +125,8 @@ struct Mark {
     std::shared_ptr<WordRead> words;
     bool smooth{true}, filled{};
     unsigned pattern{};
+    float opacity{1};
+    std::optional<D2D1_POINT_2F> sample;
     D2D1_RECT_F Bounds() const {
         auto bounds = Box(points.front(), points.back());
         for (auto point : points) {
@@ -147,15 +152,16 @@ struct Document {
     float scaleX{1}, scaleY{1};
     std::shared_ptr<Image> croppedSource;
     ComPtr<ID2D1Bitmap1> croppedBitmap;
+    std::shared_ptr<Image> addedCapture;
 };
 
 bool IsRedaction(Tool tool) {
-    return tool == Opaque || tool == Blur || tool == Pixelate || tool == EraseRegion || tool == BlurText || tool == EraseText;
+    return tool == Opaque || tool == Blur || tool == BlurSecure || tool == Pixelate || tool == EraseRegion || tool == BlurText || tool == EraseText;
 }
 bool IsRedaction(const Mark& mark) { return IsRedaction(mark.tool); }
 bool TextOnly(const Mark& mark) { return mark.textOnly || mark.tool == BlurText || mark.tool == EraseText; }
 bool Erases(Tool tool) { return tool == EraseRegion || tool == EraseText; }
-bool HasDegree(Tool tool) { return tool == Blur || tool == BlurText || tool == Pixelate; }
+bool HasDegree(Tool tool) { return tool == Blur || tool == BlurSecure || tool == BlurText || tool == Pixelate; }
 bool SameRect(RECT a, RECT b) { return EqualRect(&a, &b) != FALSE; }
 RECT UnclippedBounds(const Mark& mark) {
     const auto box = mark.Bounds();
@@ -185,8 +191,20 @@ float SegmentDistance(D2D1_POINT_2F p, D2D1_POINT_2F a, D2D1_POINT_2F b) {
     const auto t = length ? std::clamp(((p.x-a.x)*x+(p.y-a.y)*y)/length,0.0f,1.0f) : 0.0f;
     return std::hypot(a.x+t*x-p.x,a.y+t*y-p.y);
 }
+D2D1_POINT_2F BendControl(D2D1_POINT_2F a, D2D1_POINT_2F middle, D2D1_POINT_2F b) {
+    return {2*middle.x-(a.x+b.x)/2,2*middle.y-(a.y+b.y)/2};
+}
+bool PointInRing(std::span<const D2D1_POINT_2F> points,D2D1_POINT_2F p) {
+    bool inside{};
+    for (size_t i=0,j=points.size()-1;i<points.size();j=i++) {
+        const auto a=points[i],b=points[j];
+        if ((a.y>p.y)!=(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
+    }
+    return inside;
+}
 bool HitMark(const Mark& mark, D2D1_POINT_2F p, float tolerance) {
-    if (!Hit(mark.Bounds(), p, tolerance)) return false;
+    if (!(mark.points.size()==3 && (mark.tool==Line || mark.tool==Arrow)) &&
+        !Hit(mark.Bounds(), p, tolerance)) return false;
     if (mark.tool==Rectangle || mark.tool==Ellipse) {
         const auto box=mark.Bounds();
         const auto edge=tolerance+(mark.stroke>0 ? mark.stroke/2 : 1.5f);
@@ -202,15 +220,19 @@ bool HitMark(const Mark& mark, D2D1_POINT_2F p, float tolerance) {
     }
     if (!IsInk(mark.tool) && !IsPath(mark.tool) && mark.tool != Line && mark.tool != Arrow) return true;
     const auto& points = mark.points;
-    if (mark.tool==Polygon && mark.filled) {
-        bool inside{};
-        for (size_t i=0,j=points.size()-1;i<points.size();j=i++) {
-            const auto a=points[i],b=points[j];
-            if ((a.y>p.y)!=(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
-        }
-        if (inside) return true;
-    }
+    if (mark.tool==Polygon && mark.filled && PointInRing(points,p)) return true;
     tolerance += mark.stroke > 0 ? mark.stroke/2 : (mark.tool == Highlighter ? 7.5f : 1.5f);
+    if ((mark.tool==Line || mark.tool==Arrow) && points.size()==3) {
+        const auto a=points.front(), b=points.back(), c=BendControl(a,points[1],b);
+        auto previous=a;
+        for (int i=1;i<=20;++i) {
+            const float t=i/20.f, u=1-t;
+            const D2D1_POINT_2F next{u*u*a.x+2*u*t*c.x+t*t*b.x,u*u*a.y+2*u*t*c.y+t*t*b.y};
+            if (SegmentDistance(p,previous,next)<=tolerance) return true;
+            previous=next;
+        }
+        return false;
+    }
     if (points.size() == 1) return SegmentDistance(p, points[0], points[0]) <= tolerance;
     for (size_t i = 1; i < points.size(); ++i)
         if (SegmentDistance(p, points[i-1], points[i]) <= tolerance) return true;
@@ -223,7 +245,16 @@ std::array<D2D1_POINT_2F, 8> MarkHandles(D2D1_RECT_F r) {
 }
 void ResizeMark(Mark& mark, const Mark& original, int handle, D2D1_POINT_2F p) {
     mark = original;
+    if (handle >= 20) {
+        mark.points[size_t(handle-20)] = p;
+        return;
+    }
+    if (handle == 11) { mark.sample=p; return; }
     if (handle == 8) {
+        if (SegmentDistance(p,mark.points.front(),mark.points.back()) <= 1.5f) {
+            if (mark.points.size()>2) mark.points.erase(mark.points.begin()+1);
+            return;
+        }
         if (mark.points.size() == 2) mark.points.insert(mark.points.begin()+1, p);
         else mark.points[1] = p;
         return;
@@ -295,7 +326,7 @@ void Blackout(Image& image, RECT rect) {
     }
 }
 
-void FilterPixels(Image& image, RECT rect, Tool tool, int size) {
+void FilterPixels(Image& image, RECT rect, Tool tool, int size,int seed=0) {
     const int width = Width(rect), height = Height(rect);
     if (width <= 0 || height <= 0) return;
     if (width * int64_t(height) < 2) { Blackout(image, rect); return; }
@@ -304,13 +335,16 @@ void FilterPixels(Image& image, RECT rect, Tool tool, int size) {
     };
     if (tool == Pixelate) {
         const int cell = size;
-        for (int y = 0; y < height; y += cell) for (int x = 0; x < width; x += cell) {
-            const auto right = std::min(x + cell, width), bottom = std::min(y + cell, height);
-            const auto count = (right - x) * (bottom - y);
+        const auto hash=uint32_t(seed)*0x9E3779B9u;
+        const int offsetX=int((hash&65535)%cell), offsetY=int((hash>>16)%cell);
+        for (int y = -offsetY; y < height; y += cell) for (int x = -offsetX; x < width; x += cell) {
+            const auto left=std::max(x,0),top=std::max(y,0);
+            const auto right=std::min(x+cell,width),bottom=std::min(y+cell,height);
+            const auto count=(right-left)*(bottom-top);
             unsigned sum[3]{};
-            for (int j = y; j < bottom; ++j) for (int i = x; i < right; ++i)
+            for (int j=top;j<bottom;++j) for (int i=left;i<right;++i)
                 for (int c = 0; c < 3; ++c) sum[c] += pixel(i, j)[c];
-            for (int j = y; j < bottom; ++j) for (int i = x; i < right; ++i)
+            for (int j=top;j<bottom;++j) for (int i=left;i<right;++i)
                 for (int c = 0; c < 3; ++c) pixel(i, j)[c] = count == 1 ? 0 : BYTE(sum[c] / count);
         }
         return;
@@ -375,7 +409,8 @@ Image ConcealTile(const Image& source, RECT box, const Mark& mark, std::span<con
                 Blackout(tile, overlap);
             }
         }
-        FilterPixels(tile, local, mark.tool, std::clamp(mark.radius, mark.tool == Pixelate ? 2 : 1, 64));
+        if (mark.tool==BlurSecure) FilterPixels(tile,local,Pixelate,std::clamp(mark.radius,4,64),mark.seed);
+        FilterPixels(tile,local,mark.tool,std::clamp(mark.radius,mark.tool==Pixelate ? 2 : 1,64),mark.seed);
     }
     for (size_t p = 3; p < tile.pixels.size(); p += 4) tile.pixels[p] = 255;
     return tile;
@@ -413,6 +448,7 @@ struct Editor {
     explicit Editor(Image source) : image(std::move(source)) {}
     Image image;
     UINT selectionMode{};
+    int vertex{-1};
     std::vector<D2D1_POINT_2F> selectionPath;
     Graphics graphics;
     ComPtr<ID3D11Device> device;
@@ -445,6 +481,7 @@ struct Editor {
     int font{20}, radius{12}, head{1}, counter{1}, concealDegree{12};
     bool pixelateText{}, smoothPen{true}, inverseArrow{}, filled{};
     unsigned pattern{};
+    float markOpacity{1};
     ComPtr<IDWriteTextFormat> customAnnotation;
     int customSize{};
     D2D1_POINT_2F offset{10, 10}, previous{};
@@ -456,9 +493,11 @@ struct Editor {
         Mark mark{kind, std::move(points), {}, step, {}, color, stroke, font,
             HasDegree(kind) ? concealDegree : radius, head};
         mark.textOnly = kind == Pixelate && pixelateText;
+        if (kind==Pixelate || kind==BlurSecure) mark.seed=int(Now().LowPart);
         mark.smooth=kind!=Pen || smoothPen;
         mark.filled=CanFill(kind) && filled;
         mark.pattern=CanPattern(kind) ? pattern : 0;
+        mark.opacity=markOpacity;
         return mark;
     }
     void Preferences(const NativeSettings& options) {
@@ -469,6 +508,9 @@ struct Editor {
         sanitizedExport=options.sanitizedExport!=0;
         smoothPen=options.smoothPen!=0;
         inverseArrow=options.inverseArrow!=0;
+    }
+    float StrokeWidth(const Mark& mark) const {
+        return mark.stroke > 0 ? mark.stroke : (mark.tool==Highlighter ? 15.f : 3.f);
     }
     const Image& Source(const Document& doc) const { return doc.croppedSource ? *doc.croppedSource : image; }
     void QueueWords(Document& next) {
@@ -536,7 +578,99 @@ struct Editor {
             std::erase(groupDraft,i);
             if (!included && !Current().marks[i].locked) groupDraft.push_back(i);
         }
-        picked=index;
+        picked=included ? (groupDraft.empty() ? SIZE_MAX : groupDraft.back()) : index;
+    }
+    void Pick(D2D1_POINT_2F point,bool additive) {
+        const auto& marks=Current().marks;
+        for (size_t i=marks.size();i>0;--i) {
+            if (!HitMark(marks[i-1],point,5/zoom)) continue;
+            if (!additive) { picked=i-1; return; }
+            if (groupDraft.empty() && picked<marks.size()) {
+                if (picked==i-1) { picked=SIZE_MAX; return; }
+                ToggleGroupMember(picked);
+            }
+            ToggleGroupMember(i-1);
+            return;
+        }
+        if (!additive) picked=SIZE_MAX;
+    }
+    void SelectArea(std::span<const D2D1_POINT_2F> path,bool marquee,bool contained,bool additive) {
+        const auto& marks=Current().marks;
+        if (!additive) { groupDraft.clear(); picked=SIZE_MAX; }
+        else if (groupDraft.empty() && picked<marks.size()) ToggleGroupMember(picked);
+        const auto area=Box(path.front(),path.back());
+        for (size_t i=0;i<marks.size();++i) {
+            const auto b=marks[i].Bounds();
+            const bool matches=!marquee ? PointInRing(path,Center(b)) :
+                contained ? b.left>=area.left && b.right<=area.right && b.top>=area.top && b.bottom<=area.bottom :
+                b.left<=area.right && b.right>=area.left && b.top<=area.bottom && b.bottom>=area.top;
+            if (!matches || marks[i].locked) continue;
+            if (std::find(groupDraft.begin(),groupDraft.end(),i)==groupDraft.end()) groupDraft.push_back(i);
+        }
+        if (!groupDraft.empty()) picked=groupDraft.back();
+    }
+    void InsertLayer(Image pixels) {
+        auto layer=std::make_shared<Image>(std::move(pixels));
+        auto doc=Current();
+        const auto content=ContentBounds(doc);
+        const auto scale=std::min({1.f,(content.right-content.left)/(2*layer->width),
+            (content.bottom-content.top)/(2*layer->height)});
+        const auto a=Center(content);
+        doc.marks.push_back({ImageLayer,{a,{a.x+layer->width*scale,a.y+layer->height*scale}},
+            {},0,MakeBitmap(*layer)});
+        doc.marks.back().layer=std::move(layer);
+        picked=doc.marks.size()-1;
+        Save(std::move(doc));
+    }
+    void AddCapture(Image captured, bool expand) {
+        auto next=Current();
+        auto fresh=std::make_shared<Image>(std::move(captured));
+        const auto& original=Source(next);
+        if (!expand) {
+            const auto view=ContentBounds(next);
+            const float x=view.left+std::max(0.f,(view.right-view.left-fresh->width)/2);
+            const float y=view.top+std::max(0.f,(view.bottom-view.top-fresh->height)/2);
+            next.marks.push_back({ImageLayer,{{x,y},{x+fresh->width,y+fresh->height}},{},0,MakeBitmap(*fresh)});
+            next.marks.back().layer=fresh;
+            picked=next.marks.size()-1;
+        } else {
+            const auto base=next.crop.value_or(D2D1::RectF(0,0,float(original.width),float(original.height)));
+            const UINT x=UINT(std::ceil(base.right)), y=UINT(std::max(0.f,std::floor(base.top)));
+            const UINT width=x+fresh->width, height=std::max(UINT(std::ceil(base.bottom)),y+fresh->height);
+            if (width>16384 || height>16384 || uint64_t(width)*height>67108864) Check(E_INVALIDARG);
+            auto combined=std::make_shared<Image>(Image{width,height,std::vector<BYTE>(size_t(width)*height*4,255)});
+            const UINT left=UINT(std::max(0.f,std::floor(base.left)));
+            for (UINT row=y;row<std::min(original.height,UINT(std::ceil(base.bottom)));++row)
+                if (left<std::min(x,original.width)) memcpy(combined->pixels.data()+4*(size_t(row)*width+left),
+                    original.pixels.data()+4*(size_t(row)*original.width+left),4ull*(std::min(x,original.width)-left));
+            for (UINT row=0;row<fresh->height;++row)
+                memcpy(combined->pixels.data()+4*(size_t(row+y)*width+x),
+                    fresh->pixels.data()+4*size_t(row)*fresh->width,4ull*fresh->width);
+            next.croppedSource=combined;
+            next.croppedBitmap=MakeBitmap(*combined);
+            if (next.crop) next.crop=D2D1::RectF(base.left,base.top,float(width),float(height));
+        }
+        next.addedCapture=std::move(fresh);
+        Save(std::move(next));
+    }
+    void SaveComparison(PCWSTR path) const {
+        const auto& document=Current();
+        const auto& pair=document.addedCapture;
+        if (!pair) Check(E_INVALIDARG);
+        // Use the source from before the current capture was added.
+        size_t before=revision;
+        while (before && history[before].addedCapture==pair) --before;
+        const auto& original=Source(history[before]);
+        const UINT w=std::max(original.width,pair->width),h=std::max(original.height,pair->height);
+        if (uint64_t(w)*h>67108864) Check(E_INVALIDARG);
+        const auto pad=[&](const Image& source) {
+            Image result{w,h,std::vector<BYTE>(size_t(w)*h*4,255)};
+            for (UINT row=0;row<source.height;++row)
+                memcpy(result.pixels.data()+4*size_t(row)*w,source.pixels.data()+4*size_t(row)*source.width,4ull*source.width);
+            return result;
+        };
+        const std::array frames{pad(original),pad(*pair)};
+        SaveGifFrames(path,2,2,[&](UINT frame)->const Image& { return frames.at(frame); });
     }
     void SetMarkGroup(bool group) {
         auto doc=Current();
@@ -557,7 +691,9 @@ struct Editor {
         const auto group=SelectedGroup();
         for (size_t i=0;i<doc.marks.size();++i) {
             auto& mark=doc.marks[i];
-            if (mark.locked || (i!=picked && (!group || mark.group!=group))) continue;
+            const bool selected=groupDraft.empty() ? i==picked || (group && mark.group==group) :
+                std::find(groupDraft.begin(),groupDraft.end(),i)!=groupDraft.end();
+            if (mark.locked || !selected) continue;
             for (auto& point : mark.points) { point.x+=dx; point.y+=dy; }
         }
     }
@@ -648,9 +784,50 @@ struct Editor {
         const auto& base=doc.croppedSource ? *doc.croppedSource : image;
         D2D1_RECT_F bounds{0, 0, float(base.width), float(base.height)};
         for (const auto& mark : doc.marks) {
-            const auto r = mark.Bounds();
-            bounds = {std::min(bounds.left, r.left - 12), std::min(bounds.top, r.top - 12),
-                std::max(bounds.right, r.right + 12), std::max(bounds.bottom, r.bottom + 12)};
+            if (IsRedaction(mark) || mark.tool==Spotlight) continue;
+            auto r=mark.Bounds();
+            const auto include=[&](D2D1_POINT_2F p) {
+                r={std::min(r.left,p.x),std::min(r.top,p.y),std::max(r.right,p.x),std::max(r.bottom,p.y)};
+            };
+            float ink=0;
+            if (IsInk(mark.tool) || CanPattern(mark.tool) || mark.tool==Cloud) ink=StrokeWidth(mark)/2;
+            if (mark.tool==Cloud) {
+                const auto bump=[&](float side) {
+                    return side*mark.radius/(48*std::max(1,int(side/17)));
+                };
+                const auto x=bump(r.bottom-r.top), y=bump(r.right-r.left);
+                r={r.left-x,r.top-y,r.right+x,r.bottom+y};
+            }
+            if (mark.tool==Arrow || mark.tool==Line) {
+                const auto a=mark.points.front(), b=mark.points.back();
+                auto control=Mid(a,b);
+                if (mark.points.size()>2) {
+                    control=BendControl(a,mark.points[1],b);
+                    const auto extremum=[](float from,float via,float to) {
+                        const auto divisor=from-2*via+to;
+                        return divisor ? std::clamp((from-via)/divisor,0.f,1.f) : 0.f;
+                    };
+                    for (const float t : {extremum(a.x,control.x,b.x),extremum(a.y,control.y,b.y)}) {
+                        const auto u=1-t;
+                        include({u*u*a.x+2*u*t*control.x+t*t*b.x,u*u*a.y+2*u*t*control.y+t*t*b.y});
+                    }
+                }
+                if (mark.tool==Arrow && mark.head) {
+                    const float length=10+2*StrokeWidth(mark);
+                    const auto arrowhead=[&](D2D1_POINT_2F end) {
+                        const auto angle=std::atan2(end.y-control.y,end.x-control.x);
+                        for (float offset : {-.55f,.55f})
+                            include({end.x-length*std::cos(angle+offset),end.y-length*std::sin(angle+offset)});
+                    };
+                    arrowhead(b);
+                    if (mark.head==2) arrowhead(a);
+                }
+            }
+            const auto sourceWidth=float(base.width), sourceHeight=float(base.height);
+            if (r.left-ink<0) bounds.left=std::min(bounds.left,std::floor(r.left-ink)-16);
+            if (r.top-ink<0) bounds.top=std::min(bounds.top,std::floor(r.top-ink)-16);
+            if (r.right+ink>sourceWidth) bounds.right=std::max(bounds.right,std::ceil(r.right+ink)+16);
+            if (r.bottom+ink>sourceHeight) bounds.bottom=std::max(bounds.bottom,std::ceil(r.bottom+ink)+16);
         }
         return bounds;
     }
@@ -702,8 +879,8 @@ struct Editor {
         const auto middle = Center(box);
         auto draw = graphics.draw.Get();
         auto brush = graphics.brush.Get();
-        const D2D1::ColorF accent(mark.color);
-        const float weight = mark.stroke > 0 ? mark.stroke : (mark.tool == Highlighter ? 15.0f : 3.0f);
+        const D2D1::ColorF accent(mark.color,mark.opacity);
+        const float weight=StrokeWidth(mark);
         brush->SetColor(accent);
         ComPtr<ID2D1StrokeStyle> style;
         if (mark.pattern && CanPattern(mark.tool)) {
@@ -717,7 +894,7 @@ struct Editor {
         }
         switch (mark.tool) {
         case Pen: case Highlighter:
-            if (mark.tool == Highlighter) brush->SetColor(D2D1::ColorF(mark.color == Palette[0] ? 0xFFE62E : mark.color, 0.42f));
+            if (mark.tool == Highlighter) brush->SetColor(D2D1::ColorF(mark.color == Palette[0] ? 0xFFE62E : mark.color, 0.42f*mark.opacity));
             if (mark.points.size()==1) draw->FillEllipse({a,weight/2,weight/2},brush);
             else if (mark.smooth) Smooth(draw,mark,weight);
             else for (size_t i=1;i<mark.points.size();++i)
@@ -733,11 +910,24 @@ struct Editor {
             draw->DrawEllipse(ellipse,brush,weight,style.Get());
             break;
         }
-        case Line: draw->DrawLine(a,b,brush,weight,style.Get()); break;
-        case Arrow: {
-            const auto bend = mark.points.size() > 2 ? mark.points[1] : Mid(a, b);
+        case Line: case Arrow: {
+            auto bend=Mid(a,b);
             if (mark.points.size()==2) draw->DrawLine(a,b,brush,weight,style.Get());
-            else Smooth(draw,Mark{Arrow,{a,bend,b},{},0},weight,style.Get());
+            else {
+                bend=BendControl(a,mark.points[1],b);
+                ComPtr<ID2D1Factory> factory;
+                ComPtr<ID2D1PathGeometry> path;
+                ComPtr<ID2D1GeometrySink> sink;
+                draw->GetFactory(&factory);
+                Check(factory->CreatePathGeometry(&path));
+                Check(path->Open(&sink));
+                sink->BeginFigure(a,D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddQuadraticBezier({bend,b});
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                Check(sink->Close());
+                draw->DrawGeometry(path.Get(),brush,weight,style.Get());
+            }
+            if (mark.tool==Line) break;
             const auto tip = [&](D2D1_POINT_2F end) {
                 const float angle = std::atan2(end.y-bend.y,end.x-bend.x), length = 10 + weight*2;
                 for (float sign : {-1.0f, 1.0f}) {
@@ -766,7 +956,7 @@ struct Editor {
                 const int count = std::max(1, int(length / 17));
                 for (int i = 0; i < count; ++i) {
                     const float mid = (i + 0.5f) / count, end = (i + 1.0f) / count;
-                    sink->AddQuadraticBezier({{p.x + dx * mid + dy / count / 2, p.y + dy * mid - dx / count / 2},
+                    sink->AddQuadraticBezier({{p.x + dx * mid + dy / count * mark.radius / 24, p.y + dy * mid - dx / count * mark.radius / 24},
                         {p.x + dx * end, p.y + dy * end}});
                 }
             }
@@ -849,7 +1039,7 @@ struct Editor {
         } else if (mark.tool == Magnifier) {
             const auto& base=doc.croppedSource ? *doc.croppedSource : image;
             const auto bitmap=doc.croppedBitmap ? doc.croppedBitmap.Get() : source.Get();
-            const auto center = Center(box);
+            const auto center = mark.sample.value_or(Center(box));
             const auto w = (box.right - box.left) / 4, h = (box.bottom - box.top) / 4;
             const D2D1_RECT_F sample{std::max(content.left, std::max(0.0f, center.x - w)),
                 std::max(content.top, std::max(0.0f, center.y - h)),
@@ -908,12 +1098,17 @@ struct Editor {
             };
             for (const auto index : groupDraft)
                 graphics.draw->DrawRectangle(doc.marks[index].Bounds(),graphics.brush.Get(),1/zoom);
-            if (mark.group || mark.locked || !groupDraft.empty()) return;
+            if (mark.group || mark.locked || groupDraft.size()>1) return;
+            if (IsPath(mark.tool)) {
+                for (size_t i=0;i<mark.points.size();++i)
+                    dot(mark.points[i],int(i)==vertex ? 0xF5BC55 : 0x6BB1FF);
+                return;
+            }
+            if (mark.tool==Magnifier) dot(mark.sample.value_or(Center(box)),0xF5BC55);
             if (mark.tool == Arrow || mark.tool == Line) {
                 dot(mark.points.front(), 0x6BB1FF);
                 dot(mark.points.back(), 0x6BB1FF);
-                if (mark.tool == Arrow)
-                    dot(mark.points.size() == 2 ? Mid(mark.points.front(), mark.points.back()) : mark.points[1], 0xF5BC55);
+                dot(mark.points.size() == 2 ? Mid(mark.points.front(), mark.points.back()) : mark.points[1], 0xF5BC55);
             } else if (mark.tool != Step && mark.tool != Letter && mark.tool != Text && mark.tool != Callout)
                 for (auto p : MarkHandles(box)) dot(p, 0x6BB1FF);
         }
@@ -1124,7 +1319,7 @@ struct Editor {
         }
         draw->SetTransform(D2D1::Matrix3x2F::Identity());
         if (selectionPath.size()>1) {
-            if (selectionMode==TextSelectId) {
+            if (selectionMode==TextSelectId || selectionMode==MarqueeId) {
                 const auto a=selectionPath.front(), b=selectionPath.back();
                 const D2D1_RECT_F box{std::min(a.x,b.x),std::min(a.y,b.y),std::max(a.x,b.x),std::max(a.y,b.y)};
                 graphics.Fill(box,D2D1::ColorF(0x0A84FF,.25f));
@@ -1261,7 +1456,7 @@ struct Project {
 };
 constexpr PCWSTR Kinds[]{L"",L"",L"freehand",L"highlighter",L"rectangle",L"ellipse",L"line",L"curvedArrow",
     L"rectangle",L"text",L"callout",L"counter",L"redact",L"redact",L"redact",L"",
-    L"polygon",L"polyline",L"",L"",L"counter",L"spotlight",L"magnifier",L"image",L"redact",L"redact",L"redact"};
+    L"polygon",L"polyline",L"",L"",L"counter",L"spotlight",L"magnifier",L"image",L"redact",L"redact",L"redact",L"redact"};
 JsonArray Numbers(std::initializer_list<double> values) {
     JsonArray out;
     for (double value : values) out.Append(JsonValue::CreateNumberValue(value));
@@ -1317,6 +1512,8 @@ std::vector<std::uint8_t> ProjectBytes(Editor& editor) {
         if (!mark.smooth) item.SetNamedValue(L"nativeSmooth",JsonValue::CreateBooleanValue(false));
         if (mark.filled) item.SetNamedValue(L"nativeFilled",JsonValue::CreateBooleanValue(true));
         if (mark.pattern) Number(item,L"nativePattern",mark.pattern);
+        if (mark.opacity!=1) Number(item,L"nativeOpacity",mark.opacity);
+        if (mark.sample) item.SetNamedValue(L"nativeSample",Numbers({mark.sample->x,mark.sample->y}));
         Number(item,L"nativeRadius",mark.radius);
         Number(item,L"nativeStep",mark.step);
         Number(item,L"fontSize",mark.font);
@@ -1332,7 +1529,7 @@ std::vector<std::uint8_t> ProjectBytes(Editor& editor) {
         item.SetNamedValue(L"rect",Numbers({r.left,r.top,r.right-r.left,r.bottom-r.top}));
         if (IsRedaction(mark)) {
             const auto effect = mark.tool == Opaque ? L"BlackOut" : mark.tool == Pixelate ? L"Pixelate" :
-                Erases(mark.tool) ? L"Erase" : L"Blur";
+                Erases(mark.tool) ? L"Erase" : mark.tool==BlurSecure ? L"BlurSecure" : L"Blur";
             const bool textOnly = TextOnly(mark);
             TextValue(item,L"style",textOnly || Erases(mark.tool) ? L"BlackOut" : mark.tool == Blur ? L"BlurSmooth" : effect);
             TextValue(item,L"effect",effect);
@@ -1405,7 +1602,7 @@ void LoadProject(Editor& editor, Project& project) {
         const auto name = item.GetNamedString(L"type",L"");
         Tool kind{};
         if (item.HasKey(L"nativeTool"))
-            kind = Tool(int(number(item,L"nativeTool",0,2,EraseText)));
+            kind = Tool(int(number(item,L"nativeTool",0,2,BlurSecure)));
         else {
             const auto it = std::find_if(std::begin(Kinds),std::end(Kinds),[&](PCWSTR k){return *k && name == k;});
             if (it == std::end(Kinds)) Check(E_NOTIMPL);
@@ -1417,6 +1614,7 @@ void LoadProject(Editor& editor, Project& project) {
             const auto mode = item.GetNamedString(L"effect",fallback);
             if (mode == L"Pixelate" || mode == L"Mosaic") kind = Pixelate;
             else if (mode == L"Erase") kind = textOnly ? EraseText : EraseRegion;
+            else if (mode == L"BlurSecure" && !textOnly) kind=BlurSecure;
             else if (mode == L"Blur" || mode == L"BlurSmooth" || mode == L"BlurSecure") kind = textOnly ? BlurText : Blur;
             else kind = Opaque;
         }
@@ -1468,6 +1666,11 @@ void LoadProject(Editor& editor, Project& project) {
         mark.smooth=item.GetNamedBoolean(L"nativeSmooth",true);
         mark.filled=CanFill(kind) && item.GetNamedBoolean(L"nativeFilled",false);
         mark.pattern=unsigned(number(item,L"nativePattern",0,0,2));
+        mark.opacity=float(number(item,L"nativeOpacity",1,0,1));
+        if (item.HasKey(L"nativeSample")) {
+            const auto sample=item.GetNamedArray(L"nativeSample");
+            mark.sample=D2D1_POINT_2F{coord(sample,0),coord(sample,1)};
+        }
         mark.font = int(number(item,L"fontSize",20,6,140));
         const auto color = winrt::to_string(item.GetNamedString(L"color",L"#FA3B47"));
         winshot_rgba rgba{};
@@ -1605,6 +1808,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (IsPath(mark.tool) && mark.points.size() < (mark.tool == Polygon ? 3u : 2u)) return;
             const auto pixels = UnclippedBounds(mark);
             if (IsRedaction(mark) && IsRectEmpty(&pixels)) return;
+            if (mark.tool==Magnifier && !mark.sample) mark.sample=Center(box);
             if (editing < doc.marks.size()) doc.marks[editing] = std::move(mark);
             else {
                 if (IsRedaction(mark)) e->picked = doc.marks.size();
@@ -1638,22 +1842,10 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     flattened.pixels.data()+(size_t(y+row)*flattened.width+x)*4,size_t(w)*4);
             CopyOcrCapture(hwnd,crop);
         } else {
+            const bool marquee=e->selectionMode==MarqueeId;
+            const bool contained=path.back().x>=path.front().x;
             for (auto& vertex : path) vertex=e->ToDocument(vertex);
-            const auto inside=[&](D2D1_POINT_2F at) {
-                bool result{};
-                for (size_t i=0,j=path.size()-1;i<path.size();j=i++) {
-                    const auto a=path[i], b=path[j];
-                    if ((a.y>at.y)!=(b.y>at.y) && at.x<(b.x-a.x)*(at.y-a.y)/(b.y-a.y)+a.x)
-                        result=!result;
-                }
-                return result;
-            };
-            const auto& marks=e->Current().marks;
-            e->picked=SIZE_MAX;
-            for (size_t i=marks.size();i>0;--i) {
-                const auto box=marks[i-1].Bounds();
-                if (inside({(box.left+box.right)/2,(box.top+box.bottom)/2})) { e->picked=i-1; break; }
-            }
+            e->SelectArea(path,marquee,contained,GetKeyState(VK_CONTROL)<0);
             e->selectionMode=0;
         }
     };
@@ -1683,28 +1875,96 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 e->tool = static_cast<Tool>(id - ToolBase);
                 e->picked = SIZE_MAX;
                 e->groupDraft.clear();
+                e->vertex=-1;
                 e->openGroup = GroupFor(e->tool);
                 if (e->tool == ImageLayer) {
                     const auto path = PickLocalFile(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp\0All files\0*.*\0\0");
                     e->tool = SelectTool;
-                    if (!path.empty()) {
-                        auto pixels = std::make_shared<Image>(DecodeLocalImage(path.c_str()));
-                        const auto& image = *pixels;
-                        auto doc = e->Current();
-                        const auto content = e->ContentBounds(doc);
-                        const auto scale = std::min({1.0f, (content.right - content.left) / (2 * image.width),
-                            (content.bottom - content.top) / (2 * image.height)});
-                        const auto a = Center(content);
-                        doc.marks.push_back({ImageLayer, {a, {a.x + image.width * scale, a.y + image.height * scale}},
-                            {}, 0, e->MakeBitmap(image)});
-                        doc.marks.back().layer = std::move(pixels);
-                        e->picked = doc.marks.size() - 1;
-                        e->Save(std::move(doc));
-                    }
+                    if (!path.empty()) e->InsertLayer(DecodeLocalImage(path.c_str()));
                 }
                 auto menu = GetSubMenu(e->actions, 0);
                 CheckMenuRadioItem(menu, ToolBase, ToolBase + static_cast<UINT>(std::size(ToolNames)) - 1,
                     ToolBase + e->tool, MF_BYCOMMAND);
+            } else if (id==AddCaptureId) {
+                finish();
+                const bool visible=IsWindowVisible(hwnd)!=FALSE;
+                if (visible) { ShowWindow(hwnd,SW_HIDE); DwmFlush(); }
+                struct Restore { HWND window; bool show; ~Restore() { if (show) ShowWindow(window,SW_SHOW); } }
+                    restore{hwnd,visible};
+                Desktop desktop;
+                desktop.Initialize();
+                desktop.Freeze(200,true);
+                const auto selection=Select(desktop,Action::Region,{});
+                if (selection.action!=Action::None) {
+                    const auto& options=Settings();
+                    e->AddCapture(desktop.Screenshot(selection.area,options.downscaleHiDpi!=0,options.screenshotCursor!=0),
+                        options.autoExpandCanvas!=0);
+                    e->FitView(width,height);
+                }
+            } else if (id==CompareGifId) {
+                finish();
+                if (!e->Current().addedCapture) return 0;
+                if (std::any_of(e->history.begin(),e->history.begin()+e->revision+1,[](const Document& doc) {
+                    return std::any_of(doc.marks.begin(),doc.marks.end(),[](const Mark& mark){return IsRedaction(mark);});
+                })) {
+                    MessageBoxW(hwnd,L"Before/after GIFs use the original captures. Export a sanitized still for redacted artwork.",
+                        L"Save comparison",MB_OK|MB_ICONINFORMATION);
+                    return 0;
+                }
+                wchar_t path[32768]=L"WinShot comparison.gif";
+                OPENFILENAMEW dialog{sizeof(dialog)};
+                dialog.hwndOwner=hwnd;
+                dialog.lpstrFile=path;
+                dialog.nMaxFile=DWORD(std::size(path));
+                dialog.lpstrFilter=L"Animated GIF\0*.gif\0\0";
+                dialog.lpstrDefExt=L"gif";
+                dialog.Flags=OFN_OVERWRITEPROMPT|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST;
+                if (GetSaveFileNameW(&dialog)) {
+                    e->SaveComparison(path);
+                    RememberLocalFile(path);
+                }
+            } else if (id==EyedropperId) {
+                finish();
+                e->selectionMode=EyedropperId;
+            } else if (id==PasteId) {
+                finish();
+                auto pixels=ReadClipboardImage(hwnd);
+                if (!pixels.pixels.empty()) {
+                    e->tool=SelectTool;
+                    e->InsertLayer(std::move(pixels));
+                } else if (auto text=ReadClipboardText(hwnd); !text.empty()) {
+                    auto doc=e->Current();
+                    auto mark=e->NewMark(Text,{Center(e->ContentBounds(doc))});
+                    mark.text=std::move(text);
+                    doc.marks.push_back(std::move(mark));
+                    e->tool=SelectTool;
+                    e->picked=doc.marks.size()-1;
+                    e->Save(std::move(doc));
+                }
+            } else if (id==AddVertexId || id==RemoveVertexId || id==CloudIntensityId ||
+                (id>=MarkAlphaBase && id<MarkAlphaBase+4)) {
+                if (id>=MarkAlphaBase) e->markOpacity=(id-MarkAlphaBase+1)/4.f;
+                if (e->EditableSelection()) {
+                    auto doc=e->Current();
+                    auto& mark=doc.marks[e->picked];
+                    if (id>=MarkAlphaBase) mark.opacity=e->markOpacity;
+                    else if (id==CloudIntensityId && mark.tool==Cloud) mark.radius=mark.radius>=32 ? 4 : mark.radius+4;
+                    else if (IsPath(mark.tool) && e->vertex>=0 && size_t(e->vertex)<mark.points.size()) {
+                        auto& points=mark.points;
+                        const auto i=size_t(e->vertex);
+                        const auto next=i+1<points.size() ? i+1 : (mark.tool==Polygon ? 0 : i-1);
+                        if (id==AddVertexId) {
+                            const auto inserted=Mid(points[i],points[next]);
+                            e->vertex=int(std::min(i,next)+1);
+                            if (!next && mark.tool==Polygon) e->vertex=int(points.size());
+                            points.insert(points.begin()+e->vertex,inserted);
+                        } else if (points.size()>(mark.tool==Polygon ? 3u : 2u)) {
+                            points.erase(points.begin()+i);
+                            e->vertex=-1;
+                        }
+                    }
+                    e->Save(std::move(doc));
+                }
             } else if ((id>=StrokePatternBase && id<StrokePatternBase+3) || id==FillBase || id==FillBase+1) {
                 finish();
                 const bool fill=id>=FillBase;
@@ -1742,7 +2002,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (id>=CropPresetBase && id<CropPresetBase+std::size(AspectValues)) {
                 selectTool(Crop);
                 e->cropAspect=AspectValues[id-CropPresetBase];
-            } else if (id == TextSelectId || id == LassoId) {
+            } else if (id == TextSelectId || id == LassoId || id==MarqueeId) {
                 selectTool(SelectTool);
                 e->selectionMode=id;
             } else if (id == DoneId) {
@@ -1859,7 +2119,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         e->Current().marks[e->picked].tool : e->tool;
                     if (IsRedaction(activeTool)) {
                         if (screen.x >= 14 && screen.x < 154) {
-                            popup({{ConcealModeBase+Blur,L"Blur"}, {ConcealModeBase+BlurText,L"Blur Text"},
+                            popup({{ConcealModeBase+Blur,L"Soft Blur (visual effect)"}, {ConcealModeBase+BlurSecure,L"Mosaic and Blur"}, {ConcealModeBase+BlurText,L"Blur Text"},
                                 {ConcealModeBase+Pixelate,L"Pixelate"}, {ConcealModeBase+Opaque,L"Blackout"},
                                 {ConcealModeBase+EraseRegion,L"Erase"}, {ConcealModeBase+EraseText,L"Erase Text"}},
                                 {14,LONG(ToolbarHeight+31)});
@@ -1920,6 +2180,21 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 e->temporaryPan=true; e->previous=screen; SetCapture(hwnd);
                 return 0;
             }
+            if (e->selectionMode==EyedropperId) {
+                const auto& source=e->Source(e->Current());
+                e->selectionMode=0;
+                if (p.x>=0 && p.y>=0 && p.x<source.width && p.y<source.height) {
+                    const auto pixel=source.pixels.data()+4*(size_t(p.y)*source.width+size_t(p.x));
+                    e->color=DWORD(pixel[2])<<16 | DWORD(pixel[1])<<8 | pixel[0];
+                    if (e->EditableSelection() && !IsRedaction(e->Current().marks[e->picked])) {
+                        auto doc=e->Current();
+                        doc.marks[e->picked].color=e->color;
+                        e->Save(std::move(doc));
+                    }
+                }
+                redraw();
+                return 0;
+            }
             if (e->selectionMode) {
                 e->selectionPath={screen,screen};
                 SetCapture(hwnd);
@@ -1936,18 +2211,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             finish();
-            if (e->tool==SelectTool && GetKeyState(VK_CONTROL)<0) {
-                const auto& marks=e->Current().marks;
-                for (size_t i=marks.size();i>0;--i) {
-                    if (!HitMark(marks[i-1],p,5/e->zoom)) continue;
-                    if (e->groupDraft.empty() && e->picked!=i-1) e->ToggleGroupMember(e->picked);
-                    e->ToggleGroupMember(i-1);
-                    break;
-                }
+            if (e->tool==SelectTool && (wp&MK_CONTROL)) {
+                e->Pick(p,true);
                 redraw();
                 return 0;
             }
-            e->groupDraft.clear();
             e->dragging = true;
             e->changed = false;
             e->handle = -1;
@@ -1956,7 +2224,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (e->tool == SelectTool) {
                 e->dragDocument = e->Current();
                 auto& marks = e->dragDocument->marks;
-                if (e->EditableSelection() && !e->SelectedGroup()) {
+                if (e->EditableSelection() && !e->SelectedGroup() && e->groupDraft.size()<=1) {
                     const auto& mark = marks[e->picked];
                     const auto closeTo = [&](D2D1_POINT_2F location) {
                         return std::hypot(location.x-p.x,location.y-p.y) <= 8 / e->zoom;
@@ -1964,25 +2232,30 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (mark.tool == Arrow || mark.tool == Line) {
                         if (closeTo(mark.points.front())) e->handle = 9;
                         else if (closeTo(mark.points.back())) e->handle = 10;
-                        else if (mark.tool == Arrow &&
-                            closeTo(mark.points.size() == 2 ? Mid(mark.points.front(),mark.points.back()) : mark.points[1]))
+                        else if (closeTo(mark.points.size() == 2 ? Mid(mark.points.front(),mark.points.back()) : mark.points[1]))
                             e->handle = 8;
+                    } else if (IsPath(mark.tool)) {
+                        for (size_t i=0;i<mark.points.size();++i) {
+                            if (closeTo(mark.points[i])) { e->vertex=int(i); e->handle=20+e->vertex; break; }
+                        }
+                    } else if (mark.tool==Magnifier && closeTo(mark.sample.value_or(Center(mark.Bounds())))) {
+                        e->handle=11;
                     } else if (mark.tool != Step && mark.tool != Letter && mark.tool != Text && mark.tool != Callout) {
                         const auto handles = MarkHandles(mark.Bounds());
                         for (size_t i = 0; i < handles.size(); ++i)
                             if (closeTo(handles[i])) { e->handle = int(i); break; }
                     }
                 }
-                if (e->handle < 0) {
-                    e->picked = SIZE_MAX;
-                    for (size_t i = marks.size(); i > 0; --i)
-                        if (HitMark(marks[i-1], p, 5/e->zoom)) { e->picked = i-1; break; }
+                if (e->handle<0) {
+                    e->Pick(p,false); e->vertex=-1;
+                    if (std::find(e->groupDraft.begin(),e->groupDraft.end(),e->picked)==e->groupDraft.end())
+                        e->groupDraft.clear();
                 }
                 if (e->picked < marks.size()) {
                     const auto& m = marks[e->picked];
                     e->color = m.color; e->stroke = m.stroke; e->font = m.font;
                     e->radius = m.radius; e->head = m.head;
-                    e->filled=m.filled; e->pattern=m.pattern;
+                    e->filled=m.filled; e->pattern=m.pattern; e->markOpacity=m.opacity;
                 }
             } else if (e->tool == Eraser || e->tool == PartialEraser) {
                 e->dragDocument = e->Current();
@@ -2015,7 +2288,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (!e->pinned) {
                 const auto screen = clientPoint();
                 if (!e->selectionPath.empty()) {
-                    if (e->selectionMode==TextSelectId) e->selectionPath.back()=screen;
+                    if (e->selectionMode!=LassoId) e->selectionPath.back()=screen;
                     else e->selectionPath.push_back(screen);
                     redraw(); return 0;
                 }
@@ -2147,7 +2420,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 e->spacePan=true; return 0;
             }
             if (wp == VK_ESCAPE) {
-                e->draft.reset(); e->editingText = SIZE_MAX; e->dragDocument.reset();
+                e->draft.reset(); e->editingText = SIZE_MAX; e->dragDocument.reset(); e->selectionMode=0;
                 e->dragging = e->erased = false; ReleaseCapture();
             }
             else if (wp == VK_RETURN && IsPath(e->tool)) finish();
@@ -2155,6 +2428,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (wp == 'Z') SendMessageW(hwnd, WM_COMMAND, GetKeyState(VK_SHIFT) < 0 ? RedoId : UndoId, 0);
                 if (wp == 'Y') SendMessageW(hwnd, WM_COMMAND, RedoId, 0);
                 if (wp == 'C') command(CopyId);
+                if (wp == 'V') command(PasteId);
                 if (wp == 'S') command(SaveId);
                 if (wp == 'D') command(MarkDuplicateId);
                 if (wp == 'G') command(GetKeyState(VK_SHIFT)<0 ? UngroupMarksId : GroupMarksId);
@@ -2164,6 +2438,13 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (wp == VK_OEM_2) SendMessageW(hwnd, WM_COMMAND, ShortcutsId, 0);
             } else if (wp == VK_DELETE) command(MarkDeleteId);
+            else if (e->tool==SelectTool && e->EditableSelection() && wp>=VK_LEFT && wp<=VK_DOWN) {
+                const float step=GetKeyState(VK_SHIFT)<0 ? 10.f : 1.f;
+                auto doc=e->Current();
+                e->MoveSelection(doc,wp==VK_LEFT ? -step : wp==VK_RIGHT ? step : 0,
+                    wp==VK_UP ? -step : wp==VK_DOWN ? step : 0);
+                e->Save(std::move(doc));
+            }
             else if (!e->draft) {
                 const bool shift = GetKeyState(VK_SHIFT)<0;
                 switch (wp) {
@@ -2269,6 +2550,12 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         for (UINT i = 0; i < std::size(ToolNames); ++i) AppendMenuW(tools, MF_STRING, ToolBase + i, ToolNames[i]);
         CheckMenuRadioItem(tools, ToolBase, ToolBase + static_cast<UINT>(std::size(ToolNames)) - 1, ToolBase + Pen, MF_BYCOMMAND);
         AppendMenuW(edit, MF_STRING, CopyId, L"Copy image\tCtrl+C");
+        AppendMenuW(edit, MF_STRING, PasteId, L"Paste image or text\tCtrl+V");
+        AppendMenuW(edit, MF_STRING, MarqueeId, L"Select with marquee");
+        AppendMenuW(edit, MF_STRING, LassoId, L"Select with lasso");
+        AppendMenuW(edit, MF_STRING, EyedropperId, L"Sample source color");
+        AppendMenuW(edit, MF_STRING, AddCaptureId, L"Add region capture...");
+        AppendMenuW(edit, MF_STRING, CompareGifId, L"Save before/after GIF...");
         AppendMenuW(edit, MF_STRING, UndoId, L"Undo\tCtrl+Z");
         AppendMenuW(edit, MF_STRING, RedoId, L"Redo\tCtrl+Y");
         AppendMenuW(edit, MF_STRING, PinId, L"Pin image");
@@ -2288,6 +2575,9 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         AppendMenuW(marks,MF_STRING,MarkLockId,L"Lock or unlock");
         AppendMenuW(marks,MF_STRING,MarkDuplicateId,L"Duplicate");
         AppendMenuW(marks,MF_STRING,MarkDeleteId,L"Delete");
+        AppendMenuW(marks,MF_STRING,AddVertexId,L"Insert vertex");
+        AppendMenuW(marks,MF_STRING,RemoveVertexId,L"Remove vertex");
+        AppendMenuW(marks,MF_STRING,CloudIntensityId,L"Change cloud bump size");
         AppendMenuW(marks,MF_STRING,MarkBackwardId,L"Send backward");
         AppendMenuW(marks,MF_STRING,MarkBackId,L"Send to back");
         AppendMenuW(marks,MF_STRING,MarkForwardId,L"Bring forward");
@@ -2300,6 +2590,11 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         AppendMenuW(styles,MF_SEPARATOR,0,nullptr);
         AppendMenuW(styles,MF_STRING,FillBase,L"No shape fill");
         AppendMenuW(styles,MF_STRING,FillBase+1,L"Solid shape fill");
+        AppendMenuW(styles,MF_SEPARATOR,0,nullptr);
+        for (UINT i=0;i<4;++i) {
+            const auto label=L"Opacity "+std::to_wstring((i+1)*25)+L"%";
+            AppendMenuW(styles,MF_STRING,MarkAlphaBase+i,label.c_str());
+        }
         AppendMenuW(edit,MF_POPUP,reinterpret_cast<UINT_PTR>(styles),L"Line and shape style");
         AppendMenuW(edit, MF_STRING, HistoryId, L"History...");
         AppendMenuW(edit, MF_STRING, ShortcutsId, L"Shortcuts\tCtrl+/");
@@ -2341,6 +2636,18 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     } else if (show) ShowWindow(window,SW_SHOW);
     return result;
 }
+}
+void ApplyEditorTopmost(bool enabled) {
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM value)->BOOL {
+        wchar_t name[64]{};
+        GetClassNameW(window,name,int(std::size(name)));
+        if (wcscmp(name,EditorClass)) return TRUE;
+        const auto editor=reinterpret_cast<Editor*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if (editor && !editor->pinned)
+            SetWindowPos(window,value ? HWND_TOPMOST : HWND_NOTOPMOST,0,0,0,0,
+                SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        return TRUE;
+    },LPARAM(enabled));
 }
 void Edit(Image image) { OpenEditor(std::move(image),false,true,Settings().editorTopmost!=0); }
 void Pin(Image image) { OpenEditor(std::move(image), true); }
@@ -2606,17 +2913,20 @@ void TestEditorTopmost(PCWSTR base) {
         if (bool(styles&WS_EX_TOPMOST)!=bool(enabled) || reopened.editorTopmost!=enabled) Check(E_FAIL);
     }
 }
-void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
-    if (!CheckOcr()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+Image OcrFixture(ID3D11Device* device,PCWSTR firstLine) {
     Image input{420, 168, std::vector<BYTE>(420 * 168 * 4, 255)};
     Editor editor(std::move(input));
     editor.Device(device);
     Document fixture;
-    constexpr PCWSTR url=L"https://example.com";
-    fixture.marks = {{Text, {{20,20},{400,68}}, control==99 ? url : L"WINSHOT NATIVE TEST", 0, {}, 0, 0, 28},
+    fixture.marks = {{Text, {{20,20},{400,68}}, firstLine, 0, {}, 0, 0, 28},
         {Text, {{20,92},{400,140}}, L"READ THE SECOND LINE", 0, {}, 0, 0, 28}};
     editor.Save(std::move(fixture));
-    auto oriented = editor.Flatten();
+    return editor.Flatten();
+}
+void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
+    if (!CheckOcr()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    constexpr PCWSTR url=L"https://example.com";
+    auto oriented=OcrFixture(device,control==99 ? url : L"WINSHOT NATIVE TEST");
     if (control) {
         const auto path=std::wstring(base)+L".ocr.ini";
         struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
@@ -2959,6 +3269,317 @@ void TestDrawingPreference(PCWSTR base,unsigned control) {
                 (pixel(flat,90,55)<190)==bool(setting) ||
                 (pixel(flat,30,55)<190)!=bool(setting)) Check(E_FAIL);
         } else if ((pixel(flat,60,98)<190)==bool(setting) || pixel(flat,24,55)>245) Check(E_FAIL);
+    }
+}
+void TestRound11Editor(unsigned control) {
+    Image source{140,128,std::vector<BYTE>(140*128*4,255)};
+    if ((control>=26 && control<=28) || control==32 || control==109)
+        for (UINT y=0;y<source.height;++y) for (UINT x=0;x<source.width;++x) {
+            auto pixel=source.pixels.data()+4*(size_t(y)*source.width+x);
+            pixel[0]=BYTE(x); pixel[1]=BYTE(y); pixel[2]=48;
+        }
+    const auto editor=OpenEditor(source,false,false,false);
+    struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{editor->window};
+    editor->offset={240,230};
+    editor->zoom=1;
+    const auto command=[&](UINT id) { SendMessageW(close.window,WM_COMMAND,id,0); };
+    const auto mouse=[&](UINT message,int x,int y) {
+        SendMessageW(close.window,message,message==WM_LBUTTONUP ? 0 : MK_LBUTTON,MAKELPARAM(240+x,230+y));
+    };
+    const auto click=[&](int x,int y){ mouse(WM_LBUTTONDOWN,x,y); mouse(WM_LBUTTONUP,x,y); };
+    const auto drag=[&](int x,int y,int endX,int endY) {
+        mouse(WM_LBUTTONDOWN,x,y); mouse(WM_MOUSEMOVE,endX,endY); mouse(WM_LBUTTONUP,endX,endY);
+    };
+    const auto pixel=[](const Image& image,unsigned x,unsigned y,unsigned channel=1) {
+        if (x>=image.width || y>=image.height) Check(E_BOUNDS);
+        return image.pixels[(size_t(y)*image.width+x)*4+channel];
+    };
+    const auto ink=[&](const Image& image,unsigned x,unsigned y) { return pixel(image,x,y)<180; };
+    const auto current=[&]() -> const Mark& {
+        if (editor->Current().marks.empty()) Check(E_FAIL);
+        return editor->Current().marks.front();
+    };
+    const auto reload=[&] {
+#ifdef WINSHOT_USE_RUST_CORE
+        const auto bytes=ProjectBytes(*editor);
+        Project project;
+        if (winshot_project_load(bytes.data(),bytes.size(),&project.value)!=WINSHOT_OK) Check(E_FAIL);
+        const auto before=editor->Flatten();
+        LoadProject(*editor,project);
+        const auto after=editor->Flatten();
+        if (before.width!=after.width || before.height!=after.height || before.pixels!=after.pixels) Check(E_FAIL);
+#endif
+    };
+    if (control==8 || control==10) {
+        command(ToolBase+(control==8 ? Line : Arrow));
+        drag(25,50,105,50);
+        command(ToolBase+SelectTool);
+        click(48,50);
+        drag(65,50,65,80);
+        if (current().points.size()!=3 || !ink(editor->Flatten(),65,80) || ink(editor->Flatten(),65,51)) Check(E_FAIL);
+        reload();
+        if (control==10) {
+            editor->picked=0;
+            drag(65,80,65,90);
+            if (!ink(editor->Flatten(),65,90) || ink(editor->Flatten(),65,80)) Check(E_FAIL);
+        } else {
+            drag(65,80,65,51);
+            if (current().points.size()!=2 || !ink(editor->Flatten(),65,50)) Check(E_FAIL);
+        }
+    } else if (control==13 || control==14) {
+        command(ToolBase+(control==13 ? Polygon : Polyline));
+        command(FillBase+1);
+        click(25,30); click(100,30); click(100,90); click(25,90);
+        SendMessageW(close.window,WM_KEYDOWN,VK_RETURN,0);
+        auto image=editor->Flatten();
+        if (ink(image,25,60)!=(control==13) || ink(image,56,56)!=(control==13) || !ink(image,100,60)) Check(E_FAIL);
+        command(ToolBase+SelectTool);
+        click(60,30);
+        drag(25,30,25,20);
+        command(AddVertexId);
+        if (current().points.size()!=5 || !ink(editor->Flatten(),25,20)) Check(E_FAIL);
+        command(RemoveVertexId);
+        image=editor->Flatten();
+        if (current().points.size()!=4 || ink(image,25,58)!=(control==13) || !ink(image,25,20)) Check(E_FAIL);
+    } else if (control==16 || control==17) {
+        command(ToolBase+Cloud);
+        drag(30,30,104,85);
+        const auto before=editor->Flatten();
+        command(ToolBase+SelectTool);
+        click(70,52);
+        command(CloudIntensityId);
+        const auto after=editor->Flatten();
+        if (current().radius!=16 || before.pixels==after.pixels || ink(after,70,52)) Check(E_FAIL);
+        reload();
+        if (control==17) {
+            command(ToolBase+Line);
+            std::array<Image,3> patterns;
+            for (unsigned i=0;i<patterns.size();++i) {
+                command(StrokePatternBase+i);
+                drag(30,102,105,102);
+                patterns[i]=editor->Flatten();
+                command(UndoId);
+            }
+            if (patterns[0].pixels==patterns[1].pixels || patterns[1].pixels==patterns[2].pixels ||
+                !ink(patterns[0],60,102) || !ink(patterns[0],77,102)) Check(E_FAIL);
+        }
+    } else if (control==18) {
+        command(ToolBase+Rectangle);
+        drag(26,30,100,92);
+        const auto before=editor->Flatten();
+        command(ToolBase+SelectTool);
+        click(60,30);
+        command(MarkAlphaBase+1);
+        SendMessageW(close.window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(202,66));
+        const auto after=editor->Flatten();
+        if (current().opacity!=.5f || current().stroke!=2) Check(E_INVALIDARG);
+        if (pixel(before,60,30)>90 || pixel(after,60,30)<145 || pixel(after,60,30)>180) Check(E_BOUNDS);
+        if (pixel(before,60,28)==pixel(after,60,28)) Check(E_UNEXPECTED);
+        reload();
+    } else if (control>=26 && control<=28) {
+        const auto tool=control==26 ? Pixelate : control==27 ? BlurSecure : Blur;
+        command(ToolBase+tool);
+        drag(24,23,93,95);
+        const auto before=editor->Flatten();
+        const auto verifyOutside=[&](const Image& image,RECT rect) {
+            if (image.width!=source.width || image.height!=source.height) Check(E_FAIL);
+            for (UINT y=0;y<image.height;++y) for (UINT x=0;x<image.width;++x) {
+                if (PtInRect(&rect,{LONG(x),LONG(y)})) continue;
+                const auto i=(size_t(y)*image.width+x)*4;
+                if (memcmp(image.pixels.data()+i,source.pixels.data()+i,4)) Check(E_FAIL);
+            }
+        };
+        verifyOutside(before,{24,23,93,95});
+        if (before.pixels==source.pixels || current().tool!=tool) Check(E_FAIL);
+        const auto seed=current().seed;
+        if (control==26) {
+            command(ToolBase+SelectTool);
+            click(50,60);
+            drag(50,60,60,60);
+            drag(103,95,118,104);
+            const auto after=editor->Flatten();
+            verifyOutside(after,{34,23,118,104});
+            if (after.pixels==before.pixels || current().seed!=seed ||
+                current().Bounds().right!=118 || current().Bounds().bottom!=104) Check(E_FAIL);
+            reload();
+            if (current().seed!=seed) Check(E_FAIL);
+        } else if (control==27) {
+            auto doc=editor->Current();
+            doc.marks.front().tool=Blur;
+            if (editor->Flatten(false,&doc).pixels==before.pixels) Check(E_FAIL);
+            reload();
+            if (current().tool!=BlurSecure) Check(E_FAIL);
+        } else {
+            const auto grid=editor->Flatten(true);
+            if (pixel(grid,50,60)!=0 || pixel(before,50,60)==0 || !std::wstring_view(ToolNames[Blur]).ends_with(L"(visual effect)"))
+                Check(E_FAIL);
+        }
+    } else if (control==32) {
+        command(ToolBase+Magnifier);
+        drag(40,40,80,80);
+        command(ToolBase+SelectTool);
+        click(46,55);
+        drag(50,48,80,48);
+        const auto moved=editor->Flatten();
+        if (!current().sample || current().sample->x!=60 || current().Bounds().left!=70 ||
+            abs(int(pixel(moved,90,60,0))-60)>1 || abs(int(pixel(moved,90,60))-60)>1) Check(E_FAIL);
+        drag(60,60,35,35);
+        const auto resampled=editor->Flatten();
+        if (current().Bounds().left!=70 || abs(int(pixel(resampled,90,60,0))-35)>1 ||
+            abs(int(pixel(resampled,90,60))-35)>1 || resampled.pixels==moved.pixels) Check(E_FAIL);
+        reload();
+    } else if (control==40 || control==41) {
+        command(ToolBase+Rectangle);
+        command(FillBase+1);
+        drag(-18,-12,28,32);
+        drag(120,110,154,142);
+        const auto before=editor->Flatten();
+        const auto bounds=editor->ContentBounds(editor->Current());
+        if (bounds.left!=-36 || bounds.top!=-30 || bounds.right!=172 || bounds.bottom!=160 ||
+            before.width!=208 || before.height!=190 || pixel(before,2,2)!=255 ||
+            !ink(before,25,24) || !ink(before,175,157)) Check(E_FAIL);
+        command(ToolBase+SelectTool);
+        click(128,119); command(MarkDeleteId);
+        if (editor->Flatten().width!=176) Check(E_FAIL);
+        command(UndoId);
+        if (editor->Flatten().pixels!=before.pixels) Check(E_FAIL);
+        if (control==41) for (const auto zoom : {.75f,1.5f}) {
+            editor->zoom=zoom;
+            const auto footer=editor->PixelSize(editor->Current());
+            const auto view=editor->ViewBounds();
+            if (footer!=std::pair{before.width,before.height} ||
+                view.right-view.left!=float(footer.first) || editor->Flatten().pixels!=before.pixels) Check(E_FAIL);
+            const auto preview=RenderPixels(editor->graphics,editor->device.Get(),850,520,[&] { editor->View(850,520); });
+            if (pixel(preview,unsigned(240-25*zoom),unsigned(230-25*zoom))!=255) Check(E_FAIL);
+        }
+    } else if (control==45 || control==46 || control==47 || control==49) {
+        command(ToolBase+Rectangle);
+        command(FillBase+1);
+        drag(12,24,44,55); drag(36,43,64,74); drag(80,65,106,94);
+        command(ToolBase+SelectTool);
+        const auto original=editor->Flatten();
+        if (control==45) {
+            click(40,50);
+            if (editor->picked!=1) Check(E_FAIL);
+            editor->Pick({13,25},true);
+            if (editor->groupDraft.size()!=2) Check(E_FAIL);
+            editor->Pick({40,50},true);
+            if (editor->groupDraft!=std::vector<size_t>{0} || editor->picked!=0) Check(E_FAIL);
+        } else if (control==46) {
+            command(MarqueeId); drag(10,18,48,64);
+            if (editor->groupDraft!=std::vector<size_t>{0}) Check(E_FAIL);
+            command(MarqueeId); drag(48,18,10,64);
+            if (editor->groupDraft!=std::vector<size_t>{0,1}) Check(E_FAIL);
+        } else if (control==47) {
+            command(LassoId);
+            mouse(WM_LBUTTONDOWN,7,18); mouse(WM_MOUSEMOVE,42,18); mouse(WM_MOUSEMOVE,42,45);
+            mouse(WM_MOUSEMOVE,75,45); mouse(WM_MOUSEMOVE,65,84); mouse(WM_MOUSEMOVE,7,72);
+            mouse(WM_LBUTTONUP,7,18);
+            if (editor->groupDraft!=std::vector<size_t>{0,1}) Check(E_FAIL);
+            const D2D1_POINT_2F extra[]{{76,63},{110,63},{110,105},{76,105}};
+            editor->SelectArea(extra,false,false,true);
+            if (editor->groupDraft!=std::vector<size_t>{0,1,2}) Check(E_FAIL);
+        } else {
+            click(24,34);
+            drag(24,34,6,34);
+            editor->zoom=.8f;
+            SendMessageW(close.window,WM_KEYDOWN,VK_LEFT,0);
+            const auto result=editor->Flatten();
+            if (current().points.front().x!=-7 || result.width!=165 ||
+                !ink(result,22,35) || ink(result,62,24)) Check(E_FAIL);
+            return;
+        }
+        if (editor->Flatten().pixels!=original.pixels) Check(E_FAIL);
+        const auto preview=RenderPixels(editor->graphics,editor->device.Get(),850,510,[&] { editor->View(850,510); });
+        if (!ink(preview,272,270) || !ink(preview,336,310)) Check(E_FAIL);
+    } else if (control==109) {
+        command(ToolBase+Rectangle);
+        command(FillBase+1);
+        drag(55,55,101,97);
+        command(ToolBase+SelectTool);
+        click(70,70);
+        command(EyedropperId);
+        click(30,40);
+        if (current().color!=0x30281e) Check(E_FAIL);
+        const auto flat=editor->Flatten();
+        if (pixel(flat,76,70,0)!=30 || pixel(flat,76,70)!=40 || pixel(flat,55,72,2)!=48) Check(E_FAIL);
+        reload();
+    }
+}
+void TestEditorPaste(HWND owner) {
+    const auto editor=OpenEditor({100,100,std::vector<BYTE>(100*100*4,255)},false,false,false);
+    struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{editor->window};
+    auto doc=editor->Current();
+    doc.marks={{Rectangle,{{20,20},{35,35}}}};
+    editor->Save(std::move(doc));
+    const Image fixture{2,2,{255,0,0,255,0,255,0,255,0,0,255,255,0,0,0,255}};
+    CopyImage(owner,fixture);
+    SendMessageW(close.window,WM_COMMAND,PasteId,0);
+    const auto& image=editor->Current().marks.back();
+    if (editor->Current().marks.size()!=2 || !image.layer || image.layer->pixels!=fixture.pixels) Check(E_FAIL);
+    CopyText(owner,L"Editable clipboard text");
+    SendMessageW(close.window,WM_COMMAND,PasteId,0);
+    const auto& marks=editor->Current().marks;
+    if (marks.size()!=3 || marks[0].tool!=Rectangle || marks[1].tool!=ImageLayer ||
+        marks[2].text!=L"Editable clipboard text") Check(E_FAIL);
+    SendMessageW(close.window,WM_COMMAND,UndoId,0);
+    if (editor->Current().marks.size()!=2 || editor->Current().marks[1].layer->pixels!=fixture.pixels) Check(E_FAIL);
+}
+void TestEditorTopmostLive(PCWSTR base) {
+    const auto path=std::wstring(base)+L".topmost-live.ini";
+    struct Remove { PCWSTR path; ~Remove() { DeleteFileW(path); } } remove{path.c_str()};
+    const Image image{20,20,std::vector<BYTE>(20*20*4,255)};
+    const auto window=OpenEditor(image,false,false,false)->window;
+    const auto pin=OpenEditor(image,true,false,false)->window;
+    struct Close { HWND a,b; ~Close() { DestroyWindow(a); DestroyWindow(b); } } close{window,pin};
+    const auto foreground=GetForegroundWindow();
+    auto options=DefaultSettings();
+    for (const auto enabled : {true,false}) {
+        options.editorTopmost=enabled;
+        WriteSettingsFile(path,options);
+        const auto reopened=ReadSettingsFile(path);
+        ApplyEditorTopmost(reopened.editorTopmost!=0);
+        if (bool(reopened.editorTopmost)!=enabled || bool(GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_TOPMOST)!=enabled ||
+            !(GetWindowLongPtrW(pin,GWL_EXSTYLE)&WS_EX_TOPMOST) || GetForegroundWindow()!=foreground)
+            Check(E_FAIL);
+    }
+}
+
+void TestAddCapture(ID3D11Device* device,PCWSTR base,bool gif) {
+    Image source{32,20,std::vector<BYTE>(32*20*4,255)};
+    Image fresh{20,32,std::vector<BYTE>(20*32*4,0)};
+    for (size_t i=0;i<fresh.pixels.size();i+=4) { fresh.pixels[i]=255; fresh.pixels[i+3]=255; }
+    const auto path=std::wstring(base)+(gif ? L".capture-pair.gif" : L".expand.ini");
+    struct Remove { PCWSTR path; ~Remove() { DeleteFileW(path); } } remove{path.c_str()};
+    Editor editor(source);
+    editor.Device(device);
+    if (gif) {
+        editor.AddCapture(fresh,false);
+        editor.SaveComparison(path.c_str());
+        GifFile result(path.c_str());
+        if (result.Count()!=2) Check(E_FAIL);
+        for (UINT i=0;i<2;++i) {
+            const auto frame=result.Frame(i);
+            if (frame.width!=32 || frame.height!=32 || frame.pixels[1]!=(i==0 ? 255 : 0) ||
+                frame.pixels[0]!=255 || result.Delay(i)!=50) Check(E_FAIL);
+        }
+        return;
+    }
+    auto prefs=DefaultSettings();
+    for (unsigned expand=0;expand<2;++expand) {
+        prefs.autoExpandCanvas=expand;
+        WriteSettingsFile(path,prefs);
+        const auto reopened=ReadSettingsFile(path);
+        if (reopened.autoExpandCanvas!=expand) Check(E_FAIL);
+        editor.AddCapture(fresh,reopened.autoExpandCanvas!=0);
+        if (expand) {
+            const auto combined=editor.Flatten();
+            if (combined.width!=52 || combined.height!=32 || !editor.Current().marks.empty() ||
+                combined.pixels[1]!=255 || combined.pixels[4*33+1]!=0) Check(E_FAIL);
+        } else if (editor.Source(editor.Current()).pixels!=source.pixels || editor.Current().marks.size()!=1 ||
+            editor.Current().marks.front().layer->pixels!=fresh.pixels) Check(E_FAIL);
+        editor.StepRevision(false,980,550);
+        if (editor.Flatten().pixels!=source.pixels) Check(E_FAIL);
     }
 }
 void TestEditorTools(ID3D11Device* device) {

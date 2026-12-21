@@ -5,6 +5,7 @@
 #include <mfreadwrite.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace ws {
 namespace {
@@ -159,10 +160,11 @@ Image VideoFrame(const wchar_t* path, LONGLONG time) {
     return frame;
 }
 
-void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT frameCount,UINT fps) {
+void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT frameCount,UINT fps,const NativeSettings& settings) {
     Reader reader(source);
     reader.EnableVideo();
-    const double scale=std::min({1.0,960.0/reader.info.width,540.0/reader.info.height});
+    auto options=RecordingGifOptions(settings,reader.info.width,reader.info.height);
+    const auto scale=std::exchange(options.scale,1.);
     Image frame{std::max(1u,UINT(reader.info.width*scale)),std::max(1u,UINT(reader.info.height*scale)),{}};
     frame.pixels.resize(size_t(frame.width)*frame.height*4);
     LONGLONG timestamp=-1;
@@ -190,7 +192,7 @@ void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT fra
         }
         if (!decoded) Check(E_FAIL);
         return frame;
-    });
+    },options);
 }
 
 void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, LONGLONG last,

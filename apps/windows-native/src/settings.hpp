@@ -23,6 +23,7 @@ struct NativeSettings {
     unsigned quickSaveImmediately{}, quickDismissAction{}, quickActiveDisplay{1};
     unsigned recordingQuality{}, cameraCorner{3}, recordingCursor{1}, recordingTimer{1};
     std::array<unsigned,5> recordingInputs{};
+    unsigned autoExpandCanvas{}, gifQuality{}, gifSize{}, optimizeGif{1};
     unsigned smoothPen{1}, inverseArrow{}, annotateColor{}, annotateStroke{}, redactionStyle{}, sanitizedExport{1};
     std::wstring ocrLanguage;
     std::wstring name{L"WinShot X {kind} {date} {time}"};

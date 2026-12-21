@@ -722,10 +722,12 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-096",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,11,Action::TogglePins); }},
         {"CFG-097",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,12,Action::ClosePins); }},
         {"PIN-004",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinVisibility); }},
+        {"QAC-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSaveAs(report); },true); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
         {"CFG-081",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSave(report); },true); }},
         {"CFG-033",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,33); }},
         {"CFG-083",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,83); }},
+        {"CFG-038",[](ID3D11Device* device,PCWSTR report){ TestRecordingQuality(device,report); }},
         {"CFG-039",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,39); }},
         {"CFG-040",[](ID3D11Device*,PCWSTR report){ TestEditorTopmost(report); }},
         {"CFG-042",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,42); }); }},
@@ -734,6 +736,31 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"EDT-007",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,7); }); }},
         {"EDT-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,11); }); }},
         {"EDT-012",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,12); }); }},
+        {"EDT-008",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(8); }); }},
+        {"EDT-010",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(10); }); }},
+        {"EDT-013",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(13); }); }},
+        {"EDT-014",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(14); }); }},
+        {"EDT-016",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(16); }); }},
+        {"EDT-017",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(17); }); }},
+        {"EDT-018",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(18); }); }},
+        {"EDT-026",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(26); }); }},
+        {"EDT-027",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(27); }); }},
+        {"EDT-028",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(28); }); }},
+        {"EDT-032",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(32); }); }},
+        {"EDT-040",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(40); }); }},
+        {"EDT-041",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(41); }); }},
+        {"EDT-045",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(45); }); }},
+        {"EDT-046",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(46); }); }},
+        {"EDT-047",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(47); }); }},
+        {"EDT-049",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(49); }); }},
+        {"CLR-009",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(109); }); }},
+        {"EDT-069",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestEditorTopmostLive(report); }); }},
+        {"EDT-038",[](ID3D11Device* device,PCWSTR report){ TestAddCapture(device,report,false); }},
+        {"EDT-039",[](ID3D11Device* device,PCWSTR report){ TestAddCapture(device,report,true); }},
+        {"CFG-041",[](ID3D11Device* device,PCWSTR report){ TestAddCapture(device,report,false); }},
+        {"CFG-090",[](ID3D11Device*,PCWSTR report){ TestGifPreferences(report,90); }},
+        {"CFG-091",[](ID3D11Device*,PCWSTR report){ TestGifPreferences(report,91); }},
+        {"CFG-092",[](ID3D11Device*,PCWSTR report){ TestGifPreferences(report,92); }},
         {"EDT-060",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestEditorViewport(60); }); }},
         {"EDT-061",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestEditorViewport(61); }); }},
         {"CFG-044",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,44); }},
@@ -791,7 +818,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         }
     });
     WindowCheck clipboardChecks[]{{"QAC-002",2},{"CFG-068",68},{"CFG-069",69},
-        {"clipboard_image_png_and_text",13},{"OS-014",14},{"CFG-079",79},{"QAC-018",79}};
+        {"EDT-002",102},{"MSR-005",105},{"QAC-006",106},{"clipboard_image_png_and_text",13},{"OS-014",14},{"CFG-079",79},{"QAC-018",79}};
     for (auto& item : clipboardChecks)
         item.result.Run([&] { InClipboardTestProcess(report,video,item.control); });
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n", monitorCount, CoreVersion());

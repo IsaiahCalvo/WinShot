@@ -178,7 +178,7 @@ struct Encoder {
     bool hardware{};
     EncodeResult* profile{};
 
-    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate, unsigned quality=0)
+    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate, unsigned quality=0,UINT* selectedBitrate=nullptr)
         : gpu(device), width(w), height(h), rate(fps) {
         ComPtr<ID3D11DeviceContext> immediate;
         gpu->GetImmediateContext(&immediate);
@@ -212,6 +212,7 @@ struct Encoder {
         VideoType(output.Get(), MFVideoFormat_H264, w, h,rate);
         constexpr UINT bitrateMultipliers[]{3,2,5};
         Check(output->SetUINT32(MF_MT_AVG_BITRATE,w*h*bitrateMultipliers[quality]));
+        if (selectedBitrate) Check(output->GetUINT32(MF_MT_AVG_BITRATE,selectedBitrate));
         VideoType(input.Get(), MFVideoFormat_NV12, w, h,rate);
         Check(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&allocator)));
         Check(allocator->SetDirectXManager(manager.Get()));
@@ -872,7 +873,8 @@ void TestConfiguredRecording(ID3D11Device* device,PCWSTR base,bool gif) {
         if (gif) settings.gifRate=option;
         else settings.recordingRate=option;
         WriteSettingsFile(config,settings);
-        const auto rate=RecordingFps(ReadSettingsFile(config),gif);
+        const auto reopened=ReadSettingsFile(config);
+        const auto rate=RecordingFps(reopened,gif);
         const UINT expected=gif ? (option ? 6u : 12u) : (option ? 30u : 60u);
         if (rate!=expected) Check(E_FAIL);
         DeleteFileW(video.c_str());
@@ -889,7 +891,7 @@ void TestConfiguredRecording(ID3D11Device* device,PCWSTR base,bool gif) {
                 Check(HRESULT_FROM_WIN32(ERROR_INVALID_TIME));
             continue;
         }
-        ConvertVideoToGif(video.c_str(),output.c_str(),rate,rate);
+        ConvertVideoToGif(video.c_str(),output.c_str(),rate,rate,reopened);
         if (GifFile(output.c_str()).Count()!=expected) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
         ComPtr<IWICImagingFactory> factory;
         ComPtr<IWICBitmapDecoder> decoder;
@@ -979,6 +981,47 @@ void TestRecordingPreference(ID3D11Device* device,PCWSTR base,unsigned control) 
         const auto center=pixels.pixels.data()+(48*pixels.width+64)*4;
         const auto outside=pixels.pixels.data()+(30*pixels.width+36)*4;
         if ((center[0]>120)!=bool(enabled) || outside[0]>30 || outside[1]>30) Check(E_FAIL);
+    }
+}
+void TestRecordingQuality(ID3D11Device* device,PCWSTR base) {
+    const auto ini=std::wstring(base)+L".recording-quality.ini";
+    const auto video=std::wstring(base)+L".recording-quality.mp4";
+    struct Cleanup {
+        PCWSTR ini,video;
+        ~Cleanup() { DeleteFileW(ini); DeleteFileW(video); }
+    } cleanup{ini.c_str(),video.c_str()};
+    auto options=DefaultSettings();
+    constexpr UINT width=128,height=96,rate=30;
+    const auto texture=Texture(device,width,height,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_RENDER_TARGET);
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    ComPtr<ID3D11RenderTargetView> target;
+    Check(device->CreateRenderTargetView(texture.Get(),nullptr,&target));
+    UINT previous{};
+    for (unsigned quality : {1u,2u}) {
+        options.recordingQuality=quality;
+        WriteSettingsFile(ini,options);
+        const auto persisted=ReadSettingsFile(ini);
+        if (persisted.recordingQuality!=quality) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA));
+        DeleteFileW(video.c_str());
+        UINT bitrate{};
+        {
+            Encoder encoder(device,video.c_str(),width,height,false,rate,persisted.recordingQuality,&bitrate);
+            const auto input=encoder.InputView(texture.Get());
+            for (UINT i=0;i<rate;++i) {
+                const float color[]{.25f,.5f,float(i)/rate,1.f};
+                context->ClearRenderTargetView(target.Get(),color);
+                encoder.Frame(input.Get(),i);
+            }
+            encoder.Finish();
+        }
+        const auto info=InspectVideo(video.c_str());
+        if (bitrate!=width*height*(quality==1 ? 2u : 5u) || bitrate<=previous) Check(E_INVALIDARG);
+        if (info.width!=width || info.height!=height || info.duration<MediaSecond-10000) Check(E_BOUNDS);
+        const auto frame=VideoFrame(video.c_str(),0);
+        if (frame.width!=width || frame.height!=height || frame.pixels.size()!=size_t(width)*height*4 ||
+            frame.pixels[1]<80 || frame.pixels[1]>180) Check(E_UNEXPECTED);
+        previous=bitrate;
     }
 }
 void TestRecordingAspects() {
@@ -1165,7 +1208,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         ShowWindow(hud.window,SW_HIDE);
         if (hud.gif) {
             const auto count=UINT(std::min(10000ULL,(index*gifRate+rate-1)/rate));
-            ConvertVideoToGif(output.temporary.c_str(),path,count,gifRate);
+            ConvertVideoToGif(output.temporary.c_str(),path,count,gifRate,options);
         }
         else output.Commit(path);
         RememberLocalFile(path);
