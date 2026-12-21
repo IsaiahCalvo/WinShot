@@ -4,7 +4,6 @@ import WinShotCoreBridge
 import AVFoundation
 import ScreenCaptureKit
 import UniformTypeIdentifiers
-import os
 import Carbon
 import ImageIO
 
@@ -896,23 +895,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
             case "winshot":
                 let profile = startup.editorProfile
                 startup.editorProfile = nil
-                let loaded = OSAllocatedUnfairLock(uncheckedState: Optional<(Result<Project, Error>, [String: UInt64])>.none)
-                let trace = profile != nil
-                let load = DispatchWorkItem {
-                    var timings: [String: UInt64] = [:]
-                    let project = Result {
-                        try Project.read(url) { phase in
-                            if trace { timings[phase] = DispatchTime.now().uptimeNanoseconds }
-                        }
-                    }
-                    loaded.withLockUnchecked { $0 = (project, timings) }
-                }
-                DispatchQueue.global(qos: .userInitiated).async(execute: load)
-                let window = AnnotationEditor.makeWindow(url: url, profile: profile)
-                load.wait()
-                let (project, timings) = loaded.withLockUnchecked { $0! }
-                for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
-                showEditor(try project.get(), url: url, window: window, profile: profile)
+                // Read the project before creating the native window. A failed
+                // read has no window to clean up, and opening needs no worker wait.
+                let project = try Project.read(url) { profile?.mark($0) }
+                showEditor(project, url: url, profile: profile)
             case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, saveFolder: settings.saveFolder, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
