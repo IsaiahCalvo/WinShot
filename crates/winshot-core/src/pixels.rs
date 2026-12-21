@@ -18,6 +18,7 @@ pub enum Resample {
     PortableBicubic,
     Windows(WindowsResample),
 }
+mod erase;
 mod export;
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -434,6 +435,120 @@ impl Image {
         Ok(())
     }
 
+    /// Blur a union of rectangles with one filter, using neighboring source
+    /// pixels at mask boundaries. Only pixels inside the union are written.
+    pub fn blur_regions(&mut self, rects: &[Rect], radius: u32) -> Result<()> {
+        let rects = clipped_regions(self.view().bounds(), rects)?;
+        let Some(area) = region_bounds(&rects) else {
+            return Ok(());
+        };
+        let radius = radius.clamp(1, 64);
+        // Three box passes have a combined support of three radii.
+        let halo = 3 * radius as i32;
+        let work = self
+            .view()
+            .bounds()
+            .intersect(Rect {
+                x: area.x - halo,
+                y: area.y - halo,
+                width: area.width + 2 * halo,
+                height: area.height + 2 * halo,
+            })
+            .unwrap();
+        let mut filtered = self.view().crop(work)?;
+        filtered.gaussian_blur(filtered.view().bounds(), radius)?;
+        for rect in rects {
+            let local = Rect {
+                x: rect.x - work.x,
+                y: rect.y - work.y,
+                ..rect
+            };
+            self.blit(filtered.view().subview(local)?, rect.x, rect.y);
+        }
+        Ok(())
+    }
+
+    /// Pixelate the mask on one canvas-aligned grid. Each block uses the
+    /// immutable source and optional deterministic RGB jitter.
+    pub fn pixelate_regions(
+        &mut self,
+        rects: &[Rect],
+        block_size: u32,
+        seed: Option<u64>,
+    ) -> Result<()> {
+        let bounds = self.view().bounds();
+        let rects = clipped_regions(bounds, rects)?;
+        let Some(area) = region_bounds(&rects) else {
+            return Ok(());
+        };
+        let cell = block_size.clamp(2, 64) as i32;
+        let (right, bottom) = area.edges().unwrap();
+        let first_x = area.x / cell;
+        let first_y = area.y / cell;
+        let columns = ((right - 1) / cell - first_x + 1) as usize;
+        let rows = ((bottom - 1) / cell - first_y + 1) as usize;
+        let mut colors = vec![None; columns * rows];
+        let source = self.view();
+        for rect in &rects {
+            let (right, bottom) = rect.edges().unwrap();
+            for by in rect.y / cell..=(bottom - 1) / cell {
+                for bx in rect.x / cell..=(right - 1) / cell {
+                    let index = (by - first_y) as usize * columns + (bx - first_x) as usize;
+                    colors[index].get_or_insert_with(|| {
+                        let x = bx * cell;
+                        let y = by * cell;
+                        let x1 = (x + cell).min(bounds.width);
+                        let y1 = (y + cell).min(bounds.height);
+                        let mut sum = [0u32; 4];
+                        for yy in y..y1 {
+                            for pixel in source.row(yy as usize)[x as usize * 4..x1 as usize * 4]
+                                .chunks_exact(4)
+                            {
+                                for c in 0..4 {
+                                    sum[c] += u32::from(pixel[c]);
+                                }
+                            }
+                        }
+                        let mut color = mean(sum, ((x1 - x) * (y1 - y)) as usize);
+                        if let Some(seed) = seed {
+                            let key = seed ^ (bx as u64).rotate_left(32) ^ by as u64;
+                            let mut rng = random::SeededRandom::new(mosaic_seed(key));
+                            let shift = rng.next(-26, 27);
+                            for channel in &mut color[..3] {
+                                *channel = (i32::from(*channel) + shift + rng.next(-12, 13))
+                                    .clamp(0, 255) as u8;
+                            }
+                        }
+                        color
+                    });
+                }
+            }
+        }
+        for rect in rects {
+            let (right, bottom) = rect.edges().unwrap();
+            for y in rect.y..bottom {
+                let offset = (y / cell - first_y) as usize * columns;
+                let row = self.row_mut(y as usize);
+                for bx in rect.x / cell..=(right - 1) / cell {
+                    let start = (bx * cell).max(rect.x) as usize * 4;
+                    let end = ((bx + 1) * cell).min(right) as usize * 4;
+                    let color = colors[offset + (bx - first_x) as usize].unwrap();
+                    row[start..end].as_chunks_mut::<4>().0.fill(color);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn erase_region(&mut self, rect: Rect) -> Result<()> {
+        self.erase_regions(&[rect])
+    }
+
+    /// Reconstruct backgrounds from the original, unmasked perimeter pixels.
+    pub fn erase_regions(&mut self, rects: &[Rect]) -> Result<()> {
+        erase::apply(self, rects)
+    }
+
     pub fn pixelate(&mut self, rect: Rect, cell: u32, seed: Option<i32>) -> Result<()> {
         self.pixelate_with(rect, cell, seed, Resample::Portable)
     }
@@ -554,6 +669,39 @@ impl Image {
         }
         Ok(())
     }
+}
+
+fn clipped_regions(bounds: Rect, rects: &[Rect]) -> Result<Vec<Rect>> {
+    let mut clipped = Vec::new();
+    for &rect in rects {
+        rect.edges().ok_or(Error::InvalidInput)?;
+        clipped.extend(bounds.intersect(rect));
+    }
+    // A stable spatial order also makes erase's choice in overlaps independent
+    // of the order in which OCR or the caller supplied the rectangles.
+    clipped.sort_unstable_by_key(|r| (r.y, r.x, -r.height, -r.width));
+    clipped.dedup();
+    Ok(clipped)
+}
+
+fn region_bounds(rects: &[Rect]) -> Option<Rect> {
+    let x = rects.iter().map(|r| r.x).min()?;
+    let y = rects.iter().map(|r| r.y).min()?;
+    let right = rects.iter().map(|r| r.x + r.width).max()?;
+    let bottom = rects.iter().map(|r| r.y + r.height).max()?;
+    Some(Rect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
+}
+
+// Mix the full 64-bit seed and block coordinates before using the legacy RNG.
+fn mosaic_seed(key: u64) -> i32 {
+    let mixed = (key ^ (key >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (mixed ^ (mixed >> 31)) as i32
 }
 
 fn workers_for(bytes: usize, rows: usize, stripe_bytes: usize, max_workers: usize) -> usize {

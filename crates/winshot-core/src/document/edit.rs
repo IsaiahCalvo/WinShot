@@ -1,5 +1,6 @@
 use super::{Annotation, Project};
-use crate::{Error, Result};
+use crate::{Error, Result, geometry::Rect};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug)]
 pub enum LayerMove {
@@ -27,9 +28,27 @@ pub enum RedactionStyle {
     SmoothBlur,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RedactionEffect {
+    #[serde(alias = "BlurSmooth")]
+    Blur,
+    Pixelate,
+    #[serde(rename = "BlackOut")]
+    Blackout,
+    Erase,
+}
+
 impl RedactionStyle {
     pub fn is_visual_effect(self) -> bool {
         self == Self::SmoothBlur
+    }
+
+    pub(super) fn effect(self) -> RedactionEffect {
+        match self {
+            Self::Blackout => RedactionEffect::Blackout,
+            Self::Pixelate => RedactionEffect::Pixelate,
+            Self::SecureBlur | Self::SmoothBlur => RedactionEffect::Blur,
+        }
     }
 }
 
@@ -42,9 +61,73 @@ impl Annotation {
             "BlackOut" => Ok(RedactionStyle::Blackout),
             "Pixelate" | "" => Ok(RedactionStyle::Pixelate),
             "BlurSecure" => Ok(RedactionStyle::SecureBlur),
-            "BlurSmooth" => Ok(RedactionStyle::SmoothBlur),
+            "BlurSmooth" | "Blur" => Ok(RedactionStyle::SmoothBlur),
             _ => Err(Error::Unsupported),
         }
+    }
+
+    /// The explicit v1 effect, if present. Legacy marks still use their style.
+    pub fn redaction_effect(&self) -> Result<Option<RedactionEffect>> {
+        if self.string("type") != "redact" {
+            return Err(Error::InvalidInput);
+        }
+        match self.field("effect") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(effect)) => match effect.as_str() {
+                "Blur" | "BlurSmooth" => Ok(Some(RedactionEffect::Blur)),
+                "Pixelate" => Ok(Some(RedactionEffect::Pixelate)),
+                "BlackOut" => Ok(Some(RedactionEffect::Blackout)),
+                "Erase" => Ok(Some(RedactionEffect::Erase)),
+                _ => Err(Error::Unsupported),
+            },
+            _ => Err(Error::InvalidData),
+        }
+    }
+
+    pub(super) fn redaction_size(&self, key: &str, min: u32) -> Result<Option<u32>> {
+        match self.field(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .map(|n| Some(n.clamp(min, 64)))
+                .ok_or(Error::InvalidData),
+        }
+    }
+
+    pub(super) fn text_only(&self) -> Result<bool> {
+        match self.field("textOnly") {
+            None | Some(Value::Null) => Ok(false),
+            Some(value) => value.as_bool().ok_or(Error::InvalidData),
+        }
+    }
+
+    /// Text rectangles use integer pixels relative to the untransformed
+    /// top-left of the annotation. The renderer clips them before placement.
+    pub(super) fn text_rects(&self) -> Result<Vec<Rect>> {
+        let Some(value) = self.field("textRects").filter(|value| !value.is_null()) else {
+            return Ok(Vec::new());
+        };
+        let rects = value.as_array().ok_or(Error::InvalidData)?;
+        rects
+            .iter()
+            .map(|value| {
+                let [x, y, width, height] = super::array::<4>(value).ok_or(Error::InvalidData)?;
+                if [x, y, width, height].iter().any(|&v| {
+                    v.fract() != 0.0 || v < f64::from(i32::MIN) || v > f64::from(i32::MAX)
+                }) {
+                    return Err(Error::InvalidData);
+                }
+                let rect = Rect {
+                    x: x as i32,
+                    y: y as i32,
+                    width: width as i32,
+                    height: height as i32,
+                };
+                rect.edges().ok_or(Error::InvalidData)?;
+                Ok(rect)
+            })
+            .collect()
     }
 
     pub(super) fn is_guide(&self) -> bool {

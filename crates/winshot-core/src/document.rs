@@ -10,7 +10,7 @@ use std::sync::Arc;
 mod canvas;
 mod cloud;
 mod edit;
-pub use edit::{LayerMove, RedactionStyle, SourceTransform};
+pub use edit::{LayerMove, RedactionEffect, RedactionStyle, SourceTransform};
 mod labels;
 pub use labels::{Callout, CounterBadge};
 mod paths;
@@ -30,9 +30,42 @@ pub use transform::CropOutcome;
 const JSON_LIMIT: usize = 16 * 1024 * 1024;
 const ENTRY_LIMIT: usize = 10_000;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(transparent)]
 pub struct Annotation(pub Map<String, Value>);
+
+impl Serialize for Annotation {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+
+        let fallback = self.string("type") == "redact"
+            && (self.string("effect") == "Erase"
+                || self.field("textOnly") == Some(&Value::Bool(true)));
+        if !fallback {
+            return self.0.serialize(serializer);
+        }
+        let mut map = serializer.serialize_map(None)?;
+        for (key, value) in &self.0 {
+            if !key.eq_ignore_ascii_case("style") && !key.eq_ignore_ascii_case("effect") {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.serialize_entry("style", "BlackOut")?;
+        match self.field("effect").filter(|value| !value.is_null()) {
+            Some(effect) => map.serialize_entry("effect", effect)?,
+            None => {
+                let style = self
+                    .redaction_style()
+                    .map_err(|_| serde::ser::Error::custom("invalid redaction style"))?;
+                map.serialize_entry("effect", &style.effect())?;
+            }
+        }
+        map.end()
+    }
+}
 
 impl Annotation {
     pub fn new(kind: &str) -> Self {
@@ -86,7 +119,10 @@ pub struct Schema {
     pub extra: Map<String, Value>,
 }
 impl Serialize for Schema {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(2 + self.extra.len()))?;
         map.serialize_entry("version", &self.version)?;
@@ -421,13 +457,20 @@ impl Project {
         expand: bool,
         mut native: impl FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
     ) -> Result<Image> {
-        self.flatten_using(expand, &mut native)
+        self.flatten_using(expand, false, &mut native)
+    }
+
+    /// Render an independent raster with every resolved redaction mask stamped
+    /// opaque black. The editable source and annotation metadata stay in the project.
+    pub fn render_sanitized(&self, expand: bool) -> Result<Image> {
+        self.flatten_using(expand, true, &mut text::draw)
     }
 
     #[inline(never)]
     fn flatten_using(
         &self,
         expand: bool,
+        sanitized: bool,
         native: &mut dyn FnMut(&mut Image, &Annotation, Rect) -> Result<()>,
     ) -> Result<Image> {
         let page = self.page_bounds()?;
@@ -450,6 +493,28 @@ impl Project {
                 overlap.y - area.y,
             );
         }
+        let mut protected = Vec::new();
+        if sanitized
+            || self
+                .schema
+                .annotations
+                .iter()
+                .any(|mark| mark.string("type") == "magnifier")
+        {
+            for mark in &self.schema.annotations {
+                if mark.string("type") == "redact" {
+                    protected.extend(render::redaction_masks(&output, mark, area, !sanitized)?);
+                }
+            }
+        }
+        let stamp = |image: &mut Image| {
+            for mask in &protected {
+                mask.blackout(image);
+            }
+        };
+        if sanitized {
+            stamp(&mut output);
+        }
         let mut marks: Vec<_> = self
             .schema
             .annotations
@@ -461,12 +526,22 @@ impl Project {
         marks.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         for (_, index) in marks {
             let mark = &self.schema.annotations[index];
-            match render::draw(&mut output, mark, area, self) {
-                Err(Error::Unsupported) if mark.string("type") != "redact" => {
-                    native(&mut output, mark, area)?
+            let kind = mark.string("type");
+            if sanitized && kind == "redact" {
+                continue;
+            }
+            match render::draw(&mut output, mark, area, self, &protected) {
+                Err(Error::Unsupported) if kind != "redact" => {
+                    if sanitized {
+                        stamp(&mut output);
+                    }
+                    native(&mut output, mark, area)?;
                 }
                 result => result?,
             }
+        }
+        if sanitized {
+            stamp(&mut output);
         }
         Ok(output)
     }
@@ -553,9 +628,20 @@ impl History {
     /// Permanently replaces the editable project and drops its undo history.
     pub fn flatten_destructively(&mut self, expand: bool) -> Result<()> {
         let flattened = self.current.flatten(expand)?;
+        self.replace_with_flattened(flattened);
+        Ok(())
+    }
+
+    /// Replace the project with the sanitized pixels and discard its history.
+    pub fn flatten_destructively_sanitized(&mut self, expand: bool) -> Result<()> {
+        let flattened = self.current.render_sanitized(expand)?;
+        self.replace_with_flattened(flattened);
+        Ok(())
+    }
+
+    fn replace_with_flattened(&mut self, flattened: Image) {
         self.current = Project::new(flattened);
         self.undo.clear();
         self.redo.clear();
-        Ok(())
     }
 }

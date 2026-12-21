@@ -371,3 +371,126 @@ fn abi_string_and_fractional_centered_crop() {
         (6.25, 24.0, 62.5, 50.0)
     );
 }
+
+#[test]
+fn rect_effect_abi_accepts_padded_bgra_and_overlaps() {
+    let (width, height, stride) = (30, 25, 128);
+    let mut pixels = vec![0x6a; height * stride];
+    let regions = [
+        Rect {
+            x: 6,
+            y: 6,
+            width: 9,
+            height: 6,
+        },
+        Rect {
+            x: 13,
+            y: 7,
+            width: 7,
+            height: 5,
+        },
+    ];
+    let background = [70, 120, 177, 255];
+    for (y, row) in pixels.chunks_exact_mut(stride).enumerate() {
+        for (x, pixel) in row[..width * 4].chunks_exact_mut(4).enumerate() {
+            let color = if regions.iter().any(|r| r.contains(x as i32, y as i32)) {
+                [(x * 53 + y * 17) as u8, 12, 220, 255]
+            } else {
+                background
+            };
+            pixel.copy_from_slice(&color);
+        }
+    }
+    let original = pixels.clone();
+    let input = Bgra {
+        stride,
+        ..input_bgra(&pixels, width as u32, height as u32)
+    };
+    let rects = regions.as_ptr();
+    let count = regions.len();
+    let read = |output: Raster| unsafe {
+        assert_eq!(
+            (output.width, output.height, output.stride),
+            (width as u32, height as u32, width * 4)
+        );
+        let bytes = slice::from_raw_parts(output.buffer.data, output.buffer.len).to_vec();
+        winshot_buffer_free(output.buffer);
+        bytes
+    };
+    let run = |apply: &dyn Fn(*mut Raster) -> i32| {
+        let mut output = Raster {
+            width: 0,
+            height: 0,
+            stride: 0,
+            buffer: EMPTY,
+        };
+        assert_eq!(apply(&mut output), 0);
+        read(output)
+    };
+    let blur = run(&|out| unsafe { winshot_image_blur_rects(input, rects, count, 4, out) });
+    let blur_more = run(&|out| unsafe { winshot_image_blur_rects(input, rects, count, 12, out) });
+    let erase = run(&|out| unsafe { winshot_image_erase_rects(input, rects, count, out) });
+    let pixelate = |seed| {
+        run(&|out| unsafe { winshot_image_pixelate_rects(input, rects, count, 5, seed, out) })
+    };
+    let mosaic = pixelate(73);
+    assert_ne!(blur, blur_more);
+    assert_ne!(mosaic, pixelate(73 + (1 << 32)));
+    assert_eq!(mosaic, pixelate(73));
+    assert_eq!(erase, background.repeat(width * height));
+    for (y, row) in original.chunks_exact(stride).enumerate() {
+        for (x, pixel) in row[..width * 4].chunks_exact(4).enumerate() {
+            let i = (y * width + x) * 4;
+            if !regions.iter().any(|r| r.contains(x as i32, y as i32)) {
+                for effect in [&blur, &blur_more, &erase, &mosaic] {
+                    assert_eq!(&effect[i..i + 4], pixel);
+                }
+            }
+        }
+    }
+    assert_eq!(pixels, original);
+}
+
+#[test]
+fn rect_effect_abi_rejects_bad_spans_and_preserves_output_on_error() {
+    let pixels = [11, 22, 33, 255].repeat(6);
+    let input = input_bgra(&pixels, 3, 2);
+    let invalid = Rect {
+        x: i32::MAX,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let mut out = Raster {
+        width: 99,
+        height: 0,
+        stride: 0,
+        buffer: EMPTY,
+    };
+    unsafe {
+        assert_eq!(
+            winshot_image_erase_rects(input, ptr::null(), 1, &mut out),
+            1
+        );
+        assert_eq!(winshot_image_blur_rects(input, &invalid, 1, 5, &mut out), 1);
+        assert_eq!(
+            winshot_image_pixelate_rects(input, &invalid, usize::MAX, 5, 0, &mut out),
+            1
+        );
+        assert_eq!(
+            winshot_image_erase_rects(input, ptr::null(), 0, ptr::null_mut()),
+            1
+        );
+        assert_eq!(out.width, 99);
+        assert!(out.buffer.data.is_null());
+        assert_eq!(
+            winshot_image_erase_rects(input, ptr::null(), 0, &mut out),
+            0
+        );
+        assert_eq!(
+            slice::from_raw_parts(out.buffer.data, out.buffer.len),
+            pixels
+        );
+        winshot_buffer_free(out.buffer);
+    }
+}

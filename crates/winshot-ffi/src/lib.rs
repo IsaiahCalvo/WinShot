@@ -425,6 +425,67 @@ pub unsafe extern "C" fn winshot_pixels_effect(
     })
 }
 
+unsafe fn image_rect_effect(
+    image: Bgra,
+    rects: *const Rect,
+    count: usize,
+    out: *mut Raster,
+    apply: impl FnOnce(&mut Image, &[Rect]) -> Result<()>,
+) -> i32 {
+    status(|| {
+        let out = destination(out)?;
+        let rects = unsafe { input(rects, count)? };
+        let source = unsafe { view(image)? };
+        let mut image = source.crop(source.bounds())?;
+        apply(&mut image, rects)?;
+        unsafe {
+            write(out, raster(image));
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_image_erase_rects(
+    image: Bgra,
+    rects: *const Rect,
+    count: usize,
+    out: *mut Raster,
+) -> i32 {
+    unsafe { image_rect_effect(image, rects, count, out, Image::erase_regions) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_image_blur_rects(
+    image: Bgra,
+    rects: *const Rect,
+    count: usize,
+    radius: u32,
+    out: *mut Raster,
+) -> i32 {
+    unsafe {
+        image_rect_effect(image, rects, count, out, |image, rects| {
+            image.blur_regions(rects, radius)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_image_pixelate_rects(
+    image: Bgra,
+    rects: *const Rect,
+    count: usize,
+    block_size: u32,
+    seed: u64,
+    out: *mut Raster,
+) -> i32 {
+    unsafe {
+        image_rect_effect(image, rects, count, out, |image, rects| {
+            image.pixelate_regions(rects, block_size, Some(seed))
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn winshot_pixels_encode(image: Bgra, format: u32, out: *mut Buffer) -> i32 {
     status(|| {

@@ -136,6 +136,17 @@ WINSHOT_API int32_t winshot_pixels_seeded_mosaic(winshot_bgra image, winshot_rec
 /* BGRA8 data is top-down and straight alpha. Parameter is radius, cell size, or packed BGR (blue in bits 16–23). */
 WINSHOT_API int32_t winshot_pixels_effect(winshot_bgra image, winshot_rect area, uint32_t effect,
                                          uint32_t parameter, int32_t seed, winshot_raster *out);
+/* Apply an effect to the union of canvas-space rectangles in a top-down,
+   straight-alpha BGRA image. Rectangles are clipped to the image. A zero count
+   accepts NULL and returns an image copy. Free out->buffer with winshot_buffer_free.
+   Blur radius is clamped to 1–64 px and pixelate block size to 2–64 px. */
+WINSHOT_API int32_t winshot_image_erase_rects(winshot_bgra image, const winshot_rect *rects,
+                                            size_t count, winshot_raster *out);
+WINSHOT_API int32_t winshot_image_blur_rects(winshot_bgra image, const winshot_rect *rects,
+                                           size_t count, uint32_t radius, winshot_raster *out);
+WINSHOT_API int32_t winshot_image_pixelate_rects(winshot_bgra image, const winshot_rect *rects,
+                                               size_t count, uint32_t block_size, uint64_t seed,
+                                               winshot_raster *out);
 WINSHOT_API int32_t winshot_pixels_encode(winshot_bgra image, uint32_t format, winshot_buffer *out);
 WINSHOT_API int32_t winshot_pixels_decode(const uint8_t *data, size_t len, uint32_t format, winshot_raster *out);
 
