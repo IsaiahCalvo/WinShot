@@ -32,6 +32,14 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var zoomChanged: ((CGFloat) -> Void)?
     var zoomScale: CGFloat { zoom }
     var cropRatio: Double?
+    var confirmFlattenedCrop: () -> Bool = {
+        let alert = NSAlert()
+        alert.messageText = "Flatten annotations to crop?"
+        alert.informativeText = "The crop cuts through an annotation. You can undo this to edit the original annotations again."
+        alert.addButton(withTitle: "Flatten and Crop")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
     private var activeSeries = CounterSeries()
     var counterSeries: CounterSeries {
         CounterSeries.existing(in: project.marks).first { $0.id == activeSeries.id } ?? activeSeries
@@ -434,13 +442,41 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             paths[paths.count - 1] = snap(p)
         case .select, .lasso, .textSelect, .pan: break
         default:
-            draft = makeMark(start, currentTool == .pen || currentTool == .highlighter ? p : snap(p), preview: true)
+            draft = makeMark(start, currentTool == .pen || currentTool == .highlighter ? p : snap(p),
+                             preview: true, constrain: event.modifierFlags.contains(.shift))
         }
         needsDisplay = true
     }
 
     private func cropRect(_ a: CGPoint, _ b: CGPoint) -> CGRect {
-        AspectPreset.crop(EditorGeometry.area(a, b), ratio: cropRatio)
+        let selection = EditorGeometry.area(a, b).integral.intersection(project.sourceBounds)
+        guard !selection.isEmpty, let cropRatio else { return selection }
+        let crop = AspectPreset.crop(selection, ratio: cropRatio)
+        let x = ceil(crop.minX), y = ceil(crop.minY)
+        return CGRect(x: x, y: y, width: max(0, floor(crop.maxX) - x),
+                      height: max(0, floor(crop.maxY) - y))
+    }
+
+    private func applyCrop(_ rect: CGRect) throws -> Bool {
+        guard !rect.isEmpty, rect != project.sourceBounds else { return false }
+        var retained = project.marks.filter { $0.bounds.isNull || $0.bounds.intersects(rect) }
+        let crossesArtwork = retained.contains { !rect.contains($0.bounds) }
+        let image: CGImage
+        if crossesArtwork {
+            guard confirmFlattenedCrop() else { return false }
+            image = try Renderer.flattened(project, frame: rect)
+            retained.removeAll()
+            project.images.removeAll()
+            project.backdrop = nil
+        } else {
+            guard let cropped = project.source.cropping(to: rect) else { return false }
+            image = cropped
+            for index in retained.indices { retained[index].shift(-rect.minX, -rect.minY) }
+        }
+        project.source = image
+        project.marks = retained
+        selected.removeAll()
+        return true
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -472,15 +508,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                     return area.isEmpty ? box.contains(end) : box.intersects(area)
                 })
             case .crop:
-                let rect = cropRect(start, snap(end)).integral.intersection(project.sourceBounds)
-                if !rect.isEmpty, let image = project.source.cropping(to: rect) {
-                    project.source = image
-                    for index in project.marks.indices { project.marks[index].shift(-rect.minX, -rect.minY) }
-                    gestureChanged = true
+                do {
+                    gestureChanged = try applyCrop(cropRect(start, snap(end)))
+                } catch {
+                    NSAlert(error: error).runModal()
                 }
             case .select, .lasso, .pan, .eraser, .partialEraser, .polygon, .polyline: break
             default:
-                if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end), preview: false) {
+                if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end),
+                                       preview: false, constrain: event.modifierFlags.contains(.shift)) {
                     if mark.kind == "text" || mark.kind == "callout" { textToEdit = mark }
                     else { project.marks.append(mark); gestureChanged = true }
                 }
@@ -522,11 +558,16 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         refresh()
     }
 
-    private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool) -> Mark? {
+    private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool, constrain: Bool) -> Mark? {
         var fields = styleFields
         fields["color"] = Renderer.hex(color)
         fields["thickness"] = fields["thickness"] ?? 4
         var rect = EditorGeometry.area(a, b)
+        if constrain && currentTool == .ellipse {
+            let side = max(rect.width, rect.height)
+            rect = CGRect(x: b.x < a.x ? a.x - side : a.x, y: b.y < a.y ? a.y - side : a.y,
+                          width: side, height: side)
+        }
         switch currentTool {
         case .select, .lasso, .pan, .eraser, .crop, .textSelect, .partialEraser, .polygon, .polyline: return nil
         case .pen, .highlighter:

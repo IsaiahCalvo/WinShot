@@ -34,6 +34,9 @@ struct Settings: Codable {
     var ocrLanguage: String?
     var smoothPencil: Bool?
     var gifFPS: Int32?
+    var gifWidth: Int?
+    var gifPaletteSize: Int?
+    var optimizeGIFs: Bool?
     var recordingCountdown: Int?
     var showRecordingControls: Bool?
     var showRecordingTimer: Bool?

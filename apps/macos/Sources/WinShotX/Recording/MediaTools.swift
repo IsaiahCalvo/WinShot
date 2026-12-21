@@ -52,13 +52,37 @@ enum GIFTiming {
 }
 
 enum MediaTools {
+    struct VideoEstimate {
+        let seconds: Double
+        let bytes: Int64
+
+        init?(start: Double, end: Double, videoBitrate: UInt32, audio: Bool) {
+            let seconds = end - start
+            let bytes = ((Double(videoBitrate) + (audio ? 192_000 : 0)) * seconds / 8).rounded(.toNearestOrEven)
+            guard start >= 0, seconds > 0, let size = Int64(exactly: bytes) else { return nil }
+            self.seconds = seconds
+            self.bytes = size
+        }
+    }
+
     static func gif(_ asset: AVAsset, range: CMTimeRange, fps: Double, speed: Double, width: Int,
-                    ratio: Double?, pingPong: Bool, loops: Int?, output: URL) async throws {
+                    ratio: Double?, pingPong: Bool, loops: Int?, paletteSize: Int? = nil, output: URL) async throws {
         let duration = range.duration.seconds
-        guard duration.isFinite, duration > 0, fps.isFinite, (1...50).contains(fps),
+        guard range.start.seconds.isFinite, range.start >= .zero,
+              duration.isFinite, duration >= 0, fps.isFinite, (1...50).contains(fps),
               speed.isFinite, (0.1...8).contains(speed), width >= 16, width <= 1920,
-              duration * fps / speed <= 3600 else { throw WinShotError.message("Choose a shorter GIF range or lower frame rate.") }
-        let count = max(1, Int(ceil(duration * fps / speed)))
+              duration * fps / speed < 3600 else { throw WinShotError.message("Choose a shorter GIF range or lower frame rate.") }
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else {
+            throw WinShotError.message("This file has no video track.")
+        }
+        let trackRange = try await video.load(.timeRange)
+        guard range.start >= trackRange.start, range.start < trackRange.end else {
+            throw WinShotError.message("Choose a GIF range inside the video.")
+        }
+        let end = min(range.end, trackRange.end)
+        let frameSpan = (end - range.start).seconds * fps / speed
+        // The file's end timestamp is exclusive. An out point inside the file is inclusive.
+        let count = max(1, Int(ceil(frameSpan - 0.000001)) + (end < trackRange.end ? 1 : 0))
         let timeline = try GIFTiming.plan(count, fps: fps, pingPong: pingPong)
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, timeline.count, nil) else {
             throw WinShotError.message("Could not create a GIF.")
@@ -78,9 +102,10 @@ enum MediaTools {
         for entry in timeline {
             try Task.checkCancellation()
             let seconds = Double(entry.index) * speed / fps
-            let time = CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 600))
+            let time = min(end, CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 60_000)))
             let frame = try await generator.image(at: time).image
-            let image = try gifFrame(frame, width: width, ratio: ratio)
+            let scaled = try gifFrame(frame, width: width, ratio: ratio)
+            let image = try paletteSize.map { try GIFPalette.indexed(scaled, maxColors: $0) } ?? scaled
             let delay = Double(entry.delay) / 100
             CGImageDestinationAddImage(destination, image, [kCGImagePropertyGIFDictionary: [
                 kCGImagePropertyGIFDelayTime: delay, kCGImagePropertyGIFUnclampedDelayTime: delay
@@ -234,6 +259,10 @@ enum MediaTools {
 final class MediaEditor: NSWindowController {
     private let asset: AVURLAsset
     private let player: AVPlayer
+    private let isGIF: Bool
+    private var sourceAspect = 16.0 / 9
+    private var sourceWidth = 640
+    private var sourceHasAudio = false
     private var duration: Double = 0
     private let start = NSTextField(string: "0")
     private let end = NSTextField(string: "0")
@@ -247,6 +276,7 @@ final class MediaEditor: NSWindowController {
     private var saveFolder: URL?
     private let mute = NSButton(checkboxWithTitle: "Mute", target: nil, action: nil)
     private let quality = NSPopUpButton()
+    private let gifPalette = NSPopUpButton()
     private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let ratio = NSPopUpButton()
     private let report: (Error) -> Void
@@ -262,11 +292,13 @@ final class MediaEditor: NSWindowController {
     private var exportTask: Task<Void, Never>?
     private var timeObserver: Any?
 
-    init(url: URL, gif: Bool, proofImage: CGImage? = nil, saveFolder: URL? = nil, gifFPS: Int32? = nil, report: @escaping (Error) -> Void) {
+    init(url: URL, gif: Bool, proofImage: CGImage? = nil, saveFolder: URL? = nil, gifFPS: Int32? = nil,
+         settingsStore: LocalStore = LocalStore(), report: @escaping (Error) -> Void) {
         self.saveFolder = saveFolder
         asset = AVURLAsset(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         self.report = report
+        self.isGIF = gif
         let window = MediaStudioWindow(contentRect: CGRect(x: 0, y: 0, width: gif ? 700 : 760, height: gif ? 560 : 600),
                                        styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
@@ -329,6 +361,7 @@ final class MediaEditor: NSWindowController {
         ratio.addItems(withTitles: [gif ? "Original" : "Source aspect"] + AspectPreset.all.map(\.title))
         quality.addItems(withTitles: ["High", "Medium", "Low"])
         quality.setAccessibilityLabel("Quality")
+        summary.setAccessibilityLabel("Export estimate")
         volume.setAccessibilityLabel("Volume")
         let controls = NSStackView()
         let secondary = NSStackView()
@@ -341,8 +374,10 @@ final class MediaEditor: NSWindowController {
             input.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
         if gif {
+            let settings = settingsStore.load("settings.json", fallback: Settings())
             fps.integerValue = min(30, max(1, Int(gifFPS ?? 20)))
-            width.stringValue = "640"
+            let preset = settings.gifWidth ?? 640
+            width.stringValue = preset == 0 ? "Auto" : String(preset)
             controls.addArrangedSubview(ShippedChrome.label("Crop", size: 11))
             controls.addArrangedSubview(ratio)
             field("Resize", width)
@@ -359,6 +394,12 @@ final class MediaEditor: NSWindowController {
             loops.isHidden = true
             secondary.addArrangedSubview(loopPolicy)
             secondary.addArrangedSubview(loops)
+            gifPalette.addItems(withTitles: ["Automatic palette", "256 colors", "128 colors", "64 colors"])
+            gifPalette.setAccessibilityLabel("GIF palette")
+            if settings.optimizeGIFs == true {
+                gifPalette.selectItem(at: [256, 128, 64].firstIndex(of: settings.gifPaletteSize ?? 256).map { $0 + 1 } ?? 1)
+            }
+            secondary.addArrangedSubview(gifPalette)
         } else {
             field("Resolution", width, width: 52)
             controls.addArrangedSubview(ShippedChrome.label("Quality", size: 11))
@@ -366,6 +407,10 @@ final class MediaEditor: NSWindowController {
             field("FPS", fps, width: 34)
             controls.addArrangedSubview(mute)
             controls.addArrangedSubview(mono)
+            for control in [width, fps, quality, mute] as [NSControl] {
+                control.target = self
+                control.action = #selector(trimFieldsChanged)
+            }
             secondary.addArrangedSubview(ShippedChrome.label("Volume", size: 11))
             volume.widthAnchor.constraint(equalToConstant: 64).isActive = true
             secondary.addArrangedSubview(volume)
@@ -405,6 +450,7 @@ final class MediaEditor: NSWindowController {
         window.center()
 
         if proofImage != nil {
+            if let proofImage { sourceWidth = proofImage.width }
             installDuration(4)
             seek(1.3)
             return
@@ -419,7 +465,20 @@ final class MediaEditor: NSWindowController {
         Task { [weak self] in
             guard let self else { return }
             do {
-                installDuration(try await asset.load(.duration).seconds)
+                let seconds = try await asset.load(.duration).seconds
+                if let track = try await asset.loadTracks(withMediaType: .video).first {
+                    let size = try await track.load(.naturalSize)
+                    let transform = try await track.load(.preferredTransform)
+                    let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
+                    if bounds.width > 0, bounds.height > 0 {
+                        sourceAspect = bounds.width / bounds.height
+                        sourceWidth = Int(bounds.width)
+                    }
+                }
+                if !gif {
+                    sourceHasAudio = try await !asset.loadTracks(withMediaType: .audio).isEmpty
+                }
+                installDuration(seconds)
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
                 generator.maximumSize = CGSize(width: 160, height: 100)
@@ -447,18 +506,32 @@ final class MediaEditor: NSWindowController {
     }
 
     @objc private func trimFieldsChanged() {
-        let minimum = min(duration, 0.01)
+        let minimum = isGIF ? min(duration, 1.0 / 600) : min(duration, 0.01)
         start.doubleValue = min(max(0, start.doubleValue), max(0, duration - minimum))
-        end.doubleValue = min(duration, max(start.doubleValue + minimum, end.doubleValue))
+        end.doubleValue = min(duration, max(start.doubleValue + (isGIF ? 0 : minimum), end.doubleValue))
         timeline.lower = start.doubleValue
         timeline.upper = end.doubleValue
         timeline.needsDisplay = true
-        if exportTask == nil { summary.stringValue = "Duration  \(Self.clock(end.doubleValue - start.doubleValue))" }
+        if exportTask == nil {
+            let seconds = end.doubleValue - start.doubleValue
+            summary.stringValue = "Duration  \(Self.clock(seconds))"
+            if !isGIF, (16...3840).contains(width.integerValue), (1...60).contains(fps.integerValue) {
+                let baseBitrate = [4_000_000.0, 2_000_000, 1_000_000][max(0, quality.indexOfSelectedItem)]
+                let pixels = pow(width.doubleValue, 2) / sourceAspect
+                let scale = pixels / (1280 * 720) * fps.doubleValue / 30
+                let bitrate = UInt32(min(45_000_000, max(100_000, baseBitrate * scale)))
+                if let estimate = MediaTools.VideoEstimate(start: start.doubleValue, end: end.doubleValue,
+                                                          videoBitrate: bitrate, audio: sourceHasAudio && mute.state != .on) {
+                    summary.stringValue += "  ·  ~\(ByteCountFormatter.string(fromByteCount: estimate.bytes, countStyle: .file))"
+                }
+            }
+        }
     }
 
     private func setTrim(_ time: Double, inPoint: Bool) {
-        if inPoint { start.doubleValue = min(time, max(0, end.doubleValue - 0.01)) }
-        else { end.doubleValue = max(time, start.doubleValue + 0.01) }
+        let spacing = isGIF ? 0 : 0.01
+        if inPoint { start.doubleValue = min(time, max(0, end.doubleValue - spacing)) }
+        else { end.doubleValue = max(time, start.doubleValue + spacing) }
         trimFieldsChanged()
         seek(inPoint ? start.doubleValue : end.doubleValue)
     }
@@ -531,7 +604,9 @@ final class MediaEditor: NSWindowController {
 
     private func range() throws -> CMTimeRange {
         let lo = start.doubleValue, hi = end.doubleValue
-        guard duration.isFinite, lo >= 0, hi > lo, hi <= duration + 0.001 else { throw WinShotError.message("Enter a valid trim range.") }
+        guard duration.isFinite, lo >= 0, isGIF ? hi >= lo : hi > lo, hi <= duration + 0.001 else {
+            throw WinShotError.message("Enter a valid trim range.")
+        }
         return CMTimeRange(start: CMTime(seconds: lo, preferredTimescale: 600),
                            end: CMTime(seconds: min(hi, duration), preferredTimescale: 600))
     }
@@ -580,13 +655,15 @@ final class MediaEditor: NSWindowController {
         do {
             let range = try range()
             let selectedRatio = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
-            let pixelWidth = width.integerValue, frameRate = fps.doubleValue
+            let pixelWidth = gif ? gifExportWidth : width.integerValue
+            let frameRate = fps.doubleValue
             guard passthrough || ((16...(gif ? 1920 : 3840)).contains(pixelWidth) && (1...(gif ? 50 : 60)).contains(frameRate)) else {
                 throw WinShotError.message("Enter a width of 16–3840 and a frame rate of 1–60.")
             }
             guard let url = location(gif ? .gif : .mpeg4Movie, name: gif ? "Capture.gif" : "Capture.mp4") else { return }
             let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString)").appendingPathExtension(gif ? "gif" : "mp4")
             let playbackSpeed = speed.doubleValue
+            let paletteSize = gifExportPalette
             let repeatCount = [0, -1, min(65535, max(1, loops.integerValue))][max(0, loopPolicy.indexOfSelectedItem)]
             let pingPong = ping.state == .on, includeAudio = mute.state != .on
             let useMono = !gif && !passthrough && includeAudio && mono.state == .on
@@ -613,7 +690,8 @@ final class MediaEditor: NSWindowController {
                     if gif {
                         try await MediaTools.gif(asset, range: range, fps: frameRate, speed: playbackSpeed, width: pixelWidth,
                                                  ratio: selectedRatio, pingPong: pingPong,
-                                                 loops: repeatCount < 0 ? nil : min(65535, repeatCount), output: temp)
+                                                 loops: repeatCount < 0 ? nil : min(65535, repeatCount),
+                                                 paletteSize: paletteSize, output: temp)
                     } else if passthrough {
                         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
                             throw WinShotError.message("Could not trim this recording.")
@@ -633,4 +711,10 @@ final class MediaEditor: NSWindowController {
             }
         } catch { report(error) }
     }
+
+    var gifExportWidth: Int {
+        width.stringValue.caseInsensitiveCompare("Auto") == .orderedSame ? min(1920, max(16, sourceWidth)) : width.integerValue
+    }
+
+    var gifExportPalette: Int? { [nil, 256, 128, 64][max(0, gifPalette.indexOfSelectedItem)] }
 }

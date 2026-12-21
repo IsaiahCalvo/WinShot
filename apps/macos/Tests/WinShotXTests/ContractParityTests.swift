@@ -918,13 +918,13 @@ extension ContractParityTests {
                                      ratio: 1, pingPong: true, loops: loops, output: url)
             let bytes = try Data(contentsOf: url)
             let decoder = try XCTUnwrap(CGImageSourceCreateWithData(bytes as CFData, nil))
-            XCTAssertEqual(CGImageSourceGetCount(decoder), 18)
+            XCTAssertEqual(CGImageSourceGetCount(decoder), 20)
             let first = try XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 0, nil))
-            let last = try XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 17, nil))
+            let last = try XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 19, nil))
             XCTAssertEqual(first.width, 32)
             XCTAssertEqual(first.height, 32)
             XCTAssertEqual(last.width, 32)
-            for index in 0..<18 {
+            for index in 0..<20 {
                 let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(decoder, index, nil) as? [CFString: Any])
                 let gif = try XCTUnwrap(properties[kCGImagePropertyGIFDictionary] as? [CFString: Any])
                 XCTAssertEqual(try XCTUnwrap(gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double), 0.1, accuracy: 0.001)
@@ -1412,6 +1412,13 @@ extension ContractParityTests {
         let editorCanvas = try XCTUnwrap(views(try XCTUnwrap(editor.contentView), EditorCanvas.self).first)
         try assertPixels(editorCanvas.project.source, second)
         XCTAssertTrue(pin.isVisible)
+        editorCanvas.currentTool = .ellipse
+        try drag(editorCanvas, CGPoint(x: 10, y: 10), CGPoint(x: 80, y: 70))
+        XCTAssertEqual(editorCanvas.project.marks.count, 1)
+        editor.close()
+        XCTAssertTrue(pin.isVisible)
+        try invoke("Copy", in: pinRoot.menu)
+        try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
 
         let media = try await makeVideo(folder.appendingPathComponent("Current.mp4"))
         let beforeVideo = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -2579,7 +2586,8 @@ extension ContractParityTests {
         settings.recordingAfter = [.copy]
         try store.write(settings, as: "settings.json")
         try await withCaptureDeliveryFixture { filter in
-            for (controls, timer) in [(true, true), (true, false), (false, true)] {
+            for (index, state) in [(true, true), (true, false), (false, true)].enumerated() {
+                let (controls, timer) = state
                 let before = Set(NSApp.windows.map(ObjectIdentifier.init))
                 clipboard.clearContents()
                 try roundTripToggle("Show recording controls", enabled: controls, tab: "Recording", store: store)
@@ -2608,13 +2616,20 @@ extension ContractParityTests {
                 try await Task.sleep(for: .milliseconds(400))
                 let menu = NSMenu()
                 app.menuNeedsUpdate(menu)
-                try invoke("Stop recording", in: menu)
+                if let hud, let root = hud.contentView {
+                    try press("Stop", in: root)
+                } else {
+                    try invoke("Stop recording", in: menu)
+                }
                 for _ in 0..<30 where clipboard.readObjects(forClasses: [NSURL.self])?.isEmpty != false {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 let url = try XCTUnwrap((clipboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first)
                 let duration = try await AVURLAsset(url: url).load(.duration)
                 XCTAssertGreaterThan(duration.seconds, 0)
+                let recordings = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(),
+                                                                              includingPropertiesForKeys: nil)
+                XCTAssertEqual(recordings.filter { $0.pathExtension == "mp4" }.count, index + 1)
                 XCTAssertNotEqual(hud?.isVisible, true)
                 app.menuNeedsUpdate(menu)
                 XCTAssertNil(menu.item(withTitle: "Stop recording"))
@@ -2630,24 +2645,43 @@ extension ContractParityTests {
             for seconds in [1, 2] {
                 try roundTripPopup("Recording countdown", choice: "\(seconds) s", tab: "Recording", store: store)
                 let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
-                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                let before = NSApp.windows
+                @MainActor
+                func countdownWindow() -> NSWindow? {
+                    NSApp.windows.first { window in
+                        window.isVisible && window.ignoresMouseEvents && window.contentView is NSTextField
+                            && !before.contains { $0 === window }
+                    }
+                }
                 let clock = ContinuousClock()
                 let start = clock.now
                 let rect = CGRect(origin: .zero, size: filter.contentRect.size)
                 let recording = Task { try await app.startRecord(filter: filter, rect: rect, options: .standard, gif: false) }
-                for _ in 0..<20 where newVisibleWindows(since: before).first(where: { $0.title.isEmpty }) == nil {
+                for _ in 0..<20 where countdownWindow() == nil {
                     try await Task.sleep(for: .milliseconds(25))
                 }
-                let countdown = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title.isEmpty })
+                let countdown = try XCTUnwrap(countdownWindow())
                 XCTAssertEqual((countdown.contentView as? NSTextField)?.integerValue, seconds)
                 try await recording.value
                 let time = start.duration(to: clock.now)
                 XCTAssertGreaterThanOrEqual(time, .seconds(seconds))
                 XCTAssertLessThan(time, .seconds(seconds + 2))
                 XCTAssertFalse(countdown.isVisible)
-                XCTAssertTrue(newVisibleWindows(since: before).contains { $0.title == "Recording" })
+                XCTAssertTrue(newVisibleWindows(since: Set(before.map(ObjectIdentifier.init))).contains { $0.title == "Recording" })
                 try await Task.sleep(for: .milliseconds(300))
-                try await app.endRecord(discard: true, gif: false)
+                try await app.endRecord(discard: false, gif: false)
+                let folder = store.directory.appendingPathComponent("Recordings")
+                let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                    .first { $0.pathExtension == "mp4" })
+                let asset = AVURLAsset(url: file)
+                let duration = try await asset.load(.duration)
+                XCTAssertLessThan(duration.seconds, Double(seconds))
+                let frame = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+                for (x, green) in [(frame.width / 4, false), (3 * frame.width / 4, true)] {
+                    let color = try XCTUnwrap(ScreenColor.sample(frame, x: x, y: frame.height / 2))
+                    XCTAssertGreaterThan(Int(green ? color.green : color.red) - Int(green ? color.red : color.green), 95)
+                }
+                try FileManager.default.removeItem(at: file)
             }
         }
     }
@@ -2672,8 +2706,8 @@ extension ContractParityTests {
                                      fps: fps.doubleValue, speed: 1, width: 32, ratio: nil, pingPong: false,
                                      loops: nil, output: output)
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
-            XCTAssertEqual(CGImageSourceGetCount(source), rate)
-            for index in 0..<rate {
+            XCTAssertEqual(CGImageSourceGetCount(source), rate + 1)
+            for index in 0...rate {
                 let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any])
                 let gif = try XCTUnwrap(properties[kCGImagePropertyGIFDictionary] as? [CFString: Any])
                 XCTAssertEqual(try XCTUnwrap(gif[kCGImagePropertyGIFUnclampedDelayTime] as? Double), 1 / Double(rate), accuracy: 0.001)
@@ -2878,5 +2912,358 @@ extension ContractParityTests {
             XCTAssertTrue(windows.allSatisfy { !$0.isVisible })
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testOCRClipboardSeparatesRecognizedLinesFromBarcodePayloads() throws {
+        let lines = ["First line", "Second line"]
+        let text = TextRecognition.fixture(lines: lines)
+        let qr = try fixture("qr-vectors/qr-000.png")
+        let context = try XCTUnwrap(Images.context(text.width, text.height + qr.height))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.draw(text, in: CGRect(x: 0, y: qr.height, width: text.width, height: text.height))
+        context.interpolationQuality = .none
+        context.draw(qr, in: CGRect(x: 0, y: 0, width: qr.width, height: qr.height))
+        let mixed = try XCTUnwrap(context.makeImage())
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        for joined in [false, true] {
+            let result = try joined ? TextRecognition.read(mixed, joined: true) : TextRecognition.read(mixed)
+            XCTAssertEqual(result.codes, ["WINSHOT-X-QR-01"])
+            XCTAssertEqual(pasteboard.writeObjects([result.copyView().string as NSString]), true)
+            XCTAssertEqual(pasteboard.string(forType: .string), lines.joined(separator: joined ? " " : "\n") + "\n\nWINSHOT-X-QR-01")
+            pasteboard.clearContents()
+        }
+        XCTAssertEqual(try TextRecognition.read(text).copyView().string, lines.joined(separator: "\n"))
+        XCTAssertEqual(try TextRecognition.read(qr).copyView().string, "WINSHOT-X-QR-01")
+        XCTAssertEqual(try TextRecognition.read(solid()).copyView().string, "")
+        let multiple = TextResult(text: "alpha\nbeta", codes: ["https://example.com", "asset-14"], links: [], linksEnabled: true)
+        XCTAssertEqual(multiple.copyView().string, "alpha\nbeta\n\nhttps://example.com\nasset-14")
+    }
+
+    @MainActor
+    func testCropGestureKeepsInsetPixelsAndConfirmsBeforeFlattening() throws {
+        let image = try pattern(width: 8, height: 6)
+        let view = canvas(Project(source: image))
+        view.currentTool = .crop
+        view.cropRatio = 2
+        try drag(view, CGPoint(x: 1, y: 0), CGPoint(x: 7, y: 6))
+        try assertPixels(view.project.source, XCTUnwrap(image.cropping(to: CGRect(x: 1, y: 2, width: 6, height: 2))))
+        view.undoChange()
+        view.cropRatio = nil
+        try drag(view, CGPoint(x: 2, y: 1), CGPoint(x: 8, y: 6))
+        try assertPixels(view.project.source, XCTUnwrap(image.cropping(to: CGRect(x: 2, y: 1, width: 6, height: 5))))
+
+        let mark = Mark(fields: ["type": "redact", "style": "BlackOut", "rect": [10, 10, 30, 10]])
+        let source = try solid(200)
+        let marked = canvas(Project(source: source, marks: [mark]))
+        marked.currentTool = .crop
+        var prompts = 0
+        var confirmed = false
+        marked.confirmFlattenedCrop = { prompts += 1; return confirmed }
+        let start = CGPoint(x: 15, y: 0), end = CGPoint(x: 40, y: 25)
+        try drag(marked, start, end)
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(marked.project.marks.count, 1)
+        try assertPixels(marked.project.source, source)
+        confirmed = true
+        try drag(marked, start, end)
+        XCTAssertEqual(prompts, 2)
+        XCTAssertTrue(marked.project.marks.isEmpty)
+        XCTAssertEqual(marked.project.source.width, 25)
+        XCTAssertEqual(marked.project.source.height, 25)
+        XCTAssertEqual(hex(marked.project.source, 0, 0), "#C8C8C8")
+        XCTAssertEqual(hex(marked.project.source, 0, 14), "#000000")
+        marked.undoChange()
+        XCTAssertEqual(marked.project.marks.first?.rect, mark.rect)
+        try assertPixels(marked.project.source, source)
+    }
+
+    @MainActor
+    func testColorPickerContrastReadsSampledColorsAndSwapsPolarity() throws {
+        _ = NSApplication.shared
+        let image = try bitmap(width: 3, height: 1) { x, _ in
+            [[0, 0, 0, 255], [255, 255, 255, 255], [30, 90, 150, 255]][x]
+        }
+        let black = try XCTUnwrap(ScreenColor.sample(image, x: 0, y: 0))
+        let white = try XCTUnwrap(ScreenColor.sample(image, x: 1, y: 0))
+        let other = try XCTUnwrap(ScreenColor.sample(image, x: 2, y: 0))
+        let picker = ColorPickerPanel(color: white, recent: [white, black, other], copy: { _ in }, pick: {})
+        defer { picker.close() }
+        let root = try XCTUnwrap(picker.window?.contentView)
+        let result = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Contrast result" })
+        try toggle("Recent color #000000", in: root).performClick(nil)
+        XCTAssertEqual(result.stringValue, "WCAG 21.00:1   APCA +106.04 Lc")
+        try toggle("Swap", in: root).performClick(nil)
+        XCTAssertEqual(result.stringValue, "WCAG 21.00:1   APCA -107.88 Lc")
+        try toggle("Recent color \(other.hex)", in: root).performClick(nil)
+        try toggle("Set Background", in: root).performClick(nil)
+        XCTAssertEqual(result.stringValue, "WCAG 1.00:1   APCA +0.00 Lc")
+    }
+
+    func testGIFExportKeepsBothTrimEndpointsAndSingleFrame() async throws {
+        let folder = try scratch()
+        let asset = try await makeVideo(folder.appendingPathComponent("Source.mp4"))
+        for (first, last, expected) in [(4, 5, [36.0, 130.0]), (14, 14, [220.0])] {
+            let output = folder.appendingPathComponent("Trim-\(first).gif")
+            let range = CMTimeRange(start: CMTime(value: Int64(first), timescale: 10),
+                                    end: CMTime(value: Int64(last), timescale: 10))
+            try await MediaTools.gif(asset, range: range, fps: 10, speed: 1, width: 32, ratio: nil,
+                                     pingPong: false, loops: nil, output: output)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetCount(source), expected.count)
+            for (index, value) in expected.enumerated() {
+                let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, index, nil))
+                let color = try XCTUnwrap(ScreenColor.sample(frame, x: 16, y: 8))
+                XCTAssertEqual(Double(color.red), value, accuracy: 12)
+            }
+        }
+    }
+
+    @MainActor
+    func testVideoTrimAndQualityUpdateTheExportEstimate() throws {
+        _ = NSApplication.shared
+        let url = try scratch().appendingPathComponent("Source.mp4")
+        let studio = MediaEditor(url: url, gif: false, proofImage: try solid()) { XCTFail("\($0)") }
+        defer { studio.close() }
+        let root = try XCTUnwrap(studio.window?.contentView)
+        let fields = views(root, NSTextField.self)
+        let start = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "In point in seconds" })
+        let end = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Out point in seconds" })
+        let summary = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Export estimate" })
+        let quality = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Quality" })
+        start.doubleValue = 1
+        end.doubleValue = 3.5
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(start.action), to: start.target, from: start))
+        XCTAssertTrue(summary.stringValue.contains(ByteCountFormatter.string(fromByteCount: 1_250_000, countStyle: .file)))
+        quality.selectItem(at: 1)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(quality.action), to: quality.target, from: quality))
+        XCTAssertTrue(summary.stringValue.contains(ByteCountFormatter.string(fromByteCount: 625_000, countStyle: .file)))
+        let withAudio = try XCTUnwrap(MediaTools.VideoEstimate(start: 3, end: 8, videoBitrate: 4_000_000, audio: true))
+        XCTAssertEqual(withAudio.seconds, 5)
+        XCTAssertEqual(withAudio.bytes, 2_620_000)
+        let muted = try XCTUnwrap(MediaTools.VideoEstimate(start: 3, end: 8, videoBitrate: 2_000_000, audio: false))
+        XCTAssertEqual(muted.seconds, 5)
+        XCTAssertEqual(muted.bytes, 1_250_000)
+        XCTAssertNil(MediaTools.VideoEstimate(start: 8, end: 3, videoBitrate: 2_000_000, audio: false))
+    }
+}
+
+extension ContractParityTests {
+    func testGIFPaletteKeepsFlatColorsAndBoundsQuantizedOutput() async throws {
+        let colors: [[UInt8]] = [[13, 42, 231, 255], [247, 89, 17, 255], [199, 182, 25, 255]]
+        let flat = try bitmap(width: 60, height: 24) { x, _ in colors[x % 3] }
+        let bytes = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes, UTType.gif.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try GIFPalette.indexed(flat, maxColors: 64), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let decoder = try XCTUnwrap(CGImageSourceCreateWithData(bytes, nil))
+        try assertPixels(XCTUnwrap(CGImageSourceCreateImageAtIndex(decoder, 0, nil)), flat)
+
+        let folder = try scratch()
+        let asset = try await makeVideo(folder.appendingPathComponent("Pattern.mp4"), textured: true)
+        for limit in [64, 128, 256] {
+            let output = folder.appendingPathComponent("Colors-\(limit).gif")
+            try await MediaTools.gif(asset, range: CMTimeRange(start: .zero, duration: .zero), fps: 10,
+                                     speed: 1, width: 160, ratio: nil, pingPong: false, loops: nil,
+                                     paletteSize: limit, output: output)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetCount(source), 1)
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, 160)
+            XCTAssertEqual(image.height, 96)
+            let context = try XCTUnwrap(Images.context(image.width, image.height))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            var decodedColors = Set<UInt32>()
+            for y in 0..<image.height {
+                for x in 0..<image.width {
+                    let color = pixels + y * context.bytesPerRow + x * 4
+                    decodedColors.insert(UInt32(color[0]) << 16 | UInt32(color[1]) << 8 | UInt32(color[2]))
+                }
+            }
+            XCTAssertGreaterThan(decodedColors.count, limit / 2)
+            XCTAssertLessThanOrEqual(decodedColors.count, limit)
+            let data = try Data(contentsOf: output)
+            if data[10] & 0x80 != 0 { XCTAssertLessThanOrEqual(2 << (Int(data[10]) & 7), limit) }
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testEllipseFreeAndConstrainedBoundsPreserveStrokeAndFillOnResize() throws {
+        let view = canvas(Project(source: try solid(width: 240, height: 180)))
+        view.currentTool = .ellipse
+        view.color = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        view.setStyle(["fillColor": "#0000FF", "thickness": 4])
+        try drag(view, CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 50))
+        XCTAssertEqual(view.project.marks.first?.rect, CGRect(x: 20, y: 20, width: 60, height: 30))
+        let anchor = CGPoint(x: 180, y: 118), pointer = CGPoint(x: 140, y: 96)
+        view.mouseDown(with: try mouse(view, .leftMouseDown, anchor, modifiers: .shift))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, pointer, modifiers: .shift))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, pointer, modifiers: .shift))
+        XCTAssertEqual(view.project.marks.last?.rect, CGRect(x: 140, y: 78, width: 40, height: 40))
+        let before = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(before, 160, 98), "#0000FF")
+        XCTAssertEqual(hex(before, 160, 78), "#FF0000")
+        XCTAssertEqual(hex(before, 141, 79), "#FFFFFF")
+
+        view.currentTool = .select
+        try click(view, 160, 98)
+        let bounds = view.selectionBounds
+        try drag(view, CGPoint(x: bounds.maxX, y: bounds.maxY), CGPoint(x: 200, y: 138))
+        let resized = try XCTUnwrap(view.project.marks.last)
+        XCTAssertEqual(resized.bounds.midX, 168.5, accuracy: 0.01)
+        XCTAssertEqual(resized.bounds.midY, 106.5, accuracy: 0.01)
+        let resizedRect = try XCTUnwrap(resized.rect)
+        XCTAssertEqual(resizedRect.width, 40 * 63.0 / 46.0, accuracy: 0.01)
+        XCTAssertEqual(resizedRect.height, resizedRect.width, accuracy: 0.01)
+        XCTAssertEqual(resized.number("thickness"), 4)
+        XCTAssertEqual(resized.fields["fillColor"] as? String, "#0000FF")
+        XCTAssertEqual(resized.fields["color"] as? String, view.project.marks[0].fields["color"] as? String)
+        let after = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(after, 170, 108), "#0000FF")
+        XCTAssertEqual(hex(after, 170, 78), "#FF0000")
+        XCTAssertEqual(hex(after, 141, 79), "#FFFFFF")
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testSavedRecordingQualityCapsLiveVideoResolutionAndPreservesAspect() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let screen = try XCTUnwrap(NSScreen.main)
+        let scale = screen.backingScaleFactor
+        let size = CGSize(width: ceil(2208 / scale), height: ceil(1242 / scale))
+        let window = NSPanel(contentRect: CGRect(origin: screen.visibleFrame.origin, size: size),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.hasShadow = false
+        let fixture = NSView(frame: CGRect(origin: .zero, size: size))
+        fixture.wantsLayer = true
+        fixture.layer?.backgroundColor = NSColor(srgbRed: 0.12, green: 0.77, blue: 0.19, alpha: 1).cgColor
+        window.contentView = fixture
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(150))
+        let available = try await SCShareableContent.currentProcess
+        let captured = try XCTUnwrap(available.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        let filter = SCContentFilter(desktopIndependentWindow: captured)
+        let rect = CGRect(origin: .zero, size: filter.contentRect.size)
+        let nativeWidth = rect.width * CGFloat(filter.pointPixelScale)
+        XCTAssertGreaterThan(nativeWidth, 1920)
+        for (selection, width) in [(RecordingQuality.compact, 1920), (.full, Int(nativeWidth) / 2 * 2)] {
+            try roundTripPopup("Recording quality", choice: selection.rawValue, tab: "Recording", store: store)
+            let preferences = try XCTUnwrap(store.load("settings.json", fallback: Settings()).recording)
+            XCTAssertEqual(preferences.quality, selection)
+            let file = store.directory.appendingPathComponent("Recording-\(width).mp4")
+            let recorder = try ScreenRecorder(filter: filter, rect: rect, options: preferences, url: file) {
+                XCTFail($0.localizedDescription)
+            }
+            try await recorder.start()
+            try await Task.sleep(for: .milliseconds(350))
+            try await recorder.stop(discard: false)
+            let asset = AVURLAsset(url: file)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let track = try XCTUnwrap(tracks.first)
+            let dimensions = try await track.load(.naturalSize)
+            XCTAssertEqual(dimensions.width, CGFloat(width))
+            XCTAssertEqual(dimensions.height, CGFloat(Int(CGFloat(width) * rect.height / rect.width) / 2 * 2))
+            let formats = try await track.load(.formatDescriptions)
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(formats.first)), kCMVideoCodecType_H264)
+            let frame = try await AVAssetImageGenerator(asset: asset).image(at: .zero).image
+            let color = try XCTUnwrap(ScreenColor.sample(frame, x: frame.width / 2, y: frame.height / 2))
+            XCTAssertGreaterThan(color.green, 140)
+            XCTAssertGreaterThan(Int(color.green) - Int(color.red), 70)
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testReopenedGIFSettingsChangeEncodedSizeAndPalette() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let asset = try await makeVideo(store.directory.appendingPathComponent("Pattern.mp4"), textured: true)
+        for (label, quality, enabled, expectedWidth, expectedPalette) in [
+            ("Auto", "64 colors", true, 160, 64 as Int?),
+            ("320 px", "128 colors", true, 320, 128 as Int?),
+            ("Auto", "64 colors", false, 160, nil as Int?)
+        ] {
+            try roundTripPopup("GIF size", choice: label, tab: "Recording", store: store)
+            try roundTripPopup("GIF quality", choice: quality, tab: "Recording", store: store)
+            try roundTripToggle("Optimize GIFs", enabled: enabled, tab: "Recording", store: store)
+            let studio = MediaEditor(url: asset.url, gif: true, settingsStore: store) { XCTFail("\($0)") }
+            defer { studio.close() }
+            let root = try XCTUnwrap(studio.window?.contentView)
+            let end = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Out point in seconds" })
+            for _ in 0..<30 where end.doubleValue == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertGreaterThan(end.doubleValue, 1)
+            XCTAssertEqual(studio.gifExportWidth, expectedWidth)
+            XCTAssertEqual(studio.gifExportPalette, expectedPalette)
+            let output = store.directory.appendingPathComponent(UUID().uuidString).appendingPathExtension("gif")
+            try await MediaTools.gif(asset, range: CMTimeRange(start: .zero, duration: .zero), fps: 20,
+                                     speed: 1, width: studio.gifExportWidth, ratio: nil, pingPong: false, loops: nil,
+                                     paletteSize: studio.gifExportPalette, output: output)
+            let gif = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            let frame = try XCTUnwrap(CGImageSourceCreateImageAtIndex(gif, 0, nil))
+            XCTAssertEqual(frame.width, expectedWidth)
+            XCTAssertEqual(frame.height, expectedWidth * 96 / 160)
+            let bytes = try Data(contentsOf: output)
+            XCTAssertNotEqual(bytes[10] & 0x80, 0)
+            XCTAssertEqual(2 << (Int(bytes[10]) & 7), expectedPalette ?? 256)
+        }
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    func testEditorShortcutSheetPersistsShiftOptionAndResetsDefaults() async throws {
+        _ = NSApplication.shared
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "editorToolShortcuts")
+        defaults.removeObject(forKey: "editorToolShortcuts")
+        defer { defaults.set(previous, forKey: "editorToolShortcuts") }
+        let image = try solid()
+        func openEditor() throws -> (AnnotationEditor, NSWindow, EditorCanvas) {
+            let window = AnnotationEditor.makeWindow(prepared: true)
+            let editor = AnnotationEditor(project: Project(source: image), window: window, pin: { _ in }) { XCTFail("\($0)") }
+            window.makeKeyAndOrderFront(nil)
+            let canvas = try XCTUnwrap(window.scroller.documentView as? EditorCanvas)
+            return (editor, window, canvas)
+        }
+        let (first, window, view) = try openEditor()
+        defer { first.close() }
+        try key(view, "/", modifiers: .command)
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let root = try XCTUnwrap(sheet.contentView)
+        let choice = try XCTUnwrap(views(root, NSPopUpButton.self).first)
+        choice.selectItem(withTitle: EditorTool.ellipse.rawValue)
+        let input = try XCTUnwrap(views(root, NSTextField.self).first { $0.placeholderString == "New shortcut for selected tool" })
+        input.stringValue = "⌥J"
+        try XCTUnwrap(views(root, NSButton.self).first { $0.title == "Save Shortcut" }).performClick(nil)
+        for _ in 0..<20 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual((defaults.dictionary(forKey: "editorToolShortcuts") as? [String: String])?[EditorTool.ellipse.rawValue], "⌥J")
+
+        let (reopened, next, canvas) = try openEditor()
+        defer { reopened.close() }
+        try key(canvas, "J", modifiers: [.option, .shift])
+        XCTAssertEqual(canvas.currentTool, .ellipse)
+        canvas.currentTool = .select
+        try key(canvas, "j", modifiers: .option)
+        XCTAssertEqual(canvas.currentTool, .select)
+        try key(canvas, "/", modifiers: .command)
+        let restoredSheet = try XCTUnwrap(next.attachedSheet?.contentView)
+        XCTAssertTrue(views(restoredSheet, NSTextField.self).contains { $0.stringValue.contains("Ellipse   ⌥⇧J") })
+        try XCTUnwrap(views(restoredSheet, NSButton.self).first { $0.title == "Restore Defaults" }).performClick(nil)
+        for _ in 0..<20 where next.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(canvas.shortcuts.key(for: .ellipse), EditorTool.ellipse.key)
+        XCTAssertTrue((defaults.dictionary(forKey: "editorToolShortcuts") ?? [:]).isEmpty)
     }
 }

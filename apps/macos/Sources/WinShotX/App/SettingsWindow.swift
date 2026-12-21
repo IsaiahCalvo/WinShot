@@ -439,6 +439,17 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             self?.value.gifFPS = fps
             self?.apply()
         }
+        choices("GIF size", [(0, "Auto"), (320, "320 px"), (640, "640 px"), (1280, "1280 px")].map { ($0.1, $0.0) },
+                selected: settings.gifWidth ?? 640, in: recording) { [weak self] width in
+            self?.value.gifWidth = width
+            self?.apply()
+        }
+        choices("GIF quality", [(256, "256 colors"), (128, "128 colors"), (64, "64 colors")].map { ($0.1, $0.0) },
+                selected: settings.gifPaletteSize ?? 256, in: recording) { [weak self] size in
+            self?.value.gifPaletteSize = size
+            self?.apply()
+        }
+        switchRow(toggle("Optimize GIFs", \.optimizeGIFs), in: recording)
         choices("Recording countdown", [0, 1, 2, 3, 5, 10].map { ($0 == 0 ? "Off" : "\($0) s", $0) },
                 selected: settings.recordingCountdown ?? 0, in: recordingOverlay) { [weak self] seconds in
             self?.value.recordingCountdown = seconds
@@ -683,6 +694,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         case "Recording":
             value.recording = nil
             value.gifFPS = nil
+            value.gifWidth = nil
+            value.gifPaletteSize = nil
+            value.optimizeGIFs = nil
             value.recordingCountdown = nil
             value.showRecordingControls = nil
             value.showRecordingTimer = nil
