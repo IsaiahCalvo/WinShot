@@ -33,7 +33,7 @@ namespace {
 constexpr wchar_t CardClass[] = L"WinShotX.Native.CaptureCard";
 constexpr UINT EditId = 10, CopyId = 11, PinId = 12, SaveId = 13, ColorId = 20;
 constexpr UINT SaveAsId=50, RotateRightId=51, RotateLeftId=52, FlipHorizontalId=53,
-    FlipVerticalId=54, FitPreviewId=55, SaveAllId=56;
+    FlipVerticalId=54, FitPreviewId=55, SaveAllId=56, BackdropId=57, ResizeCardId=58;
 void SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook=nullptr);
 void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook);
 
@@ -278,6 +278,8 @@ struct Card {
     unsigned dismissAction{}, stackCount{};
     bool fitPreview{};
     HWND owner{};
+    HWND imageEditor{};
+    std::shared_ptr<int> editLifetime;
     HMONITOR monitor{};
     bool dragReady{};
     POINT dragStart{};
@@ -332,7 +334,18 @@ struct Card {
                 if (!CopyFileW(recording.c_str(),target.c_str(),TRUE)) Check(HRESULT_FROM_WIN32(GetLastError()));
             }
         }
-        else if (id == EditId) { Edit(image); DestroyWindow(window); }
+        else if (id==EditId || id==BackdropId || id==ResizeCardId) {
+            if (imageEditor && IsWindow(imageEditor)) { SetForegroundWindow(imageEditor); return; }
+            editLifetime=std::make_shared<int>(0);
+            const auto mode=id==BackdropId ? QuickEdit::Backdrop : id==ResizeCardId ? QuickEdit::Resize : QuickEdit::Annotate;
+            imageEditor=EditCardImage(image,mode,[this,window,alive=std::weak_ptr<int>(editLifetime)](Image applied) {
+                if (!alive.lock()) return;
+                image=std::move(applied);
+                hover=false;
+                imageEditor=nullptr;
+                Refresh(window);
+            });
+        }
         else if (id == CopyId) { CopyImage(window, image); DestroyWindow(window); }
         else if (id == PinId) { Pin(image); DestroyWindow(window); }
         else if (id == SaveId) SaveCardImage(window,image);
@@ -351,7 +364,7 @@ std::vector<HWND>& OpenCaptures() {
     return windows;
 }
 RECT CaptureCardBounds(RECT work, UINT dpi, unsigned corner, int scale, int edge) {
-    const int margin=MulDiv(16,dpi,96);
+    const int margin=std::min({MulDiv(16,dpi,96),std::max(0,(Width(work)-1)/2),std::max(0,(Height(work)-1)/2)});
     const int width=std::max(1,Width(work)-2*margin);
     const int height=std::max(1,Height(work)-2*margin);
     int w=MulDiv(CardWidth,dpi*scale,9600), h=MulDiv(CaptureHeight,dpi*scale,9600);
@@ -438,8 +451,14 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         case WM_WINDOWPOSCHANGED:
             card->layer.Follow(window);
             break;
-        case WM_MOUSEACTIVATE:
-            return card->color ? MA_ACTIVATE : MA_NOACTIVATE;
+        case WM_MOUSEACTIVATE: {
+            if (card->color) return MA_ACTIVATE;
+            if (HIWORD(lp)!=WM_LBUTTONDOWN) return MA_NOACTIVATE;
+            POINT point{};
+            GetCursorPos(&point);
+            ScreenToClient(window,&point);
+            return CardHit(CardClient(*card,MAKELPARAM(point.x,point.y)),false,0) ? MA_NOACTIVATE : MA_ACTIVATE;
+        }
         case WM_DPICHANGED: {
             const auto dpi=HIWORD(wp);
             if (card->color) {
@@ -450,7 +469,8 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->interacting) {
+            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->interacting &&
+                (!card->imageEditor || !IsWindow(card->imageEditor))) {
                 KillTimer(window,DismissCardTimer);
                 card->AutoDismiss(window);
             }
@@ -490,6 +510,10 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                     AppendMenuW(transforms,MF_STRING,FlipVerticalId,L"Flip vertically");
                     AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(transforms),L"Rotate or flip");
                 } else AppendMenuW(menu,MF_STRING,CopyId,L"Copy file");
+                if (card->recording.empty()) {
+                    AppendMenuW(menu,MF_STRING,BackdropId,L"Add backdrop...");
+                    AppendMenuW(menu,MF_STRING,ResizeCardId,L"Resize image...");
+                }
                 AppendMenuW(menu,MF_STRING|(card->fitPreview ? MF_CHECKED : 0),FitPreviewId,L"Fit entire preview");
                 AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
                 if (card->recording.empty() && Settings().quickSaveImmediately && !Settings().folder.empty())
@@ -534,6 +558,9 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_KEYDOWN:
             if (wp == VK_ESCAPE) DestroyWindow(window);
+            else if (!card->color && GetFocus()==window && GetKeyState(VK_CONTROL)<0 &&
+                GetKeyState(VK_SHIFT)>=0 && GetKeyState(VK_MENU)>=0 && (wp=='C' || wp=='E'))
+                card->Invoke(window,wp=='C' ? CopyId : EditId);
             else if (card->color && wp=='C' && GetKeyState(VK_CONTROL)<0 && GetKeyState(VK_SHIFT)<0)
                 card->Invoke(window,ColorId+3);
             else if (wp == VK_RETURN && card->active) card->Invoke(window, card->active);
@@ -894,8 +921,8 @@ void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC h
     if (!path.empty()) RememberLocalFile(std::move(path));
 }
 }
-void SaveFlatImage(HWND owner,const Image& image,bool webp) {
-    SaveFlatImageDialog(owner,image,webp,nullptr);
+void SaveFlatImage(HWND owner,const Image& image,bool webp,SaveDialogHook hook) {
+    SaveFlatImageDialog(owner,image,webp,hook);
 }
 
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
@@ -1242,6 +1269,57 @@ void TestCardPin() {
     card->Invoke(window,PinId);
     if (IsWindow(window)) Check(E_FAIL);
     TestPinnedImage(image);
+}
+void TestCardEditorReturn(QuickEdit mode) {
+    const Image source{60,40,std::vector<BYTE>(60*40*4,255)};
+    QuickAccess(source);
+    if (OpenCaptures().empty()) Check(E_FAIL);
+    const auto window=OpenCaptures().back();
+    struct Close { HWND card,editor{}; ~Close(){ if (IsWindow(editor)) DestroyWindow(editor); DestroyWindow(card); } } close{window};
+    const auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    state->Invoke(window,mode==QuickEdit::Backdrop ? BackdropId : ResizeCardId);
+    close.editor=state->imageEditor;
+    if (!IsWindow(close.editor) || !IsWindow(window)) Check(E_FAIL);
+    TestApplyCardEditor(close.editor,mode);
+    if (state->imageEditor || IsWindow(close.editor) || !IsWindow(window)) Check(E_FAIL);
+    const auto& image=state->image;
+    if (mode==QuickEdit::Backdrop) {
+        if (image.width!=108 || image.height!=88 || image.pixels.front()==255 ||
+            image.pixels[4*(size_t(24)*image.width+24)]!=255) Check(E_FAIL);
+    } else if (image.width!=120 || image.height!=80 || image.pixels.front()!=255) Check(E_FAIL);
+}
+void TestCardFocusedKeys() {
+    const Image source{36,24,std::vector<BYTE>(36*24*4,255)};
+    QuickAccess(source);
+    if (OpenCaptures().empty()) Check(E_FAIL);
+    const auto window=OpenCaptures().back();
+    const auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    struct Close {
+        HWND card,editor{};
+        ~Close(){ if (IsWindow(editor)) DestroyWindow(editor); if (IsWindow(card)) DestroyWindow(card); }
+    } close{window};
+    const auto other=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,40,40,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!other) Check(E_FAIL);
+    struct Other { HWND window; ~Other(){ DestroyWindow(window); } } cleanup{other};
+    std::array<BYTE,256> prior{},ctrl{};
+    Check(GetKeyboardState(prior.data()) ? S_OK : E_FAIL);
+    struct Keys { const std::array<BYTE,256>& prior; ~Keys(){ SetKeyboardState(const_cast<BYTE*>(prior.data())); } } keys{prior};
+    ctrl[VK_CONTROL]=128;
+    Check(SetKeyboardState(ctrl.data()) ? S_OK : E_FAIL);
+    SetFocus(other);
+    SendMessageW(window,WM_KEYDOWN,'E',0);
+    if (state->imageEditor) Check(E_FAIL);
+    SetFocus(window);
+    SendMessageW(window,WM_KEYDOWN,'A',0);
+    if (state->imageEditor || !IsWindow(window)) Check(E_FAIL);
+    SendMessageW(window,WM_KEYDOWN,'E',0);
+    close.editor=state->imageEditor;
+    if (!IsWindow(close.editor) || !IsWindow(window)) Check(E_FAIL);
+    DestroyWindow(close.editor);
+    close.editor=nullptr;
+    SetFocus(window);
+    SendMessageW(window,WM_KEYDOWN,'C',0);
+    if (IsWindow(window) || ReadClipboardImage(other).pixels!=source.pixels) Check(E_FAIL);
 }
 void TestCardSave(PCWSTR base) {
     const auto folder=std::wstring(base)+L".card-save";
@@ -1671,6 +1749,41 @@ Image CardVisual(ID3D11Device* device, bool color) {
     if (color) return PaintCardPixels(g,device,{1,1,{32,160,255,255}},true,
         {0xFFFFFF,0x3C83B1,0xFFA020},0,false);
     return PaintCardPixels(g,device,CardSample(g,device),false,{},0,true);
+}
+Image QuickAccessPlacementProof(ID3D11Device* device) {
+    Graphics card, canvas;
+    card.Open(device);
+    card.Text();
+    canvas.Open(device);
+    canvas.Text();
+    const auto sample=CardSample(card,device);
+    const RECT left{0,0,480,320}, right{480,0,800,250}, tight{800,0,930,130};
+    const std::array work{left,right,tight};
+    const auto display=MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY);
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    if (CardMonitor(false,nullptr,cursor)!=display ||
+        CardMonitor(true,nullptr,cursor)!=MonitorFromPoint(cursor,MONITOR_DEFAULTTONEAREST)) Check(E_FAIL);
+    const unsigned dpis[]{96,144,192}, corners[]{0,3,1};
+    const int scales[]{85,110,140};
+    return RenderPixels(canvas,device,930,320,[&] {
+        canvas.draw->Clear(D2D1::ColorF(0x3E4653));
+        for (unsigned i=0;i<work.size();++i) {
+            const auto monitor=work[i];
+            canvas.Fill(FloatBox(monitor),D2D1::ColorF(i==1 ? 0x646F7D : 0x535E6B));
+            const auto margin=MulDiv(16,dpis[i],96);
+            const auto edge=corners[i]&2 ? monitor.bottom-margin : monitor.top+margin;
+            const auto bounds=CaptureCardBounds(monitor,dpis[i],corners[i],scales[i],edge);
+            if (bounds.left<monitor.left || bounds.top<monitor.top || bounds.right>monitor.right ||
+                bounds.bottom>monitor.bottom || Width(bounds)<1 || Height(bounds)<1 ||
+                (i==0 && (bounds.left!=margin || Width(bounds)!=MulDiv(CardWidth,96*85,9600))) ||
+                (i==1 && (bounds.right!=monitor.right-margin || bounds.bottom!=edge)) ||
+                (i==2 && Width(bounds)>=MulDiv(CardWidth,192*140,9600))) Check(E_FAIL);
+            const auto image=PaintCardPixels(card,device,sample,false,{},0,true,false,
+                {Width(bounds),Height(bounds)});
+            canvas.draw->DrawBitmap(ImageBitmap(canvas,image).Get(),FloatBox(bounds));
+        }
+    });
 }
 void ui::TestCardCorners(ID3D11Device* device, PCWSTR report) {
     Graphics g;

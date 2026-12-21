@@ -186,6 +186,23 @@ struct Selector {
         } else {
             g.Fill(full, shade);
         }
+        if (mode==Action::Measure) {
+            size_t index{};
+            for (const auto& guide : MeasurementGuides()) {
+                const D2D1_POINT_2F a{float(guide.start.x-pane.bounds.left),float(guide.start.y-pane.bounds.top)};
+                const D2D1_POINT_2F b{float(guide.end.x-pane.bounds.left),float(guide.end.y-pane.bounds.top)};
+                g.brush->SetColor(Accent);
+                g.draw->DrawLine(a,b,g.brush.Get(),2);
+                g.Round({a.x-3,a.y-3,a.x+3,a.y+3},3,Accent);
+                g.Round({b.x-3,b.y-3,b.x+3,b.y+3},3,Accent);
+                ++index;
+                if (!PtInRect(&pane.bounds,guide.end)) continue;
+                const auto len=std::lround(std::hypot(b.x-a.x,b.y-a.y));
+                const auto label=D2D1::RectF(b.x+7,b.y-12,b.x+118,b.y+12);
+                g.Round(label,5,Panel);
+                g.Label(std::to_wstring(index)+L"  "+std::to_wstring(len)+L" px",label);
+            }
+        }
         if (placed && mode != Action::Color) {
             for (const auto& [p, edge] : Handles(selected)) {
                 const float hx = float(p.x - pane.bounds.left), hy = float(p.y - pane.bounds.top);

@@ -85,21 +85,24 @@ struct PngFile final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDataObject> {
 struct Transfer {
     std::vector<BYTE> png;
     std::wstring name;
+    ComPtr<PngFile> File() {
+        auto file=Make<PngFile>();
+        if (!file) Check(E_OUTOFMEMORY);
+        file->png=std::move(png);
+        file->name=std::move(name);
+        return file;
+    }
     static DWORD WINAPI Run(void* data) {
         std::unique_ptr<Transfer> transfer(static_cast<Transfer*>(data));
         if (FAILED(OleInitialize(nullptr))) return 1;
-        {
-            auto file = Make<PngFile>();
+        try {
+            auto file=transfer->File();
             auto source = Make<DragSource>();
-            if (file && source) {
-                file->png = std::move(transfer->png);
-                file->name = std::move(transfer->name);
-                if (GetAsyncKeyState(VK_LBUTTON) < 0) {
-                    DWORD effect{};
-                    DoDragDrop(file.Get(),source.Get(),DROPEFFECT_COPY,&effect);
-                }
+            if (source && GetAsyncKeyState(VK_LBUTTON)<0) {
+                DWORD effect{};
+                DoDragDrop(file.Get(),source.Get(),DROPEFFECT_COPY,&effect);
             }
-        }
+        } catch (...) {}
         OleUninitialize();
         return 0;
     }
@@ -114,5 +117,22 @@ void BeginPngDrag(const Image& image, std::wstring name) {
         delete data;
         Check(HRESULT_FROM_WIN32(GetLastError()));
     }
+}
+void TestPngDrag(const Image& image,const std::wstring& name) {
+    const auto encoded=EncodePng(image);
+    const auto file=Transfer{encoded,name}.File();
+    struct Medium { STGMEDIUM value{}; ~Medium(){ ReleaseStgMedium(&value); } };
+    Medium description,content;
+    Check(file->GetData(&file->descriptor,&description.value));
+    const auto descriptor=static_cast<const FILEGROUPDESCRIPTORW*>(GlobalLock(description.value.hGlobal));
+    if (!descriptor) Check(E_FAIL);
+    const bool named=descriptor->cItems==1 && descriptor->fgd[0].cFileName==name &&
+        descriptor->fgd[0].nFileSizeLow==encoded.size() && !descriptor->fgd[0].nFileSizeHigh;
+    GlobalUnlock(description.value.hGlobal);
+    Check(file->GetData(&file->contents,&content.value));
+    std::vector<BYTE> bytes(encoded.size());
+    ULONG read{};
+    Check(content.value.pstm->Read(bytes.data(),ULONG(bytes.size()),&read));
+    if (!named || read!=encoded.size() || bytes!=encoded) Check(E_FAIL);
 }
 }

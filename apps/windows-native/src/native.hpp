@@ -8,6 +8,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <span>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -98,6 +100,12 @@ std::wstring ReadClipboardText(HWND owner);
 void ApplyEditorTopmost(bool enabled);
 void TestAddCapture(ID3D11Device* device,PCWSTR base,bool gif);
 void TestRound11Editor(unsigned control);
+void TestEditorWordRedaction();
+void TestEditorMarkClipboard();
+void TestEditorPreferences(bool dock);
+void TestEditorKeyboardLayout();
+void TestEditorHandoffs();
+void TestPinActions();
 void TestGifPreferences(PCWSTR base,unsigned control);
 void TestEditorPaste(HWND owner);
 void TestEditorTopmostLive(PCWSTR base);
@@ -111,8 +119,11 @@ struct CaptureCommand {
 struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; };
 UINT MonitorDpi(HMONITOR monitor,bool physical=false);
 void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end);
+struct MeasurementGuide { POINT start,end; std::wstring report; };
+std::span<const MeasurementGuide> MeasurementGuides();
 void TestMeasurement(ID3D11Device* device,bool contrast);
 void TestMeasurementCopy(HWND owner);
+void TestMeasurementGuides();
 void TestScreenshotScale(ID3D11Device* device,PCWSTR base,bool settings);
 void TestScreenshotCursor(ID3D11Device* device,PCWSTR base);
 Selection Select(Desktop& desktop, Action mode,RECT initial={});
@@ -127,6 +138,11 @@ void TestMixedDpiGeometry(ID3D11Device* device);
 void TestSelectorEdges();
 void TestSelectorActions();
 void Edit(Image image);
+enum class QuickEdit { Annotate, Backdrop, Resize };
+HWND EditCardImage(Image image,QuickEdit mode,std::function<void(Image)> onApply);
+void TestApplyCardEditor(HWND window,QuickEdit mode);
+void TestCardEditorReturn(QuickEdit mode);
+void TestCardFocusedKeys();
 HWND OpenImageFile(const wchar_t* path, bool show=true);
 int RunFileEditor(const wchar_t* path);
 bool EditMediaFile(const wchar_t* path, bool standalone);
@@ -148,6 +164,7 @@ void TestVideoEdit(const wchar_t* source);
 void TestRecordedMp4(PCWSTR path);
 void TestVideoTrim(PCWSTR source);
 void TestVideoRange(bool estimate);
+void TestMediaPlayback(PCWSTR path,bool gif);
 void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size);
 void TestEditorTools(ID3D11Device* device);
 void TestDrawingPreference(PCWSTR base,unsigned control);
@@ -185,9 +202,11 @@ void FinishScreenshot(HWND owner,Image image,unsigned then=0,HWND foreground=nul
 void ApplyCaptureOverride(struct NativeSettings& settings,unsigned then);
 void RecordingCard(Image preview,const std::wstring& path);
 void BeginPngDrag(const Image& image, std::wstring name);
+void TestPngDrag(const Image& image,const std::wstring& name);
 inline constexpr UINT TrayActionMessage = WM_APP + 3;
 void PresentColor(Image image, HWND owner);
-void SaveFlatImage(HWND owner, const Image& image, bool webp = false);
+using SaveDialogHook=UINT_PTR (CALLBACK*)(HWND,UINT,WPARAM,LPARAM);
+void SaveFlatImage(HWND owner,const Image& image,bool webp=false,SaveDialogHook hook=nullptr);
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area);
 void TestCaptureActions();
 void TestFilenameTemplate(PCWSTR base);

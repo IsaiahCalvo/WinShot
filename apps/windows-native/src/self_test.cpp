@@ -708,6 +708,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-015",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,4,Action::Color); }},
         {"CFG-016",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,16); }); }},
         {"MSR-002",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,16); }); }},
+        {"MSR-003",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestMeasurementGuides); }},
         {"CAP-015",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,15); }); }},
         {"CAP-030",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,30); }); }},
         {"CFG-017",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,false); }},
@@ -722,8 +723,13 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-096",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,11,Action::TogglePins); }},
         {"CFG-097",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,12,Action::ClosePins); }},
         {"PIN-004",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinVisibility); }},
+        {"PIN-006",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinActions,true); }},
         {"QAC-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSaveAs(report); },true); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
+        {"QAC-007",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestCardEditorReturn(QuickEdit::Backdrop);}); }},
+        {"QAC-009",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestCardEditorReturn(QuickEdit::Resize);}); }},
+        {"QAC-019",[](ID3D11Device* device,PCWSTR){ QuickAccessPlacementProof(device); }},
+        {"QAC-020",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardFocusedKeys); }},
         {"CFG-081",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSave(report); },true); }},
         {"CFG-033",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,33); }},
         {"CFG-083",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,83); }},
@@ -753,6 +759,31 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"EDT-046",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(46); }); }},
         {"EDT-047",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(47); }); }},
         {"EDT-049",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(49); }); }},
+        {"EDT-004",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,4); }},
+        {"EDT-015",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,15); }},
+        {"EDT-019",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,19); }},
+        {"EDT-020",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,20); }},
+        {"EDT-021",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,21); }},
+        {"EDT-022",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,22); }},
+        {"EDT-023",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,23); }},
+        {"EDT-024",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,24); }},
+        {"EDT-025",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,25); }},
+        {"EDT-030",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestEditorWordRedaction); }},
+        {"EDT-042",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,42); }},
+        {"EDT-043",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,43); }},
+        {"EDT-048",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,48); }},
+        {"EDT-050",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,50); }},
+        {"EDT-051",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,51); }},
+        {"EDT-055",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestEditorMarkClipboard); }},
+        {"EDT-057",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,57); }},
+        {"EDT-058",[](ID3D11Device* device,PCWSTR){ Round12EditorProof(device,58); }},
+        {"EDT-062",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestEditorPreferences(false);}); }},
+        {"EDT-063",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestEditorPreferences(true);}); }},
+        {"EDT-064",[](ID3D11Device* device,PCWSTR){
+            Round12EditorProof(device,64);
+            OnTestDesktop(TestEditorKeyboardLayout,true);
+        }},
+        {"EDT-068",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestEditorHandoffs,true); }},
         {"CLR-009",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestRound11Editor(109); }); }},
         {"EDT-069",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestEditorTopmostLive(report); }); }},
         {"EDT-038",[](ID3D11Device* device,PCWSTR report){ TestAddCapture(device,report,false); }},
@@ -800,10 +831,12 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     };
     for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
     struct WindowCheck { const char* id; unsigned control; Result result{}; };
-    WindowCheck cardChecks[]{{"QAC-001",1},{"QAC-008",8},{"QAC-012",12},{"QAC-021",21}};
+    WindowCheck cardChecks[]{{"QAC-001",1},{"QAC-008",8},{"QAC-012",12},{"QAC-021",21},
+        {"VID-001",101},{"GIF-001",102}};
     for (auto& item : cardChecks) item.result.Run([&] {
         Check(recording.error);
-        OnTestDesktop([&] { TestCardEditing(report,video,item.control); });
+        if (item.control>=101) OnTestDesktop([&] { TestMediaPlayback(item.control==101 ? video : report,item.control==102); });
+        else OnTestDesktop([&] { TestCardEditing(report,video,item.control); });
     });
     WindowCheck windowChecks[]{{"CFG-066",66},{"CFG-067",67},{"CFG-071",71},{"CFG-073",73},
         {"SET-005",105},{"SET-006",106},{"REC-024",124}};

@@ -36,7 +36,12 @@ void RenderVisualProof(const wchar_t* directory, bool settingsOnly) {
         WriteLocalFile(path.c_str(), bytes.data(), bytes.size());
     };
     save(L"editor.png", EditorVisual(gpu.Get()));
+    for (unsigned id : {4u,15u,19u,20u,21u,22u,23u,24u,25u,42u,43u,48u,50u,51u,57u,58u,64u}) {
+        const auto file=L"editor-"+std::to_wstring(id)+L".png";
+        save(file.c_str(),Round12EditorProof(gpu.Get(),id));
+    }
     save(L"quick-access.png", CardVisual(gpu.Get(), false));
+    save(L"quick-access-placement.png", QuickAccessPlacementProof(gpu.Get()));
     save(L"color-picker.png", CardVisual(gpu.Get(), true));
     save(L"recording-hud.png", RecorderVisual(gpu.Get()));
     save(L"settings.png", SettingsVisual(gpu.Get()));

@@ -154,10 +154,12 @@ foreach ($file in @($diagnostics, $recording)) {
 }
 $selfTest = Start-NativeProcess $binary.FullName "--self-test ""$diagnostics"" ""$recording""" $artifactDir
 try {
-    if (!$selfTest.WaitForExit(90000)) {
+    # Live conformance checks run before the measured startup and idle trials.
+    # Their timeout does not change the startup sample count, idle period or encode workload.
+    if (!$selfTest.WaitForExit(180000)) {
         $selfTest.Kill()
         $selfTest.WaitForExit()
-        throw 'Native self-test exceeded 90 seconds.'
+        throw 'Native self-test exceeded 180 seconds.'
     }
     $selfTestExit = $selfTest.ExitCode
 } finally { $selfTest.Dispose() }

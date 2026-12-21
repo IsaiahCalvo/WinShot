@@ -10,6 +10,7 @@ UINT MonitorDpi(HMONITOR monitor,bool physical) {
     return SUCCEEDED(GetDpiForMonitor(monitor,physical ? MDT_RAW_DPI : MDT_EFFECTIVE_DPI,&x,&y)) && x ? x : 96;
 }
 namespace {
+thread_local std::vector<MeasurementGuide> guides;
 enum Unit { Pixels,Dips,Points,Inches,Millimeters,Centimeters };
 std::array<std::wstring,3> Distance(POINT a,POINT b,Unit unit,double dpi) {
     const auto x=std::abs(double(a.x)-b.x), y=std::abs(double(a.y)-b.y);
@@ -66,29 +67,73 @@ std::wstring MeasurementReport(const Desktop& desktop,POINT start,POINT end) {
     }
     return report;
 }
+void UpdateGuideDialog(HWND dialog,const std::vector<MeasurementGuide>& entries,size_t selected,bool refresh) {
+    if (refresh) {
+        SendDlgItemMessageW(dialog,IDC_MEASUREMENT_GUIDES,LB_RESETCONTENT,0,0);
+        for (size_t i=0;i<entries.size();++i) {
+            const auto& guide=entries[i];
+            const auto distances=Distance(guide.start,guide.end,Pixels,96);
+            wchar_t row[128]{};
+            swprintf_s(row,L"%zu.  (%ld, %ld) to (%ld, %ld)     %ls",i+1,guide.start.x,guide.start.y,
+                guide.end.x,guide.end.y,distances[2].c_str());
+            SendDlgItemMessageW(dialog,IDC_MEASUREMENT_GUIDES,LB_ADDSTRING,0,LPARAM(row));
+        }
+        SendDlgItemMessageW(dialog,IDC_MEASUREMENT_GUIDES,LB_SETCURSEL,selected,0);
+    }
+    const auto valid=selected<entries.size();
+    SetDlgItemTextW(dialog,IDC_MEASUREMENT_TEXT,valid ? entries[selected].report.c_str() : L"");
+    EnableWindow(GetDlgItem(dialog,IDC_MEASUREMENT_COPY),valid);
+    EnableWindow(GetDlgItem(dialog,IDC_MEASUREMENT_REMOVE),valid);
+    EnableWindow(GetDlgItem(dialog,IDC_MEASUREMENT_UP),valid && selected>0);
+    EnableWindow(GetDlgItem(dialog,IDC_MEASUREMENT_DOWN),valid && selected+1<entries.size());
+    EnableWindow(GetDlgItem(dialog,IDC_MEASUREMENT_CLEAR),!entries.empty());
+}
 INT_PTR CALLBACK MeasurementDialog(HWND dialog,UINT message,WPARAM wparam,LPARAM lparam) {
     if (message==WM_INITDIALOG) {
         SetWindowLongPtrW(dialog,DWLP_USER,lparam);
-        SetDlgItemTextW(dialog,IDC_MEASUREMENT_TEXT,reinterpret_cast<PCWSTR>(lparam));
+        const auto& entries=*reinterpret_cast<const std::vector<MeasurementGuide>*>(lparam);
+        UpdateGuideDialog(dialog,entries,entries.size()-1,true);
         return TRUE;
     }
     if (message!=WM_COMMAND) return FALSE;
-    if (LOWORD(wparam)==IDC_MEASUREMENT_COPY) {
-        const auto report=reinterpret_cast<PCWSTR>(GetWindowLongPtrW(dialog,DWLP_USER));
-        try { CopyText(dialog,report); }
-        catch (...) { MessageBeep(MB_ICONERROR); }
+    if (LOWORD(wparam)==IDCANCEL) { EndDialog(dialog,0); return TRUE; }
+    auto& entries=*reinterpret_cast<std::vector<MeasurementGuide>*>(GetWindowLongPtrW(dialog,DWLP_USER));
+    auto selected=size_t(SendDlgItemMessageW(dialog,IDC_MEASUREMENT_GUIDES,LB_GETCURSEL,0,0));
+    const auto id=LOWORD(wparam);
+    if (id==IDC_MEASUREMENT_GUIDES && HIWORD(wparam)==LBN_SELCHANGE) {
+        UpdateGuideDialog(dialog,entries,selected,false);
         return TRUE;
     }
-    if (LOWORD(wparam)==IDCANCEL) { EndDialog(dialog,0); return TRUE; }
-    return FALSE;
+    if (id==IDC_MEASUREMENT_CLEAR) entries.clear();
+    else if (selected>=entries.size()) return FALSE;
+    else if (id==IDC_MEASUREMENT_COPY) {
+        try { CopyText(dialog,entries[selected].report); }
+        catch (...) { MessageBeep(MB_ICONERROR); }
+        return TRUE;
+    } else if (id==IDC_MEASUREMENT_UP && selected>0) {
+        std::swap(entries[selected],entries[selected-1]);
+        --selected;
+    } else if (id==IDC_MEASUREMENT_DOWN && selected+1<entries.size()) {
+        std::swap(entries[selected],entries[selected+1]);
+        ++selected;
+    } else if (id==IDC_MEASUREMENT_REMOVE) {
+        entries.erase(entries.begin()+selected);
+        selected=std::min(selected,entries.size()-1);
+    } else return FALSE;
+    UpdateGuideDialog(dialog,entries,selected,true);
+    return TRUE;
 }
 }
+std::span<const MeasurementGuide> MeasurementGuides() { return guides; }
 void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end) {
-    const auto report=MeasurementReport(desktop,start,end);
-    DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_MEASUREMENT),owner,MeasurementDialog,LPARAM(report.c_str()));
+    auto report=MeasurementReport(desktop,start,end);
+    if (guides.size()==32) guides.erase(guides.begin());
+    guides.push_back({start,end,std::move(report)});
+    DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_MEASUREMENT),owner,MeasurementDialog,LPARAM(&guides));
 }
 void TestMeasurementCopy(HWND owner) {
     constexpr PCWSTR report=L"12 px    5 px    13 px\r\nWCAG 21.00:1    APCA Lc +106.04";
+    std::vector<MeasurementGuide> entries{{{0,0},{12,5},report}};
     static thread_local HWND found;
     found=nullptr;
     const auto hook=SetWindowsHookExW(WH_CALLWNDPROCRET,[](int code,WPARAM wp,LPARAM lp)->LRESULT {
@@ -105,8 +150,55 @@ void TestMeasurementCopy(HWND owner) {
     if (!hook) Check(E_FAIL);
     struct Unhook { HHOOK hook; ~Unhook() { UnhookWindowsHookEx(hook); } } unhook{hook};
     if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_MEASUREMENT),owner,
-        MeasurementDialog,LPARAM(report))!=0 || !found || IsWindow(found) ||
+        MeasurementDialog,LPARAM(&entries))!=0 || !found || IsWindow(found) ||
         ReadClipboardText(owner)!=report || !IsWindowEnabled(owner)) Check(E_FAIL);
+}
+void TestMeasurementGuides() {
+    ComPtr<ID3D11Device> device;
+    Check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr));
+    Desktop desktop;
+    Display display;
+    desktop.bounds=display.bounds={0,0,32,32};
+    display.device=device;
+    device->GetImmediateContext(&display.context);
+    display.snapshot=Texture(device.Get(),32,32,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_SHADER_RESOURCE);
+    std::array<uint32_t,32*32> pixels{};
+    pixels.fill(0xFFFFFFFF);
+    display.context->UpdateSubresource(display.snapshot.Get(),0,nullptr,pixels.data(),32*4,0);
+    desktop.displays.push_back(std::move(display));
+    static thread_local int phase;
+    static thread_local bool verified;
+    phase=0;
+    verified=false;
+    guides.clear();
+    const auto hook=SetWindowsHookExW(WH_CALLWNDPROCRET,[](int code,WPARAM wp,LPARAM lp)->LRESULT {
+        const auto call=reinterpret_cast<const CWPRETSTRUCT*>(lp);
+        if (code==HC_ACTION && call->message==WM_INITDIALOG && GetDlgItem(call->hwnd,IDC_MEASUREMENT_GUIDES)) {
+            if (phase==1) {
+                SendMessageW(call->hwnd,WM_COMMAND,IDC_MEASUREMENT_UP,0);
+                wchar_t row[128]{},report[512]{};
+                SendDlgItemMessageW(call->hwnd,IDC_MEASUREMENT_GUIDES,LB_GETTEXT,0,LPARAM(row));
+                GetDlgItemTextW(call->hwnd,IDC_MEASUREMENT_TEXT,report,DWORD(std::size(report)));
+                verified=std::wstring_view(row).find(L"(2, 2) to (8, 10)")!=std::wstring_view::npos &&
+                    std::wstring_view(report).find(L"6 px    8 px    10 px")!=std::wstring_view::npos;
+            }
+            if (phase==2) SendMessageW(call->hwnd,WM_COMMAND,IDC_MEASUREMENT_CLEAR,0);
+            PostMessageW(call->hwnd,WM_COMMAND,IDCANCEL,0);
+        }
+        return CallNextHookEx(nullptr,code,wp,lp);
+    },nullptr,GetCurrentThreadId());
+    if (!hook) Check(E_FAIL);
+    struct Unhook { HHOOK hook; ~Unhook() { UnhookWindowsHookEx(hook); guides.clear(); } } unhook{hook};
+    ShowMeasurement(nullptr,desktop,{0,0},{3,4});
+    if (MeasurementGuides().size()!=1 || MeasurementGuides()[0].end.y!=4) Check(E_INVALIDARG);
+    ++phase;
+    ShowMeasurement(nullptr,desktop,{2,2},{8,10});
+    if (!verified || MeasurementGuides().size()!=2 || MeasurementGuides()[0].end.y!=10 ||
+        MeasurementGuides()[1].end.y!=4) Check(E_BOUNDS);
+    ++phase;
+    ShowMeasurement(nullptr,desktop,{0,0},{5,12});
+    if (!MeasurementGuides().empty()) Check(E_UNEXPECTED);
 }
 void TestMeasurement(ID3D11Device* device,bool contrast) {
     if (!contrast) {

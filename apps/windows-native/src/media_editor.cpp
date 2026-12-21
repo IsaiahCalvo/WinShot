@@ -72,6 +72,20 @@ struct MediaWindow {
         UpdateStatus();
         InvalidateRect(window, nullptr, FALSE);
     }
+    UINT PlaybackDelay() const {
+        return gif ? std::max(20u,gif->Delay(UINT(cursor))*10) : 100u;
+    }
+    void SetPlaying(bool enabled) {
+        playing=enabled;
+        SetWindowTextW(GetDlgItem(window,PlayId),playing ? L"Pause" : L"Play");
+        if (playing) SetTimer(window,1,PlaybackDelay(),nullptr);
+        else KillTimer(window,1);
+    }
+    void Seek(int value) {
+        cursor=std::clamp(value,0,max);
+        Read();
+        if (playing) SetTimer(window,1,PlaybackDelay(),nullptr);
+    }
 };
 
 HWND Control(HWND owner, const wchar_t* kind, const wchar_t* text, DWORD style,
@@ -204,13 +218,7 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             case Save: Export(*editor); break;
             case FramePng: SaveFlatImage(window,editor->preview); break;
             case CancelId: DestroyWindow(window); break;
-            case PlayId: {
-                editor->playing=!editor->playing;
-                SetWindowTextW(GetDlgItem(window,PlayId),editor->playing ? L"Pause" : L"Play");
-                if (editor->playing) SetTimer(window,1,editor->gif ? 83 : 100,nullptr);
-                else KillTimer(window,1);
-                break;
-            }
+            case PlayId: editor->SetPlaying(!editor->playing); break;
             }
             return 0;
         case WM_CTLCOLORSTATIC:
@@ -223,10 +231,10 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         case WM_TIMER:
-            if (wp==1) {
-                if (editor->cursor>=editor->last) editor->cursor=editor->first;
-                else editor->cursor=std::min(editor->last,editor->cursor+(editor->gif ? 1 : 100));
-                editor->Read();
+            if (wp==1 && editor->playing) {
+                const auto next=editor->cursor>=editor->last ? editor->first :
+                    std::min(editor->last,editor->cursor+(editor->gif ? 1 : 100));
+                editor->Seek(next);
             }
             return 0;
         case WM_KEYDOWN: {
@@ -241,10 +249,10 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             case 'O': action=End; break;
             case 'S': if (ctrl && editor->gif) action=Save; break;
             case 'E': if (ctrl && !editor->gif) action=shift ? FramePng : Save; break;
-            case VK_LEFT: editor->cursor=std::max(0,editor->cursor-step); editor->Read(); return 0;
-            case VK_RIGHT: editor->cursor=std::min(editor->max,editor->cursor+step); editor->Read(); return 0;
-            case VK_HOME: editor->cursor=0; editor->Read(); return 0;
-            case VK_END: editor->cursor=editor->max; editor->Read(); return 0;
+            case VK_LEFT: editor->Seek(editor->cursor-step); return 0;
+            case VK_RIGHT: editor->Seek(editor->cursor+step); return 0;
+            case VK_HOME: editor->Seek(0); return 0;
+            case VK_END: editor->Seek(editor->max); return 0;
             }
             if (action) SendMessageW(window,WM_COMMAND,action,0);
             return 0;
@@ -255,13 +263,13 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             const POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
             if (!PtInRect(&bar,p)) break;
             SetFocus(window);
+            if (editor->playing) editor->SetPlaying(false);
             editor->trimDrag=3;
             if (abs(p.x-PositionX(bar,editor->first,editor->max))<=8) editor->trimDrag=1;
             else if (abs(p.x-PositionX(bar,editor->last,editor->max))<=8) editor->trimDrag=2;
             SetCapture(window);
             if (editor->trimDrag==3) {
-                editor->cursor=PositionAt(bar,p.x,editor->max);
-                editor->Read();
+                editor->Seek(PositionAt(bar,p.x,editor->max));
             }
             return 0;
         }
@@ -275,7 +283,7 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 else editor->cursor=value;
                 editor->UpdateStatus();
                 if (message==WM_LBUTTONUP) {
-                    editor->cursor=std::clamp(editor->cursor,editor->first,editor->last);
+                    if (editor->trimDrag!=3) editor->cursor=std::clamp(editor->cursor,editor->first,editor->last);
                     editor->trimDrag=0; ReleaseCapture(); editor->Read();
                 } else InvalidateRect(window,nullptr,FALSE);
             }
@@ -413,5 +421,65 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
         }
     }
     return true;
+}
+void TestMediaPlayback(PCWSTR name,bool gif) {
+    const std::wstring file=gif ? std::wstring(name)+L".playback.gif" : name;
+    struct Cleanup { PCWSTR path; ~Cleanup(){ if (path) DeleteFileW(path); } } cleanup{gif ? file.c_str() : nullptr};
+    if (gif) {
+        std::array<Image,3> frames;
+        for (unsigned i=0;i<frames.size();++i) {
+            frames[i]={20,16,std::vector<BYTE>(20*16*4,255)};
+            for (size_t p=0;p<frames[i].pixels.size();p+=4)
+                for (unsigned c=0;c<3;++c) frames[i].pixels[p+c]=i==c ? 252 : 6;
+        }
+        SaveGifFrames(file.c_str(),3,12,[&](UINT i)->const Image& { return frames.at(i); });
+    }
+    if (!EditMediaFile(file.c_str(),false)) Check(E_FAIL);
+    HWND window{};
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL {
+        wchar_t name[64]{};
+        if (GetClassNameW(hwnd,name,DWORD(std::size(name))) && std::wstring_view(name)==MediaClass) {
+            *reinterpret_cast<HWND*>(data)=hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    },LPARAM(&window));
+    if (!window) Check(E_FAIL);
+    struct CloseWindow { HWND window; ~CloseWindow(){ DestroyWindow(window); } } close{window};
+    const auto editor=reinterpret_cast<MediaWindow*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    const auto first=editor->preview.pixels;
+    const auto delay=editor->PlaybackDelay();
+    SendMessageW(window,WM_COMMAND,PlayId,0);
+    if (!editor->playing) Check(E_FAIL);
+    MSG msg{};
+    const auto limit=GetTickCount64()+1500;
+    while (GetTickCount64()<limit && !editor->cursor) {
+        MsgWaitForMultipleObjects(0,nullptr,FALSE,40,QS_TIMER);
+        while (PeekMessageW(&msg,window,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&msg);
+    }
+    if (!editor->cursor || editor->preview.pixels==first) Check(E_FAIL);
+    if (gif) {
+        const auto durations=std::array{editor->gif->Delay(0),editor->gif->Delay(1),editor->gif->Delay(2)};
+        if (std::ranges::min(durations)==std::ranges::max(durations) || delay!=10*durations[0] ||
+            editor->PlaybackDelay()!=10*durations[size_t(editor->cursor)]) Check(E_INVALIDARG);
+    }
+    SendMessageW(window,WM_COMMAND,PlayId,0);
+    const auto paused=editor->cursor;
+    SendMessageW(window,WM_TIMER,1,0);
+    if (editor->playing || editor->cursor!=paused) Check(E_FAIL);
+    RECT client{};
+    GetClientRect(window,&client);
+    const auto bar=Timeline(client);
+    const int mid=(bar.left+bar.right)/2;
+    SendMessageW(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(mid,bar.top+15));
+    SendMessageW(window,WM_LBUTTONUP,0,MAKELPARAM(mid,bar.top+15));
+    const int position=PositionAt(bar,mid,editor->max);
+    if (editor->cursor!=position || !position || position>=editor->max) Check(E_BOUNDS);
+    const auto sought=gif ? editor->gif->Frame(position) : VideoFrame(file.c_str(),editor->Time(position));
+    if (editor->preview.pixels!=sought.pixels) Check(E_FAIL);
+    SendMessageW(window,WM_KEYDOWN,VK_END,0);
+    if (editor->cursor!=editor->max || editor->preview.pixels==first) Check(E_FAIL);
+    SendMessageW(window,WM_KEYDOWN,VK_HOME,0);
+    if (editor->cursor || editor->preview.pixels!=first) Check(E_FAIL);
 }
 }

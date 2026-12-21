@@ -92,7 +92,9 @@ Image RenderPixels(Graphics& g, ID3D11Device* device, UINT width, UINT height, P
 }
 Image VisualFixture(ID3D11Device* device);
 Image EditorVisual(ID3D11Device* device);
+Image Round12EditorProof(ID3D11Device* device,unsigned check);
 Image CardVisual(ID3D11Device* device, bool color);
+Image QuickAccessPlacementProof(ID3D11Device* device);
 Image RecorderVisual(ID3D11Device* device);
 Image SettingsVisual(ID3D11Device* device,unsigned page=0);
 void RenderSettingsProof(ID3D11Device* device, PCWSTR directory);
