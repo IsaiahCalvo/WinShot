@@ -1,0 +1,128 @@
+import AppKit
+
+/// Owns the wait and AppKit state for one interactive capture step.
+@MainActor
+final class SelectorSession<Value> {
+    private var continuation: CheckedContinuation<Value, Never>?
+    private var panels: [NSWindow] = []
+    private var monitors: [Any] = []
+    private var timeout: Task<Void, Never>?
+    private var activationCheck: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var wasActive = false
+    private let cancelled: Value
+
+    init(cancelled: Value) { self.cancelled = cancelled }
+
+    func run(timeout limit: Duration = .seconds(120), keepOnFocusLoss: Bool = false,
+             present: () -> [NSWindow]) async -> Value {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled, self.continuation == nil else {
+                    continuation.resume(returning: cancelled)
+                    return
+                }
+                self.continuation = continuation
+                wasActive = false
+                installMonitors(keepOnFocusLoss: keepOnFocusLoss)
+                NSApp.activate()
+                let windows = present()
+                guard self.continuation != nil else {
+                    windows.forEach { $0.dismissSurface() }
+                    return
+                }
+                panels = windows
+                guard !panels.isEmpty else { finish(cancelled); return }
+                wasActive = wasActive || NSApp.isActive
+                if !wasActive && !keepOnFocusLoss {
+                    activationCheck = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                        if NSApp.isActive { self?.wasActive = true }
+                        else { self?.cancel() }
+                    }
+                }
+                timeout = Task { [weak self] in
+                    do { try await Task.sleep(for: limit) } catch { return }
+                    self?.cancel()
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+    }
+
+    private func installMonitors(keepOnFocusLoss: Bool) {
+        if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            self?.cancel()
+            return nil
+        }) { monitors.append(local) }
+        // macOS delivers global key events only with Accessibility access.
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            guard event.keyCode == 53 else { return }
+            Task { @MainActor in self?.cancel() }
+        }) { monitors.append(global) }
+
+        observe(NSApplication.didChangeScreenParametersNotification) { $0.cancel() }
+        if !keepOnFocusLoss {
+            observe(NSApplication.didBecomeActiveNotification) { $0.wasActive = true }
+            observe(NSApplication.didResignActiveNotification) { if $0.wasActive { $0.cancel() } }
+        }
+    }
+
+    private func observe(_ name: Notification.Name, action: @escaping @MainActor (SelectorSession) -> Void) {
+        let observer = NotificationCenter.default.addObserver(forName: name, object: NSApp, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        }
+        observers.append(observer)
+    }
+
+    func cancel() { finish(cancelled) }
+
+    func finish(_ value: Value) {
+        guard let continuation else { return }
+        self.continuation = nil
+        timeout?.cancel()
+        timeout = nil
+        activationCheck?.cancel()
+        activationCheck = nil
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
+        for panel in panels {
+            (panel.contentView as? SelectorView)?.releaseFrame()
+            panel.dismissSurface()
+        }
+        panels.removeAll()
+        continuation.resume(returning: value)
+        IdleMemory.schedule()
+    }
+}
+
+extension NSWindow {
+    func dismissSurface() {
+        orderOut(nil)
+        initialFirstResponder = nil
+        makeFirstResponder(nil)
+        contentView?.layer?.contents = nil
+        contentView = nil
+        close()
+    }
+}
+
+/// AppKit can return from a launch or a close before freeing its draw buffers.
+@MainActor
+enum IdleMemory {
+    private static var settle: Task<Void, Never>?
+
+    static func schedule() {
+        settle?.cancel()
+        settle = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            settle = nil
+            guard NSApp?.windows.contains(where: \.isVisible) != true else { return }
+            _ = malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+}

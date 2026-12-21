@@ -15,13 +15,14 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private lazy var settings = store.load("settings.json", fallback: Settings())
     private let startup: StartupContext
     private var menuNeedsItems = true
-    private var active = false
+    private(set) var commandTask: Task<Void, Never>?
+    private var runningCapture = false
+    private var nextCommand: CommandRequest?
     private var quickAccess: QuickAccess?
     private var pins: Pins?
     private var colorPicker: ColorPickerPanel?
-    private var last: CGImage?
+    private var lastCapture: FileHandle?
     private var windows: [NSWindowController] = []
-    private var spareEditorWindow: AnnotationEditor.EditorWindow?
     private var recorder: ScreenRecorder?
     private var recordingGIF = false
     private var hud: NSPanel?
@@ -198,13 +199,29 @@ final class WinShotApp: NSObject, FeatureDelegate {
             finishRecord(discard: false, gif: recordingGIF)
             return
         }
-        guard !active else { NSSound.beep(); return }
-        active = true
-        Task {
-            defer { active = false }
-            do { try await act(request) }
-            catch is CancellationError {}
-            catch { report(error) }
+        if let commandTask, runningCapture {
+            nextCommand = request
+            commandTask.cancel()
+            return
+        }
+        guard commandTask == nil else { NSSound.beep(); return }
+        runningCapture = ![.settings, .history, .open, .clipboard, .restore, .pin].contains(request.command)
+        commandTask = Task {
+            defer {
+                commandTask = nil
+                IdleMemory.schedule()
+                if let next = nextCommand {
+                    nextCommand = nil
+                    run(next)
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                try await act(request)
+            } catch is CancellationError {
+            } catch {
+                if nextCommand == nil { Task { report(error) } }
+            }
         }
     }
 
@@ -229,11 +246,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
             showEditor(Project(source: image))
         case .restore:
             if quickAccess?.restore() == true { return }
-            if let last { showEditor(Project(source: last)) }
+            if let last = try readLastCapture() { showEditor(Project(source: last)) }
             else if let first = store.load("history.json", fallback: [HistoryItem]()).first { openFile(store.url(for: first)) }
             else { throw WinShotError.message("There is no recent capture.") }
         case .pin:
-            guard let last else { throw WinShotError.message("Take a screenshot before pinning it.") }
+            guard let last = try readLastCapture() else { throw WinShotError.message("Take a screenshot before pinning it.") }
             pin(last)
         case .exit: break
         default: try await capture(request)
@@ -265,11 +282,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let isTimer = command == .timer || command == .regionTimer
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { try await countdown(min(60, max(1, delay))) }
+        try Task.checkCancellation()
         let actions = request.actions ?? settings.after
         try await CapturePermissions.ScreenAccess.perform(
             preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
             capture: { try await captureScreen(request, actions: actions, delay: delay) },
-            recover: CapturePermissions.showScreenRecovery
+            recover: { Task { CapturePermissions.showScreenRecovery() } }
         )
     }
 
@@ -307,6 +325,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             guard !windows.isEmpty else { throw WinShotError.message("No windows are available to capture.") }
             let picked = await FrozenOverlay().pick(try await ScreenCapture.freeze(content, hideIcons: hideIcons), windows: windows, windowOnly: true,
                                                    preferences: settings.selector ?? .standard)
+            try Task.checkCancellation()
             if case .window(let id) = picked {
                 guard let window = content.windows.first(where: { $0.windowID == id }) else {
                     throw WinShotError.message("The selected window is no longer available.")
@@ -327,7 +346,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 try deliverScreenshot(image, scale: CGFloat(filter.pointPixelScale), actions: actions, foreground: foreground)
             }
         case .display, .recordDisplay:
-            let display = try ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
+            let display = try await ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
                                                    title: command == .display ? "Capture Display" : "Record Display")
             let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
             if command == .display {
@@ -353,36 +372,46 @@ final class WinShotApp: NSObject, FeatureDelegate {
             }
             let isRecording = command == .record || command == .gif
             let showsCursor = cursor && [.region, .allInOne].contains(command)
-            let displays = try await freezeScreens(content, hideIcons: hideIcons, cursor: showsCursor)
+            var displays = try await freezeScreens(content, hideIcons: hideIcons, cursor: showsCursor)
+            let geometry = displays.map { (id: $0.id, size: $0.size, frame: $0.screen.frame, pixelScale: $0.pixelScale) }
             let overlay = FrozenOverlay()
             let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
             let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets,
                                                allInOne: command == .allInOne, preferences: settings.selector ?? .standard,
                                                previousRegion: isRecording ? settings.previousRecordingRegion : settings.previousRegion,
-                                               restoreRegion: isRecording && settings.rememberRecordingSelection == true)
+                                               restoreRegion: isRecording && settings.rememberRecordingSelection == true,
+                                               command: command)
+            displays.removeAll()
+            try Task.checkCancellation()
             switch selection {
             case .cancelled, .window: return
             case .action(let next):
                 var action = request
                 action.command = next
                 try await capture(action)
-            case .color(let color, _): offerColor(color)
+            case .color(let color): offerColor(color)
             case .region(let region, let image, let mode):
-                let command = mode ?? command
+                settings.previousRegion = region
+                persist()
+                if (mode ?? command) == .ocr { recognize(image) }
+                else if let frame = geometry.first(where: { $0.id == region.displayID }) {
+                    try deliverScreenshot(image, scale: frame.pixelScale, actions: actions, foreground: foreground)
+                }
+            case .area(let region, let command):
                 if command == .measure {
-                    putString(ScreenMeasurement(width: image.width, height: image.height).readout)
+                    putString(ScreenMeasurement(width: Int(region.pixels.width), height: Int(region.pixels.height)).readout)
                     return
                 }
                 settings.previousRegion = region
                 persist()
-                guard let frame = displays.first(where: { $0.id == region.displayID }),
+                guard let frame = geometry.first(where: { $0.id == region.displayID }),
                       let display = content.displays.first(where: { $0.displayID == frame.id }) else { return }
                 let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
                 let rect = region.sourceRect(imageSize: frame.size, displaySize: filter.contentRect.size)
                 switch command {
-                case .ocr: recognize(image)
                 case .regionTimer:
                     try await countdown(min(60, max(1, delay ?? settings.timer)))
+                    try Task.checkCancellation()
                     if !hideIcons, !cursor, let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
                         try deliverScreenshot(image, scale: frame.pixelScale, actions: actions, foreground: foreground)
                         return
@@ -395,7 +424,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     let image = try await screenshot(currentFilter, rect: rect, cursor: cursor)
                     try deliverScreenshot(image, scale: CGFloat(currentFilter.pointPixelScale), actions: actions, foreground: foreground)
                 case .record, .gif:
-                    let screen = frame.screen.frame
+                    let screen = frame.frame
                     let screenRegion = CGRect(x: screen.minX + rect.minX, y: screen.maxY - rect.maxY,
                                               width: rect.width, height: rect.height)
                     try await record(filter: filter, rect: rect, gif: command == .gif, screenRegion: screenRegion,
@@ -405,11 +434,10 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     let session = try await ScrollingCapture(filter: filter, pixels: region.pixels, rect: rect,
                                                    pointer: CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY),
                                                    direction: mode)
-                    if let stitched = await session.run() {
+                    if let stitched = try await session.run() {
                         try deliverScreenshot(stitched, scale: frame.pixelScale, actions: actions, kind: "scrolling", foreground: foreground)
                     }
-                default:
-                    try deliverScreenshot(image, scale: frame.pixelScale, actions: actions, foreground: foreground)
+                default: break
                 }
             }
         default: break
@@ -438,17 +466,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     func screenshot(_ filter: SCContentFilter, rect: CGRect? = nil, cursor: Bool? = nil) async throws -> CGImage {
         let cursor = cursor ?? (settings.screenshotCursor == true)
-        if !cursor { return try await ScreenCapture.snapshot(filter, rect: rect) }
-        let config = SCStreamConfiguration()
-        let size = rect?.size ?? filter.contentRect.size
-        let scale = CGFloat(filter.pointPixelScale)
-        config.width = max(1, Int((size.width * scale).rounded()))
-        config.height = max(1, Int((size.height * scale).rounded()))
-        if let rect { config.sourceRect = rect }
-        config.showsCursor = true
-        config.ignoreShadowsSingleWindow = true
-        config.captureResolution = .best
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        return try await ScreenCapture.snapshot(filter, rect: rect, showsCursor: cursor)
     }
 
     func countdown(_ seconds: Int) async throws {
@@ -456,7 +474,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let panel = RecordingPanel.countdown(label: text)
         panel.center()
         panel.orderFrontRegardless()
-        defer { panel.close() }
+        defer { panel.dismissSurface() }
         for left in stride(from: seconds, through: 1, by: -1) {
             text.stringValue = String(left)
             try await Task.sleep(for: .seconds(1))
@@ -470,7 +488,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let chooser = RecordingChoice(pixels: CGSize(width: rect.width * scale, height: rect.height * scale),
                                       defaults: settings.recording ?? .standard, preferGIF: gif,
                                       gifFPS: settings.gifFPS)
-        let (chosen, gif) = try chooser.run(near: screenRegion)
+        let (chosen, gif) = try await chooser.run(near: screenRegion)
         var options = chosen
         options.scaleHiDPI = settings.recording?.scaleHiDPI
         if options.microphone {
@@ -479,6 +497,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if options.camera {
             guard await CapturePermissions.ensure(.camera) else { throw CancellationError() }
         }
+        try Task.checkCancellation()
         try await startRecord(filter: filter, rect: rect, options: options, gif: gif)
         if let selection, settings.rememberRecordingSelection == true {
             settings.previousRecordingRegion = selection
@@ -570,8 +589,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
     func endRecord(discard: Bool, gif: Bool) async throws {
         guard let recorder, !stoppingRecord else { return }
         stoppingRecord = true
-        defer { self.recorder = nil; stoppingRecord = false; menuNeedsItems = true }
-        hud?.close()
+        defer {
+            self.recorder = nil
+            stoppingRecord = false
+            menuNeedsItems = true
+            IdleMemory.schedule()
+        }
+        hud?.dismissSurface()
         hud = nil
         recorder.endShortcutMonitor()
         try await recorder.stop(discard: discard)
@@ -599,12 +623,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
             quick.show(frame, preferences: settings.quickAccess ?? .standard, mediaURL: url, exportFolder: settings.saveFolder,
-                       copy: { [weak self] in self?.copyRecording(url) },
-                       save: { [weak self] in self?.saveRecording(url) },
-                       edit: { [weak self] in
+                       restoreImage: nil, copy: { [weak self] _ in self?.copyRecording(url) },
+                       save: { [weak self] _ in self?.saveRecording(url) },
+                       edit: { [weak self] _ in
                            guard let self else { return }
                            show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, gifFPS: settings.gifFPS, report: report))
-                       }, pin: { [weak self] in self?.pin(frame) }, text: { [weak self] in self?.recognize(frame) })
+                       }, pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) })
         }
     }
 
@@ -653,34 +677,58 @@ final class WinShotApp: NSObject, FeatureDelegate {
     func deliver(_ image: CGImage, actions override: Set<AfterCapture>? = nil, kind: String? = nil, foreground: CaptureForeground = .desktop) {
         let actions = override ?? settings.after
         let savePNG = actions.contains(.save) && (settings.imageExportFormat ?? .png) == .png
-        last = image
+        lastCapture = nil
         if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
         menuNeedsItems = true
-        if settings.keepHistory || actions.contains(.copy) || savePNG {
-            do {
-                let png = try FastPNGEncoder.capturePNG(image)
-                if settings.keepHistory {
-                    do {
-                        try store.addToHistory("png", limit: settings.historyLimit, kind: kind,
-                                               retentionDays: settings.historyRetentionDays) { try png.write(to: $0, options: .atomic) }
-                    }
-                    catch { report(error) }
-                }
-                if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
-                if savePNG { try saveImageData(png, kind: kind, foreground: foreground) }
+        do {
+            let png = try FastPNGEncoder.capturePNG(image)
+            lastCapture = try? Self.spoolLastCapture(png)
+            if settings.keepHistory {
+                do {
+                    try store.addToHistory("png", limit: settings.historyLimit, kind: kind,
+                                           retentionDays: settings.historyRetentionDays) { try png.write(to: $0, options: .atomic) }
+                } catch { report(error) }
             }
-            catch { report(error) }
-        }
+            if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
+            if savePNG { try saveImageData(png, kind: kind, foreground: foreground) }
+        } catch { report(error) }
         if actions.contains(.save), !savePNG { save(image, kind: kind, foreground: foreground) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
-            quick.show(image, preferences: settings.quickAccess ?? .standard, exportFolder: settings.saveFolder, copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image, kind: kind, foreground: foreground) },
-                       edit: { [weak self] in self?.showEditor(Project(source: image)) }, pin: { [weak self] in self?.pin(image) },
-                       text: { [weak self] in self?.recognize(image) })
+            quick.show(image, preferences: settings.quickAccess ?? .standard, exportFolder: settings.saveFolder,
+                       restoreImage: lastCapture, copy: { [weak self] in self?.copy($0) },
+                       save: { [weak self] in self?.save($0, kind: kind, foreground: foreground) },
+                       edit: { [weak self] in self?.showEditor(Project(source: $0)) },
+                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) })
         }
+        IdleMemory.schedule()
+    }
+
+    static func spoolLastCapture(_ png: Data) throws -> FileHandle {
+        // Keep Restore and Pin available even with history off. The OS removes the
+        // unlinked file when this handle closes, including after a crash.
+        var name = FileManager.default.temporaryDirectory.appendingPathComponent("WinShot-last-XXXXXX").path.utf8CString
+        return try name.withUnsafeMutableBufferPointer { path in
+            let descriptor = mkstemp(path.baseAddress!)
+            guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            guard unlink(path.baseAddress!) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            try handle.write(contentsOf: png)
+            return handle
+        }
+    }
+
+    private func readLastCapture() throws -> CGImage? {
+        guard let lastCapture else { return nil }
+        return try Self.readCapture(lastCapture)
+    }
+
+    static func readCapture(_ handle: FileHandle) throws -> CGImage? {
+        try handle.seek(toOffset: 0)
+        return try handle.readToEnd().flatMap { Images.decode($0) }
     }
 
     private func copy(_ image: CGImage) {
@@ -768,6 +816,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             [weak self] in self?.run(CommandRequest(.color))
         }
         colorPicker = picker
+        if let window = picker.window { observeClose(window) }
         picker.window?.makeKeyAndOrderFront(nil)
     }
 
@@ -798,7 +847,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                     loaded.withLockUnchecked { $0 = (project, timings) }
                 }
                 DispatchQueue.global(qos: .userInitiated).async(execute: load)
-                let window = takeEditorWindow(url: url, profile: profile)
+                let window = AnnotationEditor.makeWindow(url: url, profile: profile)
                 load.wait()
                 let (project, timings) = loaded.withLockUnchecked { $0! }
                 for (phase, stamp) in timings { profile?.mark(phase, at: stamp) }
@@ -813,48 +862,47 @@ final class WinShotApp: NSObject, FeatureDelegate {
         } catch { report(error) }
     }
 
-    private func takeEditorWindow(url: URL?, profile: EditorProfile?) -> AnnotationEditor.EditorWindow {
-        guard let window = spareEditorWindow else { return AnnotationEditor.makeWindow(url: url, profile: profile) }
-        spareEditorWindow = nil
-        profile?.mark("window_begin")
-        window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
-        profile?.mark("window_created")
-        return window
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+        if colorPicker?.window === window { colorPicker = nil }
+        windows.removeAll { $0.window === window }
+        // Allow AppKit to finish dispatching the close before detaching its view.
+        DispatchQueue.main.async {
+            guard !window.isVisible else { return }
+            window.initialFirstResponder = nil
+            window.makeFirstResponder(nil)
+            (window as? AnnotationEditor.EditorWindow)?.scroller.documentView = nil
+            window.contentView?.layer?.contents = nil
+            window.contentView = nil
+        }
+        IdleMemory.schedule()
     }
 
-    @objc private func editorWillClose(_ notification: Notification) {
-        guard let closing = notification.object as? NSWindow else { return }
-        if !windows.contains(where: { $0 is AnnotationEditor && $0.window !== closing && $0.window?.isVisible == true }) {
-            spareEditorWindow = nil
-        }
+    private func observeClose(_ window: NSWindow) {
+        NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
+                                               name: NSWindow.willCloseNotification, object: window)
     }
 
     private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil, profile: EditorProfile? = nil) {
-        let window = window ?? takeEditorWindow(url: url, profile: profile)
+        let window = window ?? AnnotationEditor.makeWindow(url: url, profile: profile)
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       inverseArrow: settings.inverseArrow ?? false, smoothPencil: settings.smoothPencil ?? true,
                                       saveFolder: settings.saveFolder,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
-        windows.removeAll { $0.window?.isVisible != true }
         windows.append(editor)
-        NotificationCenter.default.addObserver(self, selector: #selector(editorWillClose(_:)),
-                                               name: NSWindow.willCloseNotification, object: window)
+        observeClose(window)
         window.makeKeyAndOrderFront(nil)
         profile?.mark("window_ordered")
         editor.displayCanvas()
         if !NSApp.isActive { NSApp.activate() }
-        // Prepare one empty window after the current editor has had a chance to paint.
-        DispatchQueue.main.async { [weak self, weak window] in
-            guard let self, window?.isVisible == true, spareEditorWindow == nil else { return }
-            spareEditorWindow = AnnotationEditor.makeWindow(prepared: true)
-        }
     }
 
     private func show(_ controller: NSWindowController) {
-        windows.removeAll { $0.window?.isVisible != true }
         windows.append(controller)
-        NSApp.activate(ignoringOtherApps: true)
+        if let window = controller.window { observeClose(window) }
+        NSApp.activate()
         controller.showWindow(nil)
     }
 

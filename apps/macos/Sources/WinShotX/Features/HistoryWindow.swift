@@ -3,7 +3,7 @@ import AVFoundation
 import ImageIO
 
 @MainActor
-final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate {
+final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate, NSWindowDelegate {
     private let store: LocalStore
     private let exportFolder: URL?
     private let open: (URL) -> Void
@@ -32,6 +32,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
+        window.delegate = self
         setup(window)
     }
 
@@ -265,7 +266,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         guard let item = selection.first else { return }
         let url = store.url(for: item)
         guard let image = NSImage(contentsOf: url) else {
-            if activate { open(url) } else { previewPanel?.orderOut(nil) }
+            if activate { open(url) } else { previewPanel?.close() }
             return
         }
         let size = image.size
@@ -274,6 +275,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let panel = previewPanel ?? NSPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
                                             backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
+        panel.delegate = self
         panel.setContentSize(rect.size)
         panel.title = Self.label(item)
         let preview = NSImageView(image: image)
@@ -284,6 +286,19 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         if activate { panel.makeKeyAndOrderFront(nil) }
     }
     private var previewPanel: NSPanel?
+
+    func windowWillClose(_ notification: Notification) {
+        if let previewPanel, notification.object as? NSWindow === previewPanel {
+            (previewPanel.contentView as? NSImageView)?.image = nil
+            previewPanel.contentView?.layer?.contents = nil
+            previewPanel.contentView = nil
+            self.previewPanel = nil
+            IdleMemory.schedule()
+        } else {
+            previewPanel?.close()
+            thumbnails.removeAllObjects()
+        }
+    }
 
     private func copySelection() {
         if selectMode { copyFiles(selection) } else { copy(selection) }
