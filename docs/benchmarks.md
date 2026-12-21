@@ -4,6 +4,16 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 8
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | The accepted Round 7 checkpoint holds at 102/102 contract checks. The integrated workspace passes 129/129 release tests and validates 86/86 shared fixtures. |
+| Dell XPS, native Windows | 100/380 contract checks, including 57/57 deterministic fixtures, and 148/148 Rust-linked self-tests on the integrated build. The Round 8 benchmark uses 6.15 MiB of private memory at idle and encodes the 4K60 H.264/AAC fixture at 75.46 fps including MP4 finalization. |
+| MacBook Pro M3, native macOS | 156/380 contract checks, including 52/57 deterministic fixtures, and 188/189 XCTests. The warm editor draws in 2.03 ms from receipt and appears on screen in 85.83 ms from request. The signed bundle uses 2,254,515 logical bytes and 2,265,088 allocated bytes. |
+
+[Windows benchmark results](../evals/candidates/windows-native-v8.json) · [MacBook Pro M3 results](../evals/candidates/macos-rust-linked.json)
+
 ### Round 7
 
 | Build | Verified result |

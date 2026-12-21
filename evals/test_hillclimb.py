@@ -182,10 +182,10 @@ class HillClimb(unittest.TestCase):
         inputs = self.inputs()
         score = scorecard.scorecard_data(scorecard.read(scorecard.CONTRACT), inputs, {}, False)
         observations = score["candidate_observations"]
-        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "178")
-        self.assertEqual(observations["macos"]["xctests_total"]["value_exact"], "178")
-        self.assertEqual(observations["macos"]["expanded_size"]["value_exact"], "2221267")
-        self.assertEqual(observations["macos"]["allocated_size"]["value_exact"], "2232320")
+        self.assertEqual(observations["macos"]["xctests_passed"]["value_exact"], "188")
+        self.assertEqual(observations["macos"]["xctests_total"]["value_exact"], "189")
+        self.assertEqual(observations["macos"]["expanded_size"]["value_exact"], "2254515")
+        self.assertEqual(observations["macos"]["allocated_size"]["value_exact"], "2265088")
         self.assertEqual(observations["macos"]["shared_fixtures_passed"]["value_exact"], "86")
         self.assertEqual(observations["macos"]["rust_release_tests_passed"]["value_exact"], "117")
         self.assertNotIn("fresh_full_1080p_median", observations["macos"])
@@ -209,11 +209,17 @@ class HillClimb(unittest.TestCase):
         mapped = sum(feature["status"] == "pass" for feature in rust["features"].values())
         self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
-        native_mapped = sum(feature["status"] == "pass" for feature in windows.get("features", {}).values())
-        self.assertEqual(native_mapped, 79)
-        for platform, passed, required in [("rust", 102, 102), ("macos", 138, 380), ("windows", 79, 380)]:
+        native_mapped = sum(feature["status"] == "pass" for feature in windows["features"].values())
+        self.assertEqual(native_mapped, 100)
+        for platform, passed, required in [("rust", 102, 102), ("macos", 156, 380), ("windows", 100, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
+        for platform, expected in [("windows", 57), ("macos", 52)]:
+            fixtures = sum(
+                row["status"] == "pass" and row["eval_type"] == scorecard.FIXTURE
+                for row in inputs[0][platform]["features"].values()
+            )
+            self.assertEqual(fixtures, expected)
         comparison = inputs[0]["windows-native-v8"]
         self.assertFalse(comparison.get("features"))
         self.assertEqual(observations["windows-native-v8"]["self_test_passed_rust_linked"]["value_exact"], "106")
@@ -234,9 +240,9 @@ class HillClimb(unittest.TestCase):
         comparisons = score["live_comparisons"]
         m4 = score["versions"]["candidate"]["macos-m4-matched"]
         for peer, build, metric, ratio, status in [
-            ("cleanshot-x", "candidate", "expanded_size", 34.64, "pass"),
-            ("cleanshot-x", "candidate", "allocated_size", 34.65, "pass"),
-            ("cleanshot-x", "candidate", "idle_footprint", 18.37, "pass"),
+            ("cleanshot-x", "candidate", "expanded_size", 34.13, "pass"),
+            ("cleanshot-x", "candidate", "allocated_size", 34.14, "pass"),
+            ("cleanshot-x", "candidate", "idle_footprint", 18.19, "pass"),
             ("shottr", m4, "expanded_size", 3.47, "below-target"),
             ("shottr", m4, "executable_size", 54.12, "pass"),
             ("shottr", m4, "idle_footprint", 5.15, "below-target"),

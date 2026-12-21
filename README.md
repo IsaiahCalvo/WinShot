@@ -19,6 +19,8 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Build | Measured result |
 | --- | --- |
+| Native Windows Round 8, Dell XPS | 100/380 contract checks, including 57/57 deterministic fixtures, and 148/148 Rust-linked self-tests on the integrated build. The Round 8 benchmark uses 6.15 MiB of private memory at idle and encodes the 4K60 H.264/AAC fixture at 75.46 fps. |
+| macOS Round 8, M3 | 156/380 contract checks, including 52/57 deterministic fixtures, and 188/189 XCTests. The warm editor takes 2.03 ms from receipt to draw and 85.83 ms from request to on-screen display. |
 | WinShot X 2.0.0, Dell XPS | 1.37 MiB Rust-linked EXE with the WinShot icon. The Dell passes 117/117 Rust-linked checks, 71/71 standalone checks, 119/119 Rust release tests, and 86/86 shared fixtures. |
 | WinShot X Settings v2, MacBook Pro | The Mac handoff reports 11.13 MiB idle memory, 0.000020% idle CPU, and 152/152 Swift tests. |
 | Windows desktop v1.7.0 | 64.388 MiB portable ZIP and 63.333 MiB MSIX. The native tray is ready in a median of 152.21 ms. The desktop suite passes 4,029 tests with 2 skipped. |
@@ -27,7 +29,7 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 | Shared Rust core, Round 7 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and scroll stitching drops from 2.283 to 1.301 ms. The stripped Windows DLL is 581,120 bytes. |
 | macOS Round 7, M4 | The adaptive-PNG benchmark uses 50 timed pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. ARM64 Rust passes 117/117 tests. |
 
-Round 7 figures describe development builds. The release scorecard remains blocked on full app conformance and scrolling quality, among other checks. [Benchmark methods and limits](docs/benchmarks.md)
+Round 8 retains the accepted shared Rust checkpoint at 102/102 contract checks. These figures describe development builds. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md)
 
 ### Same-machine macOS comparisons
 
@@ -57,7 +59,12 @@ Round 7 figures describe development builds. The release scorecard remains block
 - **Quick-actions overlay** — every capture pops a floating thumbnail bottom-right
   with Copy / Save / Edit / Pin / OCR.
 - **Annotation editor** — arrow, line, rectangle, ellipse, freehand, highlighter,
-  text, blur, numbered steps, crop; undo/redo; exports at source resolution.
+  text, numbered steps, crop, undo and redo, and exports at source resolution.
+- **Shottr-style conceal and erase tools** in the Windows WPF and Native editors
+  and on macOS. **Blur** softens a region with eight strength settings. **Blur
+  Text** blurs recognized text. **Pixelate** obscures a region with blocks, and
+  **Blackout** covers it with solid black. **Erase** fills a selection using the
+  surrounding image. **Erase Text** fills only the recognized text areas.
 - **Pin to screen** — float any capture always-on-top; wheel to resize,
   Ctrl+wheel for opacity, double-click to close.
 - **Screen recording** — `Ctrl+Shift+3`, MP4 (H.264, optional mic) or GIF;

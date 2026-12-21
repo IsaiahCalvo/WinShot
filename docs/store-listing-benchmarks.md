@@ -46,6 +46,14 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 8 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks at the accepted Round 7 checkpoint, with 86/86 shared fixtures on the integrated tree. |
+| Dell XPS native Windows | 100/380 contract checks, including 57/57 deterministic fixtures, and 148/148 Rust-linked self-tests on the integrated build. The Round 8 benchmark records 6.15 MiB of private memory at idle and 75.46 fps for 4K60 H.264/AAC encoding. |
+| MacBook Pro M3 | 156/380 contract checks, including 52/57 deterministic fixtures, and 188/189 XCTests. The warm editor draws in 2.03 ms from receipt and appears on screen in 85.83 ms from request. |
+
 ### Hill-Climb Round 7 development benchmarks
 
 | Build | Recorded result |

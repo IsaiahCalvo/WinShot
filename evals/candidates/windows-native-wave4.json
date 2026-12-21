@@ -5404,124 +5404,120 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "evals/candidates/windows-native-wave4.json#/builds/round7-track-a-rust-linked/self_test/checks/HIS-001"
+    },
+    "CAP-022": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/overlay_dcomp.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-022"
+    },
+    "CAP-023": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/dxgi_capture.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-023"
+    },
+    "CLR-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CLR-007"
+    },
+    "EDT-033": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-033"
+    },
+    "EDT-035": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-035"
+    },
+    "EDT-036": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-036"
+    },
+    "EDT-052": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-052"
+    },
+    "EDT-053": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-053"
+    },
+    "EDT-054": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-054"
+    },
+    "EDT-056": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-056"
+    },
+    "GIF-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-003"
+    },
+    "GIF-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-008"
+    },
+    "MSR-001": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-001"
+    },
+    "MSR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-004"
+    },
+    "OCR-004": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-004"
+    },
+    "OCR-005": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-005"
+    },
+    "OS-010": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-010"
+    },
+    "OS-011": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-011"
+    },
+    "SET-008": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/SET-008"
+    },
+    "VID-003": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-003"
+    },
+    "VID-007": {
+      "status": "pass",
+      "eval_type": "deterministic-fixture",
+      "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-007"
     }
   },
   "round8_conformance": {
-    "status": "verified-pending-scorecard-integration",
     "base_passed": 79,
     "verified_with_round8": 100,
     "required": 380,
-    "features": {
-      "CAP-022": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/overlay_dcomp.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-022"
-      },
-      "CAP-023": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/dxgi_capture.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CAP-023"
-      },
-      "CLR-007": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/CLR-007"
-      },
-      "EDT-033": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-033"
-      },
-      "EDT-035": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-035"
-      },
-      "EDT-036": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-036"
-      },
-      "EDT-052": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-052"
-      },
-      "EDT-053": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-053"
-      },
-      "EDT-054": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-054"
-      },
-      "EDT-056": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/editor_d2d.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/EDT-056"
-      },
-      "GIF-003": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-003"
-      },
-      "GIF-008": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/gif_file.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/GIF-008"
-      },
-      "MSR-001": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-001"
-      },
-      "MSR-004": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/measurement.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/MSR-004"
-      },
-      "OCR-004": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-004"
-      },
-      "OCR-005": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/ocr_winrt.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OCR-005"
-      },
-      "OS-010": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-010"
-      },
-      "OS-011": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/tray_host.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/OS-011"
-      },
-      "SET-008": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/capture_actions.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/SET-008"
-      },
-      "VID-003": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-003"
-      },
-      "VID-007": {
-        "status": "pass",
-        "eval_type": "deterministic-fixture",
-        "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-007"
-      }
-    },
     "settings_native_ini_checks": [
       "CFG-014",
       "CFG-022"
-    ],
-    "integration_note": "The shared regression suite pins the accepted Windows snapshot at 79 features. Promote the Round 8 rows with the shared regression expectations at integration."
+    ]
   }
 }
