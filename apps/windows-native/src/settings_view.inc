@@ -181,16 +181,16 @@ Image SettingsPixels(Dialog& d) {
                 else text(L"Always saves",rect(746,y-12,120,24),middle.Get(),ui::Muted);
             }
         } else if (d.page==Shortcuts) {
-            constexpr unsigned order[]{0,1,7,5,6,9,2,3,4,8,10,11,12};
+            constexpr unsigned order[]{0,1,7,5,6,9,13,2,3,4,8,10,11,12,14};
             constexpr PCWSTR titles[]{L"Capture",L"Recording",L"Tools"};
-            constexpr float tops[]{116,350,436}, bottoms[]{338,424,656};
+            constexpr float tops[]{103,324,390}, bottoms[]{317,383,658};
             unsigned occurrence{};
             for (unsigned group=0;group<3;++group) {
                 card(tops[group],bottoms[group],titles[group]);
-                const auto count=group==0 ? 6u : group==1 ? 1u : 6u;
+                const auto count=group==1 ? 1u : 7u;
                 for (unsigned j=0;j<count;++j) {
                     const auto i=order[occurrence++];
-                    const auto y=tops[group]+56+float(j)*29;
+                    const auto y=tops[group]+49+float(j)*27;
                     const auto area=rect(584,y-14,229,28);
                     text(Fields[i],rect(252,y-14,269,28));
                     const bool conflict=d.Conflict(i);
@@ -217,7 +217,7 @@ Image SettingsPixels(Dialog& d) {
                 }
             }
         } else if (d.page==QuickAccessPage) {
-            card(116,552,L"Card position and size",L"Click a corner on the display or use the buttons.");
+            card(116,576,L"Card position and size",L"Click a corner on the display or use the buttons.");
             const auto monitor=rect(254,193,272,170);
             g.Round(monitor,12,ui::Color(0x14171D));
             ui::Outline(g,monitor,12,ui::Color(0x656A76));
@@ -252,15 +252,15 @@ Image SettingsPixels(Dialog& d) {
             if (thumb>SliderBox.left) g.Round({SliderBox.left,399,thumb,404},2.5f,ui::Accent);
             g.Round(rect(thumb-8,394,16,16),8,ui::Ink);
             click(SliderBox,[&v]{v.quickScale=v.quickScale>=150 ? 75 : v.quickScale+5;});
-            line(426);
-            row(L"Auto-dismiss the card",450,v.quickDismiss!=0,[&v]{v.quickDismiss^=1;});
-            choices(L"Dismiss after",488,580,72,v.quickDismissSeconds,{L"3 sec",L"5 sec",L"8 sec",L"15 sec"},
-                {3,5,8,15});
-            row(L"Save images directly to the capture folder",526,v.quickSaveImmediately!=0,[&v]{v.quickSaveImmediately^=1;});
-            card(552,654,L"Capture history");
-            row(L"Keep capture history",599,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
-            line(618);
-            choices(L"History retention",638,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
+            line(420);
+            choices(L"Display",437,651,112,v.quickActiveDisplay,{L"Primary",L"Active"});
+            row(L"Auto-dismiss the card",468,v.quickDismiss!=0,[&v]{v.quickDismiss^=1;});
+            choices(L"Dismiss after",498,580,72,v.quickDismissSeconds,{L"3 sec",L"5 sec",L"8 sec",L"15 sec"},{3,5,8,15});
+            choices(L"On auto-dismiss",528,596,92,v.quickDismissAction,{L"Close",L"Save",L"Copy"});
+            row(L"Save images directly to the capture folder",558,v.quickSaveImmediately!=0,[&v]{v.quickSaveImmediately^=1;});
+            card(580,656,L"Capture history");
+            toggle(844,605,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
+            choices(L"History retention",637,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
         } else if (d.page==RecordingPage) {
             card(116,283,L"Video");
             const auto badge=rect(689,128,195,29);
@@ -272,18 +272,22 @@ Image SettingsPixels(Dialog& d) {
             choices(L"Quality",216,554,106,v.recordingQuality,{L"Standard",L"Smaller",L"Higher"});
             line(234);
             choices(L"GIF frame rate",255,608,88,v.gifRate,{L"6 fps",L"12 fps",L"24 fps"},{1,0,2});
-            card(297,420,L"Audio");
-            row(L"Microphone",351,v.recordingInputs[0]!=0,[&v]{v.recordingInputs[0]^=1;});
-            line(369);
-            row(L"System audio",391,v.recordingInputs[1]!=0,[&v]{v.recordingInputs[1]^=1;});
-            card(434,642,L"Camera and overlays");
-            row(L"Webcam",490,v.recordingInputs[2]!=0,[&v]{v.recordingInputs[2]^=1;});
-            choices(L"Webcam position",526,458,102,v.cameraCorner,
+            card(293,384,L"Audio");
+            row(L"Microphone",337,v.recordingInputs[0]!=0,[&v]{v.recordingInputs[0]^=1;});
+            line(351);
+            row(L"System audio",367,v.recordingInputs[1]!=0,[&v]{v.recordingInputs[1]^=1;});
+            card(394,654,L"Camera and overlays");
+            row(L"Webcam",449,v.recordingInputs[2]!=0,[&v]{v.recordingInputs[2]^=1;});
+            choices(L"Webcam position",482,458,102,v.cameraCorner,
                 {Corners[0],Corners[1],Corners[2],Corners[3]});
-            line(546);
-            row(L"Show mouse clicks",567,v.recordingInputs[3]!=0,[&v]{v.recordingInputs[3]^=1;});
-            line(587);
-            row(L"Show keystrokes",609,v.recordingInputs[4]!=0,[&v]{v.recordingInputs[4]^=1;});
+            line(498);
+            row(L"Show mouse clicks",515,v.recordingInputs[3]!=0,[&v]{v.recordingInputs[3]^=1;});
+            line(531);
+            row(L"Show keystrokes",548,v.recordingInputs[4]!=0,[&v]{v.recordingInputs[4]^=1;});
+            line(564);
+            row(L"Show cursor in recording",581,v.recordingCursor!=0,[&v]{v.recordingCursor^=1;});
+            line(597);
+            row(L"Show elapsed time",614,v.recordingTimer!=0,[&v]{v.recordingTimer^=1;});
         } else if (d.page==Screenshots) {
             card(116,222,L"Image files");
             constexpr unsigned webp=unsigned(ImageFormat::WebP);
@@ -319,10 +323,13 @@ Image SettingsPixels(Dialog& d) {
                 const auto folder=PickFolder(d.window,L"Choose an export folder");
                 if (!folder.empty()) v.folder=folder;
             });
-            card(525,650,L"After capture");
-            row(L"Pin screenshots to the screen",579,v.screenshotPin!=0,[&v]{v.screenshotPin^=1;});
-            line(602);
-            row(L"Save high-DPI captures at 1x",624,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
+            card(517,656,L"After capture");
+            row(L"Pin screenshots to the screen",569,v.screenshotPin!=0,[&v]{v.screenshotPin^=1;});
+            line(581);
+            row(L"Save high-DPI captures at 1x",594,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
+            row(L"Include the cursor",618,v.screenshotCursor!=0,[&v]{v.screenshotCursor^=1;});
+            choices(L"Self-timer delay",643,580,72,v.selfTimerSeconds,
+                {L"1 sec",L"3 sec",L"5 sec",L"10 sec"},{1,3,5,10});
         } else if (d.page==Annotate) {
             card(116,293,L"Drawing");
             text(L"Default color",rect(252,161,380,33));
@@ -344,6 +351,9 @@ Image SettingsPixels(Dialog& d) {
             row(L"Sanitize shared images",418,v.sanitizedExport!=0,[&v]{v.sanitizedExport^=1;});
             text(L"Replace blurred or pixelated redactions with solid black when sharing.",
                 rect(252,431,602,20),caption.Get(),ui::Muted);
+            card(472,602,L"Input");
+            row(L"Smooth pencil strokes",526,v.smoothPen!=0,[&v]{v.smoothPen^=1;});
+            row(L"Reverse arrow direction",565,v.inverseArrow!=0,[&v]{v.inverseArrow^=1;});
         } else if (d.page==Advanced) {
             card(116,362,L"Region selection");
             choices(L"Crosshair mode",174,555,105,v.crosshairMode,{L"Hold Ctrl",L"Always",L"Never"});
@@ -376,6 +386,8 @@ Image SettingsPixels(Dialog& d) {
             row(L"Join OCR text into one line",483,v.ocrJoin!=0,[&v]{v.ocrJoin^=1;});
             line(505);
             row(L"Offer links from OCR text",527,v.ocrDetectLinks!=0,[&v]{v.ocrDetectLinks^=1;});
+            card(566,654,L"Measurement");
+            choices(L"Snap guides to edges",629,516,88,v.measureTolerance,{L"Off",L"Strong",L"Medium",L"Soft"});
         } else {
             const auto box=rect(232,116,672,456);
             g.Round(box,13,ui::Chrome);

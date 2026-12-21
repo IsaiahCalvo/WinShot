@@ -8,6 +8,7 @@
 #include <commdlg.h>
 #include <roapi.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <dwmapi.h>
 #include <wincodec.h>
 #include <algorithm>
@@ -31,7 +32,8 @@ std::array<std::wstring, 4> ColorRows(const Image& image) {
 namespace {
 constexpr wchar_t CardClass[] = L"WinShotX.Native.CaptureCard";
 constexpr UINT EditId = 10, CopyId = 11, PinId = 12, SaveId = 13, ColorId = 20;
-constexpr UINT SaveAsId = 14;
+constexpr UINT SaveAsId=50, RotateRightId=51, RotateLeftId=52, FlipHorizontalId=53,
+    FlipVerticalId=54, FitPreviewId=55, SaveAllId=56;
 void SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook=nullptr);
 void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook);
 
@@ -160,7 +162,8 @@ int CardHit(POINT p, bool color, size_t recent) {
     return 0;
 }
 Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, bool color,
-    const std::vector<DWORD>& recent, int active, bool hover,bool recording=false, SIZE size={}) {
+    const std::vector<DWORD>& recent, int active, bool hover,bool recording=false, SIZE size={},
+    bool fitPreview=false,unsigned count=0) {
     const auto copy = ui::Format(g,13);
     const auto mono = ui::Format(g,13,false,false,L"Consolas");
     const int w=color ? ColorWidth : CardWidth, h=color ? ColorHeight : CaptureHeight;
@@ -202,7 +205,8 @@ Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, boo
             return;
         }
         auto thumb = ImageBitmap(g,image);
-        const float scale = std::max(float(CardWidth)/image.width,float(CaptureHeight)/image.height);
+        const float horizontal=float(CardWidth)/image.width,vertical=float(CaptureHeight)/image.height;
+        const float scale=fitPreview ? std::min(horizontal,vertical) : std::max(horizontal,vertical);
         const float thumbWidth=image.width*scale, thumbHeight=image.height*scale;
         const D2D1_RECT_F dest{(CardWidth-thumbWidth)/2,(CaptureHeight-thumbHeight)/2,
             (CardWidth+thumbWidth)/2,(CaptureHeight+thumbHeight)/2};
@@ -231,6 +235,11 @@ Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, boo
                 } else ui::Glyph(g,button.icon,box,16,D2D1::ColorF(0xF7F9FC));
             }
         } else g.draw->DrawBitmap(thumb.Get(),dest);
+        if (count>1 && !hover) {
+            const D2D1_RECT_F badge{9,9,39,29};
+            g.Round(badge,9,ui::Canvas);
+            ui::Text(g,std::to_wstring(count),{14,9,39,29},copy.Get(),ui::Ink);
+        }
     });
 }
 
@@ -239,6 +248,25 @@ ui::RoundedPanel CardPanel(SIZE size, bool color) {
         float(size.cy)/(color ? ColorHeight : CaptureHeight));
     return {{0,0,size.cx,size.cy},11*scale};
 }
+std::vector<HWND>& OpenCaptures();
+void SaveCaptureStack(const std::wstring& folder);
+Image TransformCard(const Image& source,unsigned command) {
+    const bool rotate=command==RotateRightId || command==RotateLeftId;
+    Image result{rotate ? source.height : source.width,rotate ? source.width : source.height,
+        std::vector<BYTE>(source.pixels.size())};
+    for (UINT y=0;y<result.height;++y) for (UINT x=0;x<result.width;++x) {
+        UINT sx=x,sy=y;
+        switch (command) {
+            case RotateRightId: sx=y; sy=source.height-1-x; break;
+            case RotateLeftId: sx=source.width-1-y; sy=x; break;
+            case FlipHorizontalId: sx=source.width-1-x; break;
+            case FlipVerticalId: sy=source.height-1-y; break;
+        }
+        memcpy(result.pixels.data()+4*(size_t(y)*result.width+x),
+            source.pixels.data()+4*(size_t(sy)*source.width+sx),4);
+    }
+    return result;
+}
 struct Card {
     Image image;
     ui::LayeredWindow layer;
@@ -246,7 +274,9 @@ struct Card {
     std::wstring recording;
     ComPtr<ID3D11Device> device;
     Graphics graphics;
-    bool color{}, hover{};
+    bool color{}, hover{}, interacting{};
+    unsigned dismissAction{}, stackCount{};
+    bool fitPreview{};
     HWND owner{};
     HMONITOR monitor{};
     bool dragReady{};
@@ -259,16 +289,35 @@ struct Card {
         if (!size.cx) return;
         const auto panel=CardPanel(size,color);
         frame=ui::RoundFrame(PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),
-            active,hover,!recording.empty(),size),std::span(&panel,1),margin);
+            active,hover,!recording.empty(),size,fitPreview,stackCount),std::span(&panel,1),margin);
         layer.Present(window,frame,position);
     }
+    void AutoDismiss(HWND window);
     void Invoke(HWND window, int id) {
+        struct Interaction {
+            HWND window;
+            Card* card;
+            bool previous;
+            ~Interaction() {
+                if (reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA))==card)
+                    card->interacting=previous;
+            }
+        } interaction{window,this,std::exchange(interacting,true)};
         if (id == NewColorId) { const auto target=owner; DestroyWindow(window); PostMessageW(target,TrayActionMessage,WPARAM(Action::Color),0); }
         else if (id == ColorSettingsId) { const auto target=owner; DestroyWindow(window); PostMessageW(target,TrayActionMessage,WPARAM(Action::Settings),0); }
 #ifdef WINSHOT_USE_RUST_CORE
         else if (id==P3Id) { ImportP3(window,image); Refresh(window); }
 #endif
         else if (id == CloseId) DestroyWindow(window);
+        else if (id==FitPreviewId) { fitPreview=!fitPreview; hover=false; Refresh(window); }
+        else if (id==SaveAllId) {
+            const auto folder=PickFolder(window,L"Choose a folder for the Quick Access stack");
+            if (!folder.empty()) SaveCaptureStack(folder);
+        }
+        else if (recording.empty() && id>=RotateRightId && id<=FlipVerticalId) {
+            image=TransformCard(image,id);
+            Refresh(window);
+        }
         else if (!recording.empty()) {
             if (id==EditId) {
                 EditMediaFile(recording.c_str(),false);
@@ -338,6 +387,11 @@ void ArrangeCaptures(HMONITOR monitor) {
     const auto& windows=OpenCaptures();
     const auto corner=Settings().quickCorner;
     const bool bottom=(corner&2)!=0;
+    const auto belongs=[&](HWND window) {
+        const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        return card && card->monitor==monitor;
+    };
+    const auto count=unsigned(std::count_if(windows.begin(),windows.end(),belongs));
     int index=0, edge=bottom ? info.rcWork.bottom : info.rcWork.top;
     for (auto it=windows.rbegin(); it!=windows.rend(); ++it) {
         const auto window=*it;
@@ -349,7 +403,12 @@ void ArrangeCaptures(HMONITOR monitor) {
         const auto bounds=CaptureCardBounds(info.rcWork,dpi,corner,card->scale,edge);
         if (index>=5 || bounds.top<info.rcWork.top+margin || bounds.bottom>info.rcWork.bottom-margin) ShowWindow(window,SW_HIDE);
         else {
+            const auto previous=card->stackCount;
+            card->stackCount=index==0 ? count : 0;
+            const bool sameSize=card->size.cx==Width(bounds) && card->size.cy==Height(bounds) &&
+                card->margin==ui::ShadowMargin(dpi);
             PlaceCaptureCard(window,*card,bounds,dpi);
+            if (sameSize && previous!=card->stackCount) card->Refresh(window);
             ShowWindow(window,SW_SHOWNOACTIVATE);
         }
         const auto step=Height(bounds)+MulDiv(12,dpi,96);
@@ -391,9 +450,9 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp==DismissCardTimer && !card->hover && !card->dragReady) {
+            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->interacting) {
                 KillTimer(window,DismissCardTimer);
-                DestroyWindow(window);
+                card->AutoDismiss(window);
             }
             return 0;
         case WM_PAINT: {
@@ -424,17 +483,29 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 if (card->recording.empty()) {
                     AppendMenuW(menu,MF_STRING,PinId,L"Pin to the screen");
                     AppendMenuW(menu,MF_STRING,OcrId,L"Extract text");
+                    const auto transforms=CreatePopupMenu();
+                    AppendMenuW(transforms,MF_STRING,RotateRightId,L"Rotate right");
+                    AppendMenuW(transforms,MF_STRING,RotateLeftId,L"Rotate left");
+                    AppendMenuW(transforms,MF_STRING,FlipHorizontalId,L"Flip horizontally");
+                    AppendMenuW(transforms,MF_STRING,FlipVerticalId,L"Flip vertically");
+                    AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(transforms),L"Rotate or flip");
                 } else AppendMenuW(menu,MF_STRING,CopyId,L"Copy file");
+                AppendMenuW(menu,MF_STRING|(card->fitPreview ? MF_CHECKED : 0),FitPreviewId,L"Fit entire preview");
                 AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
                 if (card->recording.empty() && Settings().quickSaveImmediately && !Settings().folder.empty())
                     AppendMenuW(menu,MF_STRING,SaveId,L"Save to capture folder");
                 AppendMenuW(menu,MF_STRING,card->recording.empty() ? SaveAsId : SaveId,L"Save as\u2026");
+                if (OpenCaptures().size()>1) AppendMenuW(menu,MF_STRING,SaveAllId,L"Save all…");
                 AppendMenuW(menu,MF_STRING,CloseId,L"Close");
                 POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
                 ClientToScreen(window,&at);
+                card->interacting=true;
                 const auto id = TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,at.x,at.y,0,window,nullptr);
                 DestroyMenu(menu);
-                card->Invoke(window,id);
+                if (IsWindow(window)) {
+                    card->interacting=false;
+                    card->Invoke(window,id);
+                }
             }
             return 0;
         case WM_MOUSEMOVE: {
@@ -451,7 +522,10 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 ReleaseCapture();
                 SYSTEMTIME time{};
                 GetLocalTime(&time);
-                BeginPngDrag(card->image,CaptureFilename(Settings().name,L"capture",L".png",time));
+                card->interacting=true;
+                try { BeginPngDrag(card->image,CaptureFilename(Settings().name,L"capture",L".png",time)); }
+                catch (...) { if (IsWindow(window)) card->interacting=false; throw; }
+                if (IsWindow(window)) card->interacting=false;
             }
             return 0;
         }
@@ -504,14 +578,23 @@ HINSTANCE CardWindowClass() {
     return instance;
 }
 
-void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {}) {
+HMONITOR CardMonitor(bool active,HWND foreground,POINT pointer) {
+    if (!active) return MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY);
+    if (foreground) return MonitorFromWindow(foreground,MONITOR_DEFAULTTONEAREST);
+    return MonitorFromPoint(pointer,MONITOR_DEFAULTTONEAREST);
+}
+void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {}, HWND foreground=nullptr) {
     const auto instance = CardWindowClass();
     auto card = std::make_unique<Card>();
     card->image = std::move(image);
     card->recording=std::move(recording);
     card->color = color;
     card->owner = owner;
-    if (!color) card->scale=int(Settings().quickScale);
+    if (!color) {
+        card->scale=int(Settings().quickScale);
+        card->dismissAction=Settings().quickDismissAction;
+        card->fitPreview=card->image.height>2ull*card->image.width;
+    }
     if (card->color) {
         const auto& p = card->image.pixels;
         AddColor(RecentColors(), DWORD(p[2])<<16 | DWORD(p[1])<<8 | p[0]);
@@ -523,7 +606,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     POINT point{};
     GetCursorPos(&point);
     MONITORINFO monitor{sizeof(monitor)};
-    card->monitor=MonitorFromPoint(point,MONITOR_DEFAULTTONEAREST);
+    card->monitor=CardMonitor(color || Settings().quickActiveDisplay,foreground,point);
     if (!GetMonitorInfoW(card->monitor,&monitor))
         Check(HRESULT_FROM_WIN32(GetLastError()));
     const DWORD style = WS_POPUP;
@@ -662,6 +745,51 @@ static std::wstring SaveAfterCapture(HWND owner, const NativeSettings& settings,
     return chosen.folder.empty() ? std::wstring{} : ExportScreenshot(chosen,image,time,nullptr,foreground);
 }
 namespace {
+void SaveCaptureStack(const std::wstring& folder) {
+    auto settings=Settings();
+    settings.folder=folder;
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    for (const auto window : OpenCaptures()) {
+        const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if (!card) continue;
+        if (card->recording.empty()) {
+            RememberLocalFile(ExportScreenshot(settings,card->image,time));
+            continue;
+        }
+        const auto name=card->recording.substr(card->recording.find_last_of(L"\\/")+1);
+        const auto dot=name.find_last_of(L'.');
+        const auto stem=name.substr(0,dot);
+        const auto extension=dot==name.npos ? std::wstring{} : name.substr(dot);
+        for (unsigned index=1;;++index) {
+            const auto path=folder+L"\\"+CaptureCollisionName(stem,extension,index,false);
+            if (CopyFileW(card->recording.c_str(),path.c_str(),TRUE)) break;
+            const auto error=GetLastError();
+            if ((error!=ERROR_ALREADY_EXISTS && error!=ERROR_FILE_EXISTS) || index>=9999)
+                Check(HRESULT_FROM_WIN32(error));
+        }
+    }
+}
+void Card::AutoDismiss(HWND window) {
+    if (dismissAction==2) {
+        if (recording.empty()) CopyImage(window,image);
+        else CopyFileList(window,{recording});
+    } else if (dismissAction==1 && recording.empty()) {
+        auto settings=Settings();
+        if (settings.folder.empty()) {
+            PWSTR pictures{};
+            Check(SHGetKnownFolderPath(FOLDERID_Pictures,KF_FLAG_CREATE,nullptr,&pictures));
+            struct Free { PWSTR value; ~Free() { CoTaskMemFree(value); } } free{pictures};
+            settings.folder=std::wstring(pictures)+L"\\WinShot X";
+            if (!CreateDirectoryW(settings.folder.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+                Check(HRESULT_FROM_WIN32(GetLastError()));
+        }
+        SYSTEMTIME time{};
+        GetLocalTime(&time);
+        RememberLocalFile(ExportScreenshot(settings,image,time));
+    }
+    DestroyWindow(window);
+}
 void SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook) {
     const auto& settings=Settings();
     if (!settings.quickSaveImmediately || settings.folder.empty()) {
@@ -700,7 +828,7 @@ void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
     });
     run([&] { PinScreenshot(image,options.screenshotPin!=0); });
     if (options.screenshot[3]) run([&] { Edit(image); });
-    if (options.screenshot[0]) run([&] { QuickAccess(std::move(image)); });
+    if (options.screenshot[0]) run([&] { OpenCard(std::move(image),false,owner,{},foreground); });
     if (failed) MessageBoxW(owner,L"One or more after-capture actions could not finish.",L"WinShot X",MB_ICONWARNING);
 }
 void PresentColor(Image image, HWND owner) { OpenCard(std::move(image),true,owner); }
@@ -955,6 +1083,99 @@ void TestCaptureActions() {
     if (rows[0] != L"#FF0000" || rows[1] != L"rgb(255, 0, 0)" ||
         rows[2] != L"hsl(0, 100%, 50%)" || rows[3] != L"cmyk(0%, 100%, 100%, 0%)") Check(E_FAIL);
 }
+void TestCardEditing(PCWSTR base,PCWSTR recording,unsigned control) {
+    const Image image{3,2,{1,0,0,255,2,0,0,255,3,0,0,255,4,0,0,255,5,0,0,255,6,0,0,255}};
+    struct Windows {
+        ~Windows() { while (!OpenCaptures().empty()) DestroyWindow(OpenCaptures().back()); }
+    } windows;
+    QuickAccess(image);
+    const auto window=OpenCaptures().back();
+    const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    if (control==1) {
+        QuickAccess(image);
+        const auto top=OpenCaptures().back();
+        const auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(top,GWLP_USERDATA));
+        if (state->stackCount!=2 || card->stackCount!=0 || !IsWindowVisible(top)) Check(E_FAIL);
+        SendMessageW(top,WM_KEYDOWN,VK_TAB,0);
+        if (!state->active || !state->hover) Check(E_FAIL);
+        for (const auto scale : {75,100,150}) {
+            const SIZE size{MulDiv(CardWidth,scale,100),MulDiv(CaptureHeight,scale,100)};
+            const auto pixels=[&](int active,bool hover,unsigned stack) {
+                return PaintCardPixels(state->graphics,state->device.Get(),state->image,false,{},active,hover,
+                    false,size,false,stack);
+            };
+            const auto value=[&](const Image& pixels,int x,int y) {
+                return pixels.pixels[(size_t(MulDiv(y,scale,100))*pixels.width+MulDiv(x,scale,100))*4];
+            };
+            const auto thumbnail=pixels(0,false,1);
+            const auto stacked=pixels(0,false,2);
+            const auto focus=pixels(state->active,true,2);
+            const auto unfocused=pixels(0,true,2);
+            if (thumbnail.width!=UINT(size.cx) || value(thumbnail,10,19)==value(stacked,10,19) ||
+                focus.pixels==unfocused.pixels || focus.pixels==stacked.pixels) Check(E_FAIL);
+        }
+    } else if (control==8) {
+        const auto verify=[&](std::initializer_list<BYTE> expected,UINT width) {
+            if (card->image.width!=width || card->image.height!=6/width) Check(E_FAIL);
+            size_t i{};
+            for (const auto value : expected) {
+                if (card->image.pixels[i]!=value) Check(E_FAIL);
+                i+=4;
+            }
+        };
+        card->Invoke(window,RotateRightId); verify({4,1,5,2,6,3},2);
+        card->Invoke(window,RotateRightId); verify({6,5,4,3,2,1},3);
+        card->Invoke(window,RotateRightId); verify({3,6,2,5,1,4},2);
+        card->Invoke(window,RotateRightId); verify({1,2,3,4,5,6},3);
+        card->Invoke(window,RotateLeftId); verify({3,6,2,5,1,4},2);
+        card->Invoke(window,RotateRightId);
+        card->Invoke(window,FlipHorizontalId); verify({3,2,1,6,5,4},3);
+        card->Invoke(window,FlipVerticalId); verify({6,5,4,3,2,1},3);
+    } else if (control==21) {
+        Image tall{32,320,std::vector<BYTE>(32*320*4,255)};
+        for (unsigned y=0;y<tall.height;++y) for (unsigned x=0;x<tall.width;++x)
+            tall.pixels[(size_t(y)*tall.width+x)*4]=y<60 ? 15 : y>260 ? 240 : 130;
+        QuickAccess(tall);
+        const auto newest=OpenCaptures().back();
+        const auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(newest,GWLP_USERDATA));
+        const auto sample=[&](unsigned y) {
+            const auto pixels=PaintCardPixels(state->graphics,state->device.Get(),state->image,false,{},0,false,
+                false,{},state->fitPreview);
+            return pixels.pixels[(size_t(y)*pixels.width+96)*4];
+        };
+        if (!state->fitPreview || sample(5)!=15 || sample(114)!=240) Check(E_FAIL);
+        state->Invoke(newest,FitPreviewId);
+        if (state->fitPreview || sample(5)!=130 || sample(114)!=130 || state->image.pixels!=tall.pixels) Check(E_FAIL);
+    } else {
+        const auto folder=std::wstring(base)+L".save-stack";
+        if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+        const auto config=folder+L"\\settings.ini";
+        const auto first=folder+L"\\stack.png",second=folder+L"\\stack 2.png";
+        const auto media=folder+L"\\"+std::wstring(recording).substr(std::wstring(recording).find_last_of(L"\\/")+1);
+        struct Restore {
+            NativeSettings previous=Settings();
+            const std::wstring &folder,&config,&first,&second,&media;
+            ~Restore() {
+                Settings()=std::move(previous);
+                for (const auto* path : {&config,&first,&second,&media}) DeleteFileW(path->c_str());
+                RemoveDirectoryW(folder.c_str());
+            }
+        } restore{Settings(),folder,config,first,second,media};
+        auto options=DefaultSettings();
+        options.historyEnabled=0;
+        options.name=L"stack";
+        WriteSettingsFile(config,options);
+        Settings()=ReadSettingsFile(config);
+        auto secondImage=image;
+        secondImage.pixels[0]=201;
+        QuickAccess(secondImage);
+        RecordingCard(secondImage,recording);
+        SaveCaptureStack(folder);
+        if (DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
+            DecodeLocalImage(second.c_str()).pixels!=secondImage.pixels ||
+            InspectVideo(media.c_str()).width!=3840) Check(E_FAIL);
+    }
+}
 void TestCardPin() {
     const Image image{3,2,std::vector<BYTE>(24,0xff)};
     QuickAccess(image);
@@ -1011,6 +1232,56 @@ void TestCardSave(PCWSTR base) {
     SaveCardImage(owner.value,replacement);
     if (DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
         DecodeLocalImage(second.c_str()).pixels!=replacement.pixels) Check(E_FAIL);
+}
+void TestCombinedCaptureWindows(PCWSTR base,PCWSTR recording,bool still) {
+    const auto folder=std::wstring(base)+L".combined";
+    const auto ini=folder+L"\\settings.ini",output=folder+L"\\fixture.png";
+    if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Restore {
+        const std::wstring &folder,&ini,&output;
+        NativeSettings prior=Settings();
+        ~Restore() {
+            Settings()=std::move(prior);
+            DeleteFileW(output.c_str());
+            DeleteFileW(ini.c_str());
+            RemoveDirectoryW(folder.c_str());
+        }
+    } restore{folder,ini,output};
+    auto options=DefaultSettings();
+    options.folder=folder;
+    options.name=L"fixture";
+    options.historyEnabled=0;
+    options.screenshot={true,false,true,true};
+    options.screenshotPin=1;
+    options.recording={true,false,true,true};
+    WriteSettingsFile(ini,options);
+    Settings()=ReadSettingsFile(ini);
+    const Image image{2,1,{1,2,3,255,4,5,6,255}};
+    if (still) FinishScreenshot(nullptr,image);
+    else FinishRecording(nullptr,recording,recording);
+    struct Windows {
+        unsigned card{}, editor{}, pin{};
+        std::array<HWND,8> handles{};
+        unsigned count{};
+        ~Windows() { for (const auto window : handles) if (IsWindow(window)) DestroyWindow(window); }
+    } windows;
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM context)->BOOL {
+        if (!IsWindowVisible(window)) return TRUE;
+        wchar_t title[100]{};
+        GetWindowTextW(window,title,int(std::size(title)));
+        auto& count=*reinterpret_cast<Windows*>(context);
+        if (!wcscmp(title,L"Quick Access")) ++count.card;
+        else if (!wcscmp(title,L"WinShot X Editor") || !wcscmp(title,L"WinShot X Video Trimmer")) ++count.editor;
+        else if (!wcscmp(title,L"Pinned capture")) ++count.pin;
+        else return TRUE;
+        if (count.count<count.handles.size()) count.handles[count.count++]=window;
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&windows));
+    if (windows.card!=1 || windows.editor!=1 || windows.pin!=unsigned(still)) Check(E_FAIL);
+    if (still) {
+        TestPinnedImage(image);
+        if (DecodeLocalImage(output.c_str()).pixels!=image.pixels) Check(E_FAIL);
+    } else if (GetFileAttributesW(output.c_str())!=INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
 }
 void TestPostCaptureWindows(PCWSTR base,PCWSTR recording,unsigned control) {
     const auto ini=std::wstring(base)+L".post-capture.ini";
@@ -1089,6 +1360,66 @@ int TestCaptureClipboard(PCWSTR base,PCWSTR recording,unsigned control) {
         GlobalUnlock(data);
         if (!valid || !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG"))) Check(E_FAIL);
     };
+    if (control==14) {
+        const Image alpha{2,1,{64,128,192,128,4,5,6,255}};
+        CopyImage(owner,alpha);
+        const auto sequence=GetClipboardSequenceNumber();
+        const auto decoded=ReadClipboardImage(owner);
+        if (decoded.pixels!=std::vector<BYTE>{32,64,96,128,4,5,6,255} ||
+            GetClipboardSequenceNumber()!=sequence) Check(E_FAIL);
+        CopyFileList(owner,{recording});
+        verify(true);
+        return 0;
+    }
+    if (control==13) {
+        CopyText(owner,L"Plain text");
+        if (!ReadClipboardImage(owner).pixels.empty()) Check(E_FAIL);
+        CopyImage(owner,image);
+        const auto actual=ReadClipboardImage(owner);
+        if (actual.width!=image.width || actual.height!=image.height || actual.pixels!=image.pixels) Check(E_FAIL);
+        return 0;
+    }
+    if (control==79) {
+        const auto directory=std::wstring(base)+L".auto-dismiss";
+        const auto output=directory+L"\\fixture.png";
+        if (!CreateDirectoryW(directory.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+        struct Delete {
+            const std::wstring &directory,&output;
+            ~Delete() { DeleteFileW(output.c_str()); RemoveDirectoryW(directory.c_str()); }
+        } remove{directory,output};
+        auto options=DefaultSettings();
+        options.folder=directory;
+        options.name=L"fixture";
+        options.historyEnabled=0;
+        for (unsigned action=0;action<3;++action) {
+            options.quickDismissAction=action;
+            WriteSettingsFile(ini,options);
+            Settings()=ReadSettingsFile(ini);
+            if (Settings().quickDismissAction!=action) Check(E_FAIL);
+            auto card=std::make_unique<Card>();
+            card->image=image;
+            card->dismissAction=Settings().quickDismissAction;
+            const auto instance=CardWindowClass();
+            const auto window=CreateWindowExW(0,CardClass,L"",WS_POPUP,0,0,1,1,nullptr,nullptr,instance,nullptr);
+            if (!window) Check(E_FAIL);
+            const auto state=card.release();
+            SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));
+            const auto sequence=GetClipboardSequenceNumber();
+            state->interacting=true;
+            SendMessageW(window,WM_TIMER,DismissCardTimer,0);
+            if (!IsWindow(window) || GetClipboardSequenceNumber()!=sequence ||
+                GetFileAttributesW(output.c_str())!=INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
+            state->interacting=false;
+            SendMessageW(window,WM_TIMER,DismissCardTimer,0);
+            if (IsWindow(window) || (GetClipboardSequenceNumber()!=sequence)!=(action==2)) Check(E_FAIL);
+            if (action==2) verify(false);
+            if (action==1) {
+                if (DecodeLocalImage(output.c_str()).pixels!=image.pixels) Check(E_FAIL);
+                DeleteFileW(output.c_str());
+            } else if (GetFileAttributesW(output.c_str())!=INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
+        }
+        return 0;
+    }
     if (control==2) {
         for (const bool file : {false,true}) {
             const auto window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);

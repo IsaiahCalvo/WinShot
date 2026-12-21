@@ -200,8 +200,61 @@ static std::vector<std::uint8_t> EncodeWic(const Image& image,bool jpeg) {
     return result;
 }
 std::vector<std::uint8_t> EncodeJpeg(const Image& image) { return EncodeWic(image,true); }
-Image Desktop::Screenshot(RECT area,bool downscale) const {
+namespace {
+void CompositeCursor(Image& image,RECT crop,const CURSORINFO& cursor) {
+    if (!(cursor.flags&CURSOR_SHOWING) || !cursor.hCursor || image.pixels.empty()) return;
+    struct IconBitmaps {
+        ICONINFO info{};
+        ~IconBitmaps() { DeleteObject(info.hbmColor); DeleteObject(info.hbmMask); }
+    } icon;
+    if (!GetIconInfo(cursor.hCursor,&icon.info)) return;
+    BITMAP dimensions{};
+    const auto color=icon.info.hbmColor;
+    if (!GetObjectW(color ? color : icon.info.hbmMask,sizeof(dimensions),&dimensions)) return;
+    const LONG width=dimensions.bmWidth,height=dimensions.bmHeight/(color ? 1 : 2);
+    const LONG left=cursor.ptScreenPos.x-LONG(icon.info.xHotspot),top=cursor.ptScreenPos.y-LONG(icon.info.yHotspot);
+    RECT visible{};
+    const RECT bounds{left,top,left+width,top+height};
+    if (!IntersectRect(&visible,&bounds,&crop)) return;
+
+    struct Surface {
+        HDC dc=CreateCompatibleDC(nullptr);
+        HGDIOBJ bitmap{},previous{};
+        ~Surface() {
+            if (previous && previous!=HGDI_ERROR) SelectObject(dc,previous);
+            if (bitmap) DeleteObject(bitmap);
+            if (dc) DeleteDC(dc);
+        }
+    } surface;
+    if (!surface.dc) Check(E_OUTOFMEMORY);
+    const LONG w=Width(visible),h=Height(visible);
+    const BITMAPINFO info{{sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB},{}};
+    void* bits{};
+    surface.bitmap=CreateDIBSection(surface.dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    if (!surface.bitmap || !bits) Check(E_OUTOFMEMORY);
+    surface.previous=SelectObject(surface.dc,surface.bitmap);
+    if (!surface.previous || surface.previous==HGDI_ERROR) Check(E_FAIL);
+    const auto source=image.pixels.data()+4*(size_t(visible.top-crop.top)*image.width+visible.left-crop.left);
+    const auto buffer=static_cast<BYTE*>(bits);
+    for (LONG y=0;y<h;++y) memcpy(buffer+size_t(y)*w*4,source+size_t(y)*image.width*4,size_t(w)*4);
+    if (!DrawIconEx(surface.dc,left-visible.left,top-visible.top,cursor.hCursor,width,height,0,nullptr,DI_NORMAL))
+        return;
+    GdiFlush();
+    for (LONG y=0;y<h;++y) {
+        auto row=source+size_t(y)*image.width*4;
+        memcpy(row,buffer+size_t(y)*w*4,size_t(w)*4);
+        for (LONG x=0;x<w;++x) row[x*4+3]=255;
+    }
+}
+}
+Image Desktop::Screenshot(RECT area,bool downscale,bool cursor,const CURSORINFO* sampledCursor) const {
     auto image=Crop(area);
+    if (cursor) {
+        CURSORINFO current{sizeof(current)};
+        RECT crop{};
+        if (IntersectRect(&crop,&area,&bounds) && (sampledCursor || GetCursorInfo(&current)))
+            CompositeCursor(image,crop,sampledCursor ? *sampledCursor : current);
+    }
     if (!downscale || image.pixels.empty()) return image;
     const POINT anchor{area.left+Width(area)/2,area.top+Height(area)/2};
     const auto monitor=std::find_if(displays.begin(),displays.end(),[&](const Display& item) {
@@ -222,6 +275,40 @@ Image Desktop::Screenshot(RECT area,bool downscale) const {
     return resized;
 }
 
+void TestScreenshotCursor(ID3D11Device* device,PCWSTR base) {
+    const auto path=std::wstring(base)+L".capture-cursor.ini";
+    struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
+    const BYTE andMask[]{0,0,0,0};
+    const BYTE xorMask[]{0xc0,0,0xc0,0};
+    const auto handle=CreateCursor(GetModuleHandleW(nullptr),1,1,2,2,andMask,xorMask);
+    struct Cursor { HCURSOR value; ~Cursor() { if (value) DestroyCursor(value); } } cursor{handle};
+    if (!cursor.value) Check(E_FAIL);
+    Display display;
+    Desktop desktop;
+    desktop.bounds=display.bounds={-4,-3,4,5};
+    display.device=device;
+    device->GetImmediateContext(&display.context);
+    display.snapshot=Texture(device,8,8,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_SHADER_RESOURCE);
+    std::array<DWORD,64> pixels;
+    pixels.fill(0xff132537);
+    display.context->UpdateSubresource(display.snapshot.Get(),0,nullptr,pixels.data(),32,0);
+    desktop.displays.push_back(std::move(display));
+    auto settings=DefaultSettings();
+    const CURSORINFO info{sizeof(info),CURSOR_SHOWING,cursor.value,{-2,-1}};
+    for (unsigned enabled : {0u,1u}) {
+        settings.screenshotCursor=enabled;
+        WriteSettingsFile(path,settings);
+        const auto reopened=ReadSettingsFile(path);
+        if (reopened.screenshotCursor!=enabled) Check(E_FAIL);
+        const auto image=desktop.Screenshot({-2,-1,3,3},false,reopened.screenshotCursor!=0,&info);
+        if (image.width!=5 || image.height!=4) Check(E_FAIL);
+        for (size_t i=0;i<image.pixels.size();i+=4) {
+            DWORD pixel{};
+            memcpy(&pixel,image.pixels.data()+i,4);
+            if (pixel!=(i==0 && enabled ? 0xffffffff : 0xff132537)) Check(E_FAIL);
+        }
+    }
+}
 void TestScreenshotScale(ID3D11Device* device,PCWSTR base,bool persist) {
     const auto path=std::wstring(base)+L".scale.ini";
     struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};

@@ -2,19 +2,20 @@
 param(
     [ValidateSet('MT', 'MD')][string]$Runtime = 'MT',
     [ValidateSet('Speed', 'Size')][string]$Optimize = 'Size',
-    [string]$RustLibrary
+    [string]$RustLibrary,
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'out')
 )
 $ErrorActionPreference = 'Stop'
 $locator = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $install = & $locator -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (!$install) { throw 'Install the Visual Studio x64 C++ Build Tools.' }
 $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
-$out = Join-Path $PSScriptRoot "out\$Runtime-$Optimize"
+$out = Join-Path $BuildDirectory "$Runtime-$Optimize"
 if ($RustLibrary) {
     $RustLibrary = (Resolve-Path -LiteralPath $RustLibrary).Path
     $out += '-Rust'
 }
-New-Item -ItemType Directory -Force -Path $out | Out-Null
+$out = (New-Item -ItemType Directory -Force -Path $out).FullName
 $opt = if ($Optimize -eq 'Size') { '/O1 /Ob1' } else { '/O2' }
 $sources = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cpp' |
     ForEach-Object { '"' + $_.FullName + '"' }

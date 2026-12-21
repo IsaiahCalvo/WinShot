@@ -703,10 +703,19 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-010",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,6,Action::All); }},
         {"CFG-011",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,8,Action::History); }},
         {"CFG-014",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,10,Action::Measure); }},
+        {"CFG-012",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,13,Action::SelfTimer); }},
+        {"CFG-013",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,14,Action::LoadClipboard); }},
         {"CFG-015",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,4,Action::Color); }},
+        {"CFG-016",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,16); }); }},
+        {"MSR-002",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,16); }); }},
+        {"CAP-015",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,15); }); }},
+        {"CAP-030",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,30); }); }},
         {"CFG-017",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,false); }},
         {"CFG-018",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,true); }},
         {"CFG-021",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,21); }},
+        {"CFG-023",[](ID3D11Device*,PCWSTR report){ TestSelfTimer(report); }},
+        {"CFG-024",[](ID3D11Device* device,PCWSTR report){ TestScreenshotCursor(device,report); }},
+        {"CAP-019",[](ID3D11Device* device,PCWSTR report){ TestScreenshotCursor(device,report); }},
         {"CAP-022",[](ID3D11Device* device,PCWSTR){ TestMixedDpiGeometry(device); }},
         {"CAP-023",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,false); }},
         {"CFG-022",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,true); }},
@@ -715,8 +724,18 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"PIN-004",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinVisibility); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
         {"CFG-081",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSave(report); },true); }},
+        {"CFG-033",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,33); }},
+        {"CFG-083",[](ID3D11Device* device,PCWSTR report){ TestRecordingPreference(device,report,83); }},
         {"CFG-039",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,39); }},
         {"CFG-040",[](ID3D11Device*,PCWSTR report){ TestEditorTopmost(report); }},
+        {"CFG-042",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,42); }); }},
+        {"CFG-043",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,43); }); }},
+        {"EDT-003",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,3); }); }},
+        {"EDT-007",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,7); }); }},
+        {"EDT-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,11); }); }},
+        {"EDT-012",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestDrawingPreference(report,12); }); }},
+        {"EDT-060",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestEditorViewport(60); }); }},
+        {"EDT-061",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{ TestEditorViewport(61); }); }},
         {"CFG-044",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,44); }},
         {"CFG-045",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,45); }},
         {"CFG-059",[](ID3D11Device* device,PCWSTR report){ TestSelectorSettings(device,report,59); }},
@@ -754,13 +773,25 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     };
     for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
     struct WindowCheck { const char* id; unsigned control; Result result{}; };
-    WindowCheck windowChecks[]{{"CFG-066",66},{"CFG-067",67},{"CFG-071",71},{"CFG-073",73}};
+    WindowCheck cardChecks[]{{"QAC-001",1},{"QAC-008",8},{"QAC-012",12},{"QAC-021",21}};
+    for (auto& item : cardChecks) item.result.Run([&] {
+        Check(recording.error);
+        OnTestDesktop([&] { TestCardEditing(report,video,item.control); });
+    });
+    WindowCheck windowChecks[]{{"CFG-066",66},{"CFG-067",67},{"CFG-071",71},{"CFG-073",73},
+        {"SET-005",105},{"SET-006",106},{"REC-024",124}};
     for (auto& item : windowChecks) item.result.Run([&] {
         requireDevice();
         Check(recording.error);
-        OnTestDesktop([&] { TestPostCaptureWindows(report,video,item.control); });
+        if (item.control<100) OnTestDesktop([&] { TestPostCaptureWindows(report,video,item.control); });
+        else {
+            const bool still=item.control==105;
+            InClipboardTestProcess(report,video,still ? 68 : 69);
+            OnTestDesktop([&] { TestCombinedCaptureWindows(report,video,still); });
+        }
     });
-    WindowCheck clipboardChecks[]{{"QAC-002",2},{"CFG-068",68},{"CFG-069",69}};
+    WindowCheck clipboardChecks[]{{"QAC-002",2},{"CFG-068",68},{"CFG-069",69},
+        {"clipboard_image_png_and_text",13},{"OS-014",14},{"CFG-079",79},{"QAC-018",79}};
     for (auto& item : clipboardChecks)
         item.result.Run([&] { InClipboardTestProcess(report,video,item.control); });
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n", monitorCount, CoreVersion());
@@ -827,6 +858,10 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         fprintf(out, ",\n    ");
         item.result.Print(out,item.id);
     }
+    for (const auto& item : cardChecks) {
+        fprintf(out,",\n    ");
+        item.result.Print(out,item.id);
+    }
     for (const auto& item : windowChecks) {
         fprintf(out, ",\n    ");
         item.result.Print(out,item.id);
@@ -865,6 +900,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
 #endif
     for (const auto& item : nativeChecks) if (FAILED(item.result.error)) return 11;
     for (const auto& item : windowChecks) if (FAILED(item.result.error)) return 11;
+    for (const auto& item : cardChecks) if (FAILED(item.result.error)) return 11;
     for (const auto& item : clipboardChecks) if (FAILED(item.result.error)) return 11;
     return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||

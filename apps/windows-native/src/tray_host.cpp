@@ -57,10 +57,11 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::History,L"History\u2026", 0}, {Action::Previous,L"Capture previous region",0},
     {Action::Measure,L"Measure screen",0},
     {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0},
-    {Action::TogglePins,L"Toggle pin visibility",0}, {Action::ClosePins,L"Close all pins",0}};
+    {Action::TogglePins,L"Toggle pin visibility",0}, {Action::ClosePins,L"Close all pins",0},
+    {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}};
 
 constexpr UINT MenuTitle=40;
-constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,14,15,12,0,13};
+constexpr UINT MenuOrder[]{1,8,2,7,5,10,16,0,3,4,6,0,9,17,11,14,15,12,0,13};
 constexpr UINT CommandFromShortcut(UINT index) { return index<11 ? index : index+2; }
 struct UserAcl {
     std::wstring sid;
@@ -212,6 +213,26 @@ struct Tray {
         wcscpy_s(notice.szInfo, message);
         Shell_NotifyIconW(NIM_MODIFY, &notice);
     }
+    void Schedule(CaptureCommand command) {
+        const auto id=++nextTimer;
+        const auto milliseconds=command.delay*1000u;
+        command.delay=0;
+        if (!SetTimer(window,id,milliseconds,nullptr)) {
+            Error(L"Could not schedule the capture.");
+            return;
+        }
+        try { scheduled.emplace_back(id,command); }
+        catch (...) { KillTimer(window,id); throw; }
+    }
+    CaptureCommand Expire(UINT_PTR id) {
+        const auto match=std::find_if(scheduled.begin(),scheduled.end(),
+            [id](const auto& entry) { return entry.first==id; });
+        if (match==scheduled.end()) return {};
+        const auto command=match->second;
+        KillTimer(window,id);
+        scheduled.erase(match);
+        return command;
+    }
     void Dispatch(Action action) { Dispatch(CaptureCommand{action}); }
     void Dispatch(CaptureCommand command) {
         const auto action=command.action;
@@ -219,13 +240,11 @@ struct Tray {
         if (action == Action::None || busy || probe) return;
         if (action == Action::TogglePins) { TogglePins(); return; }
         if (action == Action::ClosePins) { ClosePins(); return; }
+        if (action==Action::SelfTimer && !command.delay)
+            command={Action::TimedFullscreen,0,Settings().selfTimerSeconds};
         if (command.delay) {
-            const auto id = ++nextTimer;
-            const auto milliseconds = command.delay * 1000u;
-            command.delay = 0;
-            if (SetTimer(window,id,milliseconds,nullptr)) {
-                scheduled.emplace_back(id,command);
-            } else Error(L"Could not schedule the capture.");
+            try { Schedule(command); }
+            catch (...) { Error(L"Could not schedule the capture."); }
             return;
         }
         busy = true;
@@ -233,6 +252,13 @@ struct Tray {
             if (!apartment) {
                 Check(RoInitialize(RO_INIT_MULTITHREADED));
                 apartment = true;
+            }
+            if (action==Action::LoadClipboard) {
+                auto image=ReadClipboardImage(window);
+                if (image.pixels.empty()) Error(L"The clipboard has no image.");
+                else Edit(std::move(image));
+                busy=false;
+                return;
             }
             if (action == Action::History) {
                 ShowHistory(window);
@@ -284,7 +310,7 @@ struct Tray {
                 desktop->Freeze(200, true);
             }
             Selection selection;
-            if (action==Action::Fullscreen) selection={desktop->bounds,action};
+            if (action==Action::Fullscreen || action==Action::TimedFullscreen) selection={desktop->bounds,action};
             else if (action==Action::Previous) {
                 const auto region=PreviousRegion(previous,desktop->bounds);
                 if (!IsRectEmpty(&region)) selection={region,Action::Region};
@@ -293,7 +319,10 @@ struct Tray {
                 selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds));
                 if (selection.action!=Action::None && action!=Action::Color) previous=selection.area;
             }
-            const auto screenshot=[&] { return desktop->Screenshot(selection.area,Settings().downscaleHiDpi!=0); };
+            const auto screenshot=[&] {
+                const auto& options=Settings();
+                return desktop->Screenshot(selection.area,options.downscaleHiDpi!=0,options.screenshotCursor!=0);
+            };
             switch (selection.action) {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
@@ -367,14 +396,7 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     }
     if (!tray) return DefWindowProcW(hwnd, message, wp, lp);
     if (message == WM_TIMER) {
-        const auto match = std::find_if(tray->scheduled.begin(),tray->scheduled.end(),
-            [wp](const auto& entry) { return entry.first == wp; });
-        if (match != tray->scheduled.end()) {
-            const auto command = match->second;
-            KillTimer(hwnd,wp);
-            tray->scheduled.erase(match);
-            tray->Dispatch(command);
-        }
+        tray->Dispatch(tray->Expire(wp));
         return 0;
     }
     if (message == TrayActionMessage) { tray->Dispatch(static_cast<Action>(wp)); return 0; }
@@ -454,7 +476,8 @@ CaptureCommand DecodeCommand(DWORD value) {
     const auto action = static_cast<Action>(value & 255);
     const auto then = (value >> 8) & 255;
     const auto delay = value >> 16;
-    if ((action > Action::History && action != Action::Settings && action != Action::Previous && action != Action::Measure) ||
+    if ((action > Action::History && action != Action::Settings && action != Action::Previous &&
+        action != Action::Measure && action != Action::SelfTimer && action != Action::LoadClipboard) ||
         then > 31 || delay > 60) return {};
     return {action,then,delay};
 }
@@ -524,6 +547,35 @@ struct PipeServer {
 };
 }
 
+void TestSelfTimer(PCWSTR base) {
+    const auto path=std::wstring(base)+L".self-timer.ini";
+    struct Restore {
+        PCWSTR path;
+        NativeSettings original=Settings();
+        ~Restore() { Settings()=std::move(original); DeleteFileW(path); }
+    } restore{path.c_str()};
+    Tray tray;
+    tray.window=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,nullptr,nullptr);
+    if (!tray.window) Check(E_FAIL);
+    auto settings=DefaultSettings();
+    for (unsigned seconds : {1u,3u}) {
+        settings.selfTimerSeconds=seconds;
+        WriteSettingsFile(path,settings);
+        Settings()=ReadSettingsFile(path);
+        if (Settings().selfTimerSeconds!=seconds) Check(E_FAIL);
+        const auto start=Now();
+        tray.Dispatch(Action::SelfTimer);
+        if (tray.scheduled.size()!=1 || tray.busy) Check(E_FAIL);
+        MSG event{};
+        const auto wait=1000.0*seconds;
+        while (Milliseconds(start)<wait+1500 && !PeekMessageW(&event,tray.window,WM_TIMER,WM_TIMER,PM_REMOVE))
+            MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_TIMER,MWMO_INPUTAVAILABLE);
+        if (event.message!=WM_TIMER || Milliseconds(start)<wait-20) Check(E_FAIL);
+        const auto command=tray.Expire(event.wParam);
+        if (command.action!=Action::TimedFullscreen || command.delay || command.then || !tray.scheduled.empty() ||
+            tray.Expire(event.wParam).action!=Action::None) Check(E_FAIL);
+    }
+}
 void TestShortcutBinding(PCWSTR base,UINT index,Action expected) {
     const auto path=std::wstring(base)+L".shortcut.ini";
     struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
@@ -563,7 +615,7 @@ Action ParseAction(std::wstring command) {
         {L"region",Action::Region},{L"capture-area",Action::Region},{L"window",Action::Window},{L"fullscreen",Action::Fullscreen},
         {L"all",Action::All},{L"all-in-one",Action::All},{L"ocr",Action::Ocr},
         {L"measure",Action::Measure},{L"record",Action::Record},{L"color",Action::Color},{L"scroll",Action::Scroll},
-        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"previous",Action::Previous},{L"settings",Action::Settings}};
+        {L"quit",Action::Exit},{L"exit",Action::Exit},{L"history",Action::History},{L"previous",Action::Previous},{L"settings",Action::Settings},{L"self-timer",Action::SelfTimer},{L"clipboard",Action::LoadClipboard}};
     for (const auto& [name, action] : actions) if (_wcsicmp(command.c_str(), name.data()) == 0) return action;
     if (!command.empty()) Check(E_INVALIDARG);
     return Action::None;

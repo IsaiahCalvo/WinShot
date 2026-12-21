@@ -41,7 +41,7 @@ constexpr UINT GroupBase = 260, ZoomInId = 270, ZoomOutId = 271, ZoomPercentId =
     FitWidthId = 274, FitHeightId = 275, ActualSizeId = 276, SnapId = 277, DoneId = 278,
     DragId = 279, RotateId = 280, FitMenuId = 281, MoreId = 282, ZoomCommitId = 283, ZoomCancelId = 284, TextSelectId = 285, LassoId = 286;
 constexpr UINT FlipHId=287, FlipVId=288, MarkLockId=289, MarkDuplicateId=290, MarkDeleteId=291,
-    MarkBackwardId=292, MarkForwardId=293, MarkBackId=294, MarkFrontId=295, ResizePageId=296, GroupMarksId=297, UngroupMarksId=298, CropPresetBase=300;
+    MarkBackwardId=292, MarkForwardId=293, MarkBackId=294, MarkFrontId=295, ResizePageId=296, GroupMarksId=297, UngroupMarksId=298, CropPresetBase=300, StrokePatternBase=340, FillBase=344;
 constexpr Tool SelectTools[]{SelectTool};
 constexpr Tool DrawTools[]{Pen, Highlighter, Eraser, PartialEraser};
 constexpr Tool ShapeTools[]{Rectangle, Ellipse, Polygon, Cloud, Polyline, Line, Arrow, Step, Letter};
@@ -120,6 +120,8 @@ struct Mark {
     bool textOnly{};
     int strength{45}, seed{};
     std::shared_ptr<WordRead> words;
+    bool smooth{true}, filled{};
+    unsigned pattern{};
     D2D1_RECT_F Bounds() const {
         auto bounds = Box(points.front(), points.back());
         for (auto point : points) {
@@ -172,6 +174,8 @@ std::vector<RECT> ConcealMasks(const Mark& mark, const Image& source) {
 }
 bool IsPath(Tool tool) { return tool == Polygon || tool == Polyline; }
 bool IsInk(Tool tool) { return tool == Pen || tool == Highlighter; }
+bool CanFill(Tool tool) { return tool==Rectangle || tool==Ellipse || tool==Polygon; }
+bool CanPattern(Tool tool) { return CanFill(tool) || tool==Line || tool==Arrow || tool==Polyline; }
 bool Hit(D2D1_RECT_F r, D2D1_POINT_2F p, float margin) {
     return p.x >= r.left - margin && p.x <= r.right + margin &&
         p.y >= r.top - margin && p.y <= r.bottom + margin;
@@ -183,8 +187,29 @@ float SegmentDistance(D2D1_POINT_2F p, D2D1_POINT_2F a, D2D1_POINT_2F b) {
 }
 bool HitMark(const Mark& mark, D2D1_POINT_2F p, float tolerance) {
     if (!Hit(mark.Bounds(), p, tolerance)) return false;
+    if (mark.tool==Rectangle || mark.tool==Ellipse) {
+        const auto box=mark.Bounds();
+        const auto edge=tolerance+(mark.stroke>0 ? mark.stroke/2 : 1.5f);
+        if (mark.tool==Rectangle)
+            return mark.filled || p.x<=box.left+edge || p.x>=box.right-edge ||
+                p.y<=box.top+edge || p.y>=box.bottom-edge;
+        const auto center=Center(box);
+        const float x=(box.right-box.left)/2,y=(box.bottom-box.top)/2;
+        if (x<=0 || y<=0) return true;
+        const float dx=p.x-center.x,dy=p.y-center.y;
+        if (std::hypot(dx/(x+edge),dy/(y+edge))>1) return false;
+        return mark.filled || x<=edge || y<=edge || std::hypot(dx/(x-edge),dy/(y-edge))>=1;
+    }
     if (!IsInk(mark.tool) && !IsPath(mark.tool) && mark.tool != Line && mark.tool != Arrow) return true;
     const auto& points = mark.points;
+    if (mark.tool==Polygon && mark.filled) {
+        bool inside{};
+        for (size_t i=0,j=points.size()-1;i<points.size();j=i++) {
+            const auto a=points[i],b=points[j];
+            if ((a.y>p.y)!=(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) inside=!inside;
+        }
+        if (inside) return true;
+    }
     tolerance += mark.stroke > 0 ? mark.stroke/2 : (mark.tool == Highlighter ? 7.5f : 1.5f);
     if (points.size() == 1) return SegmentDistance(p, points[0], points[0]) <= tolerance;
     for (size_t i = 1; i < points.size(); ++i)
@@ -418,7 +443,8 @@ struct Editor {
     Tool defaultRedaction{Opaque};
     bool sanitizedExport{};
     int font{20}, radius{12}, head{1}, counter{1}, concealDegree{12};
-    bool pixelateText{};
+    bool pixelateText{}, smoothPen{true}, inverseArrow{}, filled{};
+    unsigned pattern{};
     ComPtr<IDWriteTextFormat> customAnnotation;
     int customSize{};
     D2D1_POINT_2F offset{10, 10}, previous{};
@@ -430,7 +456,19 @@ struct Editor {
         Mark mark{kind, std::move(points), {}, step, {}, color, stroke, font,
             HasDegree(kind) ? concealDegree : radius, head};
         mark.textOnly = kind == Pixelate && pixelateText;
+        mark.smooth=kind!=Pen || smoothPen;
+        mark.filled=CanFill(kind) && filled;
+        mark.pattern=CanPattern(kind) ? pattern : 0;
         return mark;
+    }
+    void Preferences(const NativeSettings& options) {
+        constexpr Tool styles[]{Opaque,Blur,Pixelate};
+        color=Palette[options.annotateColor];
+        stroke=2.f*options.annotateStroke;
+        defaultRedaction=styles[options.redactionStyle];
+        sanitizedExport=options.sanitizedExport!=0;
+        smoothPen=options.smoothPen!=0;
+        inverseArrow=options.inverseArrow!=0;
     }
     const Image& Source(const Document& doc) const { return doc.croppedSource ? *doc.croppedSource : image; }
     void QueueWords(Document& next) {
@@ -643,7 +681,7 @@ struct Editor {
                     content.bottom + 6 + spread}, D2D1::ColorF(0, 0, 0, 0.07f));
         }
     }
-    void Smooth(ID2D1DeviceContext* draw, const Mark& mark, float thickness) {
+    void Smooth(ID2D1DeviceContext* draw, const Mark& mark, float thickness,ID2D1StrokeStyle* style=nullptr) {
         ComPtr<ID2D1Factory> factory;
         ComPtr<ID2D1PathGeometry> path;
         ComPtr<ID2D1GeometrySink> sink;
@@ -656,7 +694,7 @@ struct Editor {
         sink->AddLine(mark.points.back());
         sink->EndFigure(D2D1_FIGURE_END_OPEN);
         Check(sink->Close());
-        draw->DrawGeometry(path.Get(), graphics.brush.Get(), thickness);
+        draw->DrawGeometry(path.Get(),graphics.brush.Get(),thickness,style);
     }
     void Shape(const Mark& mark) {
         const auto a = mark.points.front(), b = mark.points.back();
@@ -667,18 +705,39 @@ struct Editor {
         const D2D1::ColorF accent(mark.color);
         const float weight = mark.stroke > 0 ? mark.stroke : (mark.tool == Highlighter ? 15.0f : 3.0f);
         brush->SetColor(accent);
+        ComPtr<ID2D1StrokeStyle> style;
+        if (mark.pattern && CanPattern(mark.tool)) {
+            ComPtr<ID2D1Factory> factory;
+            draw->GetFactory(&factory);
+            const auto dotted=mark.pattern==2;
+            auto properties=D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT,D2D1_CAP_STYLE_FLAT,
+                dotted ? D2D1_CAP_STYLE_ROUND : D2D1_CAP_STYLE_FLAT,D2D1_LINE_JOIN_ROUND,10,
+                dotted ? D2D1_DASH_STYLE_DOT : D2D1_DASH_STYLE_DASH);
+            Check(factory->CreateStrokeStyle(properties,nullptr,0,&style));
+        }
         switch (mark.tool) {
         case Pen: case Highlighter:
             if (mark.tool == Highlighter) brush->SetColor(D2D1::ColorF(mark.color == Palette[0] ? 0xFFE62E : mark.color, 0.42f));
-            if (mark.points.size() > 1) Smooth(draw, mark, weight);
-            else draw->FillEllipse({a, weight/2, weight/2}, brush);
+            if (mark.points.size()==1) draw->FillEllipse({a,weight/2,weight/2},brush);
+            else if (mark.smooth) Smooth(draw,mark,weight);
+            else for (size_t i=1;i<mark.points.size();++i)
+                draw->DrawLine(mark.points[i-1],mark.points[i],brush,weight);
             break;
-        case Rectangle: draw->DrawRectangle(box, brush, weight); break;
-        case Ellipse: draw->DrawEllipse({middle, (box.right-box.left)/2, (box.bottom-box.top)/2}, brush, weight); break;
-        case Line: draw->DrawLine(a, b, brush, weight); break;
+        case Rectangle:
+            if (mark.filled) draw->FillRectangle(box,brush);
+            draw->DrawRectangle(box,brush,weight,style.Get());
+            break;
+        case Ellipse: {
+            const D2D1_ELLIPSE ellipse{middle,(box.right-box.left)/2,(box.bottom-box.top)/2};
+            if (mark.filled) draw->FillEllipse(ellipse,brush);
+            draw->DrawEllipse(ellipse,brush,weight,style.Get());
+            break;
+        }
+        case Line: draw->DrawLine(a,b,brush,weight,style.Get()); break;
         case Arrow: {
             const auto bend = mark.points.size() > 2 ? mark.points[1] : Mid(a, b);
-            Smooth(draw, Mark{Arrow, {a, bend, b}, {}, 0}, weight);
+            if (mark.points.size()==2) draw->DrawLine(a,b,brush,weight,style.Get());
+            else Smooth(draw,Mark{Arrow,{a,bend,b},{},0},weight,style.Get());
             const auto tip = [&](D2D1_POINT_2F end) {
                 const float angle = std::atan2(end.y-bend.y,end.x-bend.x), length = 10 + weight*2;
                 for (float sign : {-1.0f, 1.0f}) {
@@ -734,11 +793,21 @@ struct Editor {
             graphics.Label(CounterLabel(mark.step, mark.tool == Letter), {a.x-14,a.y-14,a.x+14,a.y+14}, annotation.Get());
             annotation->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             break;
-        case Polygon: case Polyline:
-            for (size_t i = 1; i < mark.points.size(); ++i)
-                draw->DrawLine(mark.points[i - 1], mark.points[i], brush, weight);
-            if (mark.tool == Polygon && mark.points.size() > 2) draw->DrawLine(b, a, brush, weight);
+        case Polygon: case Polyline: {
+            ComPtr<ID2D1Factory> factory;
+            ComPtr<ID2D1PathGeometry> path;
+            ComPtr<ID2D1GeometrySink> sink;
+            draw->GetFactory(&factory);
+            Check(factory->CreatePathGeometry(&path));
+            Check(path->Open(&sink));
+            sink->BeginFigure(a,mark.filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLines(mark.points.data()+1,UINT(mark.points.size()-1));
+            sink->EndFigure(mark.tool==Polygon ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+            Check(sink->Close());
+            if (mark.filled) draw->FillGeometry(path.Get(),brush);
+            draw->DrawGeometry(path.Get(),brush,weight,style.Get());
             break;
+        }
         case ImageLayer:
             if (mark.bitmap) draw->DrawBitmap(mark.bitmap.Get(), box);
             break;
@@ -1245,6 +1314,9 @@ std::vector<std::uint8_t> ProjectBytes(Editor& editor) {
         if (mark.group) Number(item,L"group",mark.group);
         Number(item,L"nativeStroke",mark.stroke);
         Number(item,L"nativeHead",mark.head);
+        if (!mark.smooth) item.SetNamedValue(L"nativeSmooth",JsonValue::CreateBooleanValue(false));
+        if (mark.filled) item.SetNamedValue(L"nativeFilled",JsonValue::CreateBooleanValue(true));
+        if (mark.pattern) Number(item,L"nativePattern",mark.pattern);
         Number(item,L"nativeRadius",mark.radius);
         Number(item,L"nativeStep",mark.step);
         Number(item,L"fontSize",mark.font);
@@ -1393,6 +1465,9 @@ void LoadProject(Editor& editor, Project& project) {
         }
         mark.step = int(number(item,L"nativeStep",1,0,999999));
         mark.head = int(number(item,L"nativeHead",1,0,2));
+        mark.smooth=item.GetNamedBoolean(L"nativeSmooth",true);
+        mark.filled=CanFill(kind) && item.GetNamedBoolean(L"nativeFilled",false);
+        mark.pattern=unsigned(number(item,L"nativePattern",0,0,2));
         mark.font = int(number(item,L"fontSize",20,6,140));
         const auto color = winrt::to_string(item.GetNamedString(L"color",L"#FA3B47"));
         winshot_rgba rgba{};
@@ -1516,6 +1591,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto mark = std::move(*e->draft);
         e->draft.reset();
         const auto editing = std::exchange(e->editingText,SIZE_MAX);
+        if (mark.tool==Arrow && editing==SIZE_MAX && e->inverseArrow)
+            std::reverse(mark.points.begin(),mark.points.end());
         const auto box = mark.Bounds();
         if (mark.tool == Crop) {
             if (e->ApplyCrop(box,e->cropAspect,false)==Editor::CropNeedsFlattening &&
@@ -1628,6 +1705,17 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 auto menu = GetSubMenu(e->actions, 0);
                 CheckMenuRadioItem(menu, ToolBase, ToolBase + static_cast<UINT>(std::size(ToolNames)) - 1,
                     ToolBase + e->tool, MF_BYCOMMAND);
+            } else if ((id>=StrokePatternBase && id<StrokePatternBase+3) || id==FillBase || id==FillBase+1) {
+                finish();
+                const bool fill=id>=FillBase;
+                if (fill) e->filled=id==FillBase+1;
+                else e->pattern=id-StrokePatternBase;
+                if (e->EditableSelection()) {
+                    auto doc=e->Current();
+                    auto& mark=doc.marks[e->picked];
+                    if (fill && CanFill(mark.tool)) { mark.filled=e->filled; e->Save(std::move(doc)); }
+                    if (!fill && CanPattern(mark.tool)) { mark.pattern=e->pattern; e->Save(std::move(doc)); }
+                }
             } else if ((id >= ConcealModeBase && id < ConcealModeBase + std::size(ToolNames)) ||
                 id == ConcealTextToggle) {
                 if (id == ConcealTextToggle && e->picked == SIZE_MAX) e->pixelateText = !e->pixelateText;
@@ -1894,6 +1982,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     const auto& m = marks[e->picked];
                     e->color = m.color; e->stroke = m.stroke; e->font = m.font;
                     e->radius = m.radius; e->head = m.head;
+                    e->filled=m.filled; e->pattern=m.pattern;
                 }
             } else if (e->tool == Eraser || e->tool == PartialEraser) {
                 e->dragDocument = e->Current();
@@ -1978,7 +2067,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const auto p = point();
                 auto& points = e->draft->points;
                 if (e->tool == Pen || e->tool == Highlighter) points.push_back(p);
-                else points.back() = p;
+                else if ((e->tool==Rectangle || e->tool==Ellipse) && GetKeyState(VK_SHIFT)<0) {
+                    const auto a=points.front();
+                    const float side=std::max(std::abs(p.x-a.x),std::abs(p.y-a.y));
+                    points.back()={a.x+std::copysign(side,p.x-a.x),a.y+std::copysign(side,p.y-a.y)};
+                } else points.back() = p;
             }
             redraw();
             return 0;
@@ -2100,10 +2193,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (e->locked || (!e->pinned && !(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL))) return 0;
             POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ScreenToClient(hwnd, &screen);
-            const float previous = e->zoom;
-            e->zoom = std::clamp(e->zoom * (GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 1.15f : 1.0f/1.15f), 0.1f, 10.0f);
-            e->offset.x = float(screen.x) - (float(screen.x)-e->offset.x)*e->zoom/previous;
-            e->offset.y = float(screen.y) - (float(screen.y)-e->offset.y)*e->zoom/previous;
+            const auto target=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.15f : 1.f/1.15f),.1f,10.f);
+            e->ZoomTo(target,{float(screen.x),float(screen.y)});
             redraw();
             return 0;
         }
@@ -2169,14 +2260,7 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
     auto e = std::make_unique<Editor>(std::move(image));
     e->pinned = pin;
-    if (show && !pin) {
-        const auto& options=Settings();
-        constexpr Tool styles[]{Opaque,Blur,Pixelate};
-        e->color=Palette[options.annotateColor];
-        e->stroke=2.f*options.annotateStroke;
-        e->defaultRedaction=styles[options.redactionStyle];
-        e->sanitizedExport=options.sanitizedExport!=0;
-    }
+    if (!pin) e->Preferences(Settings());
     if (!pin) e->Device();
     HMENU menu{};
     if (!pin) {
@@ -2209,6 +2293,14 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         AppendMenuW(marks,MF_STRING,MarkForwardId,L"Bring forward");
         AppendMenuW(marks,MF_STRING,MarkFrontId,L"Bring to front");
         AppendMenuW(edit,MF_POPUP,reinterpret_cast<UINT_PTR>(marks),L"Selected mark");
+        const auto styles=CreatePopupMenu();
+        AppendMenuW(styles,MF_STRING,StrokePatternBase,L"Solid stroke");
+        AppendMenuW(styles,MF_STRING,StrokePatternBase+1,L"Dashed stroke");
+        AppendMenuW(styles,MF_STRING,StrokePatternBase+2,L"Dotted stroke");
+        AppendMenuW(styles,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(styles,MF_STRING,FillBase,L"No shape fill");
+        AppendMenuW(styles,MF_STRING,FillBase+1,L"Solid shape fill");
+        AppendMenuW(edit,MF_POPUP,reinterpret_cast<UINT_PTR>(styles),L"Line and shape style");
         AppendMenuW(edit, MF_STRING, HistoryId, L"History...");
         AppendMenuW(edit, MF_STRING, ShortcutsId, L"Shortcuts\tCtrl+/");
 #ifdef WINSHOT_USE_RUST_CORE
@@ -2240,7 +2332,13 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     if (!pin) e->FitView(float(client.right),float(client.bottom));
     auto result = e.release();
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(result));
-    if (show) ShowWindow(window, SW_SHOW);
+    if (show && pin) {
+        if (!SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)) {
+            const auto error=GetLastError();
+            DestroyWindow(window);
+            Check(HRESULT_FROM_WIN32(error ? error : ERROR_INVALID_STATE));
+        }
+    } else if (show) ShowWindow(window,SW_SHOW);
     return result;
 }
 }
@@ -2279,13 +2377,14 @@ void TestPinVisibility() {
     struct Cleanup { ~Cleanup() { ClosePins(); } } cleanup;
     const auto a=OpenEditor(image,true,true)->window;
     const auto b=OpenEditor(image,true,true)->window;
-    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(E_FAIL);
+    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     TogglePins();
-    if (IsWindowVisible(a) || IsWindowVisible(b) || !IsWindow(a) || !IsWindow(b)) Check(E_FAIL);
+    if (IsWindowVisible(a) || IsWindowVisible(b) || !IsWindow(a) || !IsWindow(b))
+        Check(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
     TogglePins();
-    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(E_FAIL);
+    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(HRESULT_FROM_WIN32(ERROR_NOT_READY));
     ClosePins();
-    if (IsWindow(a) || IsWindow(b) || !PinWindows().empty()) Check(E_FAIL);
+    if (IsWindow(a) || IsWindow(b) || !PinWindows().empty()) Check(HRESULT_FROM_WIN32(ERROR_BUSY));
 }
 HWND PinScreenshot(const Image& image,bool enabled,bool show) {
     return enabled ? OpenEditor(image,true,show)->window : nullptr;
@@ -2738,6 +2837,130 @@ void TestRedactions(ID3D11Device* device) {
     if (!ended || i != png.size()) Check(E_FAIL);
 }
 
+void TestEditorViewport(unsigned control) {
+    for (const auto wide : {false,true}) {
+        const auto w=wide ? 1200u : 200u,h=wide ? 160u : 950u;
+        Image image{w,h,std::vector<BYTE>(size_t(w)*h*4,255)};
+        for (UINT y=h/2-8;y<h/2+8;++y) for (UINT x=w/2-8;x<w/2+8;++x) {
+            auto pixel=image.pixels.data()+(size_t(y)*w+x)*4;
+            pixel[0]=30; pixel[1]=108; pixel[2]=243;
+        }
+        const auto editor=OpenEditor(std::move(image),false,false);
+        const auto window=editor->window;
+        struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{window};
+        RECT client{};
+        GetClientRect(window,&client);
+        const auto pixels=[&] {
+            return RenderPixels(editor->graphics,editor->device.Get(),UINT(client.right),UINT(client.bottom),
+                [&] { editor->View(float(client.right),float(client.bottom)); });
+        };
+        const auto verifyMarker=[&](const Image& drawn,POINT p) {
+            if (p.x<0 || p.y<0 || UINT(p.x)>=drawn.width || UINT(p.y)>=drawn.height) Check(E_FAIL);
+            const auto pixel=drawn.pixels.data()+(size_t(p.y)*drawn.width+p.x)*4;
+            if (pixel[2]<210 || pixel[1]>150 || pixel[0]>70) Check(E_FAIL);
+        };
+        const POINT center{(client.right-LONG(RailWidth))/2,
+            (client.bottom-LONG(FooterHeight)+LONG(CanvasTop))/2};
+        if (control==61) {
+            const float horizontal=float(client.right-LONG(RailWidth)-32)/w;
+            const float vertical=float(client.bottom-LONG(FooterHeight)-LONG(CanvasTop)-22)/h;
+            const std::pair<UINT,float> modes[]{{ActualSizeId,1.0f},{FitId,std::min(horizontal,vertical)},
+                {FitWidthId,horizontal},{FitHeightId,vertical}};
+            for (const auto [id,scale] : modes) {
+                SendMessageW(window,WM_COMMAND,id,0);
+                if (abs(editor->zoom-scale)>.001f) Check(E_FAIL);
+                verifyMarker(pixels(),center);
+            }
+        } else {
+            const auto before=editor->ToDocument({float(center.x),float(center.y)});
+            POINT point=center;
+            ClientToScreen(window,&point);
+            SendMessageW(window,WM_MOUSEWHEEL,MAKEWPARAM(MK_CONTROL,WHEEL_DELTA),MAKELPARAM(point.x,point.y));
+            const auto after=editor->ToDocument({float(center.x),float(center.y)});
+            if (std::hypot(after.x-before.x,after.y-before.y)>.002f) Check(E_FAIL);
+            verifyMarker(pixels(),center);
+            const POINT target{center.x+29,center.y+17};
+            SendMessageW(window,WM_MBUTTONDOWN,MK_MBUTTON,MAKELPARAM(center.x,center.y));
+            SendMessageW(window,WM_MOUSEMOVE,MK_MBUTTON,MAKELPARAM(target.x,target.y));
+            SendMessageW(window,WM_MBUTTONUP,0,MAKELPARAM(target.x,target.y));
+            verifyMarker(pixels(),target);
+            if (editor->revision || !editor->Current().marks.empty()) Check(E_FAIL);
+        }
+    }
+}
+void TestDrawingPreference(PCWSTR base,unsigned control) {
+    const auto path=std::wstring(base)+L".drawing.ini";
+    auto options=DefaultSettings();
+    const auto prior=Settings();
+    struct Cleanup {
+        PCWSTR path;
+        NativeSettings prior;
+        ~Cleanup() { Settings()=std::move(prior); DeleteFileW(path); }
+    } cleanup{path.c_str(),prior};
+    const auto pixel=[](const Image& image,unsigned x,unsigned y) {
+        return image.pixels[(size_t(y)*image.width+x)*4+1];
+    };
+    for (unsigned setting=0;setting<(control==7 ? 3u : 2u);++setting) {
+        if (control==3 || control==42) options.smoothPen=setting;
+        if (control==43) options.inverseArrow=setting;
+        WriteSettingsFile(path,options);
+        Settings()=ReadSettingsFile(path);
+        if (Settings().smoothPen!=options.smoothPen || Settings().inverseArrow!=options.inverseArrow) Check(E_FAIL);
+        Image image{128,128,std::vector<BYTE>(128*128*4,255)};
+        const auto editor=OpenEditor(std::move(image),false,false);
+        struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{editor->window};
+        editor->offset={240,230};
+        editor->zoom=1;
+        const auto command=[&](UINT id) { SendMessageW(close.window,WM_COMMAND,id,0); };
+        const auto move=[&](UINT message,int x,int y) {
+            SendMessageW(close.window,message,message==WM_LBUTTONUP ? 0 : MK_LBUTTON,MAKELPARAM(240+x,230+y));
+        };
+        const auto tool=control==43 ? Arrow : control==7 ? Line :
+            control==11 ? Rectangle : control==12 ? Ellipse : Pen;
+        command(ToolBase+tool);
+        if (control==7) {
+            command(StrokePatternBase+setting);
+            editor->stroke=4;
+            editor->color=0x0845EE;
+        }
+        if (control==11 || control==12) command(FillBase+setting);
+        move(WM_LBUTTONDOWN,20,50);
+        if (tool==Pen) {
+            move(WM_MOUSEMOVE,20,50);
+            move(WM_MOUSEMOVE,60,100);
+        }
+        move(WM_MOUSEMOVE,100,50+(CanFill(tool) ? 50 : 0));
+        move(WM_LBUTTONUP,100,50+(CanFill(tool) ? 50 : 0));
+        if (editor->Current().marks.size()!=1) Check(E_FAIL);
+        if (control==12) {
+            auto doc=editor->Current();
+            const auto original=doc.marks.front();
+            ResizeMark(doc.marks.front(),original,4,{84,114});
+            editor->Save(std::move(doc));
+        }
+        const auto& mark=editor->Current().marks.front();
+        const auto flat=editor->Flatten();
+        if (tool==Line) {
+            unsigned ink{}, gaps{};
+            for (unsigned x=22;x<98;++x) {
+                const auto p=flat.pixels.data()+(size_t(50)*flat.width+x)*4;
+                if (p[0]>p[2]+100) ++ink;
+                if (p[0]==255 && p[1]==255 && p[2]==255) ++gaps;
+            }
+            if (ink<12 || (gaps>10)!=bool(setting) || mark.pattern!=setting ||
+                pixel(flat,60,44)<250 || pixel(flat,12,50)<250) Check(E_FAIL);
+        } else if (CanFill(tool)) {
+            const auto center=tool==Rectangle ? D2D1_POINT_2F{60,75} : D2D1_POINT_2F{52,82};
+            if ((pixel(flat,UINT(center.x),UINT(center.y))<200)!=bool(setting) ||
+                HitMark(mark,center,1)!=bool(setting) || pixel(flat,UINT(center.x),50)>170 ||
+                (tool==Ellipse && pixel(flat,52,114)>190)) Check(E_FAIL);
+        } else if (tool==Arrow) {
+            if (mark.points.back().x!=(setting ? 20 : 100) ||
+                (pixel(flat,90,55)<190)==bool(setting) ||
+                (pixel(flat,30,55)<190)!=bool(setting)) Check(E_FAIL);
+        } else if ((pixel(flat,60,98)<190)==bool(setting) || pixel(flat,24,55)>245) Check(E_FAIL);
+    }
+}
 void TestEditorTools(ID3D11Device* device) {
     Image input{96, 72, std::vector<BYTE>(96 * 72 * 4, 255)};
     Editor editor(std::move(input));

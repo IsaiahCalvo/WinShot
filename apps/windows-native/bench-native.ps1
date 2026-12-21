@@ -6,15 +6,16 @@ param(
     [switch]$CompareRuntimes,
     [switch]$UseExistingBinary,
     [switch]$NoPublish,
-    [string]$ArtifactDirectory
+    [string]$ArtifactDirectory,
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot 'out')
 )
 $ErrorActionPreference = 'Stop'
-$build = @{ Runtime = $Runtime; Optimize = $Optimize }
+$build = @{ Runtime = $Runtime; Optimize = $Optimize; BuildDirectory = $BuildDirectory }
 if ($RustLibrary) { $build.RustLibrary = $RustLibrary }
 if ($UseExistingBinary) {
     $buildName = "$Runtime-$Optimize"
     if ($RustLibrary) { $buildName += '-Rust' }
-    $binary = Get-Item -LiteralPath (Join-Path $PSScriptRoot "out/$buildName/WinShotX.Native.exe")
+    $binary = Get-Item -LiteralPath (Join-Path $BuildDirectory "$buildName/WinShotX.Native.exe")
 } else {
     $binary = & (Join-Path $PSScriptRoot 'build.ps1') @build
 }
@@ -190,7 +191,7 @@ if ($CompareRuntimes) {
     foreach ($variantRuntime in @('MT', 'MD')) {
         foreach ($variantOptimize in @('Size', 'Speed')) {
             if ($variantRuntime -eq $Runtime -and $variantOptimize -eq $Optimize) { continue }
-            $variantBuild = @{ Runtime = $variantRuntime; Optimize = $variantOptimize }
+            $variantBuild = @{ Runtime = $variantRuntime; Optimize = $variantOptimize; BuildDirectory = $BuildDirectory }
             if ($RustLibrary) { $variantBuild.RustLibrary = $RustLibrary }
             $variant = & (Join-Path $PSScriptRoot 'build.ps1') @variantBuild
             $samples = @(1..5 | ForEach-Object { (Measure-Tray $variant.FullName).ready_ms })
@@ -226,7 +227,9 @@ $baseline = [ordered]@{
     build = [ordered]@{
         runtime = $Runtime
         optimize = $Optimize
-        binary = "out/$($binary.Directory.Name)/$($binary.Name)"
+        binary = if ($BuildDirectory -eq (Join-Path $PSScriptRoot 'out')) {
+            "out/$($binary.Directory.Name)/$($binary.Name)"
+        } else { $binary.FullName }
         bytes = $binary.Length
         kib = [Math]::Round($binary.Length / 1KB, 3)
         mib = [Math]::Round($binary.Length / 1MB, 6)

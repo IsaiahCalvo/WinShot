@@ -484,25 +484,57 @@ LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
 }
 }
 
-Image DecodeLocalImage(const wchar_t* path) {
-    ComPtr<IWICImagingFactory> factory;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
+namespace {
+Image DecodeBitmap(IWICImagingFactory* factory,IWICBitmapSource* frame) {
     ComPtr<IWICFormatConverter> converter;
-    Check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
-    Check(factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder));
-    Check(decoder->GetFrame(0, &frame));
     Image result;
     Check(frame->GetSize(&result.width, &result.height));
     if (!result.width || !result.height || result.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
         result.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || uint64_t(result.width) * result.height > 67108864)
         Check(E_INVALIDARG);
     Check(factory->CreateFormatConverter(&converter));
-    Check(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+    Check(converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
         nullptr, 0, WICBitmapPaletteTypeCustom));
     result.pixels.resize(size_t(result.width) * result.height * 4);
     Check(converter->CopyPixels(nullptr, result.width * 4, static_cast<UINT>(result.pixels.size()), result.pixels.data()));
     return result;
+}
+
+}
+Image DecodeLocalImage(const wchar_t* path) {
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+    Check(factory->CreateDecoderFromFilename(path,nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+    Check(decoder->GetFrame(0,&frame));
+    return DecodeBitmap(factory.Get(),frame.Get());
+}
+Image ReadClipboardImage(HWND owner) {
+    if (!OpenClipboard(owner)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Clipboard { ~Clipboard() { CloseClipboard(); } } clipboard;
+    const auto png=GetClipboardData(RegisterClipboardFormatW(L"PNG"));
+    const auto bitmap=static_cast<HBITMAP>(GetClipboardData(CF_BITMAP));
+    if (!png && !bitmap) return {};
+    ComPtr<IWICImagingFactory> factory;
+    Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+    if (png && GlobalSize(png)<=256*1024*1024) {
+        const auto bytes=static_cast<BYTE*>(GlobalLock(png));
+        if (bytes) {
+            struct Lock { HANDLE value; ~Lock() { GlobalUnlock(value); } } lock{png};
+            ComPtr<IWICStream> stream;
+            ComPtr<IWICBitmapDecoder> decoder;
+            ComPtr<IWICBitmapFrameDecode> frame;
+            if (SUCCEEDED(factory->CreateStream(&stream)) &&
+                SUCCEEDED(stream->InitializeFromMemory(bytes,DWORD(GlobalSize(png)))) &&
+                SUCCEEDED(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder)) &&
+                SUCCEEDED(decoder->GetFrame(0,&frame))) return DecodeBitmap(factory.Get(),frame.Get());
+        }
+    }
+    if (!bitmap) return {};
+    ComPtr<IWICBitmap> source;
+    Check(factory->CreateBitmapFromHBITMAP(bitmap,nullptr,WICBitmapIgnoreAlpha,&source));
+    return DecodeBitmap(factory.Get(),source.Get());
 }
 
 std::wstring PickLocalFile(HWND owner, const wchar_t* filter) {

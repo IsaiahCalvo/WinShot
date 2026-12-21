@@ -15,7 +15,7 @@ namespace ws {
 namespace {
 constexpr const wchar_t* Fields[]{L"Capture region",L"Copy full desktop",L"Record region",L"Copy text",
     L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region",
-    L"Measure screen",L"Toggle pin visibility",L"Close all pins"};
+    L"Measure screen",L"Toggle pin visibility",L"Close all pins",L"Self-timer",L"Load clipboard image"};
 std::optional<Shortcut> ParseShortcut(std::wstring text) {
     std::erase_if(text, [](wchar_t c) { return std::iswspace(c); });
     std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){ return wchar_t(std::towupper(c)); });
@@ -70,6 +70,15 @@ const Option Options[]{
 };
 struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
 constexpr NumberSetting NewSettings[]{
+    {L"MeasureTolerance",&NativeSettings::measureTolerance,0,3},
+    {L"SmoothPen",&NativeSettings::smoothPen,0,1},
+    {L"InverseArrow",&NativeSettings::inverseArrow,0,1},
+    {L"ScreenshotCursor",&NativeSettings::screenshotCursor,0,1},
+    {L"SelfTimerSeconds",&NativeSettings::selfTimerSeconds,1,10},
+    {L"QuickDismissAction",&NativeSettings::quickDismissAction,0,2},
+    {L"QuickActiveDisplay",&NativeSettings::quickActiveDisplay,0,1},
+    {L"RecordingCursor",&NativeSettings::recordingCursor,0,1},
+    {L"RecordingTimer",&NativeSettings::recordingTimer,0,1},
     {L"DownscaleHiDpi",&NativeSettings::downscaleHiDpi,0,1},
     {L"OcrDetectLinks",&NativeSettings::ocrDetectLinks,0,1},
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
@@ -421,13 +430,13 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     switch (page) {
     case General: click(861,176); click(679,507); break;
     case Shortcuts:
-        click(655,172);
+        click(655,152);
         if (d.editing!=0) Check(E_FAIL);
         SetWindowTextW(d.field,d.keys[1].c_str());
         if (!d.Conflict(0) || !d.Conflict(1)) Check(E_FAIL);
-        click(853,172);
+        click(853,152);
         if (d.Conflict(0) || d.keys[0]!=ShortcutText(DefaultSettings().shortcuts[0])) Check(E_FAIL);
-        click(655,172);
+        click(655,152);
         SetWindowTextW(d.field,L"Ctrl+Shift+F8");
         break;
     case QuickAccessPage:
@@ -439,12 +448,12 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
             const unsigned glowY=i&2 ? unsigned(344-35*scale+2) : 213;
             if (pixel(glowX,glowY)!=0x0A84FF) Check(E_FAIL);
         }
-        click(625,227); click(841,400); click(862,449); click(722,488);
+        click(625,227); click(841,400); click(862,468); click(690,498);
         break;
     case RecordingPage:
         click(648,177); click(830,216);
-        for (const auto y:{351,391,490,567,609}) click(864,y);
-        click(506,526);
+        for (const auto y:{337,367,449,515,548}) click(864,y);
+        click(506,482);
         break;
     case Screenshots:
         click(827,175); click(288,342);

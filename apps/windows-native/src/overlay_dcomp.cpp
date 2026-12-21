@@ -95,21 +95,52 @@ int ToolbarHit(RECT bar, POINT p) {
     return PtInRect(&bar,p) ? int((p.x-bar.left)*std::size(Actions)/Width(bar)) : -1;
 }
 
+POINT SnapMeasurement(const Desktop& desktop,POINT point,unsigned tolerance) {
+    if (!tolerance) return point;
+    constexpr LONG radius=6;
+    RECT clip{};
+    const RECT search{point.x-radius-1,point.y-radius-1,point.x+radius+1,point.y+radius+1};
+    if (!IntersectRect(&clip,&search,&desktop.bounds)) return point;
+    const auto image=desktop.Crop(clip);
+    if (image.pixels.empty()) return point;
+    constexpr int thresholds[]{0,120,60,20};
+    const auto delta=[&](LONG x,LONG y,LONG px,LONG py) {
+        const auto a=image.pixels.data()+4*(size_t(y-clip.top)*image.width+x-clip.left);
+        const auto b=image.pixels.data()+4*(size_t(py-clip.top)*image.width+px-clip.left);
+        return std::max({std::abs(int(a[0])-b[0]),std::abs(int(a[1])-b[1]),std::abs(int(a[2])-b[2])});
+    };
+    POINT result=point;
+    bool xFound{},yFound{};
+    for (LONG distance=0;distance<=radius && (!xFound || !yFound);++distance) {
+        for (auto sign : {1,-1}) {
+            const LONG x=point.x+distance*sign,y=point.y+distance*sign;
+            if (!xFound && x>clip.left && x<clip.right && delta(x,point.y,x-1,point.y)>=thresholds[tolerance]) {
+                result.x=x;
+                xFound=true;
+            }
+            if (!yFound && y>clip.top && y<clip.bottom && delta(point.x,y,point.x,y-1)>=thresholds[tolerance]) {
+                result.y=y;
+                yFound=true;
+            }
+        }
+    }
+    return result;
+}
 struct Selector {
     explicit Selector(Action action,const NativeSettings& options=DefaultSettings(),RECT prior={})
         : mode(action), crosshairMode(options.crosshairMode), magnifierMode(options.showMagnifier),
-          showCrosshair(options.showCrosshair!=0), adjust(options.adjustSelection!=0) {
+          measureTolerance(options.measureTolerance),showCrosshair(options.showCrosshair!=0), adjust(options.adjustSelection!=0) {
         if (mode==Action::All && options.rememberAllInOne && HasArea(prior)) {
             selected=prior;
             placed=true;
         }
     }
     Action mode;
-    unsigned crosshairMode{}, magnifierMode{};
+    unsigned crosshairMode{}, magnifierMode{}, measureTolerance{};
     bool showCrosshair{}, adjust{}, controlHeld{};
     Selection result;
     POINT point{}, start{};
-    POINT samplePoint{LONG_MIN, LONG_MIN};
+    POINT samplePoint{LONG_MIN, LONG_MIN}, measureInput{LONG_MIN,LONG_MIN}, measurePoint{};
     RECT selected{}, bounds{}, original{}, bar{};
     bool dragging{}, done{}, placed{}, showLoupe{}, altHeld{};
     int dragEdge{}, pressed{-1};
@@ -229,9 +260,17 @@ struct Selector {
         Check(pane.compositor->Commit());
     }
 
+    POINT MeasurementPoint(POINT position) {
+        if (mode!=Action::Measure || !measureTolerance || !desktop) return position;
+        if (measureInput.x!=position.x || measureInput.y!=position.y) {
+            measurePoint=SnapMeasurement(*desktop,position,measureTolerance);
+            measureInput=position;
+        }
+        return measurePoint;
+    }
     void Move(POINT position) {
-        point = {std::clamp(position.x, bounds.left, bounds.right - 1),
-            std::clamp(position.y, bounds.top, bounds.bottom - 1)};
+        point = MeasurementPoint({std::clamp(position.x, bounds.left, bounds.right - 1),
+            std::clamp(position.y, bounds.top, bounds.bottom - 1)});
         if (dragging) selected = dragEdge ? DragHandles(original, bounds, {position.x-start.x, position.y-start.y}, dragEdge)
             : PixelRect(start, point);
         else if (mode == Action::Color) selected = PixelRect(point, point);
@@ -265,7 +304,8 @@ struct Selector {
 
     void Press(HWND hwnd, POINT p) {
         pressed = ToolbarHit(bar, p);
-        start = p;
+        start = MeasurementPoint({std::clamp(p.x,bounds.left,bounds.right-1),
+            std::clamp(p.y,bounds.top,bounds.bottom-1)});
         original = selected;
         if (pressed < 0 && mode != Action::Color && mode != Action::Window) {
             dragEdge = placed ? DragTarget(selected, p) : 0;
@@ -568,6 +608,74 @@ void TestSelectorSettings(ID3D11Device* device,PCWSTR base,unsigned control) {
         state.controlHeld=false;
         if (visible()!=before || before!=(value==1) || during!=(control==60 ? value==1 : value!=2))
             Check(E_FAIL);
+    }
+}
+void TestSelectorInput(ID3D11Device* device,PCWSTR base,unsigned control) {
+    const auto instance=GetModuleHandleW(nullptr);
+    const WNDCLASSW cls{0,WindowProc,0,0,instance,nullptr,nullptr,nullptr,nullptr,ClassName};
+    if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) Check(E_FAIL);
+    Desktop desktop;
+    desktop.bounds={-60,-40,4,24};
+    Display display;
+    display.bounds=desktop.bounds;
+    display.device=device;
+    device->GetImmediateContext(&display.context);
+    display.snapshot=Texture(device,64,64,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_SHADER_RESOURCE);
+    std::array<DWORD,64*64> pattern{};
+    for (size_t y=0;y<64;++y) for (size_t x=0;x<64;++x)
+        pattern[y*64+x]=x<24 ? 0xff303030 : x<48 ? 0xff505050 : 0xffb0b0b0;
+    display.context->UpdateSubresource(display.snapshot.Get(),0,nullptr,pattern.data(),64*4,0);
+    desktop.displays.push_back(std::move(display));
+    const auto path=std::wstring(base)+L".measure.ini";
+    struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
+    auto options=DefaultSettings();
+    for (unsigned trial=0;trial<(control==16 ? 3u : 2u);++trial) {
+        options.measureTolerance=trial ? trial+1 : 0;
+        WriteSettingsFile(path,options);
+        const auto reopened=ReadSettingsFile(path);
+        if (reopened.measureTolerance!=options.measureTolerance) Check(E_FAIL);
+        Selector state(control==16 ? Action::Measure : Action::Region,reopened);
+        state.bounds=desktop.bounds;
+        state.desktop=&desktop;
+        struct Close { HWND value; ~Close() { if (value) DestroyWindow(value); } } window{
+            CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,ClassName,L"",WS_POPUP,-60,-40,64,64,
+                nullptr,nullptr,instance,&state)};
+        if (!window.value) Check(E_FAIL);
+        const auto pointer=[&](UINT message,int x,int y) {
+            SendMessageW(window.value,message,message==WM_LBUTTONUP ? 0 : MK_LBUTTON,MAKELPARAM(x,y));
+        };
+        const auto key=[&](UINT code) { SendMessageW(window.value,WM_KEYDOWN,code,0); };
+        if (control==16) {
+            pointer(WM_LBUTTONDOWN,21,20);
+            pointer(WM_LBUTTONUP,46,37);
+            if (!state.done || state.result.action!=Action::Measure ||
+                state.result.start.x!=-60+(trial==2 ? 24 : 21) ||
+                state.result.end.x!=-60+(trial ? 48 : 46) || state.result.end.y!=-3) Check(E_FAIL);
+        } else if (control==30) {
+            if (!trial) state.windows={{-50,-35,-27,-14}};
+            pointer(WM_MOUSEMOVE,12,10);
+            pointer(WM_LBUTTONDOWN,12,10);
+            pointer(WM_LBUTTONUP,trial ? 38 : 12,trial ? 32 : 10);
+            key(trial ? VK_ESCAPE : VK_RETURN);
+            const RECT target{-50,-35,-27,-14};
+            if (!state.done || (trial ? state.result.action!=Action::None :
+                state.result.action!=Action::Region || !EqualRect(&state.result.area,&target))) Check(E_FAIL);
+        } else {
+            pointer(WM_LBUTTONDOWN,12,10);
+            pointer(WM_MOUSEMOVE,41,32);
+            pointer(WM_LBUTTONUP,41,32);
+            if (state.done || !state.placed) Check(E_FAIL);
+            key(VK_RIGHT);
+            // Drag the bottom-right grip after moving the staged frame by one pixel.
+            pointer(WM_LBUTTONDOWN,42,32);
+            pointer(WM_MOUSEMOVE,47,36);
+            pointer(WM_LBUTTONUP,47,36);
+            key(trial ? VK_ESCAPE : VK_RETURN);
+            const RECT target{-47,-30,-12,-3};
+            if (!state.done || (trial ? state.result.action!=Action::None :
+                state.result.action!=Action::Region || !EqualRect(&state.result.area,&target))) Check(E_FAIL);
+        }
+        Check(state.failure);
     }
 }
 void TestSelectorGeometry() {

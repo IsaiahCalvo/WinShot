@@ -460,7 +460,7 @@ struct Hud {
     unsigned ratio{}, seconds{};
     RECT area{}, desktop{};
     int focus=-1;
-    bool gif{}, discard{};
+    bool gif{}, discard{}, showTimer{true};
     std::array<bool, std::size(HudOptions)> options{};
     bool begin{}, paused{}, closed{}, recording{}, restart{};
     ComPtr<ID3D11Device> device;
@@ -499,10 +499,12 @@ Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud) {
         if (hud.recording) {
             const auto dot=D2D1::ColorF(hud.paused ? 0xFF9F0A : 0xFF453A);
             g.Round({11,16,19,24},4,dot);
-            wchar_t timer[16]{};
-            swprintf_s(timer,L"%02u:%02u",hud.seconds/60,hud.seconds%60);
-            const auto time=ui::Format(g,14,true,false,L"Consolas");
-            ui::Text(g,timer,{25,0,81,40},time.Get());
+            if (hud.showTimer) {
+                wchar_t timer[16]{};
+                swprintf_s(timer,L"%02u:%02u",hud.seconds/60,hud.seconds%60);
+                const auto time=ui::Format(g,14,true,false,L"Consolas");
+                ui::Text(g,timer,{25,0,81,40},time.Get());
+            }
             const ui::Icon icons[]{hud.paused?ui::Icon::Play:ui::Icon::Pause,ui::Icon::Refresh,ui::Icon::Stop,ui::Icon::Trash};
             for (int i=0; i<4; ++i) {
                 const float x=81+38*float(i);
@@ -754,6 +756,14 @@ struct InputOverlay {
     }
 };
 
+void DrawRecordingCursor(ID3D11DeviceContext1* context,ID3D11RenderTargetView* target,
+    RECT area,POINT pointer,bool enabled) {
+    if (!enabled || !PtInRect(&area,pointer)) return;
+    const auto x=pointer.x-area.left,y=pointer.y-area.top;
+    const RECT cross[]{{x-5,y,x+6,y+1},{x,y-5,x+1,y+6}};
+    constexpr float cyan[]{0.08f,0.78f,1,1};
+    context->ClearView(target,cyan,cross,UINT(std::size(cross)));
+}
 struct RecordingDisplay {
     Display* display{};
     RECT slice{};
@@ -901,6 +911,76 @@ void TestConfiguredRecording(ID3D11Device* device,PCWSTR base,bool gif) {
         if (duration!=100) Check(HRESULT_FROM_WIN32(ERROR_INVALID_TIME));
     }
 }
+void TestRecordingPreference(ID3D11Device* device,PCWSTR base,unsigned control) {
+    const auto config=std::wstring(base)+L".recording-preference.ini";
+    const auto video=std::wstring(base)+L".recording-preference.mp4";
+    struct Delete {
+        const std::wstring &config,&video;
+        ~Delete() { DeleteFileW(config.c_str()); DeleteFileW(video.c_str()); }
+    } remove{config,video};
+    auto settings=DefaultSettings();
+    if (control==83) {
+        Graphics graphics;
+        graphics.Open(device);
+        graphics.Text();
+        Hud hud;
+        hud.recording=true;
+        const auto baseline=HudPixels(graphics,device,hud);
+        for (unsigned enabled : {0u,1u}) {
+            settings.recordingTimer=enabled;
+            WriteSettingsFile(config,settings);
+            hud.showTimer=ReadSettingsFile(config).recordingTimer!=0;
+            if (hud.showTimer!=bool(enabled)) Check(E_FAIL);
+            hud.seconds=0;
+            const auto start=HudPixels(graphics,device,hud);
+            hud.seconds=63;
+            hud.paused=true;
+            const auto paused=HudPixels(graphics,device,hud);
+            hud.paused=false;
+            const auto resumed=HudPixels(graphics,device,hud);
+            bool textChanged{};
+            for (unsigned y=0;y<40;++y) {
+                const auto offset=(y*start.width+25)*4;
+                constexpr unsigned width=(81-25)*4;
+                if (memcmp(paused.pixels.data()+offset,resumed.pixels.data()+offset,width)) Check(E_FAIL);
+                textChanged|=memcmp(start.pixels.data()+offset,resumed.pixels.data()+offset,width)!=0;
+                const auto stop=(y*start.width+160)*4;
+                if (memcmp(start.pixels.data()+stop,baseline.pixels.data()+stop,32*4)) Check(E_FAIL);
+            }
+            if (textChanged!=bool(enabled)) Check(E_FAIL);
+        }
+        return;
+    }
+    const auto texture=Texture(device,128,96,DXGI_FORMAT_B8G8R8A8_UNORM,D3D11_BIND_RENDER_TARGET);
+    ComPtr<ID3D11RenderTargetView> target;
+    Check(device->CreateRenderTargetView(texture.Get(),nullptr,&target));
+    ComPtr<ID3D11DeviceContext> immediate;
+    ComPtr<ID3D11DeviceContext1> context;
+    device->GetImmediateContext(&immediate);
+    Check(immediate.As(&context));
+    constexpr RECT area{-20,-10,108,86};
+    constexpr POINT point{44,38};
+    constexpr float black[]{0,0,0,1};
+    for (unsigned enabled : {0u,1u}) {
+        settings.recordingCursor=enabled;
+        WriteSettingsFile(config,settings);
+        const auto stored=ReadSettingsFile(config);
+        if (stored.recordingCursor!=enabled) Check(E_FAIL);
+        DeleteFileW(video.c_str());
+        context->ClearRenderTargetView(target.Get(),black);
+        DrawRecordingCursor(context.Get(),target.Get(),area,point,stored.recordingCursor!=0);
+        {
+            Encoder encoder(device,video.c_str(),128,96,false,30);
+            const auto input=encoder.InputView(texture.Get());
+            for (UINT i=0;i<12;++i) encoder.Frame(input.Get(),i);
+            encoder.Finish();
+        }
+        const auto pixels=VideoFrame(video.c_str(),0);
+        const auto center=pixels.pixels.data()+(48*pixels.width+64)*4;
+        const auto outside=pixels.pixels.data()+(30*pixels.width+36)*4;
+        if ((center[0]>120)!=bool(enabled) || outside[0]>30 || outside[1]>30) Check(E_FAIL);
+    }
+}
 void TestRecordingAspects() {
     static_assert(std::size(AspectNames) == 14 && std::size(Ratios) == std::size(AspectNames));
     const RECT bounds{-1920, -200, 0, 880}, selected{-1400, -150, -435, 610};
@@ -918,6 +998,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     Hud hud;
     const auto foreground=GetForegroundWindow();
     const auto& options=Settings();
+    hud.showTimer=options.recordingTimer!=0;
     for (size_t i=0;i<std::size(HudOptions);++i) hud.options[i]=options.recordingInputs[i]!=0;
     hud.area=area; hud.desktop=desktop.bounds;
     OpenHud(hud, owner);
@@ -1046,11 +1127,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
             context->CopySubresourceRegion(frame.Get(),0,x,y,0,webcam,0,nullptr);
         }
         POINT pointer{};
-        if (GetCursorPos(&pointer) && PtInRect(&area, pointer)) {
-            const auto x = pointer.x - area.left, y = pointer.y - area.top;
-            const RECT cross[]{{x-5,y,x+6,y+1},{x,y-5,x+1,y+6}};
-            context->ClearView(target.Get(), cyan, cross, static_cast<UINT>(std::size(cross)));
-        }
+        if (options.recordingCursor && GetCursorPos(&pointer))
+            DrawRecordingCursor(context.Get(),target.Get(),area,pointer,true);
         if (overlay.clicked.QuadPart && Milliseconds(overlay.clicked) < 340 && PtInRect(&area, overlay.click)) {
             const auto x = overlay.click.x - area.left, y = overlay.click.y - area.top;
             const RECT mark[]{{x-12,y-12,x+13,y-9}, {x-12,y+10,x+13,y+13},
@@ -1071,7 +1149,10 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         if (dueIndex > index + 2) index = dueIndex;
         encoder.Frame(frameInput.Get(), index++);
         const auto seconds=unsigned(index/rate);
-        if (seconds!=hud.seconds) { hud.seconds=seconds; RefreshHud(hud); }
+        if (seconds!=hud.seconds) {
+            hud.seconds=seconds;
+            if (hud.showTimer) RefreshHud(hud);
+        }
         if (hud.gif && index>=gifFrameLimit) hud.closed=true;
         if (audio) audio->Drain(encoder, index * AudioRate / rate);
     }
