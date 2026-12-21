@@ -4,6 +4,30 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 12
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | The accepted checkpoint holds at 102/102 contract checks. The merged Dell workspace passes 129/129 release tests with zero compiler warnings. Both ARM64 Macs pass 127/127 release tests, and the M4 records zero Rust compiler warnings. All three hosts validate 86/86 shared fixtures. |
+| Dell XPS, native Windows | Passes 205/380 contract checks, up 30 from 175/380, including all 69 editor checks and all 57 deterministic fixtures. Standalone and Rust-linked self-tests pass 202/202 and 253/253. Both merged builds compile with zero warnings. |
+| MacBook Pro M3, native macOS | Passes 249/380 contract checks, up 17 from 232/380, including all 69 editor checks and all 57 deterministic fixtures. The locked-console suite passes 261 of 275 XCTests with 14 skipped, zero failures, and zero compiler warnings. |
+| Mac mini M4, native macOS | Passes 247 Swift debug XCTests with 14 skipped and 258 live release XCTests with one skipped and two excluded. Both runs report zero failures and zero warnings. |
+
+On the Dell, launch to input readiness falls from 47.93 / 56.35 ms to 37.24 / 40.83 ms standalone and from 64.01 / 82.99 ms to 43.54 / 48.47 ms with Rust linked, using median / p95. The linked build uses 6.152 MiB of idle private memory at 0% CPU. The generated 4K60 H.264/AAC encode reaches 91.417 fps standalone at 26.187% of one core and 90.508 fps linked at 9.428%, both with zero drops. Linked encode CPU falls from 20.168%. The executables use 1.124 MiB (1,178,112 bytes) standalone and 1.805 MiB (1,892,864 bytes) linked. [Windows results](../evals/candidates/windows-native-wave4.json) · [Rust checkpoint](../evals/candidates/rust-core.json)
+
+On the M3, the signed bundle uses 2,485,708 logical bytes and 2,494,464 allocated bytes. The saved CleanShot X reference uses 30.95× the logical space and 31.00× the allocated space. The settled 60-second footprint is 11,764,504 bytes (11.220 MiB), with 0% settled idle CPU and 0.000088% of one core in the first minute. The saved CleanShot X footprint is 18.08× as large. Warm editor receipt-to-draw falls from 17.53 to 5.00 ms and request-to-visible time from 130.71 to 110.58 ms. Warm OCR takes 34.85 ms at the median and 40.01 ms at p95. The generated 4K60 H.264 encode reaches 56.89 fps at 1.766% of one core with zero reported drops. [MacBook Pro M3 results](../evals/candidates/macos-rust-linked.json)
+
+The M4 remeasures the retained build from `303aec41` in 50 alternating fresh capture-and-save pairs per size against Apple Screenshot on macOS 26.3 at 1×. Apple timing includes command startup and exit. The locked console and display leave global hotkey dispatch and Retina coverage out of the live run.
+
+| PNG workload | WinShot median / p95 | Apple median / p95 | Apple time / WinShot time |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 full display | 19.771 / 24.489 ms | 206.639 / 214.236 ms | **10.45× / 8.75×** |
+| 800 × 600 region | 12.117 / 19.440 ms | 139.402 / 143.530 ms | **11.50× / 7.38×** |
+
+The reverted 64-strip trial cuts median 1080p PNG encode time by 0.520 ms (5.790 to 5.269 ms) and raises capture-and-save p95 by 2.505 ms. The retained ad hoc signed bundle uses 2,521,771 logical bytes and 2,531,328 allocated bytes, with a 91,824-byte executable. The saved Shottr reference uses 2.88× the logical bundle space and 64.77× the executable space. WinShot's idle footprint is 10.313 MiB at 30 seconds and 10.329 MiB at 60 seconds. The saved Shottr reference is 5.72× and 5.71× as large, respectively. All 19 accepted historical M4 observations stay in the scorecard. [Mac mini M4 results](../evals/candidates/macos-m4-matched.json)
+
+The hill-climb tracker finds zero regressions and 652 gains against the accepted checkpoint. The assessment is blocked by 21 missing and eight incomparable measurements against the released Windows and macOS probe checkpoints. The accepted history stays in place.
+
 ### Round 11
 
 | Build | Verified result |
