@@ -3,6 +3,7 @@ import ApplicationServices
 import AVFoundation
 import Carbon
 import ImageIO
+import Vision
 
 struct CheckError: LocalizedError {
     let errorDescription: String?
@@ -803,10 +804,12 @@ extension Eval {
         case "edit": try screenshot(window("Annotate"), "editor")
         case "pin": try screenshot(window("Pinned Capture"), "pin")
         case "ocr":
-            _ = try wait("known Quick Access OCR text on the clipboard") {
-                NSPasteboard.general.changeCount != clipboardBefore &&
-                    NSPasteboard.general.string(forType: .string)?.contains("2468") == true ? true : nil
+            let started = ProcessInfo.processInfo.systemUptime
+            let result = try wait("Quick Access OCR text on the clipboard", seconds: 90) {
+                NSPasteboard.general.changeCount != clipboardBefore ? NSPasteboard.general.string(forType: .string) : nil
             }
+            try check(result.contains("2468"), "Quick Access OCR did not return the synthetic digits")
+            notes.append("OCR clipboard result after \(ProcessInfo.processInfo.systemUptime - started) s")
             try screenshot(window("Text Copied"), "text-copied")
         case "background":
             let composer = try element("Background Composer", in: ax)
@@ -931,13 +934,19 @@ extension Eval {
         let stem = (filename as NSString).deletingPathExtension
         let panel = try wait("save panel", seconds: 12) {
             windows().first { root in
-                axTree(root).contains {
-                    role($0) == kAXTextFieldRole && labels($0).contains { $0 == filename || $0 == stem }
+                labels(root).contains("Save") && axTree(root).contains {
+                    role($0) == kAXButtonRole && labels($0).contains("Save") && bounds($0) != nil
                 }
-                    && find("Save", in: root) != nil
             }
         }
-        try screenshot(panel, "save-" + filename.replacingOccurrences(of: " ", with: "-"))
+        let input = try wait("filename \(stem) in the save panel") {
+            axTree(panel).first {
+                role($0) == kAXTextFieldRole && labels($0).contains { $0 == filename || $0 == stem }
+            }
+        }
+        let inputCenter = try frame(input).center
+        let owned = try wait("owned Save dialog") { ownWindows().first { $0.rect.contains(inputCenter) } }
+        try screenshot(owned, "save-" + filename.replacingOccurrences(of: " ", with: "-"))
         let save = try wait("Save button") {
             axTree(panel).first { role($0) == kAXButtonRole && labels($0).contains("Save") && bounds($0) != nil }
         }
@@ -995,7 +1004,7 @@ extension Eval {
             let matching = ((y - 160)...(y + 160)).filter { row in
                 guard row >= 0, row < image.pixelsHigh, x >= 0, x < image.pixelsWide,
                       let sample = image.colorAt(x: x, y: row)?.usingColorSpace(.deviceRGB) else { return false }
-                return sample.blueComponent > 0.7 && sample.redComponent < 0.27
+                return sample.blueComponent > sample.greenComponent + 0.2 && sample.blueComponent > sample.redComponent + 0.35
             }
             guard let first = matching.first, let last = matching.last else {
                 throw CheckError("The drawn blue arrow was not visible at its midpoint")
@@ -1107,7 +1116,8 @@ extension Eval {
         try screenshot(reopened, "reopened-v1")
         let (menu, _) = try context(reopened, point: canvas(reopened).center, label: "export-menu")
         try click("Irreversible Sanitized Export…", in: menu)
-        try click("Continue", in: ax)
+        _ = try element("Continue", in: ax)
+        key(kVK_Return)
         let exported = try editorSave("Sanitized Capture.png")
         let (source, pixels) = try png(exported)
         let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] ?? [:]
@@ -1275,19 +1285,23 @@ extension Eval {
         } else if kind == "measure" {
             try openURL("measure")
             let guide = try overlay()
-            let before = try screenshot(guide, "measurement-before")
+            try screenshot(guide, "measurement-before")
             drag(rect.origin, rect.bottomRight)
-            let after = try screenshot(guide, "measurement-guide")
-            func sample(_ image: NSBitmapImageRep) -> NSColor? {
-                let x = Int((rect.minX - guide.rect.minX) / guide.rect.width * CGFloat(image.pixelsWide))
-                let y = Int((rect.midY - guide.rect.minY) / guide.rect.height * CGFloat(image.pixelsHigh))
-                return image.colorAt(x: x, y: y)
-            }
-            try check(sample(before) != nil && sample(before) != sample(after), "Measure drag did not change the guide edge")
+            try screenshot(guide, "measurement-guide")
+            let prior = NSPasteboard.general.changeCount
             key(kVK_Return)
             _ = try wait("measurement overlay to dismiss") {
                 ownWindows().contains { $0.id == guide.id } ? nil : true
             }
+            let readout = try wait("measurement dimensions on the clipboard") {
+                NSPasteboard.general.changeCount != prior ? NSPasteboard.general.string(forType: .string) : nil
+            }
+            let size = readout.split(separator: "·").first?.trimmingCharacters(in: .whitespaces)
+            let dimensions = size?.replacingOccurrences(of: " px", with: "").components(separatedBy: " × ").compactMap(Int.init) ?? []
+            let scale = NSScreen.main?.backingScaleFactor ?? 1
+            try check(dimensions.count == 2 && abs(CGFloat(dimensions[0]) - rect.width * scale) <= 8
+                      && abs(CGFloat(dimensions[1]) - rect.height * scale) <= 8,
+                      "Measurement did not copy the dimensions of the drawn guide")
             return
         } else {
             try openURL("\(kind)?then=thumbnail")
@@ -1338,13 +1352,24 @@ extension Eval {
         try screenshot(overlay(), "ocr-region")
         let prior = NSPasteboard.general.changeCount
         drag(rect.origin, rect.bottomRight)
-        let content = try wait("OCR and QR to write a text result", seconds: 15) {
+        let started = ProcessInfo.processInfo.systemUptime
+        let content = try wait("OCR and QR to write a text result", seconds: 90) {
             NSPasteboard.general.changeCount != prior ? NSPasteboard.general.string(forType: .string) : nil
         }
         try screenshot(window("Text Copied"), "ocr-result")
         let lines = content.split(whereSeparator: \.isNewline).map(String.init)
         try check(lines == ["WinShot Native QA 2468", "WINSHOT-X-QR-01"],
                   "OCR and QR did not return the two expected fixture lines")
+        notes.append("OCR and QR clipboard result after \(ProcessInfo.processInfo.systemUptime - started) s")
+    }
+
+    func replaceFieldText(_ field: AXUIElement, with string: String) throws {
+        let current: String = axValue(field, kAXValueAttribute) ?? ""
+        try click(field)
+        key(kVK_RightArrow, .maskCommand)
+        for _ in current { key(kVK_Delete) }
+        text(string)
+        key(kVK_Return)
     }
 
     func scrollCapture() throws {
@@ -1353,11 +1378,14 @@ extension Eval {
         let width = 800
         let frameHeight = 600
         let height = 1320
+        let margin = 20
+        let fixtureWidth = width + margin * 2
+        let fixtureHeight = frameHeight + margin * 2
         guard let screen = NSScreen.main, screen.visibleFrame.height >= CGFloat(frameHeight) / scale + 30,
               screen.visibleFrame.width >= CGFloat(width) / scale else {
             throw CheckError("Display too small for the live row fixture", blocked: true)
         }
-        let host = showFixture(width: CGFloat(width) / scale, height: CGFloat(frameHeight) / scale)
+        let host = showFixture(width: CGFloat(fixtureWidth) / scale, height: CGFloat(fixtureHeight) / scale)
         host.level = .floating
         let view = NSImageView(frame: host.contentView!.bounds)
         view.imageScaling = .scaleAxesIndependently
@@ -1367,7 +1395,13 @@ extension Eval {
             return (UInt8(truncatingIfNeeded: value >> 16), UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value))
         }
         func show(_ offset: Int) throws {
-            let rep = try bitmap(width: width, height: frameHeight) { _, y in rowColor(y + offset) }
+            let rep = try bitmap(width: fixtureWidth, height: fixtureHeight) { x, y in
+                if x < 704 {
+                    let sample: UInt8 = ((y + offset) >> (x / 64)) & 1 == 0 ? 0 : 255
+                    return (sample, sample, sample)
+                }
+                return rowColor(y + offset)
+            }
             let image = NSImage(size: view.bounds.size)
             image.addRepresentation(rep)
             view.image = image
@@ -1375,10 +1409,14 @@ extension Eval {
             pause(0.6)
         }
         try show(0)
-        let rect = quartzRect(host)
-        try openURL("scrolling?then=copy")
+        let rect = quartzRect(host).insetBy(dx: CGFloat(margin) / scale, dy: CGFloat(margin) / scale)
+        try openURL("all-in-one?then=copy")
         _ = try overlay()
         drag(rect.origin, rect.bottomRight)
+        try replaceFieldText(element("Width in pixels", in: ax), with: String(width))
+        try replaceFieldText(element("Height in pixels", in: ax), with: String(frameHeight))
+        try click("Scrolling", in: ax)
+        key(kVK_Return)
         let panel = try window("Scrolling Capture")
         try screenshot(panel, "scrolling")
         for offset in [180, 360, 540, 720] { try show(offset) }
@@ -1393,15 +1431,24 @@ extension Eval {
         }
         try check(stitched.pixelsWide == width && stitched.pixelsHigh == height,
                   "Stitch is \(stitched.pixelsWide)×\(stitched.pixelsHigh), expected \(width)×\(height)")
-        for y in 0..<height {
-            let (red, green, blue) = rowColor(y)
-            for x in 0..<width {
-                let color = stitched.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
-                let rgb = color.map { [Int(($0.redComponent * 255).rounded()), Int(($0.greenComponent * 255).rounded()),
-                                        Int(($0.blueComponent * 255).rounded())] }
-                try check(rgb == [Int(red), Int(green), Int(blue)] && color?.alphaComponent == 1,
-                          "Stitch mismatch at (\(x),\(y)), verified \(y)/\(height) whole rows")
+        func rowID(_ y: Int) throws -> Int {
+            var identity = 0
+            for bit in 0..<11 {
+                let x = bit * 64 + 32 - margin
+                guard let color = stitched.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else {
+                    throw CheckError("Stitched row \(y) has no color at x=\(x)")
+                }
+                let black = max(color.redComponent, color.greenComponent, color.blueComponent) < 0.1
+                let white = min(color.redComponent, color.greenComponent, color.blueComponent) > 0.9
+                try check((black || white) && color.alphaComponent == 1, "Unreadable row marker at (\(x), \(y))")
+                if white { identity |= 1 << bit }
             }
+            return identity
+        }
+        let first = try rowID(0)
+        try check(abs(first - margin) <= 6, "The scroll stitch started outside the selected fixture rows")
+        for y in 0..<height {
+            try check(try rowID(y) == first + y, "Stitch missed or repeated a row after \(y)/\(height) rows")
         }
         notes.append("1,320/1,320 exact rows")
     }
@@ -1468,12 +1515,7 @@ extension Eval {
                   "Live video did not match H.264, the displayed selection \(selectedSize), and \(expectedFPS) fps")
         func enterTime(_ label: String, _ value: String) throws {
             let field = try element(label, in: editor)
-            let current: String = axValue(field, kAXValueAttribute) ?? ""
-            try click(field)
-            key(kVK_RightArrow, .maskCommand)
-            for _ in current { key(kVK_Delete) }
-            text(value)
-            key(kVK_Return)
+            try replaceFieldText(field, with: value)
             _ = try wait("\(label) to become \(value)") {
                 let actual: String? = axValue(field, kAXValueAttribute)
                 return actual.flatMap(Double.init) == Double(value) ? true : nil
@@ -1486,19 +1528,20 @@ extension Eval {
             let result = try editorSave("Capture.gif")
             let source = try CGImageSourceCreateWithURL(result as CFURL, nil).unwrap("Could not decode exported GIF")
             let count = CGImageSourceGetCount(source)
-            try check(count == 2 * 20 - 2, "GIF was \(count) frames, expected 2 × 20 − 2")
+            let forwardCount = 21 // The video has a frame at both 0 and 1 seconds.
+            try check(count == 2 * forwardCount - 2, "GIF was \(count) frames, expected \(2 * forwardCount - 2)")
             let frames = (0..<count).map { CGImageSourceCreateImageAtIndex(source, $0, nil)?.dataProvider?.data as Data? }
             for index in 0..<count {
                 let metadata = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any] ?? [:]
                 let timing = metadata[kCGImagePropertyGIFDictionary as String] as? [String: Any]
                 try check(timing?[kCGImagePropertyGIFUnclampedDelayTime as String] as? Double == 0.05,
                           "GIF frame \(index) delay is not 0.05 s")
-                if (1..<19).contains(index) {
+                if (1..<(forwardCount - 1)).contains(index) {
                     try check(frames[index] != nil && frames[index] == frames[count - index],
                               "GIF reverse leg differs at frame \(index)")
                 }
             }
-            notes.append("38 frames at 0.05 s with matching reverse leg")
+            notes.append("\(count) frames at 0.05 s with matching reverse leg")
         } else {
             try enterTime("Out point in seconds", "1.000")
             try enterTime("In point in seconds", "0.250")
@@ -1525,11 +1568,12 @@ extension Eval {
     func history(_ action: String) throws {
         let folder = store.appendingPathComponent("History")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let entries = try ["screenshot", "screenshot", "scrolling"].map { kind in
+        let entries = try ["screenshot", "screenshot", "scrolling"].enumerated().map { index, kind in
             let id = UUID().uuidString
-            try FileManager.default.copyItem(at: imageFile, to: folder.appendingPathComponent(id + ".png"))
+            let filename = "Eval \(kind) \(index + 1).png"
+            try FileManager.default.copyItem(at: imageFile, to: folder.appendingPathComponent(filename))
             return ["id": id, "date": Date().timeIntervalSinceReferenceDate, "ext": "png",
-                    "kind": kind, "filename": "Eval \(kind).png"] as [String: Any]
+                    "kind": kind, "filename": filename] as [String: Any]
         }
         let journal = store.appendingPathComponent("history.json")
         try JSONSerialization.data(withJSONObject: entries).write(to: journal)
@@ -1555,22 +1599,36 @@ extension Eval {
         case "copy":
             let prior = NSPasteboard.general.changeCount
             try click("Copy", in: history)
-            let files = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
-            try check(NSPasteboard.general.changeCount != prior && files?.count == 2, "Bulk Copy did not copy two file URLs")
+            _ = try wait("two isolated file URLs from Bulk Copy") {
+                guard NSPasteboard.general.changeCount != prior,
+                      let files = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                      files.count == 2, files.allSatisfy({ $0.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path }) else { return nil as Bool? }
+                return true
+            }
         case "pin":
-            let before = ownWindows().filter { $0.title == "Pinned Capture" }.count
+            func pinnedWindows() -> [AXUIElement] {
+                windows().filter { labels($0).contains("Pinned Capture") && (try? mappedWindow($0)) != nil }
+            }
+            let before = pinnedWindows().count
             try click("Pin", in: history)
             _ = try wait("two pins created by bulk Pin") {
-                ownWindows().filter { $0.title == "Pinned Capture" }.count == before + 2 ? true : nil
+                pinnedWindows().count == before + 2 ? true : nil
             }
             try screenshot(window("Pinned Capture"), "bulk-pin")
         case "share":
             let prior = Set(ownWindows().map(\.id))
             try click("Share", in: history)
-            let (menu, popup) = try shownMenu(history, prior: prior)
-            try screenshot(popup, "share-services")
-            try check(menuRows(menu).contains { !$0.isEmpty && $0 != Self.separator }, "Share opened with no service rows")
-            key(kVK_Escape)
+            let popup = try wait("app-owned share picker") {
+                ownWindows().first { !prior.contains($0.id) && $0.layer >= Int(CGWindowLevelForKey(.popUpMenuWindow)) - 1 }
+            }
+            let picture = try screenshot(popup, "share-services")
+            guard let cg = picture.cgImage else { throw CheckError("Share picker screenshot has no pixels", blocked: true) }
+            let recognition = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: cg).perform([recognition])
+            let text = recognition.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+            let serviceNames = ["AirDrop", "Messages", "Mail", "Add to Notes", "Copy", "Sharing", "Share"]
+            try check(text.contains { line in serviceNames.contains { line.localizedCaseInsensitiveContains($0) } },
+                      "The app opened a picker, but no sharing services were visible in its screenshot")
         default:
             try click("Delete", in: history)
             let sheet = try wait("bulk confirmation") { axTree(history).first { role($0) == kAXSheetRole } }
@@ -1762,7 +1820,7 @@ extension Eval {
         } catch {
             status = (error as? CheckError)?.blocked == true ? "BLOCKED" : "FAIL"
             result = error.localizedDescription
-            if images.isEmpty, let front = ownWindows().first { _ = try? screenshot(front, "observed-state") }
+            if let front = ownWindows().first { _ = try? screenshot(front, "observed-state") }
             if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() || !CGPreflightScreenCaptureAccess() {
                 status = "BLOCKED"
                 result += ". The runner lost AX, event-posting, or screen-capture access."

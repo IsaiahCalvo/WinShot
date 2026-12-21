@@ -3861,6 +3861,18 @@ extension ContractParityTests {
             let aspect = try popup("Aspect ratio", in: view)
             aspect.selectItem(withTitle: ratio)
             XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(aspect.action), to: aspect.target, from: aspect))
+            if ratio == "Freeform" {
+                let start = CGPoint(x: 50.25, y: 181.25)
+                let end = CGPoint(x: 307.25, y: 331.25)
+                func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil),
+                        modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                        clickCount: 1, pressure: 1))
+                }
+                view.mouseDown(with: try event(.leftMouseDown, start))
+                view.mouseDragged(with: try event(.leftMouseDragged, end))
+                view.mouseUp(with: try event(.leftMouseUp, end))
+            }
             width.integerValue = 320
             height.integerValue = 240
             XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(width.action), to: width.target, from: width))

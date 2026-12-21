@@ -218,12 +218,14 @@ final class SelectorView: NSView {
 
     @objc private func updateSize() {
         guard sizeFields.count == 2 else { return }
-        let existing = selection ?? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
-        let width = min(bounds.width, CGFloat(max(1, sizeFields[0].integerValue)) * bounds.width / imageSize.width)
-        let height = min(bounds.height, CGFloat(max(1, sizeFields[1].integerValue)) * bounds.height / imageSize.height)
-        let proposed = CGRect(x: min(bounds.maxX - width, existing.minX), y: min(bounds.maxY - height, existing.minY),
+        // Keep explicit pixel sizes exact even when a drag starts between pixels.
+        let origin = selection.map(physicalRect)?.origin
+            ?? CGPoint(x: floor(pixelBounds.midX), y: floor(pixelBounds.midY))
+        let width = min(pixelBounds.width, CGFloat(max(1, sizeFields[0].integerValue)))
+        let height = min(pixelBounds.height, CGFloat(max(1, sizeFields[1].integerValue)))
+        let proposed = CGRect(x: min(pixelBounds.maxX - width, origin.x), y: min(pixelBounds.maxY - height, origin.y),
                               width: width, height: height)
-        selection = AspectPreset.crop(proposed, ratio: aspect)
+        selection = viewRect(AspectPreset.crop(proposed, ratio: aspect))
         refreshSize()
         needsDisplay = true
         window?.makeFirstResponder(self)
