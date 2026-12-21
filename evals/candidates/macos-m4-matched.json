@@ -3461,5 +3461,1170 @@
       "replaced_accepted_observations": false,
       "reason": "The compact PNG path improved on a fresh build of the Round 10 commit. The Round 11 run did not clear every accepted historical capture and package threshold. The scorecard observations and their original evidence are preserved. OCR and H.264 performance were not rebenchmarked."
     }
+  },
+  "round_12_verification": {
+    "base_commit": "303aec41b99aa99dbfaeff36d5d53297fb50d578",
+    "candidate_patch": {
+      "file": "apps/macos/Sources/WinShotX/Capture/FastPNGEncoder.swift",
+      "maximum_png_strip_count_before": 32,
+      "maximum_png_strip_count_tested": 64
+    },
+    "date": "2026-12-21",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "hardware": {
+      "model": "Mac mini Mac16,10",
+      "chip": "Apple M4",
+      "memory_gib": 16
+    },
+    "os_build": "25D125",
+    "macos_version": "26.3",
+    "display": {
+      "width_pixels": 1920,
+      "height_pixels": 1080,
+      "scale": 1,
+      "crop": [
+        100,
+        100,
+        800,
+        600
+      ]
+    },
+    "capture_protocol": {
+      "trials_per_tool_per_size_per_build": 50,
+      "warmups_per_tool_per_size_per_build": 4,
+      "pair_order": "Alternated WinShot first and Apple first within each build. Base and candidate ran sequentially on the same host and in the same session.",
+      "file_system": "APFS",
+      "timing": "WinShot uses fresh direct ScreenCaptureKit acquisition, in-process PNG encoding and atomic file write. Apple screencapture includes process launch and exit. P95 uses nearest rank.",
+      "verification_per_build": "All 216 outputs including warmups decoded in ImageIO at the expected size. All 108 WinShot files matched their own fresh source capture pixel for pixel in the source color space. Apple screencapture exposes only its encoded file.",
+      "session": "Background Aqua session with the console at loginwindow and a 1920×1080 main display at 1×."
+    },
+    "changes": [
+      "Tested raising the parallel strip cap from 32 to 64. The 800×600 region still uses 25 strips. All strips retain the same lossless filters, zlib level, Adler-32 combine and PNG CRC32.",
+      "The candidate used the existing direct ScreenCaptureKit call for every frame and Foundation's atomic file write."
+    ],
+    "capture": {
+      "fresh_base": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 19.7707915,
+                "p95": 24.489166
+              },
+              "bytes": {
+                "median": 760354.0,
+                "p95": 760661
+              },
+              "acquire_ms": {
+                "median": 13.431958,
+                "p95": 18.637833
+              },
+              "encode_ms": {
+                "median": 5.789896000000001,
+                "p95": 6.628292
+              },
+              "atomic_write_ms": {
+                "median": 0.4393545,
+                "p95": 0.756541
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 206.63885399999998,
+                "p95": 214.235791
+              },
+              "bytes": {
+                "median": 883375.0,
+                "p95": 883594
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 12.1169995,
+                "p95": 19.439917
+              },
+              "bytes": {
+                "median": 161823.0,
+                "p95": 161977
+              },
+              "acquire_ms": {
+                "median": 10.9061245,
+                "p95": 18.167959
+              },
+              "encode_ms": {
+                "median": 0.973958,
+                "p95": 1.171083
+              },
+              "atomic_write_ms": {
+                "median": 0.2477085,
+                "p95": 0.292
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 139.402104,
+                "p95": 143.529666
+              },
+              "bytes": {
+                "median": 186985.0,
+                "p95": 187098
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 10.451724,
+            "p95": 8.748186
+          },
+          "800": {
+            "median": 11.504672,
+            "p95": 7.383245
+          }
+        }
+      },
+      "round_12_candidate": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 19.6002915,
+                "p95": 26.994584
+              },
+              "bytes": {
+                "median": 761957.0,
+                "p95": 762203
+              },
+              "acquire_ms": {
+                "median": 13.882146,
+                "p95": 21.341959
+              },
+              "encode_ms": {
+                "median": 5.269458,
+                "p95": 5.761583
+              },
+              "atomic_write_ms": {
+                "median": 0.430313,
+                "p95": 0.499042
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 207.03591699999998,
+                "p95": 213.801084
+              },
+              "bytes": {
+                "median": 883266.0,
+                "p95": 883609
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 12.513562499999999,
+                "p95": 21.510583
+              },
+              "bytes": {
+                "median": 161755.0,
+                "p95": 161755
+              },
+              "acquire_ms": {
+                "median": 11.2421455,
+                "p95": 20.373625
+              },
+              "encode_ms": {
+                "median": 0.976333,
+                "p95": 1.06675
+              },
+              "atomic_write_ms": {
+                "median": 0.255104,
+                "p95": 0.2895
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.0247915,
+                "p95": 143.521791
+              },
+              "bytes": {
+                "median": 186922.0,
+                "p95": 186922
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 10.5629,
+            "p95": 7.920147
+          },
+          "800": {
+            "median": 11.189842,
+            "p95": 6.672148
+          }
+        }
+      },
+      "pair_order_breakdown": {
+        "fresh_base": {
+          "1920": {
+            "winshot_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 12.840666,
+                "p95": 18.218
+              },
+              "elapsed_ms": {
+                "median": 18.929834,
+                "p95": 24.116084
+              }
+            },
+            "apple_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 13.491875,
+                "p95": 18.637833
+              },
+              "elapsed_ms": {
+                "median": 19.968,
+                "p95": 24.489166
+              }
+            }
+          },
+          "800": {
+            "winshot_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 10.268125,
+                "p95": 10.58525
+              },
+              "elapsed_ms": {
+                "median": 11.446375,
+                "p95": 11.828584
+              }
+            },
+            "apple_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 12.27125,
+                "p95": 18.516459
+              },
+              "elapsed_ms": {
+                "median": 13.406959,
+                "p95": 19.571709
+              }
+            }
+          }
+        },
+        "round_12_candidate": {
+          "1920": {
+            "winshot_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 13.611666,
+                "p95": 18.592417
+              },
+              "elapsed_ms": {
+                "median": 19.113167,
+                "p95": 24.046
+              }
+            },
+            "apple_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 13.894583,
+                "p95": 21.391416
+              },
+              "elapsed_ms": {
+                "median": 19.795458,
+                "p95": 27.117625
+              }
+            }
+          },
+          "800": {
+            "winshot_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 10.2745,
+                "p95": 10.93975
+              },
+              "elapsed_ms": {
+                "median": 11.456375,
+                "p95": 12.1425
+              }
+            },
+            "apple_first": {
+              "trials": 25,
+              "acquire_ms": {
+                "median": 15.005958,
+                "p95": 21.468625
+              },
+              "elapsed_ms": {
+                "median": 16.282958,
+                "p95": 22.765042
+              }
+            }
+          }
+        }
+      },
+      "interpretation": "The 800×600 acquisition tail was concentrated in Apple-first pairs in both builds. Full display Apple median was about 207 ms in both fresh runs and 139.6 ms in the saved Round 11 run. The fixed 13.9 ms median and 14.4 ms p95 1080p targets use the saved Round 11 reference."
+    },
+    "encoder_probes": {
+      "protocol": "Acquisition: 30 rotating fresh single captures per ScreenCaptureKit API and size. Encoder: 30 rotating trials per strategy and size on a reused capture, with ImageIO pixel checks outside timing.",
+      "acquisition": {
+        "1920": {
+          "filtered": {
+            "acquire_ms": {
+              "median": 42.839020500000004,
+              "p95": 46.44075
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080 stride=7680 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "sample": {
+            "acquire_ms": {
+              "median": 68.554104,
+              "p95": 73.499708
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080"
+            ]
+          },
+          "direct": {
+            "acquire_ms": {
+              "median": 28.2828335,
+              "p95": 34.735916
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080 stride=7680 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-local": {
+            "acquire_ms": {
+              "median": 34.818458500000006,
+              "p95": 41.05875
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080 stride=7680 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-canonical": {
+            "acquire_ms": {
+              "median": 38.5162705,
+              "p95": 45.405791
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080 stride=7680 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-dimensions": {
+            "acquire_ms": {
+              "median": 39.5668125,
+              "p95": 45.979208
+            },
+            "samples": 30,
+            "formats": [
+              "1920x1080 stride=7680 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          }
+        },
+        "800": {
+          "filtered": {
+            "acquire_ms": {
+              "median": 37.8549795,
+              "p95": 40.951792
+            },
+            "samples": 30,
+            "formats": [
+              "800x600 stride=3200 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "sample": {
+            "acquire_ms": {
+              "median": 67.28604150000001,
+              "p95": 72.536458
+            },
+            "samples": 30,
+            "formats": [
+              "800x600"
+            ]
+          },
+          "direct": {
+            "acquire_ms": {
+              "median": 26.8627715,
+              "p95": 29.296709
+            },
+            "samples": 30,
+            "formats": [
+              "800x600 stride=3200 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-local": {
+            "acquire_ms": {
+              "median": 34.2107085,
+              "p95": 38.233042
+            },
+            "samples": 30,
+            "formats": [
+              "800x600 stride=3200 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-canonical": {
+            "acquire_ms": {
+              "median": 36.8911255,
+              "p95": 40.410917
+            },
+            "samples": 30,
+            "formats": [
+              "800x600 stride=3200 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          },
+          "screenshot-dimensions": {
+            "acquire_ms": {
+              "median": 37.3059165,
+              "p95": 40.268333
+            },
+            "samples": 30,
+            "formats": [
+              "800x600 stride=3200 format=8194 profile=kCGColorSpaceSRGB"
+            ]
+          }
+        }
+      },
+      "encoder": {
+        "1920": {
+          "workers20": {
+            "encode": {
+              "median": 4.548603951931,
+              "p95": 4.702957987785339
+            },
+            "write": {
+              "median": 0.4617500305175781,
+              "p95": 0.7959579229354858
+            },
+            "elapsed": {
+              "median": 5.030728995800018,
+              "p95": 5.451542019844055
+            },
+            "bytes": {
+              "median": 759518.0,
+              "p95": 759518
+            }
+          },
+          "workers24": {
+            "encode": {
+              "median": 3.9404584765434265,
+              "p95": 4.40404200553894
+            },
+            "write": {
+              "median": 0.462521493434906,
+              "p95": 0.8292499780654907
+            },
+            "elapsed": {
+              "median": 4.430229008197784,
+              "p95": 5.131250023841858
+            },
+            "bytes": {
+              "median": 758838.0,
+              "p95": 758838
+            }
+          },
+          "workers40": {
+            "encode": {
+              "median": 3.5381665229797363,
+              "p95": 4.4858750104904175
+            },
+            "write": {
+              "median": 0.45670849084854126,
+              "p95": 0.7592079639434814
+            },
+            "elapsed": {
+              "median": 4.04820841550827,
+              "p95": 4.94112503528595
+            },
+            "bytes": {
+              "median": 761023.0,
+              "p95": 761023
+            }
+          },
+          "workers48": {
+            "encode": {
+              "median": 3.4755204916000366,
+              "p95": 3.8307080268859863
+            },
+            "write": {
+              "median": 0.45429152250289917,
+              "p95": 0.820917010307312
+            },
+            "elapsed": {
+              "median": 3.946166515350342,
+              "p95": 4.504624962806702
+            },
+            "bytes": {
+              "median": 760819.0,
+              "p95": 760819
+            }
+          },
+          "workers64": {
+            "encode": {
+              "median": 3.290145516395569,
+              "p95": 3.6060839891433716
+            },
+            "write": {
+              "median": 0.46214550733566284,
+              "p95": 0.8096669912338257
+            },
+            "elapsed": {
+              "median": 3.7808955311775208,
+              "p95": 4.239457964897156
+            },
+            "bytes": {
+              "median": 762167.0,
+              "p95": 762167
+            }
+          },
+          "rle": {
+            "encode": {
+              "median": 3.7961875200271606,
+              "p95": 3.969915986061096
+            },
+            "write": {
+              "median": 0.43181246519088745,
+              "p95": 0.47520899772644043
+            },
+            "elapsed": {
+              "median": 4.228334009647369,
+              "p95": 4.401374936103821
+            },
+            "bytes": {
+              "median": 680913.0,
+              "p95": 680913
+            }
+          },
+          "tune": {
+            "encode": {
+              "median": 3.49252051115036,
+              "p95": 3.6365000009536743
+            },
+            "write": {
+              "median": 0.44447946548461914,
+              "p95": 0.8047909736633301
+            },
+            "elapsed": {
+              "median": 3.9482499957084656,
+              "p95": 4.315083026885986
+            },
+            "bytes": {
+              "median": 760351.0,
+              "p95": 760351
+            }
+          },
+          "simple": {
+            "encode": {
+              "median": 3.7052289843559265,
+              "p95": 4.465916991233826
+            },
+            "write": {
+              "median": 0.47133302688598633,
+              "p95": 0.8102920055389404
+            },
+            "elapsed": {
+              "median": 4.30202054977417,
+              "p95": 5.069125056266785
+            },
+            "bytes": {
+              "median": 761259.0,
+              "p95": 761259
+            }
+          },
+          "dense": {
+            "encode": {
+              "median": 3.908749997615814,
+              "p95": 4.14537501335144
+            },
+            "write": {
+              "median": 0.45210397243499756,
+              "p95": 0.8270419836044312
+            },
+            "elapsed": {
+              "median": 4.454687535762787,
+              "p95": 4.777000069618225
+            },
+            "bytes": {
+              "median": 758446.0,
+              "p95": 758446
+            }
+          },
+          "sparse": {
+            "encode": {
+              "median": 3.737416982650757,
+              "p95": 3.844333052635193
+            },
+            "write": {
+              "median": 0.45983344316482544,
+              "p95": 0.8123749494552612
+            },
+            "elapsed": {
+              "median": 4.258125007152557,
+              "p95": 4.638582944869995
+            },
+            "bytes": {
+              "median": 762522.0,
+              "p95": 762522
+            }
+          },
+          "wideWindow": {
+            "encode": {
+              "median": 6.066770493984222,
+              "p95": 6.367540955543518
+            },
+            "write": {
+              "median": 0.4459584355354309,
+              "p95": 0.8374170064926147
+            },
+            "elapsed": {
+              "median": 6.6216254234313965,
+              "p95": 6.973209023475647
+            },
+            "bytes": {
+              "median": 746080.0,
+              "p95": 746080
+            }
+          },
+          "base": {
+            "encode": {
+              "median": 3.809250056743622,
+              "p95": 4.366750001907349
+            },
+            "write": {
+              "median": 0.46137499809265137,
+              "p95": 0.769832968711853
+            },
+            "elapsed": {
+              "median": 4.292958498001099,
+              "p95": 4.863291025161743
+            },
+            "bytes": {
+              "median": 760594.0,
+              "p95": 760594
+            }
+          },
+          "scratch": {
+            "encode": {
+              "median": 3.783771514892578,
+              "p95": 3.9697500467300415
+            },
+            "write": {
+              "median": 0.4538959860801697,
+              "p95": 0.8107080459594727
+            },
+            "elapsed": {
+              "median": 4.268708527088165,
+              "p95": 4.6408339738845825
+            },
+            "bytes": {
+              "median": 760594.0,
+              "p95": 760594
+            }
+          },
+          "workers16": {
+            "encode": {
+              "median": 4.979750037193298,
+              "p95": 5.364916086196899
+            },
+            "write": {
+              "median": 0.470333456993103,
+              "p95": 0.8169169425964355
+            },
+            "elapsed": {
+              "median": 5.530041515827179,
+              "p95": 5.8692920207977295
+            },
+            "bytes": {
+              "median": 758667.0,
+              "p95": 758667
+            }
+          }
+        },
+        "800": {
+          "workers20": {
+            "encode": {
+              "median": 0.7704370021820068,
+              "p95": 0.8004169464111328
+            },
+            "write": {
+              "median": 0.198541522026062,
+              "p95": 0.21491611003875732
+            },
+            "elapsed": {
+              "median": 0.9696250557899475,
+              "p95": 1.0082499980926514
+            },
+            "bytes": {
+              "median": 161147.0,
+              "p95": 161147
+            }
+          },
+          "workers24": {
+            "encode": {
+              "median": 0.6907085180282593,
+              "p95": 0.7407920360565186
+            },
+            "write": {
+              "median": 0.19983351230621338,
+              "p95": 0.21779108047485352
+            },
+            "elapsed": {
+              "median": 0.8828960061073303,
+              "p95": 0.9383749961853027
+            },
+            "bytes": {
+              "median": 161175.0,
+              "p95": 161175
+            }
+          },
+          "workers40": {
+            "encode": {
+              "median": 0.7282704710960388,
+              "p95": 0.8205410242080688
+            },
+            "write": {
+              "median": 0.19556254148483276,
+              "p95": 3.5665829181671143
+            },
+            "elapsed": {
+              "median": 0.9265625476837158,
+              "p95": 4.2879579067230225
+            },
+            "bytes": {
+              "median": 160922.0,
+              "p95": 160922
+            }
+          },
+          "workers48": {
+            "encode": {
+              "median": 0.764291524887085,
+              "p95": 0.8692500591278076
+            },
+            "write": {
+              "median": 0.20152050256729126,
+              "p95": 0.23054206371307373
+            },
+            "elapsed": {
+              "median": 0.9605630040168762,
+              "p95": 1.0831660032272339
+            },
+            "bytes": {
+              "median": 161333.0,
+              "p95": 161333
+            }
+          },
+          "workers64": {
+            "encode": {
+              "median": 0.7725624442100525,
+              "p95": 0.9208329916000366
+            },
+            "write": {
+              "median": 0.1974794864654541,
+              "p95": 0.2178339958190918
+            },
+            "elapsed": {
+              "median": 0.9655829668045044,
+              "p95": 1.1283329725265503
+            },
+            "bytes": {
+              "median": 162302.0,
+              "p95": 162302
+            }
+          },
+          "rle": {
+            "encode": {
+              "median": 0.6265630125999451,
+              "p95": 0.6740419864654541
+            },
+            "write": {
+              "median": 0.1935420036315918,
+              "p95": 0.3207920789718628
+            },
+            "elapsed": {
+              "median": 0.8250834941864014,
+              "p95": 0.9988340139389038
+            },
+            "bytes": {
+              "median": 136259.0,
+              "p95": 136259
+            }
+          },
+          "tune": {
+            "encode": {
+              "median": 0.6519579887390137,
+              "p95": 0.7457081079483032
+            },
+            "write": {
+              "median": 0.2002294659614563,
+              "p95": 0.23283302783966064
+            },
+            "elapsed": {
+              "median": 0.8570210337638855,
+              "p95": 0.9644581079483032
+            },
+            "bytes": {
+              "median": 161784.0,
+              "p95": 161784
+            }
+          },
+          "simple": {
+            "encode": {
+              "median": 0.6623954772949219,
+              "p95": 0.7409580945968628
+            },
+            "write": {
+              "median": 0.19591695070266724,
+              "p95": 0.26558399200439453
+            },
+            "elapsed": {
+              "median": 0.8638960123062134,
+              "p95": 0.9616669416427612
+            },
+            "bytes": {
+              "median": 161793.0,
+              "p95": 161793
+            }
+          },
+          "dense": {
+            "encode": {
+              "median": 0.7157914638519287,
+              "p95": 0.7916250228881836
+            },
+            "write": {
+              "median": 0.20091652870178223,
+              "p95": 0.24787497520446777
+            },
+            "elapsed": {
+              "median": 0.9161250591278076,
+              "p95": 0.9980829954147339
+            },
+            "bytes": {
+              "median": 160837.0,
+              "p95": 160837
+            }
+          },
+          "sparse": {
+            "encode": {
+              "median": 0.6616460680961609,
+              "p95": 0.7322499752044678
+            },
+            "write": {
+              "median": 0.19914603233337402,
+              "p95": 0.2431659698486328
+            },
+            "elapsed": {
+              "median": 0.8662290573120117,
+              "p95": 1.0549579858779907
+            },
+            "bytes": {
+              "median": 162120.0,
+              "p95": 162120
+            }
+          },
+          "wideWindow": {
+            "encode": {
+              "median": 1.2600624561309814,
+              "p95": 1.320207953453064
+            },
+            "write": {
+              "median": 0.19914549589157104,
+              "p95": 0.3351250886917114
+            },
+            "elapsed": {
+              "median": 1.4507914781570435,
+              "p95": 1.7102500200271606
+            },
+            "bytes": {
+              "median": 158601.0,
+              "p95": 158601
+            }
+          },
+          "base": {
+            "encode": {
+              "median": 0.6915415525436401,
+              "p95": 0.7541670799255371
+            },
+            "write": {
+              "median": 0.19927102327346802,
+              "p95": 0.2240840196609497
+            },
+            "elapsed": {
+              "median": 0.8934165239334106,
+              "p95": 0.971000075340271
+            },
+            "bytes": {
+              "median": 161755.0,
+              "p95": 161755
+            }
+          },
+          "scratch": {
+            "encode": {
+              "median": 0.6762915253639221,
+              "p95": 0.7284579277038574
+            },
+            "write": {
+              "median": 0.19377052783966064,
+              "p95": 0.23133397102355957
+            },
+            "elapsed": {
+              "median": 0.8686039447784424,
+              "p95": 0.9314579963684082
+            },
+            "bytes": {
+              "median": 161755.0,
+              "p95": 161755
+            }
+          },
+          "workers16": {
+            "encode": {
+              "median": 0.7576874494552612,
+              "p95": 0.7872500419616699
+            },
+            "write": {
+              "median": 0.195187509059906,
+              "p95": 0.20875000953674316
+            },
+            "elapsed": {
+              "median": 0.9516454339027405,
+              "p95": 0.9945410490036011
+            },
+            "bytes": {
+              "median": 161037.0,
+              "p95": 161037
+            }
+          }
+        }
+      },
+      "stage_medians_ms": {
+        "1920": {
+          "base": {
+            "adler32_per_strip": 0.020042,
+            "allocation_and_bgra_to_rgb_per_strip": 0.056459,
+            "alpha_per_strip": 0.0475,
+            "deflate_per_strip": 2.187625,
+            "filter_per_strip": 0.318854,
+            "join_idat_and_crc32": 0.051542,
+            "provider_and_format_checks": 0.007208,
+            "provider_header_and_color": 0.011813
+          },
+          "candidate": {
+            "adler32_per_strip": 0.018542,
+            "allocation_and_bgra_to_rgb_per_strip": 0.020813,
+            "alpha_per_strip": 0.025854,
+            "deflate_per_strip": 1.223251,
+            "filter_per_strip": 0.182125,
+            "join_idat_and_crc32": 0.056729,
+            "provider_and_format_checks": 0.007146,
+            "provider_header_and_color": 0.011416
+          }
+        },
+        "800": {
+          "base": {
+            "adler32_per_strip": 0.004209,
+            "allocation_and_bgra_to_rgb_per_strip": 0.012333,
+            "alpha_per_strip": 0.010562,
+            "deflate_per_strip": 0.433479,
+            "filter_per_strip": 0.041646,
+            "join_idat_and_crc32": 0.011417,
+            "provider_and_format_checks": 0.00173,
+            "provider_header_and_color": 0.003042
+          },
+          "candidate": {
+            "adler32_per_strip": 0.004167,
+            "allocation_and_bgra_to_rgb_per_strip": 0.012063,
+            "alpha_per_strip": 0.0075,
+            "deflate_per_strip": 0.452875,
+            "filter_per_strip": 0.041,
+            "join_idat_and_crc32": 0.011292,
+            "provider_and_format_checks": 0.001666,
+            "provider_header_and_color": 0.002875
+          }
+        }
+      },
+      "stage_method": "Separate 30-trial instrumented probe per build and size on reused captures. Per-strip figures are the median of the slowest strip per trial. Parallel measurements overlap and instrumentation adds overhead. The matched capture figures above include full acquisition, encoding and atomic write.",
+      "acquisition_result": "Direct rectangular capture was the fastest acquisition API tested at both sizes. The filtered image, filtered BGRA sample buffer and macOS 26 screenshot calls were slower. The legacy CGDisplayCreateImage API is obsolete as of macOS 15."
+    },
+    "package": {
+      "fresh_base": {
+        "bundle": {
+          "logical_bytes": 2521771,
+          "allocated_bytes": 2531328,
+          "executable_bytes": 91824
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.004601959,
+            "cpu_percent_one_core": 0.0018583815934700165,
+            "footprint_peak_sample_mib": 10.953765869140625,
+            "footprint_end_mib": 10.313117980957031,
+            "footprint_end_bytes": 10814088,
+            "footprint_peak_sample_bytes": 11485856
+          },
+          {
+            "window": "settled",
+            "seconds": 30.009050084,
+            "cpu_percent_one_core": 8.140877479165995e-06,
+            "footprint_peak_sample_mib": 10.328742980957031,
+            "footprint_end_mib": 10.328742980957031,
+            "footprint_end_bytes": 10830472,
+            "footprint_peak_sample_bytes": 10830472
+          }
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bundle": 2.881591,
+          "executable": 64.773654,
+          "idle_end_30s": 5.716408,
+          "idle_end_60s": 5.707761
+        }
+      },
+      "round_12_candidate": {
+        "bundle": {
+          "logical_bytes": 2521771,
+          "allocated_bytes": 2531328,
+          "executable_bytes": 91824
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.002528167,
+            "cpu_percent_one_core": 0.002244114216816427,
+            "footprint_peak_sample_mib": 10.938117980957031,
+            "footprint_end_mib": 10.328742980957031,
+            "footprint_end_bytes": 10830472,
+            "footprint_peak_sample_bytes": 11469448
+          },
+          {
+            "window": "settled",
+            "seconds": 30.0101345,
+            "cpu_percent_one_core": 1.0696386582339376e-05,
+            "footprint_peak_sample_mib": 10.328742980957031,
+            "footprint_end_mib": 10.328742980957031,
+            "footprint_end_bytes": 10830472,
+            "footprint_peak_sample_bytes": 10830472
+          }
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bundle": 2.881591,
+          "executable": 64.773654,
+          "idle_end_30s": 5.707761,
+          "idle_end_60s": 5.707761
+        }
+      },
+      "method": "Ad hoc signed arm64 diagnostic bundles built with -c release -Xswiftc -cross-module-optimization -Xlinker -dead_strip_dylibs. Both passed strict deep codesign verification. Two consecutive 30-second physical footprint windows per fresh launch with hotkeys disabled. Ratios use the saved Shottr 1.10.0 bundle, executable and 30-second idle sample."
+    },
+    "verification": {
+      "test_build": "Fresh Round 11 base, which is also the retained code on this branch. Both the base and the discarded Round 12 candidate ran the matched release pixel-validation test.",
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "passed": 247,
+        "skipped_by_test": 14,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release_live": {
+        "passed": 258,
+        "skipped_by_test": 1,
+        "failed": 0,
+        "warnings": 0,
+        "excluded": [
+          "Global hotkey dispatch requires the test user's unlocked console session",
+          "Retina capture and recording settings require a display with backing scale greater than 1"
+        ]
+      },
+      "matched_release_xctest_base": {
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "matched_release_xctest_candidate": {
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fast_png_unit_tests_release": {
+        "passed": 6,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "discarded_candidate": {
+        "swift_debug": {
+          "passed": 247,
+          "skipped_by_test": 14,
+          "failed": 0,
+          "warnings": 0
+        },
+        "swift_release_live": {
+          "passed": 258,
+          "skipped_by_test": 1,
+          "failed": 0,
+          "warnings": 0,
+          "excluded": [
+            "Global hotkey dispatch requires the test user's unlocked console session",
+            "Retina capture and recording settings require a display with backing scale greater than 1"
+          ]
+        },
+        "fast_png_unit_tests_release_passed": 6
+      }
+    },
+    "acceptance": {
+      "capture_at_least_as_fast_as_fresh_base": {
+        "1920": {
+          "median": true,
+          "p95": false
+        },
+        "800": {
+          "median": false,
+          "p95": false
+        }
+      },
+      "capture_10x_vs_live_apple": {
+        "1920": {
+          "median": true,
+          "p95": false
+        },
+        "800": {
+          "median": true,
+          "p95": false
+        }
+      },
+      "full_display_absolute_target": {
+        "median": false,
+        "p95": false
+      },
+      "median_png_smaller_than_live_apple": true,
+      "bundle_no_regression": true,
+      "idle_end_no_regression": false,
+      "retained_candidate_code": false,
+      "replaced_accepted_observations": false,
+      "reason": "More strips improved 1080p encode median but regressed full-display p95 and both region latency figures in the matched runs. The candidate missed the 10× p95 targets and the 30-second idle footprint rose by 16,384 bytes. The 19 historical observations were kept. OCR and H.264 were outside the Round 12 benchmark."
+    }
   }
 }
