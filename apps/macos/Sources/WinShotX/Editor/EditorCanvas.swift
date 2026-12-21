@@ -107,6 +107,13 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     private var selectsMarks: Bool { currentTool == .select || currentTool == .lasso }
     var firstDraw: (() -> Void)?
     var selectionChanged: (() -> Void)?
+    var selectionGeometryChanged: (() -> Void)?
+    var selectionGestureActive: Bool { start != nil }
+
+    func displayRect(_ rect: CGRect) -> CGRect {
+        CGRect(x: (rect.minX - visibleBounds.minX) * zoom, y: (rect.minY - visibleBounds.minY) * zoom,
+               width: rect.width * zoom, height: rect.height * zoom)
+    }
     var toolChanged: ((EditorTool) -> Void)?
     var currentTool: EditorTool = .select {
         didSet {
@@ -246,6 +253,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                                    y: scroll.y + (previous.minY - visibleBounds.minY) * zoom))
         }
         needsDisplay = true
+        selectionGeometryChanged?()
         scanConcealText()
     }
 
@@ -257,7 +265,16 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         defer { cg.restoreGState() }
         cg.scaleBy(x: zoom, y: zoom)
         cg.translateBy(x: -visibleBounds.minX, y: -visibleBounds.minY)
+        let sheet = Renderer.canvasBounds(project)
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: -2), blur: 14, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+        cg.setFillColor(ShippedChrome.canvas.cgColor)
+        cg.fill(sheet)
+        cg.restoreGState()
         Renderer.draw(project, draft: draft)
+        cg.setStrokeColor(ShippedChrome.color(0x33FFFFFF).cgColor)
+        cg.setLineWidth(1 / zoom)
+        cg.stroke(sheet.insetBy(dx: -0.5 / zoom, dy: -0.5 / zoom))
         if let draft, draft.textOnly { outline(draft.bounds) }
         if let firstDraw {
             self.firstDraw = nil
@@ -552,6 +569,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         paths = [p]
         oldProject = project
         gestureChanged = false
+        selectionGeometryChanged?()
         marquee = false
         resizeSelection = false
         rotatesSelection = false
@@ -1036,7 +1054,31 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         selectionChanged?()
     }
 
-    private func deleteSelection() {
+    func duplicateSelection() {
+        guard !selected.isEmpty else { return }
+        register(project)
+        let copies = selected.map { index in
+            var mark = project.marks[index]
+            mark.shift(12, 12)
+            if mark.textOnly { mark.textRects = nil }
+            mark.fields.removeValue(forKey: "macGroup")
+            if mark.kind == "step", let id = mark.fields["seriesId"] as? String {
+                let series = CounterSeries.existing(in: project.marks).first { $0.id == id }
+                let offset = project.marks.count { CounterSeries.matches($0, id: id) }
+                    + selected.prefix(while: { $0 < index }).count { CounterSeries.matches(project.marks[$0], id: id) }
+                series?.apply(to: &mark.fields, index: offset)
+                mark.fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
+            }
+            return mark
+        }
+        let begin = project.marks.count
+        project.marks += copies
+        selected = IndexSet(begin..<project.marks.count)
+        refresh()
+        selectionChanged?()
+    }
+
+    func deleteSelection() {
         let unlocked = selected.filter { project.marks[$0].fields["macLocked"] as? Bool != true }
         guard !unlocked.isEmpty else { return }
         let previous = project
@@ -1284,25 +1326,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             case "s": event.modifierFlags.contains(.shift) ? saveImage?() : saveProject?()
             case "g": groupSelection(clear: event.modifierFlags.contains(.shift))
             case "d" where !selected.isEmpty:
-                register(project)
-                let copies = selected.map { index in
-                    var mark = project.marks[index]
-                    mark.shift(12, 12)
-                    if mark.textOnly { mark.textRects = nil }
-                    mark.fields.removeValue(forKey: "macGroup")
-                    if mark.kind == "step", let id = mark.fields["seriesId"] as? String {
-                        let series = CounterSeries.existing(in: project.marks).first { $0.id == id }
-                        let offset = project.marks.count { CounterSeries.matches($0, id: id) }
-                            + selected.prefix(while: { $0 < index }).count { CounterSeries.matches(project.marks[$0], id: id) }
-                        series?.apply(to: &mark.fields, index: offset)
-                        mark.fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
-                    }
-                    return mark
-                }
-                let begin = project.marks.count
-                project.marks += copies
-                selected = IndexSet(begin..<project.marks.count)
-                refresh()
+                duplicateSelection()
             default: super.keyDown(with: event)
             }
         } else if event.keyCode == 49 {

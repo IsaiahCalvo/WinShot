@@ -84,7 +84,11 @@ final class ReleaseCandidateTests: XCTestCase {
     func testRevisionCloudRendersWithTransparentSurroundings() throws {
         let mark = Mark(fields: ["type": "polygon", "lineStyle": "cloud", "thickness": 5, "color": "#E64061",
                                 "points": [[20, 20], [100, 20], [100, 50], [50, 50], [50, 100], [20, 100]]])
-        _ = try XCTUnwrap(Renderer.cloudImage(mark))
+        let paths = try RustCore.revisionCloudPaths(JSONSerialization.data(withJSONObject: mark.fields), filled: true)
+        var hasCubics = false
+        paths.stroke.applyWithBlock { hasCubics = hasCubics || $0.pointee.type == .addCurveToPoint }
+        XCTAssertTrue(hasCubics)
+        XCTAssertFalse(paths.fill.isEmpty)
         let source = try solidImage()
         let result = try Renderer.flattened(Project(source: source, marks: [mark]))
         let white = ScreenColor(red: 255, green: 255, blue: 255)
@@ -96,6 +100,20 @@ final class ReleaseCandidateTests: XCTestCase {
             }
         }
         XCTAssertTrue(touched)
+    }
+
+    func testCalloutTailStaysOutsideTranslucentTextBox() throws {
+        var callout = Mark(fields: ["type": "callout", "rect": [38, 53, 78, 41], "text": "Review",
+                                    "fontSize": 17, "color": "#2262EC", "fillColor": "#80D9E7FF"])
+        let source = try solidImage()
+        let boxOnly = try Renderer.flattened(Project(source: source, marks: [callout]))
+        callout.fields["points"] = [[33, 20], [59, 68], [38, 53]]
+        let withTail = try Renderer.flattened(Project(source: source, marks: [callout]))
+        let interior = CGRect(x: 44, y: 59, width: 66, height: 29)
+        let before = try XCTUnwrap(boxOnly.cropping(to: interior))
+        let after = try XCTUnwrap(withTail.cropping(to: interior))
+        XCTAssertEqual(before.dataProvider?.data, after.dataProvider?.data)
+        XCTAssertNotEqual(ScreenColor.sample(withTail, x: 46, y: 44), ScreenColor.sample(boxOnly, x: 46, y: 44))
     }
 
     func testSanitizedWebPFlattensBlurToOpaqueBlack() throws {

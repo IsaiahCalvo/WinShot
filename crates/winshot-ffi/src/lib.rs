@@ -8,7 +8,7 @@ use std::{ffi::c_char, ptr, slice};
 use winshot_core::{
     Error, Result,
     color::{self, Rgba},
-    document::{Project, Schema},
+    document::{Annotation, Project, Schema},
     geometry::{self, Rect},
     pixels::{self, Image, View},
     qr, scroll,
@@ -385,6 +385,29 @@ pub unsafe extern "C" fn winshot_project_flatten(
         unsafe {
             write(out, buffer(pixels::encode_png(flattened.view())?));
         }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_annotation_cloud_paths(
+    data: *const u8,
+    len: usize,
+    filled: u32,
+    out: *mut Buffer,
+) -> i32 {
+    status(|| {
+        let out = destination(out)?;
+        if len > 16 * 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let mark: Annotation =
+            serde_json::from_slice(unsafe { input(data, len)? }).map_err(|_| Error::InvalidData)?;
+        let paths = mark
+            .revision_cloud_paths(filled != 0)?
+            .ok_or(Error::NotFound)?;
+        let bytes = serde_json::to_vec(&paths).map_err(|_| Error::InvalidData)?;
+        unsafe { write(out, buffer(bytes)) };
         Ok(())
     })
 }

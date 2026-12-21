@@ -24,7 +24,7 @@ pub use canvas::{
 };
 pub use cloud::{CloudVertexFit, ellipse_cloud, rectangle_cloud, vertex_cloud};
 pub use paths::{cloud_arc, smooth_freehand};
-pub use render::{Cubic, Point, arrow_curve, bezier, revision_cloud};
+pub use render::{Cubic, Point, RevisionCloudPaths, arrow_curve, bezier, revision_cloud};
 pub use transform::CropOutcome;
 
 const JSON_LIMIT: usize = 16 * 1024 * 1024;

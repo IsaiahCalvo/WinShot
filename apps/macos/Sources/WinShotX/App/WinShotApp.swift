@@ -724,6 +724,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let actions = override ?? settings.after
         let savePNG = actions.contains(.save) && (settings.imageExportFormat ?? .png) == .png
         lastCapture = nil
+        var savedURL: URL?
         if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
         menuNeedsItems = true
         do {
@@ -736,9 +737,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 } catch { report(error) }
             }
             if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
-            if savePNG { try saveImageData(png, kind: kind, foreground: foreground) }
+            if savePNG { savedURL = try saveImageData(png, kind: kind, foreground: foreground) }
         } catch { report(error) }
-        if actions.contains(.save), !savePNG { save(image, kind: kind, foreground: foreground) }
+        if actions.contains(.save), !savePNG { savedURL = save(image, kind: kind, foreground: foreground) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
         if actions.contains(.pin) { pin(image) }
         if actions.contains(.thumbnail) {
@@ -749,35 +750,29 @@ final class WinShotApp: NSObject, FeatureDelegate {
                        save: { [weak self] in self?.save($0, kind: kind, foreground: foreground) },
                        edit: { [weak self] in self?.showEditor(Project(source: $0)) },
                        pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
-                       saveAs: { [weak self] in self?.saveQuickAccessAs($0) },
+                       fileURL: savedURL, saveFile: { [weak self] source, saveAs in
+                           guard let self else { return nil }
+                           return saveAs ? saveQuickAccessAs(source) : save(source, kind: kind, foreground: foreground)
+                       },
                        editCard: { [weak self] image, apply in self?.showEditor(Project(source: image), applyToCard: apply) },
                        backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) })
         }
         IdleMemory.schedule()
     }
 
-    private func saveQuickAccessAs(_ image: CGImage) {
+    private func saveQuickAccessAs(_ image: CGImage) -> URL? {
         NSApp.activate()
-        do { try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename()) }
-        catch { report(error) }
+        do { return try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename()) }
+        catch { report(error); return nil }
     }
 
     private func editQuickAccessBackdrop(_ image: CGImage, apply: @escaping (CGImage) -> Void) {
-        var project = Project(source: image)
-        let alert = NSAlert()
-        alert.messageText = "Add a backdrop to this capture"
-        var applied = false
-        let composer = BackgroundComposer(project: project, apply: { result in
-            project = result
-            applied = true
-        }, close: { NSApp.stopModal(withCode: applied ? .OK : .cancel) })
-        alert.accessoryView = composer.view
-        alert.accessoryView?.setFrameSize(composer.preferredContentSize)
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate()
-        guard alert.runModal() == .OK else { return }
-        do { try apply(Renderer.flattened(project)) }
-        catch { report(error) }
+        let window = BackgroundComposer.open(project: Project(source: image), parent: nil,
+                                             saveFolder: settings.saveFolder, report: report) { [weak self] project in
+            do { try apply(Renderer.flattened(project)) }
+            catch { self?.report(error) }
+        }
+        show(NSWindowController(window: window))
     }
 
     static func spoolLastCapture(_ png: Data) throws -> FileHandle {
@@ -808,12 +803,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
         do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
     }
 
-    @inline(never) private func save(_ image: CGImage, kind: String? = nil, foreground: CaptureForeground = .desktop) {
-        do { try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind, foreground: foreground) }
-        catch { report(error) }
+    @discardableResult
+    @inline(never) private func save(_ image: CGImage, kind: String? = nil, foreground: CaptureForeground = .desktop) -> URL? {
+        do { return try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind, foreground: foreground) }
+        catch { report(error); return nil }
     }
 
-    private func saveImageData(_ data: Data, kind: String?, foreground: CaptureForeground) throws {
+    private func saveImageData(_ data: Data, kind: String?, foreground: CaptureForeground) throws -> URL? {
         var counter = settings.filenameCounter ?? 1
         let stem = settings.filenameStem(date: .now, id: UUID(), kind: kind ?? "screenshot",
                                          foreground: foreground, counter: &counter)
@@ -829,15 +825,16 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) ? nil : $0
             }
             NSApp.activate()
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+            guard panel.runModal() == .OK, let url = panel.url else { return nil }
             directory = url.deletingLastPathComponent()
             name = url.deletingPathExtension().lastPathComponent
         }
-        try store.saveCapture(data, in: directory, name: name, extension: format.rawValue, explicit: explicit)
+        let saved = try store.saveCapture(data, in: directory, name: name, extension: format.rawValue, explicit: explicit)
         if counter != settings.filenameCounter ?? 1 {
             settings.filenameCounter = counter
             persist()
         }
+        return saved
     }
 
     @inline(never) private func pin(_ image: CGImage) {
