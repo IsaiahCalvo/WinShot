@@ -73,9 +73,14 @@ public sealed class CommandServer : IDisposable
     private readonly object _gate = new();
     private CancellationTokenSource? _cts;
     private readonly string _pipeName;
+    private readonly Func<string, Action?, bool>? _admitWorkerCommand;
 
     public CommandServer() : this(PipeName) { }
-    internal CommandServer(string pipeName) => _pipeName = pipeName;
+    internal CommandServer(string pipeName, Func<string, Action?, bool>? admitWorkerCommand = null)
+    {
+        _pipeName = pipeName;
+        _admitWorkerCommand = admitWorkerCommand;
+    }
     internal Task Completion { get; private set; } = Task.CompletedTask;
 
     public event Action<string>? CommandReceived;
@@ -344,9 +349,9 @@ public sealed class CommandServer : IDisposable
 
     // One command per connection. Bound both the read time and the buffer so a
     // half-written command cannot monopolize the pipe or grow ReadLine forever.
-    private static async Task<string?> ReadCommandAsync(Stream stream, CancellationToken token)
+    private static async Task<string?> ReadCommandAsync(Stream stream, CancellationToken token, bool worker)
     {
-        const int maxChars = 32768 + 5; // includes the edit: prefix on a long path
+        int maxChars = 32768 + 5 + (worker ? 1 : 0); // Long path, edit: prefix and optional acknowledgement marker.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true),
@@ -373,15 +378,16 @@ public sealed class CommandServer : IDisposable
             try
             {
                 using var server = new NamedPipeServerStream(
-                    _pipeName, PipeDirection.In, maxNumberOfServerInstances: ListenerCount,
-                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    _pipeName, _admitWorkerCommand is null ? PipeDirection.In : PipeDirection.InOut,
+                    maxNumberOfServerInstances: ListenerCount, PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 4096, 1);
 
                 await server.WaitForConnectionAsync(token).ConfigureAwait(false);
 
                 string? line;
                 try
                 {
-                    line = await ReadCommandAsync(server, token).ConfigureAwait(false);
+                    line = await ReadCommandAsync(server, token, _admitWorkerCommand is not null).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or DecoderFallbackException or OperationCanceledException)
                 {
@@ -391,8 +397,14 @@ public sealed class CommandServer : IDisposable
                 {
                     try
                     {
-                        CommandReceived?.Invoke(line);
+                        if (_admitWorkerCommand is null)
+                            CommandReceived?.Invoke(line);
+                        else if (line[0] != '\u0001')
+                            _admitWorkerCommand(line, null); // Existing write-only clients.
+                        else if (line.Length == 1 || !_admitWorkerCommand(line[1..], () => server.WriteByte(1)))
+                            server.WriteByte(0);
                     }
+                    catch (IOException) when (_admitWorkerCommand is not null) { }
                     catch (Exception ex)
                     {
                         Log.Error("Command handler threw", ex);

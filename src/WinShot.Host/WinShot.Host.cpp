@@ -19,8 +19,12 @@ wstring env(const wchar_t* key, wstring fallback = {}) {
 }
 
 wstring fullPath(const wstring& path) {
-    wstring result(32768, 0);
-    DWORD n = GetFullPathNameW(path.c_str(), static_cast<DWORD>(result.size()), result.data(), nullptr);
+    wchar_t shortPath[MAX_PATH];
+    DWORD n = GetFullPathNameW(path.c_str(), ARRAYSIZE(shortPath), shortPath, nullptr);
+    if (!n) return {};
+    if (n < ARRAYSIZE(shortPath)) return wstring(shortPath, n);
+    wstring result(n, 0);
+    n = GetFullPathNameW(path.c_str(), n, result.data(), nullptr);
     if (!n || n >= result.size()) return {};
     result.resize(n);
     return result;
@@ -72,8 +76,13 @@ wstring quote(const wstring& arg) {
 }
 
 wstring siblingWorker() {
-    wstring exe(32768, 0);
-    exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+    wstring exe(path, n);
+    if (n == ARRAYSIZE(path)) {
+        exe.resize(32768);
+        exe.resize(GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size())));
+    }
     return exe.substr(0, exe.find_last_of(L'\\') + 1) + L"WinShot.exe";
 }
 
@@ -121,7 +130,7 @@ int startManagedTray(const vector<wstring>& commands) {
 }
 
 constexpr UINT TrayMessage = WM_APP + 1;
-enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch };
+enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch, TrimWorkingSet };
 const struct { const wchar_t* text; const wchar_t* command; } menuItems[] = {
     {L"Capture Region", L"capture-area"}, {L"Capture Window", L"capture-window"},
     {L"Capture Fullscreen", L"capture-fullscreen"}, {L"Scrolling Capture", L"scrolling"},
@@ -130,11 +139,22 @@ const struct { const wchar_t* text; const wchar_t* command; } menuItems[] = {
     {L"History", L"history"}, {L"Settings", L"settings"}, {L"Quit", L"exit"}
 };
 
+struct Hotkey {
+    UINT modifiers, key;
+    const wchar_t* action;
+
+    bool operator==(const Hotkey& other) const {
+        return modifiers == other.modifiers && key == other.key &&
+            std::wstring_view(action) == other.action;
+    }
+};
+
 class Host {
     HWND window{};
     HANDLE watcher = INVALID_HANDLE_VALUE;
     HANDLE child{};
     HostPipe input;
+    WorkerDelivery delivery;
     wstring settingsPath, workerExe, workerPipe;
     std::deque<wstring> pending;
     ULONGLONG deadline{};
@@ -142,6 +162,7 @@ class Host {
     UINT taskbarCreated{};
     NOTIFYICONDATAW icon{};
     vector<const wchar_t*> actions;
+    vector<Hotkey> configuredKeys;
 
     void tray(bool visible) {
         KillTimer(window, RetryTray);
@@ -162,10 +183,10 @@ class Host {
                     icon.hIcon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1),
                         IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
                 trayVisible = icon.hIcon && Shell_NotifyIconW(NIM_ADD, &icon);
+                if (!trayVisible) SetTimer(window, RetryTray, 3000, nullptr);
             }
             if (trayVisible && env(L"WINSHOT_TEST_MODE") == L"1")
                 SetPropW(window, L"WinShot.TrayAdded", reinterpret_cast<HANDLE>(1));
-            if (!trayVisible) SetTimer(window, RetryTray, 3000, nullptr);
         }
     }
     void menu() {
@@ -196,14 +217,22 @@ class Host {
                 if (!settings::read(settingsPath + L".bak2", config)) config = {};
             }
         }
-        unbind();
+        vector<Hotkey> keys;
         for (auto list : { &config.fields, &config.shortcuts }) {
             for (auto& binding : *list) {
                 UINT mods;
                 UINT vk = parseGesture(binding.gesture, mods);
-                if (vk && RegisterHotKey(window, static_cast<int>(actions.size()) + 1, mods, vk))
-                    actions.push_back(binding.action);
+                if (vk) keys.push_back({mods, vk, binding.action});
             }
+        }
+        // The worker may save its capture settings while exiting. Keep the
+        // existing registrations live when their gestures have not changed.
+        if (keys != configuredKeys) {
+            unbind();
+            for (const auto& key : keys)
+                if (RegisterHotKey(window, static_cast<int>(actions.size()) + 1, key.modifiers, key.key))
+                    actions.push_back(key.action);
+            configuredKeys = std::move(keys);
         }
         wantTray = config.tray && env(L"WINSHOT_NO_TRAY") != L"1";
         tray(wantTray);
@@ -215,46 +244,42 @@ class Host {
         if (watcher == INVALID_HANDLE_VALUE) SetTimer(window, RetryWatch, 2000, nullptr);
         else KillTimer(window, RetryWatch);
     }
-    bool spawn(const wstring& cmd) {
-        wstring line = quote(workerExe) + L" --worker ";
-        size_t batched = 0;
-        if (cmd.find(L"edit:") == 0) {
-            line += L"--open " + quote(cmd.substr(5));
-            for (size_t i = 1; i < pending.size() && pending[i].find(L"edit:") == 0; ++i) {
-                auto arg = quote(pending[i].substr(5));
-                if (line.size() + arg.size() + 2 > 32767) break;
-                line += L" " + arg;
-                ++batched;
-            }
-        } else line += L"--action " + quote(cmd);
+    bool spawn() {
+        wstring line = quote(workerExe) + L" --worker";
         PROCESS_INFORMATION pi{};
         if (!launchWorker(workerExe, line, packaged, pi)) return false;
         AllowSetForegroundWindow(pi.dwProcessId);
         CloseHandle(pi.hThread);
         child = pi.hProcess;
-        while (batched > 0) { pending.pop_front(); --batched; }
         return true;
+    }
+    void childExited() {
+        CloseHandle(child);
+        child = nullptr;
+        SetTimer(window, TrimWorkingSet, 1000, nullptr);
+    }
+    bool retryDelivery() {
+        if (GetTickCount64() < deadline) {
+            SetTimer(window, RetryWorker, 15, nullptr);
+            return true;
+        }
+        OutputDebugStringW(L"WinShot worker pipe timed out\n");
+        return false;
     }
     void pump() {
         KillTimer(window, RetryWorker);
+        if (delivery.active()) return;
         while (!pending.empty()) {
             const auto& cmd = pending.front();
-            if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
-                CloseHandle(child);
-                child = nullptr;
+            if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) childExited();
+            DWORD error = delivery.start(workerPipe, cmd);
+            if (error == ERROR_SUCCESS) return;
+            if (!child && !closing && error == ERROR_FILE_NOT_FOUND && GetTickCount64() < deadline) {
+                if (!spawn()) OutputDebugStringW(L"Could not launch WinShot worker\n");
             }
-            if (!sendLine(workerPipe, cmd)) {
-                if (child || GetLastError() == ERROR_PIPE_BUSY) {
-                    // Let the first worker start its pipe without blocking hotkeys or
-                    // creating a second CLR. Quit during startup follows the same path.
-                    if (GetTickCount64() < deadline) {
-                        SetTimer(window, RetryWorker, 15, nullptr);
-                        return;
-                    }
-                    OutputDebugStringW(L"WinShot worker pipe timed out\n");
-                } else if (!closing && !spawn(cmd)) {
-                    OutputDebugStringW(L"Could not launch WinShot worker\n");
-                }
+            if (child || !closing || error == ERROR_PIPE_BUSY) {
+                // Wait for startup or for the retiring worker to release its instance.
+                if (retryDelivery()) return;
             }
             pending.pop_front();
         }
@@ -266,10 +291,11 @@ class Host {
             closing = true;
             unbind();
             tray(false);
-            pending.clear();
+            if (delivery.active()) pending.erase(pending.begin() + 1, pending.end());
+            else pending.clear();
         }
-        if (pending.empty()) deadline = GetTickCount64() + 10000;
-        if (pending.size() < 256) pending.push_back(closing ? L"--quit" : cmd);
+        if (pending.empty() || closing) deadline = GetTickCount64() + 10000;
+        pending.push_back(closing ? L"--quit" : cmd);
         pump();
     }
     LRESULT message(UINT msg, WPARAM w, LPARAM l) {
@@ -293,6 +319,10 @@ class Host {
             case RetryWorker: pump(); break;
             case RetryTray: tray(wantTray && !closing); break;
             case ReadTimeout: KillTimer(window, ReadTimeout); input.timeout(); break;
+            case TrimWorkingSet:
+                KillTimer(window, TrimWorkingSet);
+                if (!child) SetProcessWorkingSetSizeEx(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1), 0);
+                break;
             }
             return 0;
         case WM_CLOSE: dispatch(L"exit"); return 0;
@@ -319,11 +349,14 @@ public:
         if (child) CloseHandle(child);
         if (icon.hIcon) DestroyIcon(icon.hIcon);
     }
-    int run(HINSTANCE module, const wstring& pipe, const vector<wstring>& commands, bool inPackage) {
+    int run(HINSTANCE module, const wstring& pipe, const vector<wstring>& commands, bool inPackage, LONGLONG started) {
         packaged = inPackage;
         workerPipe = pipe;
         if (!input.start(pipe + L".Host")) return 2;
-        workerExe = env(L"WINSHOT_WORKER_EXE", siblingWorker());
+        LARGE_INTEGER pipeReady, windowReady, readyAt, frequency;
+        QueryPerformanceCounter(&pipeReady);
+        workerExe = env(L"WINSHOT_WORKER_EXE");
+        if (workerExe.empty()) workerExe = siblingWorker();
         settingsPath = fullPath(env(L"WINSHOT_SETTINGS_PATH", env(L"APPDATA") + L"\\WinShot\\settings.json"));
         WNDCLASSW wc{};
         wc.lpfnWndProc = proc;
@@ -331,6 +364,7 @@ public:
         wc.lpszClassName = L"WinShot.Host";
         if (!RegisterClassW(&wc) || !CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"WinShot.Host",
             WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, module, this)) return 3;
+        QueryPerformanceCounter(&windowReady);
         taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         icon.cbSize = sizeof(icon);
         icon.hWnd = window;
@@ -340,7 +374,16 @@ public:
         wcscpy_s(icon.szTip, L"WinShot");
         watch();
         reload(true);
+        SetTimer(window, TrimWorkingSet, 1000, nullptr);
         if (HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, env(L"WINSHOT_READY_EVENT").c_str())) {
+            QueryPerformanceCounter(&readyAt);
+            QueryPerformanceFrequency(&frequency);
+            auto microseconds = [&](LONGLONG from, LONGLONG to) {
+                return reinterpret_cast<HANDLE>((to - from) * 1000000 / frequency.QuadPart);
+            };
+            SetPropW(window, L"WinShot.Start.Pipe", microseconds(started, pipeReady.QuadPart));
+            SetPropW(window, L"WinShot.Start.Window", microseconds(pipeReady.QuadPart, windowReady.QuadPart));
+            SetPropW(window, L"WinShot.Start.Settings", microseconds(windowReady.QuadPart, readyAt.QuadPart));
             SetEvent(ready);
             CloseHandle(ready);
         }
@@ -354,19 +397,30 @@ public:
             GetFileAttributesW(settingsPath.c_str()) == INVALID_FILE_ATTRIBUTES)
             dispatch(L"welcome");
         for (;;) {
-            HANDLE events[3] = {input.event()};
+            HANDLE events[4] = {input.event()};
             DWORD count = 1;
             DWORD changeIndex = count;
             if (watcher != INVALID_HANDLE_VALUE) events[count++] = watcher;
             DWORD childIndex = count;
             if (child) events[count++] = child;
+            DWORD deliveryIndex = count;
+            if (delivery.active()) events[count++] = delivery.event();
             DWORD result = MsgWaitForMultipleObjectsEx(count, events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (result == WAIT_FAILED) { DestroyWindow(window); return 4; }
             if (result == WAIT_OBJECT_0) dispatch(input.poll(window, ReadTimeout));
-            if (childIndex < count && result == WAIT_OBJECT_0 + childIndex) {
-                CloseHandle(child);
-                child = nullptr;
+            if (childIndex != deliveryIndex && result == WAIT_OBJECT_0 + childIndex) {
+                childExited();
                 if (!pending.empty()) pump();
+            }
+            if (deliveryIndex < count && result == WAIT_OBJECT_0 + deliveryIndex) {
+                auto delivered = delivery.poll();
+                if (delivered != WorkerDelivery::Result::Pending) {
+                    if (delivered == WorkerDelivery::Result::Rejected &&
+                        (!closing || pending.front() == L"--quit") && retryDelivery()) continue;
+                    pending.pop_front();
+                    if (!pending.empty()) deadline = GetTickCount64() + 10000;
+                    pump();
+                }
             }
             if (changeIndex != childIndex && result == WAIT_OBJECT_0 + changeIndex) {
                 if (!FindNextChangeNotification(watcher)) {
@@ -387,6 +441,8 @@ public:
 }
 
 int wmain(int argc, wchar_t** argv) {
+    LARGE_INTEGER started;
+    QueryPerformanceCounter(&started);
     auto commands = parseArgs(argc, argv);
     wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1]{};
     UINT32 length = ARRAYSIZE(family);
@@ -417,7 +473,7 @@ int wmain(int argc, wchar_t** argv) {
             }
         }
     } else if (commands.empty() || !quit(commands.front())) {
-        result = Host().run(GetModuleHandleW(nullptr), pipe, commands, !suffix.empty());
+        result = Host().run(GetModuleHandleW(nullptr), pipe, commands, !suffix.empty(), started.QuadPart);
     }
     CloseHandle(mutex);
     // These failures happen before any command is delivered to the worker.

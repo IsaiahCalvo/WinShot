@@ -499,6 +499,7 @@ public partial class GifEditorWindow : Window
 
     private async Task SaveAsync()
     {
+        using var job = App.HoldWorkerJob();
         if (_closed || _dismissing || _saving || _savedCurrentRange || !_info.IsUsable || !_validRepeats) return;
         using var cancellation = new CancellationTokenSource();
         _saveCancellation = cancellation;

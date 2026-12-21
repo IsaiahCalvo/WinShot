@@ -278,6 +278,13 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     // 200-900 ms under CPU load. Hidden windows do no idle work and hold no bitmaps.
     private static FastRegionSelectorDialog? _pooled;
 
+    internal static void DisposeParked()
+    {
+        var parked = _pooled;
+        _pooled = null;
+        parked?.Dispose();
+    }
+
     public static FastRegionSelectorDialog Rent(Func<Task<List<WindowInfo>>> windowsProvider, SettingsService? settings)
     {
         var pooled = _pooled;

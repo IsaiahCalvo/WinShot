@@ -86,6 +86,7 @@ public partial class EditorWindow
 
     private async Task ReadConcealWordsAsync(Rectangle element, ConcealRead read)
     {
+        using var job = App.HoldWorkerJob();
         bool Current() => !_closed && ReferenceEquals(_source, read.Source) &&
             AnnotationCanvas.Children.Contains(element) && _concealReads.TryGetValue(element, out var latest) &&
             ReferenceEquals(latest, read) && element.Tag is AnnotationData { TextOnly: true } meta &&

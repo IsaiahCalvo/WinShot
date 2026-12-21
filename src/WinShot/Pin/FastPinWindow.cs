@@ -1710,6 +1710,7 @@ public sealed class FastPinWindow : LayeredCardForm
 
     private async Task SaveAsync()
     {
+        using var job = App.HoldWorkerJob();
         try
         {
             string fallbackFolder = System.IO.Path.Combine(

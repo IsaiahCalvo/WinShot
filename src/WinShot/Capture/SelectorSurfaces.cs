@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 using WF = System.Windows.Forms;
 
 namespace WinShot.Capture;
@@ -20,10 +21,15 @@ namespace WinShot.Capture;
 /// </summary>
 internal static class SelectorSurfaces
 {
+    private static readonly ConditionalWeakTable<WF.Form, object> Parked = new();
+
+    internal static bool IsParked(WF.Form form) => Parked.TryGetValue(form, out _);
+
     /// <summary>Hides a shown surface without giving up its DWM composition, so re-showing is free.</summary>
     public static void Park(WF.Form form)
     {
         if (form.IsDisposed) return;
+        Parked.GetOrCreateValue(form);
         // Set the opening alpha even when this is the first show of a surface.
         IntPtr handle = form.Handle;
         ScrollCaptureChromeAlpha(handle, 0);
@@ -34,6 +40,7 @@ internal static class SelectorSurfaces
     public static void Unpark(WF.Form form, byte alpha)
     {
         if (form.IsDisposed) return;
+        Parked.Remove(form);
         IntPtr handle = form.Handle;
         SetClickThrough(handle, false);
         // A parked HWND already has alpha zero. Setting it again can force

@@ -172,8 +172,8 @@ internal sealed class Program
 
     internal void Run(long start, Task<SettingsService> loading, string pipeName, Action<Program> runApplication)
     {
-        using var server = new CommandServer(pipeName);
-        server.CommandReceived += Receive;
+        using var server = new CommandServer(pipeName, IsWorker ? AdmitWorkerCommand : null);
+        if (!IsWorker) server.CommandReceived += Receive;
         server.Start();
 
         // WinForms controls (the Fast* selectors, scrolling chrome) route UI-thread exceptions
@@ -216,6 +216,45 @@ internal sealed class Program
     private readonly Queue<(string Command, bool Hotkey)> _pending = new();
     private App? _app;
     private bool _openMenu;
+    private int _queuedWorkerCommands;
+    private bool _workerRetiring;
+
+    // Acceptance and idle retirement are mutually exclusive. Keep the worker alive
+    // from the pipe acknowledgement until the dispatcher starts the command.
+    private bool AdmitWorkerCommand(string command, Action? acknowledge)
+    {
+        lock (_pending)
+        {
+            if (_workerRetiring)
+            {
+                if (Isolated && Environment.GetEnvironmentVariable("WINSHOT_WORKER_RETIRING_EVENT") is { } name &&
+                    EventWaitHandle.TryOpenExisting(name + ".Rejected", out var rejected))
+                    using (rejected) rejected.Set();
+                return false;
+            }
+            acknowledge?.Invoke();
+            _queuedWorkerCommands++;
+            if (_app is { } app) QueueWorkerCommand(app, command);
+            else _pending.Enqueue((command, false));
+            return true;
+        }
+    }
+
+    private void QueueWorkerCommand(App app, string command) => app.Dispatcher.BeginInvoke(() =>
+    {
+        lock (_pending) _queuedWorkerCommands--;
+        app.RunWorkerCommand(command);
+    });
+
+    internal bool TryRetireWorker()
+    {
+        lock (_pending)
+        {
+            if (_queuedWorkerCommands != 0) return false;
+            _workerRetiring = true;
+            return true;
+        }
+    }
 
     private void Receive(string command) => Route(command, false);
     private void Dispatch(string command) => Route(command, true);
@@ -252,7 +291,8 @@ internal sealed class Program
         {
             _app = app;
             foreach (var item in _pending)
-                app.Dispatcher.BeginInvoke(() => Route(item.Command, item.Hotkey));
+                if (IsWorker) QueueWorkerCommand(app, item.Command);
+                else app.Dispatcher.BeginInvoke(() => Route(item.Command, item.Hotkey));
             _pending.Clear();
         }
         if (_openMenu)

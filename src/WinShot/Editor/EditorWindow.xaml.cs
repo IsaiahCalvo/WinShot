@@ -640,6 +640,7 @@ public partial class EditorWindow : Window
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         if (_closed || Dispatcher.HasShutdownStarted) return;
+        using var job = App.HoldWorkerJob();
         try { await action(); }
         catch (Exception ex) { Log.Error($"Editor {name} failed", ex); }
     }

@@ -140,6 +140,13 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
     // One warm instance kept alive between captures — see FastRegionSelectorDialog.Rent.
     private static FastAllInOneSelectorDialog? _pooled;
 
+    internal static void DisposeParked()
+    {
+        var parked = _pooled;
+        _pooled = null;
+        parked?.Dispose();
+    }
+
     public static FastAllInOneSelectorDialog Rent(Func<Task<List<WindowInfo>>> windowsProvider, SettingsService? settings)
     {
         var pooled = _pooled;

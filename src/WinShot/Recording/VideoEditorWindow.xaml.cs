@@ -1093,6 +1093,7 @@ public partial class VideoEditorWindow : Window
 
     private async Task RenderAsync(bool trimOnly, VideoTrimRange trimRange)
     {
+        using var job = App.HoldWorkerJob();
         var preset = SelectedResolution;
         var settings = VideoExportVideoSettings.FromSize(preset.Width, preset.Height, _sourceFps,
             QualityCombo.SelectedIndex, FrameRateCombo.SelectedIndex);

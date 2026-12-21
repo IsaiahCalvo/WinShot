@@ -141,7 +141,7 @@ public partial class App : Application
                     System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             }
             _startup.Attach(this);
-            StartWorkerIdleTimer();
+            StartWorkerIdleTimer(_startup);
             foreach (string raw in incoming) RunWorkerCommand(raw);
             return;
         }
@@ -198,10 +198,10 @@ public partial class App : Application
     private static DateTime SettingsStamp() =>
         File.GetLastWriteTimeUtc(Path.Combine(SettingsService.Dir, "settings.json"));
 
-    private void StartWorkerIdleTimer()
+    private void StartWorkerIdleTimer(Program worker)
     {
         int grace = int.TryParse(Environment.GetEnvironmentVariable("WINSHOT_WORKER_IDLE_MS"), out int ms)
-            && ms > 0 ? ms : 90_000;
+            && ms > 0 ? ms : 18_000;
         var timer = new System.Windows.Threading.DispatcherTimer(
             System.Windows.Threading.DispatcherPriority.Background, Dispatcher)
         {
@@ -209,14 +209,11 @@ public partial class App : Application
         };
         timer.Tick += (_, _) =>
         {
-            // Editors retain their window through export. Ignore hidden standby shells,
-            // but keep pins that the user has temporarily hidden with the toggle key.
             if (CaptureBusyForCleanup || _pendingCaptureDrainActive || _pendingCaptureCommand != null ||
                 _updateInProgress ||
                 Volatile.Read(ref _workerJobs) != 0 || FastPinWindow.AnyOpen ||
                 Windows.Cast<Window>().Any(w => w.IsVisible) ||
-                WF.Application.OpenForms.Cast<WF.Form>().Any(f => f.Visible) ||
-                HasVisibleNativeWindow())
+                HasWorkerWindow())
             {
                 _workerIdleSince = 0;
                 return;
@@ -224,7 +221,15 @@ public partial class App : Application
             long now = Environment.TickCount64;
             if (_workerIdleSince == 0) _workerIdleSince = now;
             if (now - _workerIdleSince < grace) return;
+            if (!worker.TryRetireWorker()) return;
             timer.Stop();
+            if (worker.Isolated && Environment.GetEnvironmentVariable("WINSHOT_WORKER_RETIRING_EVENT") is { } name &&
+                EventWaitHandle.TryOpenExisting(name, out var retiring))
+            {
+                using (retiring) retiring.Set();
+                if (EventWaitHandle.TryOpenExisting(name + ".Continue", out var resume))
+                    using (resume) resume.WaitOne(5000);
+            }
             Shutdown();
         };
         timer.Start();
@@ -232,12 +237,23 @@ public partial class App : Application
 
     // EnumThreadWindows also returns false when the thread has no windows.
     // Only the callback's observation proves a native popup is still showing.
-    private static bool HasVisibleNativeWindow()
+    internal static bool HasWorkerWindow()
     {
+        var helpers = new HashSet<nint>();
+        foreach (WF.Form form in WF.Application.OpenForms)
+        {
+            if (!form.IsHandleCreated) continue;
+            if (SelectorSurfaces.IsParked(form) || form is FastQuickActionsWindow { IsStandbyOrParked: true } ||
+                form is AlphaOverlayWindow or QuickAccessTooltipWindow or ToastWindow ||
+                form is LayeredCardForm { HasCaptureSurface: false } || form.Opacity == 0)
+                helpers.Add(form.Handle);
+            else if (form.Visible)
+                return true;
+        }
         bool visible = false;
         EnumThreadWindows(GetCurrentThreadId(), (hwnd, _) =>
         {
-            visible = IsWindowVisible(hwnd);
+            visible = !helpers.Contains(hwnd) && IsWindowVisible(hwnd);
             return !visible;
         }, 0);
         return visible;
@@ -251,7 +267,7 @@ public partial class App : Application
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hwnd);
 
-    private void RunWorkerCommand(string raw)
+    internal void RunWorkerCommand(string raw)
     {
         _workerIdleSince = 0;
         if (raw == "welcome") { ShowFirstRunWelcome(); return; }
@@ -261,8 +277,13 @@ public partial class App : Application
         {
             if (!HotkeyInputCapture.IsActive) DispatchHotkey(raw[7..]);
             if (_startup?.Isolated == true && Environment.GetEnvironmentVariable("WINSHOT_HANDLED_EVENT") is string name &&
-                EventWaitHandle.TryOpenExisting(name, out var handled))
-                using (handled) handled.Set();
+                name.Length != 0)
+            {
+                if (Semaphore.TryOpenExisting(name, out var counter))
+                    using (counter) counter.Release();
+                else if (EventWaitHandle.TryOpenExisting(name, out var handled))
+                    using (handled) handled.Set();
+            }
             return;
         }
         if (CommandServer.ParseCommand(raw) is string command)
@@ -278,6 +299,22 @@ public partial class App : Application
                 CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
         return job;
+    }
+
+    internal static IDisposable? HoldWorkerJob() => Current is App { _startup.IsWorker: true } app
+        ? new WorkerJob(app) : null;
+
+    private sealed class WorkerJob : IDisposable
+    {
+        private readonly App _app;
+
+        internal WorkerJob(App app)
+        {
+            _app = app;
+            Interlocked.Increment(ref app._workerJobs);
+        }
+
+        public void Dispose() => Interlocked.Decrement(ref _app._workerJobs);
     }
 
     private bool _commandHooksReady;
@@ -521,6 +558,12 @@ public partial class App : Application
             try { _settings.Save(); } catch (Exception ex) { Log.Error("Failed to persist settings on exit", ex); }
 
         try { _recording?.Shutdown(); } catch (Exception ex) { Log.Error("Failed to stop recording on exit", ex); }
+        if (_startup?.IsWorker == true)
+        {
+            FastRegionSelectorDialog.DisposeParked();
+            FastAllInOneSelectorDialog.DisposeParked();
+            FastQuickActionsWindow.DisposeStandby();
+        }
         _tray?.ContextMenuStrip?.Dispose();
         _liveColorPicker?.Dispose();
         _screenColorResults?.Dispose();
@@ -1168,11 +1211,6 @@ public partial class App : Application
 
     internal void OnCommandReceived(string raw)
     {
-        if (_startup?.IsWorker == true)
-        {
-            Dispatcher.BeginInvoke(() => RunWorkerCommand(raw));
-            return;
-        }
         string? cmd = CommandServer.ParseCommand(raw);
         if (cmd is null)
             return;
@@ -1863,8 +1901,16 @@ public partial class App : Application
         });
 
     /// <summary>Captures the virtual desktop, optionally hiding desktop icons first per settings.</summary>
-    private SD.Bitmap CaptureDesktopRespectingSettings() =>
-        WithCursorIfWanted(
+    private SD.Bitmap CaptureDesktopRespectingSettings()
+    {
+        // The hidden test desktop cannot always supply screen pixels. Feed the
+        // normal capture pipeline a fixture without reading the interactive desktop.
+        if (_startup?.Isolated == true && Environment.GetEnvironmentVariable("WINSHOT_TEST_CAPTURE_FILE") is { } path)
+        {
+            using var source = new SD.Bitmap(path);
+            return CaptureService.CloneBitmap(source);
+        }
+        return WithCursorIfWanted(
             DesktopIconCaptureGuard.Run(
                 _settings.Current.HideDesktopIconsDuringCapture,
                 () => DesktopIcons.Visible,
@@ -1873,6 +1919,7 @@ public partial class App : Application
                 Thread.Sleep,
                 CaptureService.CaptureVirtualDesktop),
             CaptureService.VirtualScreen);
+    }
 
     private SD.Bitmap CaptureScreenRegionRespectingSettings(SD.Rectangle screenRect) =>
         WithCursorIfWanted(
@@ -3077,6 +3124,7 @@ public partial class App : Application
 
     private async void OcrFromOverlay(FastQuickActionsWindow overlay)
     {
+        using var job = HoldWorkerJob();
         try
         {
             using var image = overlay.CloneImage();

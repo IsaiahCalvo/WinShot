@@ -39,6 +39,8 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         {
             ZipFile.ExtractToDirectory(path, Folder);
         }
+        else if (Environment.GetEnvironmentVariable("WINSHOT_TEST_NATIVE_HOST") is { } built)
+            File.Copy(built, Native);
         else BuildNativeHost();
         var host = FileVersionInfo.GetVersionInfo(Native);
         Assert.Equal("Kal Voe", host.CompanyName);
@@ -62,7 +64,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Assert.True(build.ExitCode == 0, stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
     }
 
-    private void Configure(string gesture)
+    private void Configure(string gesture, Action<Settings>? customize = null)
     {
         var config = new Settings { HasCompletedFirstRun = true, SaveFolder = Folder };
         foreach (var property in typeof(Settings).GetProperties())
@@ -70,6 +72,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
                 property.SetValue(config, "");
         config.HotkeyHistory = gesture;
         config.ShortcutBindings["unlock-pins"] = "Ctrl+Shift+Alt+F23";
+        customize?.Invoke(config);
         string json = JsonSerializer.Serialize(config, SettingsJsonContext.Default.Settings);
         File.WriteAllText(SettingsPath + ".tmp", json);
         File.Move(SettingsPath + ".tmp", SettingsPath, true);
@@ -117,14 +120,27 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     private Process Measure(string exe, EventWaitHandle ready, EventWaitHandle removed)
     {
         var times = new List<double>();
+        var processStartTimes = new List<double>();
+        var remainingTimes = new List<double>();
         Process process = null!;
         for (int i = 0; i < 5; ++i)
         {
             var start = StartInfo(exe);
             var sw = Stopwatch.StartNew();
             process = Launch(start);
+            double started = sw.Elapsed.TotalMilliseconds;
             Assert.True(ready.WaitOne(15000), $"No readiness signal from {exe}");
-            times.Add(sw.Elapsed.TotalMilliseconds);
+            double elapsed = sw.Elapsed.TotalMilliseconds;
+            times.Add(elapsed);
+            processStartTimes.Add(started);
+            remainingTimes.Add(elapsed - started);
+            if (exe == Native)
+            {
+                nint hwnd = HostWindow(process);
+                var phases = new[] { "Pipe", "Window", "Settings" }
+                    .Select(phase => $"{phase} {(long)GetProp(hwnd, "WinShot.Start." + phase) / 1000d:F3}");
+                Report($"Host entry to ready phases (ms) {string.Join(", ", phases)}");
+            }
             if (i == 4) break;
             if (exe == Native) StopHost(process, removed);
             else
@@ -134,6 +150,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
             }
         }
         Report($"{Path.GetFileName(exe)} {new FileInfo(exe).Length / 1024d:F2} KiB, ready ms {string.Join(", ", times.Select(t => t.ToString("F2")))}, median {times.Order().ElementAt(2):F2}");
+        Report($"Process.Start median {processStartTimes.Order().ElementAt(2):F2} ms, remaining to ready median {remainingTimes.Order().ElementAt(2):F2} ms");
         Thread.Sleep(6000); // Includes the normal three-second editor standby delay.
         Sample(process, Path.GetFileName(exe));
         return process;
@@ -231,7 +248,7 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     {
         Build();
         using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
-        using var handled = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Handled");
+        using var handled = new Semaphore(0, int.MaxValue, id + ".Handled");
         using var removed = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Removed");
         const uint f22 = 0x85, f23 = 0x86, f24 = 0x87;
         Assert.True(Free(f22) && Free(f23) && Free(f24));
@@ -270,8 +287,13 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Report($"Warm WM_HOTKEY to completed worker action median {latency.Order().ElementAt(5):F3} ms");
         Assert.Equal(worker.Id, Worker().Id);
         CleanExit(worker);
+        Thread.Sleep(1300); // Sample after the one-shot host working-set trim.
         Sample(host, "After worker exit");
-        Assert.True(host.PrivateMemorySize64 < 10 * 1048576);
+        Assert.True(host.PrivateMemorySize64 <= 6 * 1048576);
+        var cpu = host.TotalProcessorTime;
+        Thread.Sleep(2000);
+        host.Refresh();
+        Report($"Host CPU over 2 seconds idle: {(host.TotalProcessorTime - cpu).TotalMilliseconds:F3} ms");
 
         string file = Path.Combine(Folder, "image #1 ü.png");
         using (var bitmap = new System.Drawing.Bitmap(32, 32)) bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
@@ -302,6 +324,179 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         Assert.All(owned, p => Assert.True(p.HasExited));
     }
 
+    [Fact]
+    public void CaptureCancelParksSelectorsAndThenExits()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        string? baseline = Environment.GetEnvironmentVariable("WINSHOT_TEST_BASELINE_WORKER");
+        bool defaultTimeout = Environment.GetEnvironmentVariable("WINSHOT_TEST_DEFAULT_WORKER_IDLE") == "1";
+        Build();
+        Configure("", s => s.FreezeScreen = false);
+        string[] commands = defaultTimeout || baseline is not null ? ["capture-area"] :
+            ["capture-area", "capture-window", "all-in-one", "record"];
+        foreach (string command in commands)
+        {
+            var info = StartInfo(baseline ?? Managed, "--worker", "--action", command);
+            if (defaultTimeout) info.Environment.Remove("WINSHOT_WORKER_IDLE_MS");
+            var worker = Launch(info);
+            var window = WaitForWindow(worker, hwnd => IsSelector(hwnd));
+            Assert.False(worker.WaitForExit(2300), $"{command} exited while the selector was open");
+            var timer = Stopwatch.StartNew();
+            // Escape on the selected hidden-desktop HWND, without touching system input.
+            Assert.True(PostMessage(window, 0x100, 0x1b, 0));
+            Assert.True(SpinWait.SpinUntil(() => IsWindowVisible(window) && ExStyle(window, 0x20) &&
+                GetLayeredWindowAttributes(window, out _, out byte alpha, out uint flags) && (flags & 2) != 0 && alpha == 0,
+                5000), $"{command} did not park the selector after cancel");
+            if (baseline is not null)
+            {
+                Assert.False(worker.WaitForExit(20000));
+                Sample(worker, $"Baseline {command} still running after cancel");
+                Assert.True(CommandServer.TrySendToRunningInstance("--quit", id));
+            }
+            else if (defaultTimeout)
+            {
+                Assert.True(worker.WaitForExit(25000));
+                Assert.InRange(timer.Elapsed.TotalMilliseconds, 18000, 25000);
+            }
+            CleanExit(worker);
+            Report($"{command} cancel to clean exit {timer.Elapsed.TotalMilliseconds:F2} ms");
+        }
+    }
+
+    private static bool IsSelector(nint hwnd) => ExStyle(hwnd, 0x80000) && !ExStyle(hwnd, 0x20) &&
+        GetWindowRect(hwnd, out var bounds) && bounds.Right - bounds.Left >= 600 && bounds.Bottom - bounds.Top >= 400;
+
+    [Fact]
+    public void ActiveQuickAccessAndPinHoldWorkerButStandbyCardDoesNot()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        Build();
+        Configure("", s =>
+        {
+            s.PlaySounds = false;
+            s.ScreenshotCopy = false;
+            s.ScreenshotShowOverlay = true;
+            s.HistoryEnabled = true;
+        });
+        string fixture = Path.Combine(Folder, "capture.png");
+        using (var bitmap = new System.Drawing.Bitmap(96, 96))
+            bitmap.Save(fixture, System.Drawing.Imaging.ImageFormat.Png);
+        var info = StartInfo(Managed, "--worker", "--action", "capture-fullscreen");
+        info.Environment["WINSHOT_TEST_CAPTURE_FILE"] = fixture;
+        var cardWorker = Launch(info);
+        var card = WaitForWindow(cardWorker, hwnd => ExStyle(hwnd, 0x80000) && !ExStyle(hwnd, 0x20));
+        Assert.False(cardWorker.WaitForExit(2300), "Visible Quick Access card did not hold the worker");
+        nint standby = WaitForWindow(cardWorker, hwnd => hwnd != card && ExStyle(hwnd, 0x80000) && !ExStyle(hwnd, 0x20));
+        Assert.True(PostMessage(card, 0x10, 0, 0));
+        Assert.True(SpinWait.SpinUntil(() => !IsWindowVisible(card), 5000));
+        Assert.True(IsWindowVisible(standby), "Standby HWND must still be visible to Win32");
+        CleanExit(cardWorker);
+        Assert.False(IsWindow(standby));
+
+        string history = Path.Combine(Folder, "History");
+        Directory.CreateDirectory(history);
+        File.Copy(fixture, Path.Combine(history, "test-pin.png"));
+        var pin = Launch(StartInfo(Managed, "--worker", "--action", "hotkey:pin-last"));
+        nint pinWindow = WaitForWindow(pin, hwnd => ExStyle(hwnd, 0x80000) && !ExStyle(hwnd, 0x20));
+        Assert.False(pin.WaitForExit(2300), "Visible pin did not hold the worker");
+        Assert.True(PostMessage(pinWindow, 0x10, 0, 0));
+        CleanExit(pin);
+    }
+
+    [Fact]
+    public void ActiveRecordingWithoutControlsHoldsWorker()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        Build();
+        Configure("", s =>
+        {
+            s.RememberLastSelection = true;
+            s.LastRecordingRegion = "100,100,240,160";
+            s.ShowRecordingControls = false;
+            s.ShowRecordingTimer = false;
+            s.DimScreenWhileRecording = false;
+        });
+        var info = StartInfo(Managed, "--worker", "--action", "record");
+        info.Environment["TEMP"] = Folder;
+        info.Environment["TMP"] = Folder;
+        var worker = Launch(info);
+        nint selector = WaitForWindow(worker, IsSelector);
+        // The HUD starts with no focus. Tab through the six settings cells to Record GIF.
+        void Key(nint key) => Assert.NotEqual(0, SendMessageTimeout(selector, 0x100, key, 0, 2, 2000, out _));
+        for (int i = 0; i < 7; i++) Key(0x09);
+        Key(0x0d);
+        string log = Path.Combine(Folder, "Logs", "winshot.log");
+        Assert.True(SpinWait.SpinUntil(() => File.Exists(log) && File.ReadAllText(log)
+            .Contains("Recording started (GIF)", StringComparison.Ordinal), 8000), "The GIF recorder did not start");
+        Assert.False(worker.WaitForExit(2300), "An active recording without controls did not hold the worker");
+        Assert.True(CommandServer.TrySendToRunningInstance("--quit", id));
+        CleanExit(worker);
+    }
+
+    [Fact]
+    public void RetiringWorkerHandsOffHotkeyOnceAndRelaunchesAfterExit()
+    {
+        Build();
+        Configure("Ctrl+Shift+Alt+F22");
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
+        using var handled = new Semaphore(0, int.MaxValue, id + ".Handled");
+        using var retiring = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Retiring");
+        using var rejected = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Retiring.Rejected");
+        using var resume = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Retiring.Continue");
+        using var removed = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Removed");
+        var info = StartInfo(Native);
+        info.Environment["WINSHOT_WORKER_RETIRING_EVENT"] = id + ".Retiring";
+        var host = Launch(info);
+        Assert.True(ready.WaitOne(15000));
+        nint window = HostWindow(host);
+        void Hotkey() => Assert.True(PostMessage(window, 0x312, 2, 0));
+        Hotkey();
+        var first = Worker();
+        Assert.True(handled.WaitOne(10000));
+        Assert.True(retiring.WaitOne(5000));
+
+        Hotkey();
+        Assert.True(rejected.WaitOne(3000), "Host did not reach the retiring worker");
+        Assert.False(handled.WaitOne(0), "Retiring worker executed the new hotkey");
+        resume.Set();
+        CleanExit(first);
+        Assert.True(handled.WaitOne(10000), "Host lost the hotkey during retirement");
+        var second = Worker();
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.False(handled.WaitOne(400), "Host delivered the same hotkey twice");
+        resume.Set();
+        CleanExit(second);
+
+        Hotkey();
+        Assert.True(handled.WaitOne(10000), "Host lost the first hotkey after exit");
+        var third = Worker();
+        Assert.NotEqual(second.Id, third.Id);
+        Assert.False(handled.WaitOne(400), "Host delivered the same hotkey twice");
+        resume.Set();
+        CleanExit(third);
+        StopHost(host, removed);
+    }
+
+    private static nint WaitForWindow(Process process, Func<nint, bool> match)
+    {
+        nint found = 0;
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            nint current = 0;
+            while ((current = FindWindowEx(0, current, null, null)) != 0)
+            {
+                GetWindowThreadProcessId(current, out int pid);
+                if (pid != process.Id || !IsWindowVisible(current) || !match(current)) continue;
+                found = current;
+                return true;
+            }
+            return false;
+        }, 10000), $"No matching visible window for {process.Id}");
+        return found;
+    }
+
+    private static bool ExStyle(nint hwnd, int flag) => (GetWindowLongPtr(hwnd, -20) & flag) != 0;
+
     public void Dispose()
     {
         foreach (var p in owned)
@@ -313,10 +508,19 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern nint FindWindowEx(nint parent, nint after, string cls, string? title);
+    private static extern nint FindWindowEx(nint parent, nint after, string? cls, string? title);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect bounds);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint hwnd, int index);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(nint hwnd, out uint key, out byte alpha, out uint flags);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint hwnd, string key);
     [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint msg, nint w, nint l);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint SendMessageTimeout(nint hwnd, uint msg, nint w, nint l, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(nint hwnd, int id);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle, out int pid);

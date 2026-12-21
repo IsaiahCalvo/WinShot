@@ -44,6 +44,14 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     private bool _standby;
     private SD.Point? _firstSlot;
     private bool _parked;
+    internal bool IsStandbyOrParked => _standby || _parked;
+
+    internal static void DisposeStandby()
+    {
+        var standby = _spare;
+        _spare = null;
+        standby?.Dispose();
+    }
     private Task? _releaseAfterTask;
     private readonly bool _requestMemoryCleanupOnClose;
     private readonly bool _loadPreview;
@@ -361,17 +369,13 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
         SD.Rectangle? targetWorkingArea = null)
     {
         var card = _spare;
-        if (card is null)
-            return new(image, settings, historyPath: null, historyPathTask, releaseAfterTask,
-                themeOverride: null, targetWorkingArea: targetWorkingArea);
-
         _spare = null;
         var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
         dispatcher.BeginInvoke(() => PrepareSpare(settings), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (card.IsDisposed || card._settings != settings ||
+        if (card is null || card.IsDisposed || card._settings != settings ||
             card._theme != QuickAccessOverlayThemePalette.Current)
         {
-            card.Dispose();
+            card?.Dispose();
             return new(image, settings, historyPath: null, historyPathTask, releaseAfterTask,
                 themeOverride: null, targetWorkingArea: targetWorkingArea);
         }
@@ -416,11 +420,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     {
         if (_spare is not null) return;
         var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
-        dispatcher.ShutdownStarted += (_, _) =>
-        {
-            _spare?.Dispose();
-            _spare = null;
-        };
+        dispatcher.ShutdownStarted += (_, _) => DisposeStandby();
         PrepareSpare(settings);
         if (_spare is not { } card) return;
         // Exercise the same binding and rendering code as a real capture.
@@ -2525,6 +2525,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
 
     private async Task ShareWithBlipAsync()
     {
+        using var job = App.HoldWorkerJob();
         try
         {
             string path = _mediaFilePath ?? await EnsureDragFileAsync();
@@ -2597,6 +2598,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
 
     private async Task ShareAsync()
     {
+        using var job = App.HoldWorkerJob();
         try
         {
             string path = _mediaFilePath ?? await EnsureDragFileAsync();
@@ -3513,6 +3515,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
 
     private async Task CopyCoreAsync(bool keepOpen)
     {
+        using var job = App.HoldWorkerJob();
         try
         {
             if (_mediaFilePath is not null)
@@ -3618,6 +3621,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
 
     private async Task SaveCardsIntoAsync(FastQuickActionsWindow[] cards, string folder)
     {
+        using var job = App.HoldWorkerJob();
         SD.Point? anchor = ToastAnchor();
         int written = 0;
         int failed = 0;
@@ -3677,6 +3681,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     private async Task<bool> SaveCoreAsync(
         bool askForDestination, bool closeAfterSave, string? folder = null, bool announce = true)
     {
+        using var job = App.HoldWorkerJob();
         try
         {
             if (_mediaFilePath is not null)
