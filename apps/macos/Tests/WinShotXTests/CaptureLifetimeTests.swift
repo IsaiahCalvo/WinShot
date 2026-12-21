@@ -72,7 +72,7 @@ final class CaptureLifetimeTests: XCTestCase {
         XCTAssertNil(winshot.commandTask)
     }
 
-    func testQuickAccessDismissalClearsPreviewAndSourceEvenWhenViewsAreHeld() throws {
+    func testQuickAccessDismissalClearsPreviewAndSourceEvenWhenViewsAreHeld() async throws {
         _ = NSApplication.shared
         let quick = QuickAccess()
         weak var source: CGImage?
@@ -84,16 +84,27 @@ final class CaptureLifetimeTests: XCTestCase {
         }
         let panel = try XCTUnwrap(quick.panel)
         let card = try XCTUnwrap(panel.contentView)
-        let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? NSImageView }.first)
-        XCTAssertNotNil(source)
-        XCTAssertNotNil(thumbnail.image)
-        autoreleasepool { quick.dismiss(panel) }
+        // Drain temporary AppKit references to the old subviews while keeping
+        // the panel, card, and thumbnail alive for the cleanup assertions.
+        let thumbnail = try autoreleasepool {
+            let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? NSImageView }.first)
+            XCTAssertNotNil(source)
+            XCTAssertNotNil(thumbnail.image)
+            quick.dismiss(panel)
+            return thumbnail
+        }
         XCTAssertNil(quick.panel)
         XCTAssertNil(panel.contentView)
         XCTAssertNil(thumbnail.image)
         XCTAssertNil(thumbnail.layer?.contents)
         XCTAssertTrue(card.subviews.isEmpty)
-        XCTAssertNil(source)
+        // AppKit can release temporary references on the next main run loop turn.
+        for _ in 0..<20 where source != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        withExtendedLifetime((panel, card, thumbnail)) {
+            XCTAssertNil(source)
+        }
     }
 
     func testSnapshotTimeoutIgnoresLateReply() async throws {
