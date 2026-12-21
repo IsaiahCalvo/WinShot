@@ -1,5 +1,26 @@
 import AppKit
 import WinShotStartup
+import WinShotCoreBridge
+
+extension CaptureRegion {
+    func clamped(to id: CGDirectDisplayID, size: CGSize) -> Self? {
+        guard displayID == id else { return nil }
+        let crop = RustCore.intersect(pixels, CGRect(origin: .zero, size: size))
+        return crop.isEmpty ? nil : Self(displayID: displayID, pixels: crop)
+    }
+
+    func repeated(in frame: FrozenDisplay) throws -> CGImage {
+        guard let crop = clamped(to: frame.id, size: frame.size)?.pixels,
+              let image = frame.image.cropping(to: crop) else {
+            throw WinShotError.message("The previous region no longer fits this display.")
+        }
+        return image
+    }
+}
+
+extension FrozenDisplay {
+    var pixelScale: CGFloat { size.width / screen.frame.width }
+}
 
 enum Selection {
     case region(CaptureRegion, CGImage, Command?)
@@ -19,7 +40,7 @@ final class FrozenOverlay {
     private var continuation: CheckedContinuation<Selection, Never>?
 
     func pick(_ displays: [FrozenDisplay], color: Bool = false, measure: Bool = false, windows: [CaptureWindow] = [], windowOnly: Bool = false, allInOne: Bool = false,
-              preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil) async -> Selection {
+              preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, restoreRegion: Bool = false) async -> Selection {
         await withCheckedContinuation { continuation in
             self.continuation = continuation
             for display in displays {
@@ -34,7 +55,7 @@ final class FrozenOverlay {
                 let view = SelectorView(frame: NSRect(origin: .zero, size: display.screen.frame.size),
                                         display: display, color: color, measure: measure,
                                         windows: windows, windowOnly: windowOnly, allInOne: allInOne,
-                                        preferences: preferences, previousRegion: previousRegion) { [weak self] in self?.finish($0) }
+                                        preferences: preferences, previousRegion: previousRegion, restoreRegion: restoreRegion) { [weak self] in self?.finish($0) }
                 panel.contentView = view
                 panels.append(panel)
                 panel.orderFrontRegardless()
@@ -68,7 +89,12 @@ final class SelectorView: NSView {
     private var dockButtons: [ChromeButton] = []
     private var sizeFields: [NSTextField] = []
     private var aspect: Double?
-    private var resizing = false
+    private struct Handle {
+        let point: CGPoint
+        let horizontal: CaptureGeometry.Edge?
+        let vertical: CaptureGeometry.Edge?
+    }
+    private var resize: (handle: Handle, pixels: CGRect)?
     private var moving: CGRect?
     let finish: (Selection) -> Void
     private var cursor: CGPoint?
@@ -81,7 +107,7 @@ final class SelectorView: NSView {
 
     init(frame: CGRect, display: FrozenDisplay, color: Bool, measure: Bool,
          windows: [CaptureWindow], windowOnly: Bool, allInOne: Bool = false,
-         preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, finish: @escaping (Selection) -> Void) {
+         preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, restoreRegion: Bool = false, finish: @escaping (Selection) -> Void) {
         self.display = display
         self.color = color
         self.measure = measure
@@ -93,15 +119,11 @@ final class SelectorView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.drawsAsynchronously = true
-        if allInOne {
-            installDock()
-            if preferences.rememberAllInOne == true, let previousRegion, previousRegion.displayID == display.id,
-               CGRect(origin: .zero, size: display.size).contains(previousRegion.pixels) {
-                let pixels = previousRegion.pixels
-                selection = pixels.applying(CGAffineTransform(scaleX: bounds.width / display.size.width,
-                                                              y: bounds.height / display.size.height))
-                refreshSize()
-            }
+        if allInOne { installDock() }
+        let restore = restoreRegion || (allInOne && preferences.rememberAllInOne == true)
+        if restore, let pixels = previousRegion?.clamped(to: display.id, size: display.size)?.pixels {
+            selection = viewRect(pixels)
+            refreshSize()
         }
     }
 
@@ -179,7 +201,7 @@ final class SelectorView: NSView {
 
     private func refreshSize() {
         guard sizeFields.count == 2, let selection else { return }
-        let frame = CaptureRegion.pixels(from: selection, view: bounds.size, image: display.size)
+        let frame = physicalRect(selection)
         sizeFields[0].integerValue = Int(frame.width)
         sizeFields[1].integerValue = Int(frame.height)
     }
@@ -260,9 +282,9 @@ final class SelectorView: NSView {
         if color { confirm(); return }
         if windowOnly { confirm(); return }
         if let selection, let cursor {
-            if let opposite = oppositeCorner(near: cursor, in: selection) {
-                resizing = true
-                anchor = opposite
+            if let handle = handle(near: cursor, in: selection) {
+                resize = (handle, physicalRect(selection))
+                anchor = cursor
                 return
             }
             if selection.contains(cursor) {
@@ -278,6 +300,15 @@ final class SelectorView: NSView {
     override func mouseDragged(with event: NSEvent) {
         update(event)
         guard let start = anchor, let end = cursor else { return }
+        if let resize {
+            let point = CGPoint(x: end.x * display.size.width / bounds.width,
+                                y: end.y * display.size.height / bounds.height)
+            let resized = CaptureGeometry.drag(resize.pixels, horizontal: resize.handle.horizontal,
+                                               vertical: resize.handle.vertical, toward: point, in: pixelBounds)
+            selection = viewRect(AspectPreset.crop(resized, ratio: aspect))
+            refreshSize()
+            return
+        }
         if let moving {
             selection = CGRect(x: min(bounds.maxX - moving.width, max(bounds.minX, moving.minX + end.x - start.x)),
                                y: min(bounds.maxY - moving.height, max(bounds.minY, moving.minY + end.y - start.y)),
@@ -297,9 +328,9 @@ final class SelectorView: NSView {
         mouseDragged(with: event)
         anchor = nil
         if selection?.isEmpty == true { selection = nil; updateHover() }
-        if !measure && !allInOne && preferences.adjustSelection != true && !resizing && moving == nil
+        if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil
             && !event.modifierFlags.contains(.shift) { confirm() }
-        resizing = false
+        resize = nil
         moving = nil
     }
 
@@ -307,22 +338,51 @@ final class SelectorView: NSView {
         switch event.keyCode {
         case 53: finish(.cancelled)
         case 36, 76: confirm()
-        case 123: nudge(-1, 0)
-        case 124: nudge(1, 0)
-        case 125: nudge(0, 1)
-        case 126: nudge(0, -1)
-        default: super.keyDown(with: event)
+        case 123: nudge(.left, event.modifierFlags)
+        case 124: nudge(.right, event.modifierFlags)
+        case 125: nudge(.down, event.modifierFlags)
+        case 126: nudge(.up, event.modifierFlags)
+        default:
+            if let key = event.charactersIgnoringModifiers.flatMap(CaptureGeometry.Key.init(rawValue:)) {
+                nudge(key, event.modifierFlags)
+            } else {
+                super.keyDown(with: event)
+            }
         }
     }
 
-    private func nudge(_ x: CGFloat, _ y: CGFloat) {
-        let dx = x * bounds.width / display.size.width
-        let dy = y * bounds.height / display.size.height
+    private var pixelBounds: CGRect { CGRect(origin: .zero, size: display.size) }
+
+    private func physicalRect(_ rect: CGRect) -> CGRect {
+        let scaled = rect.applying(CGAffineTransform(scaleX: display.size.width / bounds.width,
+                                                    y: display.size.height / bounds.height))
+        let snap: (CGFloat) -> CGFloat = { abs($0 - $0.rounded()) < 0.000_001 ? $0.rounded() : $0 }
+        let x = snap(scaled.minX), y = snap(scaled.minY)
+        return RustCore.intersect(CGRect(x: x, y: y, width: snap(scaled.maxX) - x, height: snap(scaled.maxY) - y),
+                                  pixelBounds)
+    }
+
+    private func viewRect(_ pixels: CGRect) -> CGRect {
+        pixels.applying(CGAffineTransform(scaleX: bounds.width / display.size.width,
+                                          y: bounds.height / display.size.height))
+    }
+
+    private func nudge(_ key: CaptureGeometry.Key, _ flags: NSEvent.ModifierFlags) {
+        let shift = flags.contains(.shift), control = flags.contains(.control)
         if let rect = selection {
-            let moved = rect.offsetBy(dx: dx, dy: dy)
-            if bounds.contains(moved) { selection = moved }
+            selection = viewRect(CaptureGeometry.nudge(physicalRect(rect), in: pixelBounds, key: key,
+                                                      shift: shift, control: control))
+            refreshSize()
         }
-        if let cursor { self.cursor = clamped(CGPoint(x: cursor.x + dx, y: cursor.y + dy)) }
+        if let cursor {
+            let x = cursor.x * display.size.width / bounds.width
+            let y = cursor.y * display.size.height / bounds.height
+            let point = CGRect(x: floor(x), y: floor(y), width: 1, height: 1)
+            if pixelBounds.contains(point), key != .grow, key != .shrink, !control {
+                let moved = CaptureGeometry.nudge(point, in: pixelBounds, key: key, shift: shift, control: false)
+                self.cursor = viewRect(moved).origin
+            }
+        }
         updateHover()
         needsDisplay = true
     }
@@ -352,7 +412,7 @@ final class SelectorView: NSView {
         }
         if windowOnly, let hovered { finish(.window(hovered.id)); return }
         guard let selection = selection ?? hovered.map(localRect), !selection.isEmpty else { return }
-        let rect = CaptureRegion.pixels(from: selection, view: bounds.size, image: display.size)
+        let rect = physicalRect(selection)
         guard !rect.isEmpty, let image = display.image.cropping(to: rect) else { return }
         finish(.region(CaptureRegion(displayID: display.id, pixels: rect), image, allInOne ? mode : nil))
     }
@@ -361,15 +421,20 @@ final class SelectorView: NSView {
         CGRect(x: x - 7, y: y - 7, width: 15, height: 15).intersection(CGRect(origin: .zero, size: display.size))
     }
 
-    private func corners(_ rect: CGRect) -> [CGPoint] {
-        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-         CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+    private func handles(_ rect: CGRect) -> [Handle] {
+        let columns: [(CGFloat, CaptureGeometry.Edge?)] = [(rect.minX, .minimum), (rect.midX, nil), (rect.maxX, .maximum)]
+        let rows: [(CGFloat, CaptureGeometry.Edge?)] = [(rect.minY, .minimum), (rect.midY, nil), (rect.maxY, .maximum)]
+        return columns.flatMap { x, horizontal in
+            rows.compactMap { y, vertical in
+                guard horizontal != nil || vertical != nil else { return nil }
+                return Handle(point: CGPoint(x: x, y: y), horizontal: horizontal, vertical: vertical)
+            }
+        }
     }
 
-    private func oppositeCorner(near point: CGPoint, in rect: CGRect) -> CGPoint? {
-        let corners = corners(rect)
-        return corners.indices.first { hypot(corners[$0].x - point.x, corners[$0].y - point.y) <= 9 }
-            .map { corners[($0 + 2) % corners.count] }
+    private func handle(near point: CGPoint, in rect: CGRect) -> Handle? {
+        let distance: (Handle) -> CGFloat = { hypot($0.point.x - point.x, $0.point.y - point.y) }
+        return handles(rect).filter { distance($0) <= 9 }.min { distance($0) < distance($1) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -391,13 +456,10 @@ final class SelectorView: NSView {
         if let selection = outline, !selection.isEmpty {
             NSColor.white.setStroke()
             NSBezierPath(rect: selection).stroke()
-            let rect = CaptureRegion.pixels(from: selection, view: bounds.size, image: display.size)
+            let rect = physicalRect(selection)
             NSColor.white.setFill()
-            let handles = corners(selection) + [CGPoint(x: selection.midX, y: selection.minY),
-                                                CGPoint(x: selection.midX, y: selection.maxY),
-                                                CGPoint(x: selection.minX, y: selection.midY),
-                                                CGPoint(x: selection.maxX, y: selection.midY)]
-            for corner in handles {
+            for handle in handles(selection) {
+                let corner = handle.point
                 NSBezierPath(roundedRect: CGRect(x: corner.x - 3, y: corner.y - 3, width: 6, height: 6),
                              xRadius: 1, yRadius: 1).fill()
             }

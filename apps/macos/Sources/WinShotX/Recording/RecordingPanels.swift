@@ -1,11 +1,18 @@
 import AppKit
 
-final class RecordingPanel: NSPanel {
+class RecordingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 
-    static func floating(size: CGSize, canActivate: Bool) -> RecordingPanel {
+    required override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask,
+                           backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    static func floating(size: CGSize, canActivate: Bool) -> Self {
         let mask: NSWindow.StyleMask = canActivate ? .borderless : [.borderless, .nonactivatingPanel]
-        let panel = RecordingPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: mask,
+        let panel = self.init(contentRect: CGRect(origin: .zero, size: size), styleMask: mask,
                                    backing: .buffered, defer: false)
         panel.backgroundColor = .clear
         panel.isOpaque = false

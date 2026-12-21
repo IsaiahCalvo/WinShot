@@ -41,10 +41,15 @@ final class ReleaseCandidateTests: XCTestCase {
         XCTAssertEqual(name, "-review- AB123456.png")
     }
 
-    func testFilenameTemplateKeepsCapturesDistinct() {
-        var settings = Settings()
-        settings.filenameTemplate = "Capture"
-        XCTAssertNotEqual(settings.captureFilename(), settings.captureFilename())
+    func testFilenameTemplateKeepsCapturesDistinct() throws {
+        try withStore { store in
+            let first = try store.saveCapture(Data([1]), in: store.directory, name: "Capture", extension: "png")
+            let second = try store.saveCapture(Data([2]), in: store.directory, name: "Capture", extension: "png")
+            XCTAssertEqual(first.lastPathComponent, "Capture.png")
+            XCTAssertEqual(second.lastPathComponent, "Capture 2.png")
+            XCTAssertEqual(try Data(contentsOf: first), Data([1]))
+            XCTAssertEqual(try Data(contentsOf: second), Data([2]))
+        }
     }
 
     func testHistoryDeleteLeavesOtherCapturesIntact() throws {
