@@ -87,6 +87,14 @@ final class WinShotApp: NSObject, FeatureDelegate {
             (.open, "Open image…"),
             (.restore, "Restore recently closed")
         ], to: menu)
+        let desktopIcons = PropertyMenuItem(title: settings.hideDesktopIcons == true ? "Show desktop icons" : "Hide desktop icons") { [weak self] in
+            guard let self else { return }
+            settings.hideDesktopIcons = settings.hideDesktopIcons != true
+            menuNeedsItems = true
+            persist()
+        }
+        desktopIcons.toolTip = "Show or hide desktop icons in WinShot captures."
+        menu.addItem(desktopIcons)
         let pinned = NSMenu()
         pinned.addItem(PropertyMenuItem(title: "Pin an image…") { [weak self] in
             let dialog = NSOpenPanel()
@@ -120,7 +128,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             }
             recent.addItem(entry)
         }
-        if recent.items.isEmpty { recent.addItem(withTitle: "No recent captures", action: nil, keyEquivalent: "") }
+        if recent.items.isEmpty { recent.addItem(withTitle: "No captures yet", action: nil, keyEquivalent: "") }
         submenu("Recent captures", recent, to: menu)
         if !settings.recentColors.isEmpty { submenu("Recent colors", recentColors(), to: menu) }
         menu.addItem(.separator())
@@ -129,6 +137,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
             (.settings, "Settings…")
         ], to: menu)
         menu.addItem(.separator())
+        menu.addItem(PropertyMenuItem(title: "Check for updates…") { [weak self] in
+            self?.showSettings(checkForUpdates: true)
+        })
         menu.addItem(PropertyMenuItem(title: "About WinShot…") {
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
@@ -254,10 +265,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private func act(_ request: CommandRequest) async throws {
         switch request.command {
         case .settings:
-            show(SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
-                guard let self else { return [] }
-                return self.applySettings(value)
-            })
+            showSettings()
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
             let history = HistoryWindow(store: store, exportFolder: settings.saveFolder, clipboard: pasteboard,
@@ -285,6 +293,14 @@ final class WinShotApp: NSObject, FeatureDelegate {
         case .exit: break
         default: try await capture(request)
         }
+    }
+
+    private func showSettings(checkForUpdates: Bool = false) {
+        let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
+            self?.applySettings(value) ?? []
+        }
+        show(controller)
+        if checkForUpdates { controller.checkForUpdatesFromMenu() }
     }
 
     private func applySettings(_ value: Settings) -> [Command] {

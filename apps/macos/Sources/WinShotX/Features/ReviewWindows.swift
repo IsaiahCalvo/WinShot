@@ -340,7 +340,6 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.invalidateShadow()
         let screens = displayFrames()
         let frame = preferences.followPointerDisplay == false ? screens.fixed : screens.active
-        card.screenFrame = frame
         let onTimeout: () -> Void
         switch preferences.timeoutAction ?? .close {
         case .close: onTimeout = {}
@@ -515,7 +514,22 @@ class ContextSurface: NSView {
         presentContextMenu(menu, contextEvent(event, menu: menu, window: window), self)
     }
 
-    func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent { event }
+    static func menuOrigin(card: CGRect, menu: CGSize, screen: CGRect) -> CGPoint {
+        let left = card.minX - 8 - menu.width
+        let x = left >= screen.minX ? left : card.maxX + 8
+        return CGPoint(x: min(max(screen.minX, screen.maxX - menu.width), max(x, screen.minX)),
+                       y: min(max(screen.minY, screen.maxY - menu.height), max(card.minY, screen.minY)))
+    }
+
+    func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent {
+        guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame, !visible.isEmpty else { return event }
+        let size = menu.size
+        let origin = Self.menuOrigin(card: window.frame, menu: size, screen: visible)
+        let location = window.convertPoint(fromScreen: CGPoint(x: origin.x, y: origin.y + size.height))
+        return NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
+                                  timestamp: event.timestamp, windowNumber: window.windowNumber,
+                                  context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 1) ?? event
+    }
 
     func focus() {
         window?.makeKey()
@@ -570,25 +584,6 @@ final class QuickAccessTint: NSView {
 final class QuickAccessCard: ContextSurface {
     var sharingPicker: NSSharingServicePicker?
     var keyActions: [String: () -> Void] = [:]
-    var screenFrame = CGRect.zero
-
-    static func menuOrigin(card: CGRect, menu: CGSize, screen: CGRect) -> CGPoint {
-        let left = card.minX - 8 - menu.width
-        let x = left >= screen.minX ? left : card.maxX + 8
-        return CGPoint(x: min(max(screen.minX, screen.maxX - menu.width), max(x, screen.minX)),
-                       y: min(max(screen.minY, screen.maxY - menu.height), max(card.minY, screen.minY)))
-    }
-
-    override func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent {
-        let visible = window.screen?.visibleFrame ?? screenFrame
-        guard !visible.isEmpty else { return event }
-        let size = menu.size
-        let origin = Self.menuOrigin(card: window.frame, menu: size, screen: visible)
-        let location = window.convertPoint(fromScreen: CGPoint(x: origin.x, y: origin.y + size.height))
-        return NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
-                                  timestamp: event.timestamp, windowNumber: window.windowNumber,
-                                  context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 1) ?? event
-    }
 
     override func keyDown(with event: NSEvent) {
         if !performKey(event) { super.keyDown(with: event) }

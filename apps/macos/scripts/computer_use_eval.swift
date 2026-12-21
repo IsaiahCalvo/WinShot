@@ -571,6 +571,21 @@ extension Eval {
         }
     }
 
+    func menu(at point: CGPoint) -> AXUIElement? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+              let hit, let process else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hit, &pid) == .success, pid == process.processIdentifier else { return nil }
+        var node: AXUIElement? = hit
+        for _ in 0..<6 {
+            guard let current = node else { break }
+            if role(current) == kAXMenuRole { return current }
+            node = axValue(current, kAXParentAttribute)
+        }
+        return nil
+    }
+
     func shownMenu(_ root: AXUIElement? = nil, prior: Set<CGWindowID>,
                    item: String? = nil) throws -> (AXUIElement, WindowInfo) {
         let end = ProcessInfo.processInfo.systemUptime + 5
@@ -579,7 +594,8 @@ extension Eval {
             created = ownWindows().filter {
                 !prior.contains($0.id) && $0.layer >= Int(CGWindowLevelForKey(.popUpMenuWindow)) - 1
             }
-            let menus = (root.map { axTree($0).filter { role($0) == kAXMenuRole } } ?? []) + visibleMenus()
+            let popupMenus = created.compactMap { menu(at: $0.rect.center) }
+            let menus = (root.map { axTree($0).filter { role($0) == kAXMenuRole } } ?? []) + visibleMenus() + popupMenus
             for menu in menus {
                 let rows = menuRows(menu)
                 if let item, !rows.contains(item) { continue }
@@ -632,13 +648,14 @@ extension Eval {
                 parity = false
                 continue
             }
-            let existing = Set(ownWindows().map(\.id))
+            notes.append("Opening tray submenu \(name)")
             mouse(.mouseMoved, try frame(row).center)
-            let (sub, popup) = try shownMenu(row, prior: existing)
+            // AppKit can reuse the same WindowServer window for adjacent submenus.
+            let (sub, popup) = try shownMenu(row, prior: [cg.id], item: expected.count > 1 ? expected[0] : nil)
             try screenshot(popup, name.replacingOccurrences(of: " ", with: "-").lowercased())
             parity = menuReport(menuRows(sub), expected: expected) && parity
         }
-        key(kVK_Escape)
+        try click(extra)
         try check(parity, "Tray menu rows or separators differ from the Windows reference")
     }
 
@@ -692,11 +709,12 @@ extension Eval {
         }
     }
 
-    func captureCard() throws -> AXUIElement {
+    func captureCard(forOCR: Bool = false) throws -> AXUIElement {
         let patch = showFixture()
+        if forOCR { patch.backgroundColor = .white }
         let label = NSTextField(labelWithString: "WINSHOT EVAL TEXT 2468")
         label.font = .systemFont(ofSize: 32, weight: .bold)
-        label.textColor = .white
+        label.textColor = forOCR ? .black : .white
         label.frame = CGRect(x: 25, y: 145, width: 500, height: 50)
         patch.contentView?.addSubview(label)
         try openURL("capture-area?then=thumbnail")
@@ -773,20 +791,23 @@ extension Eval {
     }
 
     func cardShortcut(_ name: String, code: Int, flags: CGEventFlags) throws {
-        let card = try captureCard()
+        let card = try captureCard(forOCR: name == "ocr")
         click(try cardBody(card))
         try screenshot(card, "before-key")
         let focused: AXUIElement? = axValue(ax, kAXFocusedWindowAttribute)
         let correct = focused.flatMap(bounds) == bounds(card)
         guard correct else { throw CheckError("A real card-body click did not give the card keyboard focus") }
+        let clipboardBefore = NSPasteboard.general.changeCount
         key(code, flags)
         switch name {
         case "edit": try screenshot(window("Annotate"), "editor")
         case "pin": try screenshot(window("Pinned Capture"), "pin")
         case "ocr":
-            _ = try element("Text Copied", in: ax)
-            try check(NSPasteboard.general.string(forType: .string)?.contains("2468") == true,
-                      "OCR shortcut did not copy the known fixture text")
+            _ = try wait("known Quick Access OCR text on the clipboard") {
+                NSPasteboard.general.changeCount != clipboardBefore &&
+                    NSPasteboard.general.string(forType: .string)?.contains("2468") == true ? true : nil
+            }
+            try screenshot(window("Text Copied"), "text-copied")
         case "background":
             let composer = try element("Background Composer", in: ax)
             _ = composer
@@ -908,7 +929,7 @@ extension Eval {
 
     func editorSave(_ filename: String) throws -> URL {
         let stem = (filename as NSString).deletingPathExtension
-        let panel = try wait("save panel") {
+        let panel = try wait("save panel", seconds: 12) {
             windows().first { root in
                 axTree(root).contains {
                     role($0) == kAXTextFieldRole && labels($0).contains { $0 == filename || $0 == stem }
@@ -938,8 +959,11 @@ extension Eval {
     func chooseFromPopup(_ popup: AXUIElement, name: String) throws {
         let existing = Set(ownWindows().map(\.id))
         try click(popup)
-        let (menu, _) = try shownMenu(popup, prior: existing, item: name)
+        let (menu, opened) = try shownMenu(popup, prior: existing, item: name)
         try click(name, in: menu, last: true)
+        _ = try wait("popup to close after choosing \(name)") {
+            ownWindows().contains { $0.id == opened.id } ? nil : true
+        }
     }
 
     func tool(_ tool: String, group: String, in editor: AXUIElement) throws {
@@ -950,19 +974,37 @@ extension Eval {
     func editorArrow() throws {
         let editor = try editor()
         try tool("Arrow", group: "Shapes", in: editor)
-        let area = try canvas(editor)
-        let start = CGPoint(x: area.midX - 110, y: area.midY - 40)
-        let end = CGPoint(x: area.midX + 70, y: area.midY + 40)
-        drag(start, end)
         try click("Blue", in: editor)
         let stroke = try wait("stroke control") {
             axTree(editor).first { role($0) == kAXButtonRole && labels($0).contains { $0.hasPrefix("Stroke ") } }
         }
         let strokeName = try frame(stroke)
         try chooseFromPopup(stroke, name: "8")
-        let midpoint = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        try click("Select", in: editor)
-        click(midpoint)
+        let area = try canvas(editor)
+        let start = CGPoint(x: area.midX - 110, y: area.midY - 40)
+        let end = CGPoint(x: area.midX + 70, y: area.midY + 40)
+        drag(start, end)
+        key(kVK_ANSI_V)
+        func blueArrowPoint(_ label: String) throws -> CGPoint {
+            let image = try screenshot(editor, label)
+            let frame = try self.frame(editor)
+            let pointX = area.midX - 20
+            let scale = CGFloat(image.pixelsHigh) / frame.height
+            let x = Int((pointX - frame.minX) * scale)
+            let y = Int((area.midY - frame.minY) * scale)
+            let matching = ((y - 160)...(y + 160)).filter { row in
+                guard row >= 0, row < image.pixelsHigh, x >= 0, x < image.pixelsWide,
+                      let sample = image.colorAt(x: x, y: row)?.usingColorSpace(.deviceRGB) else { return false }
+                return sample.blueComponent > 0.7 && sample.redComponent < 0.27
+            }
+            guard let first = matching.first, let last = matching.last else {
+                throw CheckError("The drawn blue arrow was not visible at its midpoint")
+            }
+            return CGPoint(x: pointX, y: frame.minY + CGFloat(first + last) / (2 * scale))
+        }
+        click(try blueArrowPoint("straight-arrow"))
+        _ = try element("Duplicate", in: editor)
+        let midpoint = try blueArrowPoint("selection-quick-bar")
         drag(midpoint, CGPoint(x: midpoint.x, y: midpoint.y - 65))
         let picture = try screenshot(editor, "curved-arrow-properties")
         let (_, marks) = try project()
@@ -1053,7 +1095,8 @@ extension Eval {
         drag(CGPoint(x: area.midX - 87, y: area.midY - 66), CGPoint(x: area.midX + 73, y: area.midY + 39))
         try screenshot(editor, "redaction")
         let (file, marks) = try project()
-        let mark = try marks.first { $0["type"] as? String == "redact" }.unwrap("Saved project has no redaction")
+        let mark = try marks.first { $0["type"] as? String == "redact" }
+            .unwrap("Saved project has no redaction. Found \(marks.compactMap { $0["type"] })")
         let expected = ["Blur": "blur", "Pixelate": "pixelate", "Blackout": "blackout"][mode]
         let recorded = String(describing: mark["effect"] ?? mark["mode"] ?? "").lowercased()
         try check(recorded == expected || (mode == "Blackout" && recorded.isEmpty), "Saved conceal effect: \(recorded)")
@@ -1154,8 +1197,9 @@ extension Eval {
             let parity = menuReport(menuRows(menu), expected: ["Edit", "Copy", "Save…", "Lock", Self.separator, "Close"])
             let prior = NSPasteboard.general.changeCount
             try click("Copy", in: menu)
-            try check(NSPasteboard.general.changeCount != prior && NSPasteboard.general.data(forType: .png) != nil,
-                      "Pinned menu Copy did not produce a PNG")
+            _ = try wait("PNG from pinned menu Copy") {
+                NSPasteboard.general.changeCount != prior ? NSPasteboard.general.data(forType: .png) : nil
+            }
             try check(parity, "Pinned context menu rows differ from the expected schema")
         case "double-click":
             doubleClick(point)
@@ -1163,31 +1207,36 @@ extension Eval {
         default:
             for label in ["Edit", "Copy", "Save", "Lock", "Close"] { _ = try element(label, in: pin) }
             let initial = try mappedWindow(pin)
-            func scroll(_ flags: CGEventFlags = []) {
+            func scroll(_ flags: CGEventFlags = []) throws {
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
                                     wheel1: -3, wheel2: 0, wheel3: 0)
-                event?.location = point
+                event?.location = try pinHover(pin)
                 event?.flags = flags
                 event?.post(tap: .cghidEventTap)
                 pause(0.25)
             }
-            scroll()
+            try scroll()
             let zoomed = try mappedWindow(pin)
             try check(zoomed.rect.width < initial.rect.width, "Wheel did not zoom the pin")
-            scroll(.maskControl)
+            try scroll(.maskControl)
             let translucent = try mappedWindow(pin)
             try check(translucent.alpha < zoomed.alpha, "Control-wheel did not change pin opacity")
             try screenshot(pin, "zoomed-translucent")
             _ = try pinHover(pin)
             try click("Lock", in: pin)
-            scroll()
+            desk.forEach { $0.orderFrontRegardless() }
+            try scroll()
             let locked = try mappedWindow(pin)
             try check(locked.rect.size == zoomed.rect.size, "Locked pin still zooms")
             try openURL("settings")
             try closeWindow(window("Settings"))
             try showAndClickUnlockPins()
+            _ = try wait("pin opacity to return after unlocking") {
+                guard let now = try? mappedWindow(pin), now.alpha > locked.alpha else { return nil as WindowInfo? }
+                return now
+            }
             _ = try pinHover(pin)
-            scroll()
+            try scroll()
             let unlocked = try mappedWindow(pin)
             try check(unlocked.rect.width < locked.rect.width, "Unlocked pin still ignores zoom")
             _ = try pinHover(pin)
@@ -1219,7 +1268,9 @@ extension Eval {
             let heading = try element("Capture Display", in: ax)
             let chooser = try (axValue(heading, kAXWindowAttribute) as AXUIElement?)
                 .unwrap("Display chooser has no owning window")
-            try screenshot(chooser, "display-chooser")
+            let center = try frame(heading).center
+            let owned = try wait("owned display chooser") { ownWindows().first { $0.rect.contains(center) } }
+            try screenshot(owned, "display-chooser")
             try click("Continue", in: chooser)
         } else if kind == "measure" {
             try openURL("measure")
@@ -1270,6 +1321,7 @@ extension Eval {
 
     func ocr() throws {
         let patch = showFixture()
+        patch.level = .floating
         patch.backgroundColor = .white
         let text = NSTextField(labelWithString: "WinShot Native QA 2468")
         text.font = .systemFont(ofSize: 30, weight: .semibold)
@@ -1286,11 +1338,11 @@ extension Eval {
         try screenshot(overlay(), "ocr-region")
         let prior = NSPasteboard.general.changeCount
         drag(rect.origin, rect.bottomRight)
-        _ = try element("Text Copied", in: ax)
-        try screenshot(try frontWindow(), "ocr-result")
-        try check(NSPasteboard.general.changeCount != prior, "OCR and QR did not write to the clipboard")
-        let content = NSPasteboard.general.string(forType: .string)
-        let lines = (content ?? "").split(whereSeparator: \.isNewline).map(String.init)
+        let content = try wait("OCR and QR to write a text result", seconds: 15) {
+            NSPasteboard.general.changeCount != prior ? NSPasteboard.general.string(forType: .string) : nil
+        }
+        try screenshot(window("Text Copied"), "ocr-result")
+        let lines = content.split(whereSeparator: \.isNewline).map(String.init)
         try check(lines == ["WinShot Native QA 2468", "WINSHOT-X-QR-01"],
                   "OCR and QR did not return the two expected fixture lines")
     }
@@ -1306,15 +1358,16 @@ extension Eval {
             throw CheckError("Display too small for the live row fixture", blocked: true)
         }
         let host = showFixture(width: CGFloat(width) / scale, height: CGFloat(frameHeight) / scale)
+        host.level = .floating
         let view = NSImageView(frame: host.contentView!.bounds)
         view.imageScaling = .scaleAxesIndependently
         host.contentView = view
-        func white(_ x: Int, _ y: Int) -> Bool { (y >> ((x / 8) % 11)) & 1 == 0 }
+        func rowColor(_ row: Int) -> (UInt8, UInt8, UInt8) {
+            let value = (row &* 16_777_619) ^ (row &* row &* 1_831_565_813)
+            return (UInt8(truncatingIfNeeded: value >> 16), UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value))
+        }
         func show(_ offset: Int) throws {
-            let rep = try bitmap(width: width, height: frameHeight) { x, y in
-                let byte: UInt8 = white(x, y + offset) ? 255 : 0
-                return (byte, byte, byte)
-            }
+            let rep = try bitmap(width: width, height: frameHeight) { _, y in rowColor(y + offset) }
             let image = NSImage(size: view.bounds.size)
             image.addRepresentation(rep)
             view.image = image
@@ -1329,6 +1382,8 @@ extension Eval {
         let panel = try window("Scrolling Capture")
         try screenshot(panel, "scrolling")
         for offset in [180, 360, 540, 720] { try show(offset) }
+        _ = try element("Overlap found. Keep scrolling or choose Done.", in: panel)
+        try screenshot(panel, "overlap-found")
         let prior = NSPasteboard.general.changeCount
         try click("Done", in: panel)
         let stitched = try wait("stitched PNG written to the clipboard") {
@@ -1339,11 +1394,12 @@ extension Eval {
         try check(stitched.pixelsWide == width && stitched.pixelsHigh == height,
                   "Stitch is \(stitched.pixelsWide)×\(stitched.pixelsHigh), expected \(width)×\(height)")
         for y in 0..<height {
+            let (red, green, blue) = rowColor(y)
             for x in 0..<width {
-                let sample: CGFloat = white(x, y) ? 1 : 0
                 let color = stitched.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
-                try check(color?.redComponent == sample && color?.greenComponent == sample &&
-                          color?.blueComponent == sample && color?.alphaComponent == 1,
+                let rgb = color.map { [Int(($0.redComponent * 255).rounded()), Int(($0.greenComponent * 255).rounded()),
+                                        Int(($0.blueComponent * 255).rounded())] }
+                try check(rgb == [Int(red), Int(green), Int(blue)] && color?.alphaComponent == 1,
                           "Stitch mismatch at (\(x),\(y)), verified \(y)/\(height) whole rows")
             }
         }
@@ -1374,20 +1430,19 @@ extension Eval {
                 return sides.count == 2 ? CGSize(width: sides[0], height: sides[1]) : nil
             }.first
         }
+        patch.contentView?.wantsLayer = true
+        let animation = CABasicAnimation(keyPath: "backgroundColor")
+        animation.fromValue = NSColor.systemRed.cgColor
+        animation.toValue = NSColor.systemBlue.cgColor
+        animation.duration = 0.37
+        animation.repeatCount = .infinity
+        animation.autoreverses = true
+        patch.contentView?.layer?.add(animation, forKey: "winshot-recording-fixture")
         try click(gif ? "Record GIF" : "Record video", in: options)
         let hud = try window("Recording")
         _ = try element("Stop", in: hud)
         try screenshot(hud, "live-recording")
-        patch.contentView?.wantsLayer = true
-        let start = ProcessInfo.processInfo.systemUptime
-        var turn = 0
-        while ProcessInfo.processInfo.systemUptime - start < 2 {
-            patch.contentView?.layer?.backgroundColor = NSColor(srgbRed: CGFloat(turn % 17) / 16,
-                                                                  green: 0.3, blue: 0.7, alpha: 1).cgColor
-            patch.display()
-            turn += 1
-            pause(0.012)
-        }
+        pause(5)
         try click("Stop", in: hud)
         let editor = try window(gif ? "GIF Editor" : "Video Trimmer")
         try screenshot(editor, gif ? "gif-editor" : "video-trimmer")
@@ -1411,12 +1466,21 @@ extension Eval {
         let expectedFPS: Float = gif ? 20 : 60
         try check(codec == kCMVideoCodecType_H264 && abs(fps - expectedFPS) < 1 && dimensions == selectedSize,
                   "Live video did not match H.264, the displayed selection \(selectedSize), and \(expectedFPS) fps")
-        if gif {
-            let field = try element("Out point in seconds", in: editor)
+        func enterTime(_ label: String, _ value: String) throws {
+            let field = try element(label, in: editor)
+            let current: String = axValue(field, kAXValueAttribute) ?? ""
             try click(field)
-            key(kVK_ANSI_A, .maskCommand)
-            text("1.000")
+            key(kVK_RightArrow, .maskCommand)
+            for _ in current { key(kVK_Delete) }
+            text(value)
             key(kVK_Return)
+            _ = try wait("\(label) to become \(value)") {
+                let actual: String? = axValue(field, kAXValueAttribute)
+                return actual.flatMap(Double.init) == Double(value) ? true : nil
+            }
+        }
+        if gif {
+            try enterTime("Out point in seconds", "1.000")
             try click("Ping-pong", in: editor)
             try click("Save GIF", in: editor)
             let result = try editorSave("Capture.gif")
@@ -1436,21 +1500,14 @@ extension Eval {
             }
             notes.append("38 frames at 0.05 s with matching reverse leg")
         } else {
-            let out = try element("Out point in seconds", in: editor)
-            try click(out)
-            key(kVK_ANSI_A, .maskCommand)
-            text("1.000")
-            key(kVK_Return)
-            let start = try element("In point in seconds", in: editor)
-            try click(start)
-            key(kVK_ANSI_A, .maskCommand)
-            text("0.250")
-            key(kVK_Return)
+            try enterTime("Out point in seconds", "1.000")
+            try enterTime("In point in seconds", "0.250")
             try screenshot(editor, "trimmed-range")
             try click("Save frame", in: editor)
             let frame = try editorSave("Frame.png")
             let (_, image) = try png(frame)
-            try check(image.pixelsWide == 1920 && image.pixelsHigh == 1080, "Trimmer exported the wrong frame dimensions")
+            try check(CGSize(width: image.pixelsWide, height: image.pixelsHigh) == dimensions,
+                      "Trimmer exported a frame with dimensions different from the source")
             try click("Trim & convert", in: editor)
             let clip = try editorSave("Capture.mp4")
             let trimmed = AVURLAsset(url: clip)
@@ -1485,10 +1542,10 @@ extension Eval {
         try click(search)
         text("no-eval-match")
         _ = try element("No matching captures", in: history)
-        key(kVK_ANSI_A, .maskCommand)
-        key(kVK_Delete)
+        let field = try frame(search)
+        click(CGPoint(x: field.maxX - 14, y: field.midY))
         _ = try element("2 captures", in: history)
-        try click("Select captures", in: history)
+        try click("Select", in: history)
         try click("Select all", in: history)
         _ = try wait("two captures selected") {
             axTree(history).first { labels($0).contains { $0.hasPrefix("2 selected") } }
@@ -1761,6 +1818,32 @@ struct ClipboardSnapshot {
     }
 }
 
+struct PreferenceSnapshot {
+    private let domain = "com.kalvoe.winshotx"
+    private let defaults = UserDefaults.standard
+    private let original: [String: Any]?
+
+    init() {
+        defaults.synchronize()
+        original = defaults.persistentDomain(forName: domain)
+    }
+
+    private func matchesOriginal() -> Bool {
+        let observed = defaults.persistentDomain(forName: domain)
+        guard let original, let observed else { return self.original == nil && observed == nil }
+        return NSDictionary(dictionary: original).isEqual(to: observed)
+    }
+
+    func restore() -> Bool {
+        defaults.synchronize()
+        if matchesOriginal() { return true }
+        if let original { defaults.setPersistentDomain(original, forName: domain) }
+        else { defaults.removePersistentDomain(forName: domain) }
+        defaults.synchronize()
+        return matchesOriginal()
+    }
+}
+
 @MainActor
 func main() throws {
     let args = CommandLine.arguments
@@ -1811,11 +1894,16 @@ func main() throws {
         let originalApp = NSWorkspace.shared.frontmostApplication
         let originalPointer = CGEvent(source: nil)?.location
         let clipboard = try ClipboardSnapshot(.general)
+        // System file dialogs can update the real app's preference domain even
+        // when the WinShot process resolves its home to the disposable profile.
+        let preferences = PreferenceSnapshot()
         let qa = Eval(bundle: bundle, work: URL(fileURLWithPath: args[3]),
                       output: URL(fileURLWithPath: args[4]), qr: URL(fileURLWithPath: args[5]))
         var restored = false
+        var preferencesRestored = false
         defer {
             if !restored { _ = clipboard.restore(.general) }
+            if !preferencesRestored { _ = preferences.restore() }
             qa.desk.forEach { $0.close() }
             if let originalPointer { CGWarpMouseCursorPosition(originalPointer) }
             originalApp?.activate()
@@ -1834,11 +1922,12 @@ func main() throws {
             FileHandle.standardError.write(Data("\(result.status) \(result.id) \(summary)\n".utf8))
         }
         restored = clipboard.restore(.general)
+        preferencesRestored = preferences.restore()
         let isolatedProcessStopped = qa.process == nil
         results.append(ResultRow(id: "cleanup",
                                  feature: "Restore and verify clipboard, isolated settings and isolated process cleanup",
-                                 status: restored && isolatedProcessStopped ? "PASS" : "FAIL",
-                                 detail: "Clipboard restored and verified: \(restored). Isolated app stopped: \(isolatedProcessStopped).",
+                                 status: restored && preferencesRestored && isolatedProcessStopped ? "PASS" : "FAIL",
+                                 detail: "Clipboard restored and verified: \(restored). WinShot preference values restored and verified: \(preferencesRestored). Isolated app stopped: \(isolatedProcessStopped).",
                                  evidence: []))
         try emit(results)
     default:

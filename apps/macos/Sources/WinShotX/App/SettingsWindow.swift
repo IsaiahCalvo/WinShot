@@ -14,6 +14,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private var navigation: [ChromeButton] = []
     private var commitFields: [String: () -> Void] = [:]
     private var restoreButton: ChromeButton?
+    private var updateCheck: (() -> Void)?
 
     init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
         value = settings
@@ -533,10 +534,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         about.addArrangedSubview(brand)
         let updates = card("Updates", in: aboutTab)
         let updateStatus = ShippedChrome.label("", size: 12, color: ShippedChrome.muted)
-        let check = ActionButton("Check for updates") { [weak self, weak updateStatus] in
+        let startUpdateCheck = { [weak self, weak updateStatus] in
             guard let self, let updateStatus else { return }
             checkForUpdates(version: version, status: updateStatus)
         }
+        updateCheck = startUpdateCheck
+        let check = ActionButton("Check for updates", run: startUpdateCheck)
         row("Stable macOS releases", check, in: updates)
         updates.addArrangedSubview(updateStatus)
         row("Source code and license", ActionButton("View on GitHub") {
@@ -676,6 +679,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
     var selectedPage: String? { tabs.selectedTabViewItem?.label }
     var pageCount: Int { tabs.numberOfTabViewItems }
+
+    func checkForUpdatesFromMenu() {
+        changeTab(tabs.indexOfTabViewItem(withIdentifier: "About"))
+        updateCheck?()
+    }
 
     func changeTab(_ index: Int) {
         guard tabs.tabViewItems.indices.contains(index), tabs.selectedTabViewItem !== tabs.tabViewItem(at: index) else { return }
