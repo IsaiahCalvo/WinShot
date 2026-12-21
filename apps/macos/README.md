@@ -75,9 +75,8 @@ For idle measurements on the installed bundle, run
 
 ## When Screen Recording is on but capture is blocked
 
-Capture Window works with the macOS single-window picker when full screen
-access is unavailable. Select one window to share or press Escape to cancel.
-Capture Window with Background and display captures still need screen access.
+Capture Window uses WinShot X’s selector. macOS must grant Screen Recording
+access for window and display captures.
 
 macOS can keep an entry for an older signature, especially after an ad hoc
 build. Save your work and quit WinShot X. Under System Settings → Privacy &

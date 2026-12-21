@@ -1,7 +1,5 @@
 import AppKit
 import AVFoundation
-import ScreenCaptureKit
-import WinShotStartup
 
 @MainActor
 enum CapturePermissions {
@@ -50,28 +48,16 @@ enum CapturePermissions {
         }
     }
 
-    // Keep single-window selection separate from all modes that need a display.
     @MainActor
     enum ScreenAccess {
-        static func perform(_ command: Command, preflight: () -> Bool, request: () -> Bool,
-                            capture: () async throws -> Void, pickWindow: () async throws -> Void,
+        static func perform(preflight: () -> Bool, request: () -> Bool, capture: () async throws -> Void,
                             recover: () -> Void) async throws {
-            // The system picker grants access to just the selected window.
-            if command == .window && !preflight() {
-                try await pickWindow()
-                return
-            }
-
-            // A live capture is the authority for display modes. It can work even
-            // if Core Graphics still reports the status from before a change.
+            // A live capture can work even when Core Graphics reports stale access.
             do {
                 try await capture()
                 return
             } catch where ScreenCapture.isPermissionDenial(error) {
-                if command == .window {
-                    try await pickWindow()
-                    return
-                }
+                // Ask macOS for access only after it denies a capture.
             }
 
             if !preflight() && request() {
@@ -89,9 +75,7 @@ enum CapturePermissions {
     static func screenRecoveryMessage(appURL: URL) -> String {
         let path = (appURL.path as NSString).abbreviatingWithTildeInPath
         return """
-        In System Settings → Privacy & Security → Screen & System Audio Recording, allow WinShot X and reopen it.
-
-        If it’s already on, try quitting and reopening WinShot X. If capture still fails, remove the old WinShot X entry with −, then use + and press ⇧⌘G to add this copy. Allow access and reopen the app.
+        Allow WinShot X in System Settings, then quit and reopen it. If access is already on, check that the entry points to this copy.
 
         \(path)
         """

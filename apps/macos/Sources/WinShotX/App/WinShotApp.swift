@@ -263,12 +263,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
         if command != .regionTimer, let delay { await countdown(min(60, max(1, delay))) }
         let actions = request.actions ?? settings.after
         try await CapturePermissions.ScreenAccess.perform(
-            command, preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
+            preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
             capture: { try await captureScreen(request, actions: actions, delay: delay) },
-            pickWindow: {
-                let image = try await SingleWindowPicker().capture()
-                deliver(image, actions: actions)
-            },
             recover: CapturePermissions.showScreenRecovery
         )
     }
