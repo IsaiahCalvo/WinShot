@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "apps/macos/scripts"
 BASELINE = "bbbf7b399970605c6c08f2299f0b354d093b0ab5"
 DEFAULT_APP = ROOT / "apps/macos/dist/WinShot X.app"
-DEFAULT_REPORT = ROOT / "evals/candidates/macos-computer-use-eval.json"
+DEFAULT_REPORT = ROOT / "evals/macos-computer-use/macos-computer-use-eval.json"
 DEFAULT_EVIDENCE = Path.home() / "winshot-evals/m4-computer-use"
 QR = ROOT / "evals/fixtures/qr-vectors/qr-000.png"
 
