@@ -418,18 +418,22 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         alert.addButton(withTitle: "Save Shortcut")
         alert.addButton(withTitle: "Done")
         alert.addButton(withTitle: "Restore Defaults")
-        do {
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                var shortcuts = canvas.shortcuts
-                try shortcuts.set(input.stringValue, for: tools[choice.indexOfSelectedItem])
-                canvas.shortcuts = shortcuts
-            case .alertThirdButtonReturn:
-                canvas.shortcuts = EditorShortcuts()
-            default: return
-            }
-        } catch { report(error) }
-        window?.makeFirstResponder(canvas)
+        guard let window else { return }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            do {
+                switch response {
+                case .alertFirstButtonReturn:
+                    var shortcuts = canvas.shortcuts
+                    try shortcuts.set(input.stringValue, for: tools[choice.indexOfSelectedItem])
+                    canvas.shortcuts = shortcuts
+                case .alertThirdButtonReturn:
+                    canvas.shortcuts = EditorShortcuts()
+                default: break
+                }
+            } catch { report(error) }
+            window.makeFirstResponder(canvas)
+        }
     }
 
     private func applyColor(_ color: NSColor) {

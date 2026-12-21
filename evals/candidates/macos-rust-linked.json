@@ -1,118 +1,120 @@
 {
   "schema_version": 1,
   "platform": "macos",
-  "version": "WinShot X macOS Round 7 on Apple M3",
+  "version": "WinShot X macOS Round 8 on Apple M3",
   "environment": "MacBook Pro | Apple M3 | 16 GiB | macOS 27.2.1",
   "os_build": "26B131",
-  "commit": "eca9b2c664facf1d5e3559a440ac384bf22319dc",
+  "commit": "63fb7e51d56ea5c17c630bda699ce29d26e2c84a",
   "limitations": [
     "The commit field identifies the measured source commit. The evidence commit follows it.",
     "The signed bundle used Launch Services with global hotkeys disabled. Both idle intervals were 60 seconds.",
     "The 240-frame VideoToolbox benchmark used generated 4K source frames at a nominal 60 fps.",
-    "The untouched 7e9965de branch measured 2,170,003 logical and 2,179,072 allocated bytes under the same build script.",
-    "Logical and allocated bundle size, request-to-visible warm editor time, and warm OCR median and p95 exceeded the recorded Round 6 values.",
-    "The feature map preserves Round 6 evidence and includes only new rows backed by the cited passing XCTest."
+    "CleanShot X was observed passively during both idle intervals. The WinShot editor, OCR, and encoder timed workloads have no paired CleanShot X workload in this run.",
+    "The matched live PNG benchmark requires a 1920 × 1080 1× main display and was skipped on the M3 Retina panel.",
+    "Four capture fixtures and the filename template fixture remain open for the macOS capture and save workflow.",
+    "Round 8 missed the 210-feature goal. The simultaneous CleanShot X comparison clears 10× for bundle size and falls below 10× for settled footprint.",
+    "Compared with Round 7, the signed bundle and settled footprint grew, idle CPU increased, warm OCR took longer, and H.264 throughput decreased slightly. Warm editor times and H.264 CPU improved."
   ],
   "metrics": {
     "size": {
-      "value": 2221267,
+      "value": 2254515,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-logical",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     }
   },
   "observations": {
     "expanded_size": {
-      "value": 2221267,
+      "value": 2254515,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-logical",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "allocated_size": {
-      "value": 2232320,
+      "value": 2265088,
       "unit": "bytes",
       "statistic": "total",
       "profile": "macos-app-bundle-allocated",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "idle_footprint": {
-      "value": 11584280,
+      "value": 11698968,
       "unit": "bytes",
       "statistic": "sample",
       "profile": "macos-physical-footprint-idle-60s",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "idle_cpu": {
-      "value": 0.0,
+      "value": 0.00010888843820768637,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "macos-cleanshot-idle-cpu",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "idle_cpu_first_60s": {
-      "value": 7.711785203112487e-05,
+      "value": 0.0001394098246597115,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "first-60s-idle-one-logical-core",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "warm_editor_draw": {
-      "value": 2.411041,
+      "value": 2.034291,
       "unit": "ms",
       "statistic": "reported",
       "profile": "warm-editor-app-receipt-to-canvas-draw",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "winshot_editor_warm_visible": {
-      "value": 103.340208,
+      "value": 85.827666,
       "unit": "ms",
       "statistic": "reported",
       "profile": "warm-editor-request-to-visible",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "ocr_12_line_latency": {
-      "value": 35.6618335,
+      "value": 41.0196665,
       "unit": "ms",
       "statistic": "median",
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "ocr_12_line_latency_p95": {
-      "value": 40.6245,
+      "value": 43.911125,
       "unit": "ms",
       "statistic": "p95",
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py, 20 warm Vision trials, nearest-rank p95"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys, nearest-rank p95 over 20 warm Vision trials"
     },
     "h264_4k_encode_cpu": {
-      "value": 1.4935674763186344,
+      "value": 1.3727808492761189,
       "unit": "core_percent",
       "statistic": "mean",
       "profile": "generated-4k-h264-hardware-encoder-process-cpu",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "h264_4k_encode_drops": {
       "value": 0,
@@ -121,7 +123,7 @@
       "profile": "generated-4k-h264-hardware-encoder-240-frames",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "compiler_warnings": {
       "value": 0,
@@ -130,16 +132,16 @@
       "profile": "macos-rc5-build-and-tests",
       "direction": "lower",
       "valid": true,
-      "evidence": "Round 7 Apple M3. Compiler output for release build, Swift tests and locked Rust release tests"
+      "evidence": "Round 8 Apple M3. Release build, Swift tests, and locked Rust release test compiler output"
     },
     "h264_4k_encode_fps": {
-      "value": 56.92039608042434,
+      "value": 56.84000480061207,
       "unit": "fps",
       "statistic": "throughput",
       "profile": "generated-4k-h264-hardware-encoder-including-drain",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "h264_frames": {
       "value": 240,
@@ -148,7 +150,7 @@
       "profile": "generated-4k-h264-hardware-encoder",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "ocr_12_line_exact_runs": {
       "value": 20,
@@ -157,25 +159,25 @@
       "profile": "warm-offline-ocr-12-lines-20-runs",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. bench-macos.py --no-hotkeys; round7.json"
+      "evidence": "Round 8 Apple M3. bench-macos.py --no-hotkeys; round8.json"
     },
     "xctests_passed": {
-      "value": 178,
+      "value": 188,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test; swift-verified.log"
+      "evidence": "Round 8 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test"
     },
     "xctests_total": {
-      "value": 178,
+      "value": 189,
       "unit": "tests",
       "statistic": "count",
       "profile": "macos-swift-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test; swift-verified.log"
+      "evidence": "Round 8 Apple M3. WINSHOT_TEST_LIVE_SCROLL=1 WINSHOT_TEST_OWN_WINDOW=1 swift test"
     },
     "rust_release_tests_passed": {
       "value": 117,
@@ -184,7 +186,7 @@
       "profile": "macos-rc5-rust-release-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. cargo test --workspace --release --locked; rust.log"
+      "evidence": "Round 8 Apple M3. cargo test --workspace --release --locked"
     },
     "rust_release_tests_total": {
       "value": 117,
@@ -193,7 +195,7 @@
       "profile": "macos-rc5-rust-release-tests",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. cargo test --workspace --release --locked; rust.log"
+      "evidence": "Round 8 Apple M3. cargo test --workspace --release --locked"
     },
     "shared_fixtures_passed": {
       "value": 86,
@@ -202,7 +204,7 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. python3 evals/fixture_vectors.py --check; fixtures.log"
+      "evidence": "Round 8 Apple M3. python3 evals/fixture_vectors.py --check"
     },
     "shared_fixtures_total": {
       "value": 86,
@@ -211,7 +213,7 @@
       "profile": "shared-rust-fixtures",
       "direction": "higher",
       "valid": true,
-      "evidence": "Round 7 Apple M3. python3 evals/fixture_vectors.py --check; fixtures.log"
+      "evidence": "Round 8 Apple M3. python3 evals/fixture_vectors.py --check"
     }
   },
   "features": {
@@ -313,6 +315,16 @@
     "CFG-021": {
       "eval_type": "live-os-harness",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload. Changed the filename in Settings, reopened it from disk, saved a ScreenCaptureKit fixture capture and verified the actual filename contained the date and ID with separators replaced.",
+      "status": "pass"
+    },
+    "CFG-032": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts. Set and reopened two countdown durations. Measured real start times and checked the countdown disappeared before recording and was absent from the decoded video.",
+      "status": "pass"
+    },
+    "CFG-038": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSavedRecordingQualityCapsLiveVideoResolutionAndPreservesAspect. Reopened both quality settings, recorded the same ScreenCaptureKit fixture, and checked encoded H.264 dimensions, aspect, and playable colors.",
       "status": "pass"
     },
     "CFG-039": {
@@ -445,6 +457,26 @@
       "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD. Reopened HUD and timer settings, verified shown and hidden states and active-time pause behavior, and stopped real recording from the menu with the HUD hidden.",
       "status": "pass"
     },
+    "CFG-088": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSavedRecordingQualityCapsLiveVideoResolutionAndPreservesAspect. Reloaded the resolution limit, recorded an oversize Retina source at both offered settings, and checked the exact cap and preserved aspect for both outputs.",
+      "status": "pass"
+    },
+    "CFG-090": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedGIFSettingsChangeEncodedSizeAndPalette. Reopened the quality control for two choices and decoded actual exports with 64- and 128-entry palettes.",
+      "status": "pass"
+    },
+    "CFG-091": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedGIFSettingsChangeEncodedSizeAndPalette. Reopened Auto and preset GIF sizing settings and checked the native editor's exported pixel dimensions.",
+      "status": "pass"
+    },
+    "CFG-092": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testReopenedGIFSettingsChangeEncodedSizeAndPalette. Reopened GIF optimization on and off with the same quality and source. Decoded exports and checked compact versus automatic palette paths.",
+      "status": "pass"
+    },
     "CFG-093": {
       "status": "pass",
       "eval_type": "live-os-harness",
@@ -530,6 +562,11 @@
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testHollowRectangleClickThroughAndFilledRectangleGoldenPixels (Round 6, Apple M3)",
       "status": "pass"
     },
+    "EDT-012": {
+      "eval_type": "visual-golden",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testEllipseFreeAndConstrainedBoundsPreserveStrokeAndFillOnResize. Drew free and Shift-constrained ellipses by pointer, resized an ellipse, and compared golden fill, stroke, and exterior pixels.",
+      "status": "pass"
+    },
     "EDT-014": {
       "eval_type": "visual-golden",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testPolylineGoldenLeavesClosingChordOpenAndMovesVertex. Committed a polyline in AppKit, checked golden stroke and missing fill/chord pixels, then moved an endpoint vertex and checked old and new shaft pixels and the fixed first vertex.",
@@ -568,6 +605,11 @@
     "EDT-031": {
       "eval_type": "visual-golden",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testBlackoutAndSpotlightMatchGoldenPixelRegions (Round 6, Apple M3)",
+      "status": "pass"
+    },
+    "EDT-033": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testCropGestureKeepsInsetPixelsAndConfirmsBeforeFlattening. Drove native freeform and 2:1 crop gestures, compared edge pixels, accepted and canceled flattening, and restored editable marks with undo.",
       "status": "pass"
     },
     "EDT-034": {
@@ -622,7 +664,7 @@
     },
     "EDT-051": {
       "eval_type": "visual-golden",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15\u00b0 snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15° snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
       "status": "pass"
     },
     "EDT-052": {
@@ -655,6 +697,11 @@
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testActualSizeAndFitModesForTallAndWideProjects. Used native Command+0/1/2/3 for actual size and all fit axes on tall and wide images. Matched expected zoom and canvas frame plus a drawn center pixel for every mode.",
       "status": "pass"
     },
+    "EDT-062": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testEditorShortcutSheetPersistsShiftOptionAndResetsDefaults. Rebound a Shift-Option shortcut in the native sheet, reopened the editor, verified shortcut dispatch and the displayed binding, then restored defaults.",
+      "status": "pass"
+    },
     "EDT-065": {
       "eval_type": "deterministic-fixture",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testEditableV1FixtureRetainsHiddenSourcePixelsAndEmbeddedImages (Round 6, Apple M3)",
@@ -675,9 +722,14 @@
       "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testChangingEditorLevelInSettingsKeepsTheOpenEditorAndItsFocus. Changed Settings while the editor was already open and checked its native window level in both directions, focus and on-disk values.",
       "status": "pass"
     },
+    "GIF-002": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFExportKeepsBothTrimEndpointsAndSingleFrame. Decoded actual GIF exports, checking distinct pixels at both inclusive trim endpoints and the one-frame selection.",
+      "status": "pass"
+    },
     "GIF-003": {
       "eval_type": "deterministic-fixture",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 \u00d7 101 center-crop vector and its scaled 50 \u00d7 50 dimensions using the GIF encoder\u2019s frame path. Checked both sides of the new frame to exclude cropped border colors.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 × 101 center-crop vector and its scaled 50 × 50 dimensions using the GIF encoder’s frame path. Checked both sides of the new frame to exclude cropped border colors.",
       "status": "pass"
     },
     "GIF-004": {
@@ -698,6 +750,11 @@
     "GIF-007": {
       "eval_type": "deterministic-fixture",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFTimestampsAndPingPongMatchReferenceIntervals (Round 6, Apple M3)",
+      "status": "pass"
+    },
+    "GIF-008": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFPaletteKeepsFlatColorsAndBoundsQuantizedOutput. Compared every exported flat-color pixel with the source and decoded textured GIF exports with bounded 64-, 128-, and 256-color palettes.",
       "status": "pass"
     },
     "HIS-001": {
@@ -730,6 +787,11 @@
       "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMeasurementFormatsKnownHorizontalVerticalAndDiagonalPixelLengths. Matched both axes and diagonal with integral and fractional reference lengths in pixels.",
       "status": "pass"
     },
+    "MSR-004": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testColorPickerContrastReadsSampledColorsAndSwapsPolarity. Sampled fixture RGB pixels and used the native contrast controls to check 21:1, 1:1, +106.04 Lc, -107.88 Lc, and equal-color 0 Lc.",
+      "status": "pass"
+    },
     "MSR-005": {
       "eval_type": "live-os-harness",
       "evidence": "M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape. Selected a region on the live OS overlay and verified the clipboard output in physical pixels, cancellation preserving the clipboard and all overlays closing.",
@@ -743,6 +805,11 @@
     "OCR-003": {
       "eval_type": "deterministic-fixture",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testOCRReadsLineOrderAcrossRotations (Round 6, Apple M3)",
+      "status": "pass"
+    },
+    "OCR-004": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testOCRClipboardSeparatesRecognizedLinesFromBarcodePayloads. Recognized a Vision text-and-QR fixture and checked the native pasteboard for separate and joined lines, a QR section, and text-only, QR-only, and blank results.",
       "status": "pass"
     },
     "OCR-005": {
@@ -780,6 +847,11 @@
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testPinsLockUnlockHideRestoreAndCloseActualPanels (Round 6, Apple M3)",
       "status": "pass"
     },
+    "PIN-006": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Used the native pin menu to edit, copy, and save known pixels, then closed the unsaved editor and verified the pin stayed visible with its original pixels.",
+      "status": "pass"
+    },
     "QAC-002": {
       "eval_type": "live-os-harness",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked native Quick Access Copy for a selected screenshot among two cards and for a video card. Verified exact screenshot pixels and the selected native MP4 file URL.",
@@ -787,12 +859,12 @@
     },
     "QAC-003": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files\u2019 original pixels.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files’ original pixels.",
       "status": "pass"
     },
     "QAC-005": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin\u2019s pixels with that screenshot.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin’s pixels with that screenshot.",
       "status": "pass"
     },
     "QAC-018": {
@@ -802,7 +874,7 @@
     },
     "QAC-021": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 \u00d7 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 × 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
       "status": "pass"
     },
     "REC-001": {
@@ -818,6 +890,21 @@
     "REC-004": {
       "eval_type": "live-os-harness",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4 (Round 6, Apple M3)",
+      "status": "pass"
+    },
+    "REC-013": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts. Observed two native countdowns transition into the HUD, then decoded each recording to check only fixture content.",
+      "status": "pass"
+    },
+    "REC-015": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD. Stopped real recordings from both the HUD and menu, checked one new playable MP4 per stop, and verified the HUD and menu reset.",
+      "status": "pass"
+    },
+    "REC-024": {
+      "eval_type": "live-os-harness",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingSettingsRouteFinalizedMediaAfterReload. Finalized a real ScreenCaptureKit MP4 and checked each enabled and disabled action plus the combined native editor, clipboard URL, and Quick Access handoff.",
       "status": "pass"
     },
     "SCR-001": {
@@ -904,6 +991,11 @@
       "eval_type": "live-os-harness",
       "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testVideoQualityPresetsKeepRequestedCodecDimensionsAndRate. Converted textured H.264 to low and high quality and checked decoded file size in pixels, codec, duration, frame timestamp cadence and higher encoded data rate.",
       "status": "pass"
+    },
+    "VID-007": {
+      "eval_type": "deterministic-fixture",
+      "evidence": "Round 8 Apple M3 XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testVideoTrimAndQualityUpdateTheExportEstimate. Changed the native trim and quality controls and verified the size readout. Checked the exact duration and estimated size with and without audio.",
+      "status": "pass"
     }
   },
   "simultaneous_cleanshot_x_5_0_4": {
@@ -911,31 +1003,45 @@
     "logical_bytes": 76937596,
     "allocated_bytes": 77340672,
     "footprint_start": {
-      "phys_footprint": 82904192,
-      "phys_footprint_peak": 247416032
+      "phys_footprint": 81462352,
+      "phys_footprint_peak": 248612088
     },
     "footprint_end": {
-      "phys_footprint": 82904192,
-      "phys_footprint_peak": 247416032
+      "phys_footprint": 94618776,
+      "phys_footprint_peak": 248612088
     },
-    "idle_footprint_bytes": 82904192,
-    "idle_cpu_percent": 0.000372977095829929,
+    "idle_footprint_bytes": 94618776,
+    "idle_cpu_percent": 0.00010260216466020105,
     "settled_idle": {
-      "window_seconds": 60.00530375,
-      "cpu_ns": 179221,
-      "package_idle_wakeups": 4,
-      "interrupt_wakeups": 24,
-      "pageins": 0,
-      "cpu_percent_one_core": 0.0002986752650177194
+      "window_seconds": 60.000860583,
+      "cpu_ns": 17672653,
+      "package_idle_wakeups": 1,
+      "interrupt_wakeups": 898,
+      "pageins": 1080,
+      "cpu_percent_one_core": 0.02945399920648335
     },
     "source": "Passive observation of the running process during the same intervals"
   },
   "verification": {
     "live_scroll_env": "WINSHOT_TEST_LIVE_SCROLL=1",
     "live_own_window_env": "WINSHOT_TEST_OWN_WINDOW=1",
-    "settled_idle_cpu_ns": 0,
+    "settled_idle_cpu_ns": 65334,
     "hotkeys_disabled_during_benchmark": true,
-    "benchmark_measured_utc": "2026-12-20T22:46:15.730611+00:00",
-    "working_tree_base": "7e9965de2a3bc6f9e4c12db289b05bb79e161f65"
+    "benchmark_measured_utc": "2026-12-21T01:45:14.414088+00:00",
+    "working_tree_base": "d196cdb07d992398bc5a637f459d2ea767793909",
+    "xctests_skipped": 1,
+    "xctests_failed": 0,
+    "cleanshot_to_winshot_matched_ratio": {
+      "logical_bytes": 34.12600758921542,
+      "allocated_bytes": 34.14466546112116,
+      "settled_idle_footprint_bytes": 8.087788256194905
+    },
+    "unverified_deterministic_fixtures": [
+      "CAP-005",
+      "CAP-016",
+      "CAP-017",
+      "CAP-023",
+      "SET-008"
+    ]
   }
 }

@@ -22,6 +22,27 @@ struct ScreenColor: Codable, Equatable {
         return "cmyk(\(cmyk.map { "\(percent($0))%" }.joined(separator: ", ")))"
     }
 
+    func contrast(against background: ScreenColor) -> (wcag: Double, apca: Double) {
+        func relativeLuminance(_ color: ScreenColor) -> Double {
+            let rgb = color.normalizedRGB.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+        }
+        func apcaLuminance(_ color: ScreenColor) -> Double {
+            // APCA-W3 0.1.9 coefficients and near-black correction.
+            let rgb = color.normalizedRGB.map { pow($0, 2.4) }
+            let y = 0.2126729 * rgb[0] + 0.7151522 * rgb[1] + 0.0721750 * rgb[2]
+            return y + pow(max(0, 0.022 - y), 1.414)
+        }
+        let a = relativeLuminance(self), b = relativeLuminance(background)
+        let wcag = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        let text = apcaLuminance(self), paper = apcaLuminance(background)
+        guard abs(paper - text) >= 0.0005 else { return (wcag, 0) }
+        let darkOnLight = paper > text
+        let contrast = darkOnLight ? pow(paper, 0.56) - pow(text, 0.57) : pow(text, 0.62) - pow(paper, 0.65)
+        let raw = contrast * 1.14
+        return (wcag, raw < 0.1 ? 0 : (darkOnLight ? 1 : -1) * (raw - 0.027) * 100)
+    }
+
     private func percent(_ component: Double) -> Int { Int((component * 100).rounded()) }
 
     static func sample(_ image: CGImage, x: Int, y: Int) -> ScreenColor? {
@@ -38,7 +59,7 @@ struct ScreenColor: Codable, Equatable {
 final class ColorPickerPanel: NSWindowController {
     init(color: ScreenColor, recent: [ScreenColor], copy: @escaping (String) -> Void,
          settings: @escaping () -> Void = {}, pick: @escaping () -> Void) {
-        let frame = CGRect(x: 0, y: 0, width: 440, height: 259)
+        let frame = CGRect(x: 0, y: 0, width: 440, height: 292)
         let panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable, .utilityWindow],
                             backing: .buffered, defer: false)
         super.init(window: panel)
@@ -72,7 +93,27 @@ final class ColorPickerPanel: NSWindowController {
         var current = color
         var fields: [NSTextField] = []
         let status = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
-        add(status, 50, 224, 376, 19, to: root)
+        add(status, 50, 259, 376, 19, to: root)
+        let contrast = ShippedChrome.label("", size: 11, mono: true)
+        contrast.setAccessibilityLabel("Contrast result")
+        contrast.isSelectable = true
+        add(contrast, 50, 229, 211, 19, to: root)
+        var background = color
+        func updateContrast() {
+            let value = current.contrast(against: background)
+            contrast.stringValue = String(format: "WCAG %.2f:1   APCA %+.2f Lc", value.wcag, value.apca)
+        }
+        add(ChromeButton("Set Background", width: 105) {
+            background = current
+            updateContrast()
+        }, 267, 224, 105, 28, to: root)
+        add(ChromeButton("Swap", width: 48) {
+            let foreground = current
+            renderColor(background, in: strip)
+            background = foreground
+            updateContrast()
+        }, 378, 224, 48, 28, to: root)
+        updateContrast()
         func formats() -> [String] { [current.hex, current.rgb, current.hsl, current.cmyk] }
         func renderColor(_ value: ScreenColor, in strip: NSView) {
             current = value
@@ -82,6 +123,7 @@ final class ColorPickerPanel: NSWindowController {
                 chip.edge = chip.identifier?.rawValue == current.hex ? ShippedChrome.ink : ShippedChrome.line
             }
             status.stringValue = ""
+            updateContrast()
         }
         for (index, title) in ["HEX", "RGB", "HSL", "CMYK"].enumerated() {
             let row = ShippedChrome.surface(ShippedChrome.raised, radius: 7, border: ShippedChrome.line)

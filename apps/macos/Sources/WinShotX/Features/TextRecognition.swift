@@ -16,7 +16,7 @@ struct TextResult {
 
     @MainActor func copyView() -> NSTextView {
         let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 220))
-        view.string = ([text].filter { !$0.isEmpty } + codes).joined(separator: "\n")
+        view.string = [text, codes.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
         view.isEditable = false
         view.isSelectable = true
         view.isAutomaticLinkDetectionEnabled = false
@@ -155,7 +155,7 @@ enum TextRecognition {
             chosen = recognizedLines(request)
             // Check the scaled result against the original pixels. Keep the full
             // accurate pass as a fallback for missing or changed text.
-            if chosen.isEmpty || chosen.map(\.text) != recognizedLines(fast).map(\.text) {
+            if chosen.isEmpty || !(qr.results ?? []).isEmpty || chosen.map(\.text) != recognizedLines(fast).map(\.text) {
                 try handler.perform([request])
                 chosen = recognizedLines(request)
             }
@@ -163,17 +163,35 @@ enum TextRecognition {
             try handler.perform([request, qr])
             chosen = recognizedLines(request)
         }
+        let barcodes = qr.results ?? []
+        func outsideBarcodes(_ lines: [RecognizedLine], orientation: CGImagePropertyOrientation) -> [RecognizedLine] {
+            guard !barcodes.isEmpty else { return lines }
+            let regions = barcodes.map { barcode in
+                let box = barcode.boundingBox
+                switch orientation {
+                case .right: return CGRect(x: box.minY, y: box.minX, width: box.height, height: box.width)
+                case .down: return CGRect(x: 1 - box.maxX, y: box.minY, width: box.width, height: box.height)
+                case .left: return CGRect(x: 1 - box.maxY, y: 1 - box.maxX, width: box.height, height: box.width)
+                default: return CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
+                }
+            }
+            return lines.filter { line in
+                let center = CGPoint(x: line.bounds.midX, y: line.bounds.midY)
+                return !regions.contains { $0.contains(center) }
+            }
+        }
+        chosen = outsideBarcodes(chosen, orientation: .up)
         func score(_ lines: [RecognizedLine]) -> Float {
             lines.reduce(0) { $0 + $1.confidence * Float($1.text.count) }
         }
         if rotations && (score(chosen) < 8 || chosen.contains { $0.confidence < 0.65 }) {
             for orientation in [CGImagePropertyOrientation.right, .down, .left] {
-                let rotated = try lines(image, orientation: orientation, language: language)
+                let rotated = try outsideBarcodes(lines(image, orientation: orientation, language: language), orientation: orientation)
                 if score(rotated) > score(chosen) { chosen = rotated }
             }
         }
         let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
-        var codes = (qr.results ?? []).compactMap(\.payloadStringValue)
+        var codes = barcodes.compactMap(\.payloadStringValue)
         if let decoded = try? RustCore.decodeQR(image), !codes.contains(decoded) {
             codes.insert(decoded, at: 0)
         }
