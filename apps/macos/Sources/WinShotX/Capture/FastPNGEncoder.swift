@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import os
+import simd
 import zlib
 
 enum FastPNGEncoder {
@@ -30,15 +31,12 @@ enum FastPNGEncoder {
               let source = CFDataGetBytePtr(pixels) else { return nil }
 
         let scanlines = BGRA(bytes: source, width: width, stride: stride, checkAlpha: image.alphaInfo == .premultipliedFirst)
-        guard let compressed = withExtendedLifetime(pixels, { compress(scanlines, height: height) }) else { return nil }
-
         var header = Data()
         header.appendBigEndian(UInt32(width))
         header.appendBigEndian(UInt32(height))
         header.append(contentsOf: [8, 2, 0, 0, 0]) // 8-bit RGB, non-interlaced
 
         var png = Data([137, 80, 78, 71, 13, 10, 26, 10])
-        png.reserveCapacity(compressed.count + 1_024)
         png.appendChunk("IHDR", header)
         if colorSpace.name == CGColorSpace.sRGB {
             png.appendChunk("sRGB", Data([0]))
@@ -50,7 +48,9 @@ enum FastPNGEncoder {
             color.append(compressedProfile)
             png.appendChunk("iCCP", color)
         }
-        png.appendChunk("IDAT", compressed)
+        guard withExtendedLifetime(pixels, { appendImageData(scanlines, height: height, to: &png) }) else {
+            return nil
+        }
         png.appendChunk("IEND", Data())
         return png
     }
@@ -65,17 +65,19 @@ enum FastPNGEncoder {
         func pngRows(_ rows: Range<Int>) -> Data {
             let source = bytes.advanced(by: rows.lowerBound * stride)
             if checkAlpha {
-                let alphaMask: UInt64 = 0xff00_0000_ff00_0000
-                let pairEnd = width - width % 2
-                var alpha = UInt64.max
+                let alphaMask = SIMD4<UInt32>(repeating: 0xff00_0000)
+                let vectorEnd = width - width % 4
+                var alpha = alphaMask
                 for y in 0..<rows.count {
                     let row = UnsafeRawPointer(source.advanced(by: y * stride))
-                    for x in Swift.stride(from: 0, to: pairEnd, by: 2) {
-                        alpha &= row.loadUnaligned(fromByteOffset: x * 4, as: UInt64.self)
+                    for x in Swift.stride(from: 0, to: vectorEnd, by: 4) {
+                        alpha &= row.loadUnaligned(fromByteOffset: x * 4, as: SIMD4<UInt32>.self)
                     }
-                    if pairEnd < width, row.load(fromByteOffset: pairEnd * 4 + 3, as: UInt8.self) != 255 { return Data() }
+                    for x in vectorEnd..<width {
+                        if row.load(fromByteOffset: x * 4 + 3, as: UInt8.self) != 255 { return Data() }
+                    }
                 }
-                guard alpha & alphaMask == alphaMask else { return Data() }
+                guard alpha == alphaMask else { return Data() }
             }
             let rowBytes = 1 + width * 3
             var data = FastPNGEncoder.scratch(rowBytes * rows.count)
@@ -123,7 +125,18 @@ enum FastPNGEncoder {
                     return 2
                 }
                 if usePaeth {
-                    for i in Swift.stride(from: count - 1, through: 3, by: -1) {
+                    // Move backwards so each vector still sees unfiltered pixels to its left.
+                    var end = count
+                    while end >= 19 {
+                        end -= 16
+                        let current = UnsafeRawPointer(row + end).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let left = UnsafeRawPointer(row + end - 3).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let above = UnsafeRawPointer(prior + end).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let upperLeft = UnsafeRawPointer(prior + end - 3).loadUnaligned(as: SIMD16<UInt8>.self)
+                        let residual = current &- Self.paeth(left, above, upperLeft)
+                        UnsafeMutableRawPointer(row + end).storeBytes(of: residual, as: SIMD16<UInt8>.self)
+                    }
+                    for i in Swift.stride(from: end - 1, through: 3, by: -1) {
                         row[i] &-= predictor(row[i - 3], prior[i], prior[i - 3])
                     }
                     for i in 0..<3 { row[i] &-= prior[i] }
@@ -142,6 +155,18 @@ enum FastPNGEncoder {
         }
 
         @inline(__always)
+        private static func paeth(_ left: SIMD16<UInt8>, _ above: SIMD16<UInt8>, _ corner: SIMD16<UInt8>) -> SIMD16<UInt8> {
+            let leftDistance = pointwiseMax(above, corner) &- pointwiseMin(above, corner)
+            let aboveDistance = pointwiseMax(left, corner) &- pointwiseMin(left, corner)
+            let nearest = above.replacing(with: left, where: leftDistance .<= aboveDistance)
+            // The corner can win only when left and above lie on opposite sides of it.
+            let cornerBetween = ((left .< corner) .& (above .> corner)) .| ((left .> corner) .& (above .< corner))
+            let cornerDistance = pointwiseMax(leftDistance, aboveDistance) &- pointwiseMin(leftDistance, aboveDistance)
+            let useCorner = cornerBetween .& (cornerDistance .< pointwiseMin(leftDistance, aboveDistance))
+            return nearest.replacing(with: corner, where: useCorner)
+        }
+
+        @inline(__always)
         private static func predictor(_ left: UInt8, _ above: UInt8, _ upperLeft: UInt8) -> UInt8 {
             let dl = Int(above) - Int(upperLeft)
             let da = Int(left) - Int(upperLeft)
@@ -157,12 +182,16 @@ enum FastPNGEncoder {
         let byteCount: Int
     }
 
-    private static func compress(_ source: BGRA, height: Int) -> Data? {
+    private static func appendImageData(_ source: BGRA, height: Int, to png: inout Data) -> Bool {
         // Filter and compress larger captures in parallel, then join the
         // strips in row order into a single zlib stream.
-        let workerCount = min(height, 8, 1 + source.width * height / 160_000)
+        // Small strips let workers pick up more rows when a neighboring
+        // strip takes longer to deflate. Cap the number of dictionaries.
+        let workerCount = min(height, 32, 1 + source.width * height / 20_000)
         if workerCount == 1 {
-            return deflate(source.pngRows(0..<height), final: true, wrapped: true)
+            guard let compressed = deflate(source.pngRows(0..<height), final: true, wrapped: true) else { return false }
+            png.appendChunk("IDAT", compressed)
+            return true
         }
         let slots = OSAllocatedUnfairLock(initialState: [Block?](repeating: nil, count: workerCount))
         DispatchQueue.concurrentPerform(iterations: workerCount) { index in
@@ -175,17 +204,19 @@ enum FastPNGEncoder {
             slots.withLock { $0[index] = Block(data: data, checksum: checksum, byteCount: bytes.count) }
         }
         let blocks = slots.withLock { $0.compactMap { $0 } }
-        guard blocks.count == workerCount else { return nil }
+        guard blocks.count == workerCount else { return false }
 
-        var zlibStream = Data([0x78, 0x01])
-        zlibStream.reserveCapacity(6 + blocks.reduce(0) { $0 + $1.data.count })
-        var checksum: UInt = 1
-        for block in blocks {
-            zlibStream.append(block.data)
-            checksum = adler32_combine(checksum, block.checksum, block.byteCount)
+        let payloadLength = 6 + blocks.reduce(0) { $0 + $1.data.count }
+        png.appendChunk("IDAT", payloadLength: payloadLength) { output in
+            output.append(contentsOf: [0x78, 0x01])
+            var checksum: UInt = 1
+            for block in blocks {
+                output.append(block.data)
+                checksum = adler32_combine(checksum, block.checksum, block.byteCount)
+            }
+            output.appendBigEndian(UInt32(checksum))
         }
-        zlibStream.appendBigEndian(UInt32(checksum))
-        return zlibStream
+        return true
     }
 
     private static func scratch(_ size: Int) -> Data {
@@ -234,13 +265,18 @@ private extension Data {
     }
 
     mutating func appendChunk(_ name: String, _ payload: Data) {
-        appendBigEndian(UInt32(payload.count))
+        appendChunk(name, payloadLength: payload.count) { $0.append(payload) }
+    }
+
+    mutating func appendChunk(_ name: String, payloadLength: Int, appendPayload: (inout Data) -> Void) {
+        reserveCapacity(count + payloadLength + 12)
+        appendBigEndian(UInt32(payloadLength))
         let start = count
         append(contentsOf: name.utf8)
-        append(payload)
+        appendPayload(&self)
         let checksum = withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             crc32(0, bytes.baseAddress!.assumingMemoryBound(to: UInt8.self).advanced(by: start),
-                  UInt32(payload.count + 4))
+                  UInt32(payloadLength + 4))
         }
         appendBigEndian(UInt32(checksum))
     }

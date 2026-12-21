@@ -2764,5 +2764,702 @@
         "warnings": 0
       }
     }
+  },
+  "round_11_verification": {
+    "base_commit": "ea6643ca91e5c8556f04b1440a56d29f6e63f5cc",
+    "date": "2026-12-21",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "hardware": {
+      "model": "Mac mini Mac16,10",
+      "chip": "Apple M4",
+      "memory_gib": 16
+    },
+    "os_build": "25D125",
+    "display": {
+      "width_pixels": 1920,
+      "height_pixels": 1080,
+      "scale": 1,
+      "crop": [
+        100,
+        100,
+        800,
+        600
+      ]
+    },
+    "capture_protocol": {
+      "trials_per_tool_per_size_per_build": 50,
+      "warmups_per_tool_per_size_per_build": 4,
+      "pair_order": "Alternated WinShot first and Apple first",
+      "file_system": "APFS",
+      "timing": "WinShot uses fresh direct ScreenCaptureKit acquisition, in-process PNG encode and atomic file write. Apple screencapture includes process launch and exit. P95 uses nearest rank.",
+      "verification_per_build": "All 216 files including warmups decoded in ImageIO at the expected size. All 108 WinShot files matched their individual source capture pixel for pixel in the source color space. Apple screencapture exposes only its encoded file.",
+      "session": "Background Aqua session with the console at loginwindow. Main display was 1920×1080. Base and candidate ran sequentially in the same session."
+    },
+    "changes": [
+      "Use smaller independent deflate strips to spread uneven compression work across cores.",
+      "Use vector operations to check alpha and apply Paeth without changing predictor decisions.",
+      "Append ordered strips and the combined Adler-32 directly to the pre-sized PNG IDAT chunk. Keep zlib CRC32 and the existing atomic write."
+    ],
+    "capture": {
+      "round_10_live": {
+        "1920": {
+          "winshot_elapsed_ms": {
+            "median": 25.3653125,
+            "p95": 27.371916
+          },
+          "apple_elapsed_ms": {
+            "median": 140.4773335,
+            "p95": 144.302834
+          },
+          "apple_to_winshot_ratio": {
+            "median": 5.538166876516896,
+            "p95": 5.2719303244975615
+          }
+        },
+        "800": {
+          "winshot_elapsed_ms": {
+            "median": 15.8384795,
+            "p95": 19.139875
+          },
+          "apple_elapsed_ms": {
+            "median": 137.8605005,
+            "p95": 143.797583
+          },
+          "apple_to_winshot_ratio": {
+            "median": 8.704149946969341,
+            "p95": 7.512984436941203
+          }
+        }
+      },
+      "fresh_base": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 24.8346875,
+                "p95": 35.384958
+              },
+              "bytes": {
+                "median": 757434.0,
+                "p95": 757481
+              },
+              "acquire_ms": {
+                "median": 16.2681665,
+                "p95": 26.889083
+              },
+              "encode_ms": {
+                "median": 8.209020500000001,
+                "p95": 8.646334
+              },
+              "atomic_write_ms": {
+                "median": 0.4438125,
+                "p95": 0.672167
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 139.423125,
+                "p95": 142.997958
+              },
+              "bytes": {
+                "median": 883328.0,
+                "p95": 883328
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 14.610042,
+                "p95": 15.617459
+              },
+              "bytes": {
+                "median": 159872.0,
+                "p95": 159872
+              },
+              "acquire_ms": {
+                "median": 12.917208500000001,
+                "p95": 13.894875
+              },
+              "encode_ms": {
+                "median": 1.460458,
+                "p95": 1.525667
+              },
+              "atomic_write_ms": {
+                "median": 0.218229,
+                "p95": 0.241958
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.180187,
+                "p95": 143.868542
+              },
+              "bytes": {
+                "median": 186947.0,
+                "p95": 186947
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 5.614048,
+            "p95": 4.041208
+          },
+          "800": {
+            "median": 9.594783,
+            "p95": 9.212033
+          }
+        }
+      },
+      "round_11": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 21.578457999999998,
+                "p95": 29.072375
+              },
+              "bytes": {
+                "median": 760309.0,
+                "p95": 760310
+              },
+              "acquire_ms": {
+                "median": 15.4515,
+                "p95": 21.871
+              },
+              "encode_ms": {
+                "median": 5.7925835,
+                "p95": 6.086458
+              },
+              "atomic_write_ms": {
+                "median": 0.42475,
+                "p95": 0.797584
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 139.555333,
+                "p95": 144.938834
+              },
+              "bytes": {
+                "median": 883339.0,
+                "p95": 883339
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 13.3462085,
+                "p95": 14.354792
+              },
+              "bytes": {
+                "median": 161628.0,
+                "p95": 161628
+              },
+              "acquire_ms": {
+                "median": 12.193583499999999,
+                "p95": 13.193042
+              },
+              "encode_ms": {
+                "median": 0.890417,
+                "p95": 1.018208
+              },
+              "atomic_write_ms": {
+                "median": 0.2238125,
+                "p95": 0.331459
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.64772900000003,
+                "p95": 143.892875
+              },
+              "bytes": {
+                "median": 186858.0,
+                "p95": 186858
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 6.467345,
+            "p95": 4.985449
+          },
+          "800": {
+            "median": 10.538403,
+            "p95": 10.024031
+          }
+        }
+      }
+    },
+    "encoder_probes": {
+      "protocol": "24 rotating trials per strategy and size on reused direct captures. Encode and atomic file write were timed. Each PNG decoded to the same pixels as the baseline in ImageIO.",
+      "codec_strategies": {
+        "1920": {
+          "base": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.292145,
+              "p95": 7.678666
+            },
+            "median_bytes": 757433
+          },
+          "candidate": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.205041,
+              "p95": 7.541292
+            },
+            "median_bytes": 757433
+          },
+          "huffman": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 9.711083,
+              "p95": 10.224917
+            },
+            "median_bytes": 1256945
+          },
+          "mem5": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 8.373125,
+              "p95": 8.67475
+            },
+            "median_bytes": 760696
+          },
+          "mem7": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.25173,
+              "p95": 7.731083
+            },
+            "median_bytes": 757659
+          },
+          "rle": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.272937,
+              "p95": 8.041875
+            },
+            "median_bytes": 678618
+          },
+          "stored": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 2.731188,
+              "p95": 7.399542
+            },
+            "median_bytes": 6222471
+          }
+        },
+        "800": {
+          "base": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.532896,
+              "p95": 1.588583
+            },
+            "median_bytes": 159872
+          },
+          "candidate": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.503313,
+              "p95": 1.542417
+            },
+            "median_bytes": 159872
+          },
+          "huffman": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 3.061459,
+              "p95": 3.24125
+            },
+            "median_bytes": 275786
+          },
+          "mem5": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.668792,
+              "p95": 1.70775
+            },
+            "median_bytes": 159952
+          },
+          "mem7": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.507271,
+              "p95": 1.616667
+            },
+            "median_bytes": 160047
+          },
+          "rle": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.460666,
+              "p95": 1.538542
+            },
+            "median_bytes": 135624
+          },
+          "stored": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 0.706167,
+              "p95": 0.999458
+            },
+            "median_bytes": 1440811
+          }
+        }
+      },
+      "strip_counts": {
+        "1920": {
+          "base": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.199979,
+              "p95": 7.703084
+            },
+            "median_bytes": 757274
+          },
+          "candidate": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.04302,
+              "p95": 7.555666
+            },
+            "median_bytes": 757274
+          },
+          "rle": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.101104,
+              "p95": 7.447166
+            },
+            "median_bytes": 678437
+          },
+          "rle12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.41798,
+              "p95": 7.823666
+            },
+            "median_bytes": 678987
+          },
+          "rle16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 6.424188,
+              "p95": 6.628042
+            },
+            "median_bytes": 680011
+          },
+          "strips12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 7.270188,
+              "p95": 7.650292
+            },
+            "median_bytes": 757437
+          },
+          "strips16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 6.382375,
+              "p95": 6.710166
+            },
+            "median_bytes": 758179
+          },
+          "strips24": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 5.137334,
+              "p95": 5.440542
+            },
+            "median_bytes": 758397
+          },
+          "strips32": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 4.871355,
+              "p95": 5.214792
+            },
+            "median_bytes": 760114
+          },
+          "tune12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 6.55702,
+              "p95": 6.91625
+            },
+            "median_bytes": 757441
+          },
+          "tune16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 5.883438,
+              "p95": 6.081334
+            },
+            "median_bytes": 757867
+          }
+        },
+        "800": {
+          "base": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.549917,
+              "p95": 1.585042
+            },
+            "median_bytes": 159756
+          },
+          "candidate": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.506458,
+              "p95": 1.552584
+            },
+            "median_bytes": 159756
+          },
+          "rle": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.459646,
+              "p95": 1.516791
+            },
+            "median_bytes": 135471
+          },
+          "rle12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.028917,
+              "p95": 1.141958
+            },
+            "median_bytes": 135439
+          },
+          "rle16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.01975,
+              "p95": 1.122459
+            },
+            "median_bytes": 135943
+          },
+          "strips12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.104208,
+              "p95": 1.194084
+            },
+            "median_bytes": 160309
+          },
+          "strips16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.088188,
+              "p95": 1.142
+            },
+            "median_bytes": 160892
+          },
+          "strips24": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.001896,
+              "p95": 1.080542
+            },
+            "median_bytes": 161021
+          },
+          "strips32": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.033041,
+              "p95": 1.213542
+            },
+            "median_bytes": 162353
+          },
+          "tune12": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 0.9695,
+              "p95": 1.036917
+            },
+            "median_bytes": 160411
+          },
+          "tune16": {
+            "samples": 24,
+            "encode_and_write_ms": {
+              "median": 1.013563,
+              "p95": 1.082084
+            },
+            "median_bytes": 160989
+          }
+        }
+      },
+      "stage_medians_ms": {
+        "1920": {
+          "base": {
+            "adler_per_strip": 0.068542,
+            "alpha_per_strip": 0.202125,
+            "convert_per_strip": 0.131292,
+            "deflate_per_strip": 5.635001,
+            "filter_per_strip": 0.842541,
+            "idat_and_crc32": 0.034542,
+            "join": 0.02448,
+            "provider": 0.006563
+          },
+          "candidate": {
+            "adler_per_strip": 0.029958,
+            "alpha_per_strip": 0.058333,
+            "convert_per_strip": 0.027876,
+            "deflate_per_strip": 2.13825,
+            "filter_per_strip": 0.28525,
+            "join_idat_and_crc32": 0.060124,
+            "provider": 0.006917
+          }
+        },
+        "800": {
+          "base": {
+            "adler_per_strip": 0.018084,
+            "alpha_per_strip": 0.044937,
+            "convert_per_strip": 0.015083,
+            "deflate_per_strip": 1.087146,
+            "filter_per_strip": 0.126417,
+            "idat_and_crc32": 0.006416,
+            "join": 0.005542,
+            "provider": 0.002333
+          },
+          "candidate": {
+            "adler_per_strip": 0.010687,
+            "alpha_per_strip": 0.013208,
+            "convert_per_strip": 0.005437,
+            "deflate_per_strip": 0.353125,
+            "filter_per_strip": 0.045104,
+            "join_idat_and_crc32": 0.012812,
+            "provider": 0.002459
+          }
+        }
+      },
+      "tradeoffs": "The shorter dictionaries increased median PNG size by 0.38% at 1080p and 1.10% for the region against the fresh base. Stored DEFLATE was faster on a reused frame but produced about 6.22 MB and 1.44 MB respectively. Atomic write p95 increased at both sizes in the live run.",
+      "stage_method": "Separate instrumented run on reused frames, 24 samples per build and size. Per-strip metrics take the maximum per capture before the median across captures. Strips and their timings overlap. The PNG CRC32 is measured with IDAT assembly.",
+      "acquisition": "Fresh rectangle capture remained the main latency cost. Kept the direct ScreenCaptureKit path from Round 10 and its timeout and release behavior. The only reused frames were in the encoder probe."
+    },
+    "package": {
+      "fresh_base": {
+        "bundle": {
+          "logical_bytes": 2538747,
+          "allocated_bytes": 2547712,
+          "executable_bytes": 91824
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.010032209,
+            "cpu_percent_one_core": 0.0014226809122582639,
+            "footprint_peak_sample_mib": 10.828742980957031,
+            "footprint_end_mib": 10.375617980957031,
+            "footprint_end_bytes": 10879624,
+            "footprint_peak_sample_bytes": 11354760
+          },
+          {
+            "window": "settled",
+            "seconds": 30.010043084,
+            "cpu_percent_one_core": 7.130279666745446e-05,
+            "footprint_peak_sample_mib": 10.438117980957031,
+            "footprint_end_mib": 10.391242980957031,
+            "footprint_end_bytes": 10896008,
+            "footprint_peak_sample_bytes": 10945160
+          }
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bundle": 2.862323,
+          "executable": 64.773654,
+          "idle_end_30s": 5.681974,
+          "idle_end_60s": 5.67343
+        }
+      },
+      "round_11": {
+        "bundle": {
+          "logical_bytes": 2538747,
+          "allocated_bytes": 2547712,
+          "executable_bytes": 91824
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.010044208,
+            "cpu_percent_one_core": 0.001090155008544731,
+            "footprint_peak_sample_mib": 10.766242980957031,
+            "footprint_end_mib": 10.281867980957031,
+            "footprint_end_bytes": 10781320,
+            "footprint_peak_sample_bytes": 11289224
+          },
+          {
+            "window": "settled",
+            "seconds": 30.010041959,
+            "cpu_percent_one_core": 4.225252339641356e-06,
+            "footprint_peak_sample_mib": 10.281867980957031,
+            "footprint_end_mib": 10.281867980957031,
+            "footprint_end_bytes": 10781320,
+            "footprint_peak_sample_bytes": 10781320
+          }
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bundle": 2.862323,
+          "executable": 64.773654,
+          "idle_end_30s": 5.733783,
+          "idle_end_60s": 5.733783
+        }
+      },
+      "method": "Same diagnostic arm64 release flags and ad hoc signing as Round 10, with strict codesign verification. Each idle sample uses a fresh shell with hotkeys disabled. No valid certificate identity was available. Shottr uses the recorded 1.10.0 bundle and idle reference."
+    },
+    "verification": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "passed": 232,
+        "skipped_by_test": 14,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release_live": {
+        "passed": 243,
+        "skipped_by_test": 1,
+        "failed": 0,
+        "warnings": 0,
+        "excluded": [
+          "Global hotkey dispatch requires the test user's unlocked console session",
+          "Retina capture and recording settings require a display with backing scale greater than 1"
+        ]
+      },
+      "matched_release_xctest": {
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fast_png_unit_tests_release": {
+        "passed": 6
+      },
+      "capture_lifetime_tests_release": {
+        "passed": 5
+      }
+    },
+    "acceptance": {
+      "capture_10x_met": false,
+      "replaced_accepted_observations": false,
+      "reason": "The compact PNG path improved on a fresh build of the Round 10 commit. The Round 11 run did not clear every accepted historical capture and package threshold. The scorecard observations and their original evidence are preserved. OCR and H.264 performance were not rebenchmarked."
+    }
   }
 }

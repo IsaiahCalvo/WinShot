@@ -141,6 +141,19 @@ final class FastCapturePNGTests: XCTestCase {
         XCTAssertEqual(Set(try rowFilters(png, width: width, height: height)), [1, 2, 4])
     }
 
+    func testPaethRoundTripWithOddWidthAndOpposingGradients() throws {
+        let width = 79, height = 41
+        var bytes = Data(capacity: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let value = UInt8(truncatingIfNeeded: 70 + x - y)
+                bytes.append(contentsOf: [value, 255 - value, 20 + value, 255])
+            }
+        }
+        let png = try encodeAndCheck(bytes, width: width, height: height)
+        XCTAssertEqual(try rowFilters(png, width: width, height: height), [1] + Array(repeating: 4, count: height - 1))
+    }
+
     private func encodeAndCheck(_ bytes: Data, width: Int, height: Int) throws -> Data {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let provider = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
