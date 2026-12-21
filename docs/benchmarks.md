@@ -4,6 +4,28 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 9
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | The accepted Round 7 checkpoint stays at 102/102 contract checks. The integrated Windows workspace passes 129/129 release tests with zero compiler warnings and validates 86/86 shared fixtures. |
+| Dell XPS, native Windows | 114/380 contract checks, up from 100/380, with 57/57 deterministic fixtures. The Dell passes 112/112 standalone and 163/163 Rust-linked self-tests. The Rust-linked build encodes the 4K60 H.264/AAC fixture at 78.42 fps, up from 75.46 fps, including MP4 finalization and with zero dropped frames. It samples 0% idle CPU and 6.156 MiB of idle private memory. |
+| MacBook Pro M3, native macOS | 177/380 contract checks, up from 156/380, and 57/57 deterministic fixtures, up from 52/57. The M3 passes 207/208 XCTests with one live PNG test skipped and zero failures. It also passes 127/127 ARM64 Rust release tests and 86/86 shared fixtures. |
+| Mac mini M4, native macOS | The M4 passes 182/182 enabled XCTests with 11 skipped, plus the separately enabled live PNG test. It passes 127/127 ARM64 Rust release tests and 86/86 shared fixtures. The ad hoc signed ARM64 bundle uses 2,318,491 logical bytes. Shottr's executable is 65.45× the 90,880-byte WinShot executable, and Shottr's saved 30-second idle footprint is 5.75× the measured 10.25 MiB WinShot result. |
+
+The Dell's Rust-linked EXE grows from 1.437 to 1.557 MiB. Median launch-to-inputs-ready rises from 66.12 to 120.15 ms. The Round 9 median from process creation to app entry is 108.54 ms. Readiness covers hotkey registration and the command pipe. [Windows results](../evals/candidates/windows-native-wave4.json) · [Rust checkpoint](../evals/candidates/rust-core.json)
+
+On M3, settled 60-second physical footprint rises from 11,698,968 to 11,764,504 bytes. CleanShot X 5.0.4 uses 16.10× the WinShot footprint in the simultaneous run, up from 8.09× in Round 8. The saved CleanShot X baseline gives an 18.08× ratio. Settled idle CPU drops from 0.000109% to 0.000038% of one core. Warm 12-line OCR median drops from 41.02 to 37.50 ms, while its p95 rises from 43.91 to 49.87 ms. The signed bundle grows from 2,254,515 to 2,355,788 logical bytes and from 2,265,088 to 2,367,488 allocated bytes. CleanShot X uses 32.66× the logical and 32.67× the allocated space. Warm editor receipt-to-draw rises from 2.03 to 2.43 ms, and request-to-visible time rises from 85.83 to 112.58 ms. The generated 4K60 H.264 workload runs at 56.74 fps and 1.48% of one core with zero reported drops. [MacBook Pro M3 results](../evals/candidates/macos-rust-linked.json)
+
+The M4 compares fresh capture through PNG file save over 50 alternating pairs per size on a 1920 × 1080 display at 1× scale. Apple Screenshot timing includes command startup and exit.
+
+| PNG workload | WinShot median / p95 | Apple median / p95 | Apple time / WinShot time | Median PNG bytes, WinShot / Apple |
+| --- | ---: | ---: | ---: | ---: |
+| 1920 × 1080 | 26.151 / 28.387 ms | 138.549 / 144.277 ms | 5.30× / 5.08× | 757,118 / 883,193 |
+| 800 × 600 | 16.541 / 18.925 ms | 141.623 / 143.860 ms | 8.56× / 7.60× | 159,035 / 186,278 |
+
+The Round 9 M4 capture trials fall short of 10× at both sizes. The scorecard uses the accepted Round 6 measurements. The ad hoc signed bundle provides local test measurements. The signed-release packaging check remains blocked on this host. [Mac mini M4 results](../evals/candidates/macos-m4-matched.json)
+
 ### Round 8
 
 | Build | Verified result |
