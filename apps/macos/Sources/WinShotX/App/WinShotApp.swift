@@ -23,6 +23,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private var colorPicker: ColorPickerPanel?
     private var lastCapture: FileHandle?
     private var windows: [NSWindowController] = []
+    private var spareEditorWindow: AnnotationEditor.EditorWindow?
     private var recorder: ScreenRecorder?
     private var recordingGIF = false
     private var hud: NSPanel?
@@ -259,7 +260,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             })
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
-            let history = HistoryWindow(store: store, exportFolder: settings.saveFolder,
+            let history = HistoryWindow(store: store, exportFolder: settings.saveFolder, clipboard: pasteboard,
                                         pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) }
             history.historyChanged = { [weak self] in self?.menuNeedsItems = true }
             show(history)
@@ -397,7 +398,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let frame = frames[0]
             try deliverScreenshot(previous.repeated(in: frame), scale: frame.pixelScale,
                                   actions: actions, foreground: foreground)
-        case .region, .regionTimer, .allInOne, .record, .gif, .ocr, .measure, .color, .scrolling, .scrollUp, .scrollHorizontal:
+        case .measure:
+            let displays = try await freezeScreens(content, hideIcons: hideIcons, cursor: false)
+            try await measure(displays)
+        case .ocr:
+            let displays = try await freezeScreens(content, hideIcons: hideIcons, cursor: false)
+            try await recognizeRegion(displays)
+        case .region, .regionTimer, .allInOne, .record, .gif, .color, .scrolling, .scrollUp, .scrollHorizontal:
             if recorder != nil && [.record, .gif, .allInOne].contains(command) {
                 throw WinShotError.message("Stop the current recording before starting another.")
             }
@@ -407,7 +414,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let geometry = displays.map { (id: $0.id, size: $0.size, frame: $0.screen.frame, pixelScale: $0.pixelScale) }
             let overlay = FrozenOverlay()
             let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
-            let selection = await overlay.pick(displays, color: command == .color, measure: command == .measure, windows: targets,
+            let selection = await overlay.pick(displays, color: command == .color, windows: targets,
                                                allInOne: command == .allInOne, preferences: settings.selector ?? .standard,
                                                previousRegion: isRecording ? settings.previousRecordingRegion : settings.previousRegion,
                                                restoreRegion: isRecording && settings.rememberRecordingSelection == true,
@@ -425,7 +432,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 settings.previousRegion = region
                 persist()
                 if let receiveImage { try receiveImage(image) }
-                else if (mode ?? command) == .ocr { recognize(image) }
+                else if (mode ?? command) == .ocr { try await copyRecognizedText(image) }
                 else if let frame = geometry.first(where: { $0.id == region.displayID }) {
                     try deliverScreenshot(image, scale: frame.pixelScale, actions: actions, foreground: foreground)
                 }
@@ -655,12 +662,18 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let quick = quickAccess ?? QuickAccess()
             quickAccess = quick
             quick.show(frame, preferences: settings.quickAccess ?? .standard, mediaURL: url, exportFolder: settings.saveFolder,
-                       restoreImage: nil, copy: { [weak self] _ in self?.copyRecording(url) },
-                       save: { [weak self] _ in self?.saveRecording(url) },
-                       edit: { [weak self] _ in
+                       restoreImage: nil, copy: { _ in }, save: { _ in }, edit: { _ in },
+                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
+                       media: QuickAccess.MediaActions(copy: { [weak self] in self?.copyRecording($0) },
+                                                      save: { [weak self] in self?.saveRecording($0) },
+                                                      edit: { [weak self] url, apply in
                            guard let self else { return }
-                           show(MediaEditor(url: url, gif: gif, saveFolder: settings.saveFolder, gifFPS: settings.gifFPS, report: report))
-                       }, pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) })
+                           let editor = MediaEditor(url: url, gif: gif || url.pathExtension.lowercased() == "gif",
+                                                    saveFolder: settings.saveFolder, gifFPS: settings.gifFPS,
+                                                    settingsStore: store, report: report)
+                           editor.didExport = apply
+                           show(editor)
+                       }))
         }
     }
 
@@ -671,8 +684,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func saveRecording(_ url: URL) {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.mpeg4Movie]
-        panel.nameFieldStringValue = "WinShot Recording.mp4"
+        let gif = url.pathExtension.lowercased() == "gif"
+        panel.allowedContentTypes = [gif ? .gif : .mpeg4Movie]
+        panel.nameFieldStringValue = gif ? "WinShot Recording.gif" : "WinShot Recording.mp4"
         panel.directoryURL = settings.saveFolder
         NSApp.activate()
         guard panel.runModal() == .OK, let destination = panel.url else { return }
@@ -845,22 +859,36 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func recognize(_ image: CGImage) {
         Task {
-            do {
-                let result = try await recognizedText(image)
-                let text = result.copyView()
-                guard !text.string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
-                putString(text.string)
-                guard settings.showCopiedText ?? true else { return }
-                let alert = NSAlert()
-                alert.messageText = "Text Copied"
-                let scroll = NSScrollView(frame: text.frame)
-                scroll.hasVerticalScroller = true
-                scroll.documentView = text
-                alert.accessoryView = scroll
-                NSApp.activate(ignoringOtherApps: true)
-                alert.runModal()
-            } catch { report(error) }
+            do { try await copyRecognizedText(image) } catch { report(error) }
         }
+    }
+
+    func recognizeRegion(_ displays: [FrozenDisplay]) async throws {
+        let selection = await FrozenOverlay().pick(displays, preferences: settings.selector ?? .standard, command: .ocr)
+        try Task.checkCancellation()
+        guard case .region(let region, let image, _) = selection else { return }
+        settings.previousRegion = region
+        persist()
+        try await copyRecognizedText(image)
+    }
+
+    func copyRecognizedText(_ image: CGImage) async throws {
+        let result = try await recognizedText(image)
+        try Task.checkCancellation()
+        let text = result.copyView()
+        guard !text.string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
+        putString(text.string)
+        guard settings.showCopiedText ?? true else { return }
+        let scroll = NSScrollView(frame: text.frame)
+        scroll.hasVerticalScroller = true
+        scroll.documentView = text
+        text.autoresizingMask = .width
+        let window = NSWindow(contentRect: scroll.frame, styleMask: [.titled, .closable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Text Copied"
+        window.contentView = scroll
+        window.center()
+        show(NSWindowController(window: window))
     }
 
     func offerColor(_ color: ScreenColor) {
@@ -885,6 +913,16 @@ final class WinShotApp: NSObject, FeatureDelegate {
         pasteboard.setString(string, forType: .string)
     }
 
+    func measure(_ displays: [FrozenDisplay]) async throws {
+        let overlay = MeasurementOverlay(guides: store.load("measurement-guides.json", fallback: [CaptureRegion]()))
+        guard let guides = await overlay.pick(displays, tolerance: settings.measureTolerance ?? 30) else { return }
+        try store.write(guides, as: "measurement-guides.json")
+        if !guides.isEmpty {
+            putString(guides.map { ScreenMeasurement(width: Int($0.pixels.width), height: Int($0.pixels.height)).readout }
+                .joined(separator: "\n"))
+        }
+    }
+
     private func persist() {
         do { try store.write(settings, as: "settings.json") } catch { report(error) }
     }
@@ -899,7 +937,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
                 // read has no window to clean up, and opening needs no worker wait.
                 let project = try Project.read(url) { profile?.mark($0) }
                 showEditor(project, url: url, profile: profile)
-            case "mp4", "mov", "m4v": show(MediaEditor(url: url, gif: false, saveFolder: settings.saveFolder, report: report))
+            case "gif", "mp4", "mov", "m4v":
+                show(MediaEditor(url: url, gif: url.pathExtension.lowercased() == "gif", saveFolder: settings.saveFolder,
+                                 gifFPS: settings.gifFPS, settingsStore: store, report: report))
             default:
                 guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
                     throw WinShotError.message("Could not read this image.")
@@ -914,6 +954,9 @@ final class WinShotApp: NSObject, FeatureDelegate {
         NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         if colorPicker?.window === window { colorPicker = nil }
         windows.removeAll { $0.window === window }
+        if window is AnnotationEditor.EditorWindow, !windows.contains(where: { $0 is AnnotationEditor }) {
+            spareEditorWindow = nil
+        }
         // Allow AppKit to finish dispatching the close before detaching its view.
         DispatchQueue.main.async {
             guard !window.isVisible else { return }
@@ -931,11 +974,21 @@ final class WinShotApp: NSObject, FeatureDelegate {
                                                name: NSWindow.willCloseNotification, object: window)
     }
 
-    @inline(never) private func showEditor(_ project: Project, url: URL? = nil, window: AnnotationEditor.EditorWindow? = nil,
+    @inline(never) private func showEditor(_ project: Project, url: URL? = nil,
                             profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil) {
         var project = project
         if url == nil { project.documentFields["macPaddedCanvas"] = true }
-        let window = window ?? AnnotationEditor.makeWindow(url: url, profile: profile)
+        let window: AnnotationEditor.EditorWindow
+        if let spare = spareEditorWindow,
+           NSScreen.main?.visibleFrame.contains(CGPoint(x: spare.frame.midX, y: spare.frame.midY)) == true {
+            profile?.mark("window_begin")
+            window = spare
+            window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
+            profile?.mark("window_created")
+        } else {
+            window = AnnotationEditor.makeWindow(url: url, profile: profile)
+        }
+        spareEditorWindow = nil
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       inverseArrow: settings.inverseArrow ?? false, smoothPencil: settings.smoothPencil ?? true,
@@ -961,6 +1014,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
         profile?.mark("window_ordered")
         editor.displayCanvas()
         if !NSApp.isActive { NSApp.activate() }
+        // Prepare the next window after the first draw, and only while an editor is open.
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, window?.isVisible == true, spareEditorWindow == nil else { return }
+            spareEditorWindow = AnnotationEditor.makeWindow(prepared: true)
+        }
     }
 
     private func show(_ controller: NSWindowController) {
