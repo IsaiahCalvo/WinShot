@@ -34,7 +34,7 @@ enum VisualProof {
 
         let editorWindow = AnnotationEditor.makeWindow()
         let editor = AnnotationEditor(project: project, window: editorWindow, pin: { _ in }, report: { _ in })
-        (editorWindow.firstResponder as? EditorCanvas)?.currentTool = .arrow
+        let canvas = editorWindow.scroller.documentView as? EditorCanvas
         let quick = QuickAccess()
         quick.show(source, present: false, light: appearance == .aqua, copy: {}, save: {}, edit: {}, pin: {}, text: {})
         let colors = [
@@ -85,6 +85,61 @@ enum VisualProof {
             }
             try bitmap(view).write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
         }
+        if let card = quick.panel?.contentView as? QuickAccessCard, let menu = card.menu {
+            card.setHovered(false, useForcedControls: false)
+            try bitmap(card).write(to: folder.appendingPathComponent("QuickAccessIdle.png"), options: .atomic)
+            card.setHovered(true)
+            try bitmap(card).write(to: folder.appendingPathComponent("QuickAccessHover.png"), options: .atomic)
+            let menuPreview = menuView(menu)
+            let cardImage = NSImage(data: try bitmap(card))
+            let previewBounds = CGRect(x: 0, y: 0, width: menuPreview.bounds.width + card.bounds.width + 32,
+                                       height: menuPreview.bounds.height + 24)
+            let preview = ShippedChrome.surface(ShippedChrome.canvas)
+            preview.frame = previewBounds
+            let thumbnail = NSImageView(frame: CGRect(x: previewBounds.maxX - card.bounds.width - 12, y: 12,
+                                                       width: card.bounds.width, height: card.bounds.height))
+            thumbnail.image = cardImage
+            menuPreview.frame.origin = QuickAccessCard.menuOrigin(card: thumbnail.frame, menu: menuPreview.frame.size,
+                                                                  screen: previewBounds)
+            preview.addSubview(menuPreview)
+            preview.addSubview(thumbnail)
+            try bitmap(preview).write(to: folder.appendingPathComponent("QuickAccessMenu.png"), options: .atomic)
+        }
+        if let content = editorWindow.contentView {
+            let root = content.superview ?? content
+            for (name, tool) in [("Arrow", EditorTool.arrow), ("Text", .text), ("Cloud", .cloud),
+                                 ("Redact", .redact), ("Callout", .callout)] {
+                canvas?.currentTool = tool
+                root.layoutSubtreeIfNeeded()
+                try bitmap(root).write(to: folder.appendingPathComponent("Editor\(name).png"), options: .atomic)
+            }
+            if let canvas {
+                canvas.currentTool = .select
+                let point = canvas.convert(canvas.displayRect(CGRect(x: 100, y: 180, width: 1, height: 1)).origin, to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: editorWindow.windowNumber, context: nil,
+                                                      eventNumber: 0, clickCount: 1, pressure: 1) {
+                        if type == .leftMouseDown { canvas.mouseDown(with: event) }
+                        else { canvas.mouseUp(with: event) }
+                    }
+                }
+                root.layoutSubtreeIfNeeded()
+                try bitmap(root).write(to: folder.appendingPathComponent("SelectionQuickBar.png"), options: .atomic)
+            }
+            editor.shortcuts()
+            if let content = editor.shortcutWindow?.contentView {
+                let sheet = content.superview ?? content
+                sheet.layoutSubtreeIfNeeded()
+                try bitmap(sheet).write(to: folder.appendingPathComponent("ShortcutSheet.png"), options: .atomic)
+            }
+            editor.shortcutWindow?.close()
+        }
+        let pin = PinSurface(size: CGSize(width: 360, height: 190), image: source, rounded: true)
+        pin.installToolbar()
+        pin.setHovered(true)
+        try bitmap(pin).write(to: folder.appendingPathComponent("PinnedScreenshot.png"), options: .atomic)
+
         let settingsFolder = folder.appendingPathComponent("Settings", isDirectory: true)
         try FileManager.default.createDirectory(at: settingsFolder, withIntermediateDirectories: true)
         if let view = settings.window?.contentView?.superview {
@@ -103,6 +158,14 @@ enum VisualProof {
         }
         let composer = BackgroundComposer(project: project, apply: { _ in }, close: {})
         let composerView = composer.view
+        if let sidebar = composerView.subviews.first(where: { $0.frame.width == 260 }),
+           let scroll = sidebar.subviews.first as? NSScrollView,
+           let stack = scroll.documentView?.subviews.first as? NSStackView,
+           let row = stack.arrangedSubviews.compactMap({ $0 as? NSStackView }).first(where: {
+               $0.arrangedSubviews.contains { ($0 as? ChromeButton)?.title == "Azure" }
+           }) {
+            (row.arrangedSubviews.first as? ChromeButton)?.performClick(nil)
+        }
         composerView.setFrameSize(composer.preferredContentSize)
         composerView.layoutSubtreeIfNeeded()
         try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)
@@ -114,6 +177,41 @@ enum VisualProof {
             try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
         }
         withExtendedLifetime([editor, quick, color, settings, history, gif, video, choice] as [AnyObject]) {}
+    }
+
+    private static func menuView(_ menu: NSMenu) -> NSView {
+        let width: CGFloat = 248
+        let height = menu.items.reduce(CGFloat(12)) { $0 + ($1.isSeparatorItem ? 9 : 21) }
+        let panel = ShippedChrome.surface(ShippedChrome.chrome, radius: 8, border: ShippedChrome.line)
+        panel.frame.size = CGSize(width: width, height: height)
+        var row = height - 6
+        for item in menu.items {
+            if item.isSeparatorItem {
+                row -= 9
+                let rule = ShippedChrome.surface(ShippedChrome.line)
+                rule.frame = CGRect(x: 8, y: row + 4, width: width - 16, height: 1)
+                panel.addSubview(rule)
+                continue
+            }
+            row -= 21
+            let title = ShippedChrome.label(item.title, size: 13)
+            title.frame = CGRect(x: 34, y: row + 2, width: 182, height: 17)
+            panel.addSubview(title)
+            if let image = item.image {
+                let icon = NSImageView(image: image)
+                icon.contentTintColor = ShippedChrome.ink
+                icon.frame = CGRect(x: 10, y: row + 3, width: 16, height: 16)
+                panel.addSubview(icon)
+            }
+            if !item.keyEquivalent.isEmpty {
+                let chord = (item.keyEquivalentModifierMask.contains(.command) ? "⌘" : "") + item.keyEquivalent.uppercased()
+                let label = ShippedChrome.label(chord, size: 12, color: ShippedChrome.muted)
+                label.alignment = .right
+                label.frame = CGRect(x: width - 50, y: row + 2, width: 38, height: 17)
+                panel.addSubview(label)
+            }
+        }
+        return panel
     }
 
     private static func bitmap(_ view: NSView) throws -> Data {

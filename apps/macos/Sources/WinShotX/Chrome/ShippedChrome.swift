@@ -213,6 +213,7 @@ class ChromeButton: NSButton {
         size = CGSize(width: width, height: height)
         super.init(frame: CGRect(origin: .zero, size: size))
         self.title = title
+        bezelStyle = .smallSquare
         isBordered = false
         focusRingType = .none
         font = ShippedChrome.font(13)
@@ -295,4 +296,171 @@ class ChromeButton: NSButton {
         hoverFace = ShippedChrome.color(0x1F000000)
         pressFace = ShippedChrome.color(0x2E000000)
     }
+}
+
+@MainActor
+final class ChromeMenuButton: ChromeButton {
+    private var choices: [String]
+    private let changed: (Int) -> Void
+    private(set) var indexOfSelectedItem: Int
+
+    init(_ title: String, choices: [String], selected: Int = 0, width: CGFloat = 120,
+         changed: @escaping (Int) -> Void = { _ in }) {
+        self.choices = choices
+        self.changed = changed
+        indexOfSelectedItem = selected
+        super.init(title, width: width, height: 26, run: {})
+        target = self
+        action = #selector(showChoices)
+        face = ShippedChrome.raised
+        edge = ShippedChrome.color(0x33FFFFFF)
+        font = ShippedChrome.font(12)
+        textLeft = true
+        trailingHint = "⌄"
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func selectItem(at index: Int) {
+        guard choices.indices.contains(index) else { return }
+        indexOfSelectedItem = index
+        title = choices[index]
+        needsDisplay = true
+    }
+
+    @objc private func showChoices() {
+        let menu = NSMenu()
+        for (index, label) in choices.enumerated() {
+            let item = PropertyMenuItem(title: label) { [weak self] in
+                self?.selectItem(at: index)
+                self?.changed(index)
+            }
+            item.state = index == indexOfSelectedItem ? .on : .off
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: -3), in: self)
+    }
+}
+
+@MainActor
+final class ChromeSwatch: ChromeButton {
+    var color: NSColor { didSet { needsDisplay = true } }
+    var checked = false { didSet { needsDisplay = true } }
+    private let spectrum: Bool
+
+    init(_ label: String, color: NSColor, spectrum: Bool = false, run: @escaping () -> Void) {
+        self.color = color
+        self.spectrum = spectrum
+        super.init(label, width: 20, height: 20, glyphOnly: true, run: run)
+        radius = 10
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let disc = NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1))
+        NSGraphicsContext.saveGraphicsState()
+        disc.addClip()
+        if spectrum {
+            let hues = stride(from: 0, through: 6, by: 1).map {
+                NSColor(hue: CGFloat($0) / 6, saturation: 0.83, brightness: 0.98, alpha: 1)
+            }
+            NSGradient(colors: hues)?.draw(in: bounds, angle: 36)
+        } else {
+            color.setFill()
+            disc.fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        (checked || window?.firstResponder === self ? NSColor.white : ShippedChrome.color(0x55FFFFFF)).setStroke()
+        disc.lineWidth = checked ? 2 : 1
+        disc.stroke()
+        if checked {
+            ShippedGlyph.image("Check", size: 12, color: color.brightnessComponentOnRGB > 0.8 ? .black : .white)?
+                .draw(in: bounds.insetBy(dx: 4, dy: 4))
+        }
+    }
+}
+
+private extension NSColor {
+    var brightnessComponentOnRGB: CGFloat {
+        guard let rgb = usingColorSpace(.deviceRGB) else { return 0 }
+        return rgb.redComponent * 0.2126 + rgb.greenComponent * 0.7152 + rgb.blueComponent * 0.0722
+    }
+}
+
+@MainActor
+class ChromeSlider: NSSlider {
+    override class var cellClass: AnyClass? {
+        get { ChromeSliderCell.self }
+        set {}
+    }
+}
+
+private final class ChromeSliderCell: NSSliderCell {
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        let track = CGRect(x: rect.minX, y: rect.midY - 2, width: rect.width, height: 4)
+        ShippedChrome.field.setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        let fraction = (doubleValue - minValue) / max(1, maxValue - minValue)
+        ShippedChrome.accent.withAlphaComponent(isEnabled ? 1 : 0.35).setFill()
+        NSBezierPath(roundedRect: CGRect(x: track.minX, y: track.minY, width: track.width * fraction,
+                                        height: track.height), xRadius: 2, yRadius: 2).fill()
+    }
+
+    override func drawKnob(_ knobRect: NSRect) {
+        let knob = CGRect(x: knobRect.midX - 6, y: knobRect.midY - 6, width: 12, height: 12)
+        ShippedChrome.ink.withAlphaComponent(isEnabled ? 1 : 0.45).setFill()
+        NSBezierPath(ovalIn: knob).fill()
+    }
+}
+
+@MainActor
+final class ChromeColorPicker: NSPopover {
+    private let hue = ChromeSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let saturation = ChromeSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let brightness = ChromeSlider(value: 0, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let sample = ShippedChrome.surface(.clear, radius: 6, border: ShippedChrome.line)
+
+    private var color: NSColor {
+        NSColor(hue: hue.doubleValue, saturation: saturation.doubleValue, brightness: brightness.doubleValue, alpha: 1)
+    }
+
+    init(color: NSColor, apply: @escaping (NSColor) -> Void) {
+        super.init()
+        behavior = .transient
+        appearance = NSAppearance(named: .darkAqua)
+        let rgb = color.usingColorSpace(.deviceRGB) ?? .white
+        hue.doubleValue = rgb.hueComponent
+        saturation.doubleValue = rgb.saturationComponent
+        brightness.doubleValue = rgb.brightnessComponent
+        sample.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        let stack = NSStackView(views: [sample])
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        for (label, slider) in [("Hue", hue), ("Saturation", saturation), ("Brightness", brightness)] {
+            stack.addArrangedSubview(ShippedChrome.label(label, size: 11))
+            slider.setAccessibilityLabel(label)
+            slider.target = self
+            slider.action = #selector(update)
+            stack.addArrangedSubview(slider)
+        }
+        let done = ChromeButton("Use color", width: 172) { [weak self] in
+            guard let self else { return }
+            performClose(nil)
+            apply(self.color)
+        }
+        done.makePrimary()
+        stack.addArrangedSubview(done)
+        let controller = NSViewController()
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        controller.preferredContentSize = CGSize(width: 196, height: stack.fittingSize.height)
+        contentViewController = controller
+        update()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func update() { sample.layer?.backgroundColor = color.cgColor }
 }

@@ -4,14 +4,16 @@ import WinShotCoreBridge
 
 @MainActor
 enum CaptureFileActions {
+    @discardableResult
     static func saveAs(_ image: CGImage, folder: URL?, named: String,
-                       choose: @MainActor (NSSavePanel) -> URL? = { $0.runModal() == .OK ? $0.url : nil }) throws {
+                       choose: @MainActor (NSSavePanel) -> URL? = { $0.runModal() == .OK ? $0.url : nil }) throws -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png, .webP]
         panel.directoryURL = folder
         panel.nameFieldStringValue = named
-        guard let url = choose(panel) else { return }
+        guard let url = choose(panel) else { return nil }
         try Renderer.exportImage(Project(source: image), to: url)
+        return url
     }
 
     static func transformed(_ source: CGImage, by transform: CanvasTransform) throws -> CGImage {
@@ -62,6 +64,19 @@ enum CaptureFileActions {
     static func printImage(_ image: CGImage) {
         NSApp.activate()
         printOperation(image, info: .shared).run()
+    }
+
+    static func chooseApplication(for url: URL) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "Open"
+        panel.message = "Choose an application to open \(url.lastPathComponent)."
+        NSApp.activate()
+        guard panel.runModal() == .OK, let application = panel.url else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
+            if let error { Task { @MainActor in NSApp.presentError(error) } }
+        }
     }
 
     static func addOpenActions(for url: URL, to menu: NSMenu) {

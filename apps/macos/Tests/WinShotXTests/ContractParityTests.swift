@@ -1426,7 +1426,7 @@ extension ContractParityTests {
         try assertPixels(XCTUnwrap(pinImage.cgImage(forProposedRect: nil, context: nil, hints: nil)), second)
         try invoke("Copy", in: pinRoot.menu)
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
-        try invoke("Save", in: pinRoot.menu)
+        try invoke("Save…", in: pinRoot.menu)
         let allSaved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
         let pinSave = try XCTUnwrap(Set(allSaved).subtracting(saved).first)
         try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: pinSave))), second)
@@ -3277,13 +3277,13 @@ extension ContractParityTests {
         let (first, window, view) = try openEditor()
         defer { first.close() }
         try key(view, "/", modifiers: .command)
-        let sheet = try XCTUnwrap(window.attachedSheet)
+        let sheet = try XCTUnwrap(window.childWindows?.first { $0.title == "Keyboard Shortcuts" })
         let root = try XCTUnwrap(sheet.contentView)
-        let choice = try XCTUnwrap(views(root, NSPopUpButton.self).first)
-        choice.selectItem(withTitle: EditorTool.ellipse.rawValue)
-        let input = try XCTUnwrap(views(root, NSTextField.self).first { $0.placeholderString == "New shortcut for selected tool" })
+        let choice = try XCTUnwrap(views(root, ChromeMenuButton.self).first)
+        choice.selectItem(at: try XCTUnwrap(EditorTool.allCases.firstIndex(of: .ellipse)))
+        let input = try XCTUnwrap(views(root, NSTextField.self).first { $0.placeholderString == "New shortcut" })
         input.stringValue = "⌥J"
-        try XCTUnwrap(views(root, NSButton.self).first { $0.title == "Save Shortcut" }).performClick(nil)
+        try XCTUnwrap(views(root, NSButton.self).first { $0.title == "Save shortcut" }).performClick(nil)
         for _ in 0..<20 where window.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual((defaults.dictionary(forKey: "editorToolShortcuts") as? [String: String])?[EditorTool.ellipse.rawValue], "⌥J")
 
@@ -3295,9 +3295,9 @@ extension ContractParityTests {
         try key(canvas, "j", modifiers: .option)
         XCTAssertEqual(canvas.currentTool, .select)
         try key(canvas, "/", modifiers: .command)
-        let restoredSheet = try XCTUnwrap(next.attachedSheet?.contentView)
-        XCTAssertTrue(views(restoredSheet, NSTextField.self).contains { $0.stringValue.contains("Ellipse   ⌥⇧J") })
-        try XCTUnwrap(views(restoredSheet, NSButton.self).first { $0.title == "Restore Defaults" }).performClick(nil)
+        let restoredSheet = try XCTUnwrap(next.childWindows?.first { $0.title == "Keyboard Shortcuts" }?.contentView)
+        XCTAssertTrue(views(restoredSheet, NSTextField.self).contains { $0.stringValue == "⌥⇧J" })
+        try XCTUnwrap(views(restoredSheet, NSButton.self).first { $0.title == "Restore defaults" }).performClick(nil)
         for _ in 0..<20 where next.attachedSheet != nil { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertEqual(canvas.shortcuts.key(for: .ellipse), EditorTool.ellipse.key)
         XCTAssertTrue((defaults.dictionary(forKey: "editorToolShortcuts") ?? [:]).isEmpty)
@@ -3693,7 +3693,7 @@ extension ContractParityTests {
         try press("Copy", in: restoredRoot)
         XCTAssertEqual(picked, [210])
 
-        try invoke("Hide stack", in: restoredRoot.menu)
+        try invoke("Temporarily hide", in: restoredRoot.menu)
         XCTAssertFalse(restored.isVisible)
         XCTAssertFalse(older.isVisible)
         XCTAssertTrue(quick.restore())
@@ -3973,8 +3973,8 @@ extension ContractParityTests {
         quick.show(image, preferences: QuickAccessPreferences(timeout: 0), restoreImage: nil,
                    copy: { copied = $0 }, save: { _ in }, edit: { _ in }, pin: { _ in }, text: { _ in })
         let second = try XCTUnwrap(quick.panel)
-        for (action, x, y) in [("Rotate Right", 9, 3), ("Rotate Left", 3, 2),
-                               ("Flip Horizontal", 14, 2), ("Flip Vertical", 14, 9)] {
+        for (action, x, y) in [("Rotate right", 9, 3), ("Rotate left", 3, 2),
+                               ("Flip horizontal", 14, 2), ("Flip vertical", 14, 9)] {
             let root = try XCTUnwrap(second.contentView)
             try invoke(action, in: root.menu)
             try press("Copy", in: root)
@@ -4681,16 +4681,12 @@ extension ContractParityTests {
         XCTAssertEqual(resizedImage.width, 36)
         XCTAssertEqual(resizedImage.height, 18)
 
-        var applied = false
-        try handleModal({ modal in
-            guard let content = modal.contentView,
-                  let apply = self.views(content, ChromeButton.self).first(where: { $0.title == "Apply" })
-            else { return false }
-            applied = true
-            apply.performClick(nil)
-            return true
-        }, action: { try invoke("Add backdrop…", in: card.menu) })
-        XCTAssertTrue(applied)
+        try invoke("Add background", in: card.menu)
+        let composer = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "Background Composer" })
+        let composerRoot = try XCTUnwrap(composer.contentView)
+        try press("Azure", in: composerRoot)
+        try press("Apply", in: composerRoot)
+        XCTAssertFalse(composer.isVisible)
         try press("Copy", in: card)
         let result = try XCTUnwrap(Images.clipboard(from: board))
         XCTAssertEqual(result.width, 132)
@@ -4920,7 +4916,7 @@ extension ContractParityTests {
         let project = Project(source: try solid(), marks: [rectangle(25, 25),
             Mark(fields: ["type": "image", "rect": [90, 30, 40, 40], "image": 0])], images: [0: try solid(140)])
         let window = AnnotationEditor.makeWindow()
-        window.setContentSize(CGSize(width: 730, height: 520))
+        window.setContentSize(window.contentMinSize)
         let editor = AnnotationEditor(project: project, window: window, pin: { _ in }, report: { XCTFail($0.localizedDescription) })
         editor.installToolbar()
         let root = try XCTUnwrap(window.contentView)
@@ -4938,16 +4934,16 @@ extension ContractParityTests {
             XCTAssertTrue(root.bounds.contains(control.convert(control.bounds, to: root)))
         }
         try click(view, 35, 36)
-        XCTAssertTrue(views(root, NSPopUpButton.self).contains { $0.title.hasPrefix("Stroke") })
+        XCTAssertTrue(views(root, ChromeMenuButton.self).contains { $0.title.hasPrefix("Stroke") })
         try click(view, 105, 45)
-        XCTAssertFalse(views(root, NSPopUpButton.self).contains { $0.title.hasPrefix("Stroke") })
+        XCTAssertFalse(views(root, ChromeMenuButton.self).contains { $0.title.hasPrefix("Stroke") })
         let dimensions = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Canvas size in pixels" })
         XCTAssertEqual(dimensions.stringValue, "160 × 110 px")
         try key(view, "", code: 53)
         try view.transformSelection(.resize(CGSize(width: 200, height: 130)))
         XCTAssertEqual(dimensions.stringValue, "200 × 130 px")
         try click(view, 130, 50)
-        let opacity = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.title.hasPrefix("Opacity") })
+        let opacity = try XCTUnwrap(views(root, ChromeMenuButton.self).first { $0.title.hasPrefix("Opacity") })
         for scale in [1.0, 1.5, 2.0] {
             let golden = try round11Bitmap(root, scale: scale)
             XCTAssertEqual(golden.width, Int(root.bounds.width * scale))

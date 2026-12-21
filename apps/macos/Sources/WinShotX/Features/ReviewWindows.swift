@@ -86,18 +86,20 @@ final class QuickAccess: NSObject, NSWindowDelegate {
               light: Bool = false, mediaURL: URL? = nil, exportFolder: URL? = nil, restoreImage: FileHandle?,
               copy: @escaping (CGImage) -> Void, save: @escaping (CGImage) -> Void,
               edit: @escaping (CGImage) -> Void, pin: @escaping (CGImage) -> Void, text: @escaping (CGImage) -> Void,
-              saveAs: ((CGImage) -> Void)? = nil, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil,
+              saveAs: ((CGImage) -> Void)? = nil, fileURL: URL? = nil,
+              saveFile: ((CGImage, Bool) -> URL?)? = nil, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil,
               backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil, media: MediaActions? = nil) {
         let reopen: (() -> Bool)?
         let backing = CaptureBacking()
         backing.mediaURL = mediaURL
+        backing.savedURL = fileURL
         if present, let file = restoreImage ?? (try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))) {
             backing.file = file
             reopen = { [weak self] in
                 guard let self, let file = backing.file, let source = try? WinShotApp.readCapture(file) else { return false }
                 show(source, preferences: preferences, light: light, mediaURL: backing.mediaURL, exportFolder: exportFolder,
                      restoreImage: file, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                     saveAs: saveAs, editCard: editCard, backdrop: backdrop, media: media)
+                     saveAs: saveAs, fileURL: backing.savedURL, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media)
                 return true
             }
         } else {
@@ -105,19 +107,30 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
         showCard(image, preferences: preferences, present: present, light: light, mediaURL: mediaURL,
                  exportFolder: exportFolder, reopen: reopen, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                 saveAs: saveAs, editCard: editCard, backdrop: backdrop, media: media, backing: backing)
+                 saveAs: saveAs, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media, backing: backing)
     }
 
     private final class CaptureBacking {
         var file: FileHandle?
         var mediaURL: URL?
+        var savedURL: URL?
+        var temporaryURL: URL?
+
+        func clearTemporaryFile() {
+            guard let temporaryURL else { return }
+            try? FileManager.default.removeItem(at: temporaryURL.deletingLastPathComponent())
+            self.temporaryURL = nil
+        }
+
+        deinit { clearTemporaryFile() }
     }
 
     private func showCard(_ image: CGImage, preferences: QuickAccessPreferences, present: Bool, light: Bool,
                           mediaURL: URL?, exportFolder: URL?, reopen: (() -> Bool)?,
                           copy: @escaping (CGImage) -> Void, save: @escaping (CGImage) -> Void, edit: @escaping (CGImage) -> Void,
                           pin: @escaping (CGImage) -> Void, text: @escaping (CGImage) -> Void,
-                          saveAs: ((CGImage) -> Void)?, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
+                          saveAs: ((CGImage) -> Void)?, saveFile: ((CGImage, Bool) -> URL?)?,
+                          editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
                           backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
                           media: MediaActions?, backing: CaptureBacking) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
@@ -125,6 +138,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
         let panel = QuickAccessPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Quick Access"
+        panel.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         panel.delegate = self
         panel.isFloatingPanel = true
         panel.level = .floating
@@ -136,9 +150,9 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.acceptsMouseMovedEvents = true
         let card = QuickAccessCard(frame: rect, light: light, showControls: !present)
         let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL)
-        let fileMenu = mediaURL.map { _ in NSMenu() }
-        if backing.file != nil {
-            imageView.onImageChanged = { image in
+        imageView.onImageChanged = { image in
+            backing.clearTemporaryFile()
+            if backing.file != nil {
                 backing.file = try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))
             }
         }
@@ -156,10 +170,6 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                     guard let imageView, imageView.source != nil else { return }
                     backing.mediaURL = url
                     imageView.replaceMedia(url, frame: frame)
-                    if let fileMenu {
-                        fileMenu.removeAllItems()
-                        CaptureFileActions.addOpenActions(for: url, to: fileMenu)
-                    }
                 }
                 return
             }
@@ -170,18 +180,30 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let recognizeImage = onImage(text)
         let saveImage = onImage { source in
             if let media, let url = backing.mediaURL { media.save(url) }
-            else { (preferences.promptOnSave == true ? saveAs ?? save : save)(source) }
+            else if let saveFile {
+                if let url = saveFile(source, preferences.promptOnSave == true) { backing.savedURL = url }
+            } else { (preferences.promptOnSave == true ? saveAs ?? save : save)(source) }
         }
-        panel.copyCapture = copyImage
-        panel.editCapture = editImage
-        panel.closeCapture = { [weak self, weak panel] in
+        let saveAsImage = onImage { source in
+            if let media, let url = backing.mediaURL { media.save(url) }
+            else if let saveFile {
+                if let url = saveFile(source, true) { backing.savedURL = url }
+            } else { (saveAs ?? save)(source) }
+        }
+        let closeCard = { [weak self, weak panel] in
             if let panel { self?.dismiss(panel) }
         }
+        card.edit = editImage
+        imageView.click = card.click
+        imageView.edit = { [weak card] in card?.edit?() }
+        imageView.contextOwner = card
+        panel.initialFirstResponder = card
         imageView.frame = card.bounds
         imageView.autoresizingMask = [.width, .height]
         imageView.setAccessibilityLabel(mediaURL == nil ? "Capture preview. Drag to save a PNG." : "Recording preview. Drag to copy the video.")
         card.addSubview(imageView)
         let tint = QuickAccessTint()
+        tint.contextOwner = card
         tint.wantsLayer = true
         tint.layer?.backgroundColor = ShippedChrome.color(light ? 0x6BECF3FC : 0x400F1219).cgColor
         tint.frame = card.bounds
@@ -189,8 +211,9 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         card.addSubview(tint)
         card.hoverViews = [tint]
         @inline(never) func action(_ title: String, icon: String, rect: CGRect, run: @escaping () -> Void) {
-            let button = ChromeButton(title, glyph: "quick-access-\(icon)", width: rect.width,
+            let button = ContextChromeButton(title, glyph: "quick-access-\(icon)", width: rect.width,
                                       height: rect.height, glyphOnly: title != "Copy", run: run)
+            button.contextOwner = card
             button.frame = rect
             button.radius = rect.height / 2
             button.face = ShippedChrome.color(light ? 0xCCFFFFFF : 0x96181A20)
@@ -202,7 +225,9 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             card.hoverViews.append(button)
         }
         let near: CGFloat = 9, far = width - 37, top = rect.height - 37
-        action("Pin", icon: "pin", rect: CGRect(x: near, y: top, width: 28, height: 28), run: pinImage)
+        if mediaURL == nil {
+            action("Pin", icon: "pin", rect: CGRect(x: near, y: top, width: 28, height: 28), run: pinImage)
+        }
         action("Close", icon: "close", rect: CGRect(x: far, y: top, width: 28, height: 28)) { [weak self, weak panel] in
             if let panel { self?.dismiss(panel) }
         }
@@ -210,69 +235,97 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         action("Save", icon: "save", rect: CGRect(x: far, y: near, width: 28, height: 28), run: saveImage)
         action("Copy", icon: "copy", rect: CGRect(x: rect.midX - 39, y: rect.midY - 13.5, width: 78, height: 27), run: copyImage)
         let menu = NSMenu()
-        menu.addItem(PropertyMenuItem(title: mediaURL == nil ? "Open Annotate tool" : "Open recording editor", run: editImage))
-        menu.addItem(PropertyMenuItem(title: "Pin to the screen", run: pinImage))
-        menu.addItem(PropertyMenuItem(title: "Extract text", run: recognizeImage))
-        if mediaURL == nil {
-            if let backdrop {
-                menu.addItem(PropertyMenuItem(title: "Add backdrop…", run: onImage { [weak imageView] source in
-                    backdrop(source) { [weak imageView] image in imageView?.replaceImage(image) }
-                }))
+        func row(_ title: String, _ key: String = "", modifiers: NSEvent.ModifierFlags = .command,
+                 icon: String? = nil, run: @escaping () -> Void) {
+            let item = PropertyMenuItem(title: title, run: run)
+            item.keyEquivalent = key
+            item.keyEquivalentModifierMask = modifiers
+            if let icon {
+                item.image = ShippedGlyph.image("quick-access-\(icon)")
+                item.image?.isTemplate = true
             }
-            for (title, transform) in [
-                ("Rotate Right", CanvasTransform.rotation(.pi / 2)), ("Rotate Left", .rotation(-.pi / 2)),
-                ("Flip Horizontal", .flip(horizontal: true)), ("Flip Vertical", .flip(horizontal: false))
+            menu.addItem(item)
+        }
+        let background = onImage { [weak imageView] source in
+            backdrop?(source) { [weak imageView] image in imageView?.replaceImage(image) }
+        }
+        let fileAction: (@escaping (URL) -> Void) -> () -> Void = { [weak imageView] action in
+            {
+                do {
+                    let url: URL
+                    if let existing = backing.mediaURL ?? backing.savedURL ?? backing.temporaryURL,
+                       FileManager.default.fileExists(atPath: existing.path) {
+                        url = existing
+                    } else if backing.mediaURL == nil, let image = imageView?.source {
+                        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        url = folder.appendingPathComponent("WinShot Capture.png")
+                        try Images.png(image).write(to: url, options: .atomic)
+                        backing.temporaryURL = url
+                    } else { throw CocoaError(.fileNoSuchFile) }
+                    action(url)
+                } catch { NSApp.presentError(error) }
+            }
+        }
+        if mediaURL != nil {
+            row("Open", run: fileAction { NSWorkspace.shared.open($0) })
+            if media != nil { row("Edit video", "e", run: editImage) }
+            menu.addItem(.separator())
+            row("Save a copy…", "s", run: saveAsImage)
+        } else {
+            row("Open Annotate tool", "e", icon: "edit", run: editImage)
+            row("Pin to the screen", "p", modifiers: [], icon: "pin", run: pinImage)
+            row("Extract text", "o", modifiers: [], icon: "text", run: recognizeImage)
+            row("Add background", "b", modifiers: [], icon: "background", run: background)
+            menu.addItem(.separator())
+            for (title, icon, transform) in [
+                ("Rotate left", "rotate-left", CanvasTransform.rotation(-.pi / 2)),
+                ("Rotate right", "rotate-right", .rotation(.pi / 2)),
+                ("Flip horizontal", "flip-horizontal", .flip(horizontal: true)),
+                ("Flip vertical", "flip-vertical", .flip(horizontal: false))
             ] {
-                menu.addItem(PropertyMenuItem(title: title, run: onImage { [weak imageView] source in
+                row(title, icon: icon, run: onImage { [weak imageView] source in
                     do { imageView?.replaceImage(try CaptureFileActions.transformed(source, by: transform)) }
                     catch { NSApp.presentError(error) }
-                }))
+                })
             }
-            menu.addItem(PropertyMenuItem(title: "Resize…") { [weak imageView] in imageView?.resizeImage() })
-            menu.addItem(PropertyMenuItem(title: "Print…", run: onImage { CaptureFileActions.printImage($0) }))
+            row("Resize…", icon: "resize") { [weak imageView] in imageView?.resizeImage() }
+            menu.addItem(.separator())
+            row("Print…", run: onImage { CaptureFileActions.printImage($0) })
+            row("Save", "s", run: saveImage)
+            row("Save as…", run: saveAsImage)
         }
-        if let saveAs { menu.addItem(PropertyMenuItem(title: "Save As…", run: onImage(saveAs))) }
-        if let mediaURL, let fileMenu {
-            CaptureFileActions.addOpenActions(for: mediaURL, to: fileMenu)
-            let file = NSMenuItem(title: "Recording file", action: nil, keyEquivalent: "")
-            file.submenu = fileMenu
-            menu.addItem(file)
-            menu.addItem(PropertyMenuItem(title: "Move to Trash…") { [weak self, weak panel] in
-                guard let panel, let mediaURL = backing.mediaURL else { return }
-                let alert = NSAlert()
-                alert.messageText = "Move this recording to the Trash?"
-                alert.informativeText = mediaURL.lastPathComponent
-                alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
-                alert.addButton(withTitle: "Cancel")
-                NSApp.activate()
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-                do {
-                    try FileManager.default.trashItem(at: mediaURL, resultingItemURL: nil)
-                    self?.dismiss(panel, remember: false)
-                } catch { NSApp.presentError(error) }
-            })
+        menu.addItem(.separator())
+        row("Open with…", run: fileAction { CaptureFileActions.chooseApplication(for: $0) })
+        row("Show in Finder", run: fileAction { NSWorkspace.shared.activateFileViewerSelecting([$0]) })
+        row("Move to Trash") { [weak self, weak panel] in
+            guard let panel else { return }
+            if let url = backing.mediaURL ?? backing.savedURL ?? backing.temporaryURL {
+                do { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+                catch { NSApp.presentError(error); return }
+            }
+            self?.dismiss(panel, remember: false)
         }
-        menu.addItem(PropertyMenuItem(title: "Share…") { [weak card, weak imageView] in
+        menu.addItem(.separator())
+        row("Share…") { [weak card, weak imageView] in
             guard let card, let image = imageView?.source else { return }
-            let mediaURL = backing.mediaURL
-            if let mediaURL, !FileManager.default.fileExists(atPath: mediaURL.path) {
-                NSApp.presentError(CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: mediaURL]))
-                return
-            }
-            let payload: Any = mediaURL.map { $0 as Any } ?? Images.appKit(image)
-            NSSharingServicePicker(items: [payload]).show(relativeTo: card.bounds, of: card, preferredEdge: .minY)
-        })
+            let payload: Any = backing.mediaURL.map { $0 as Any } ?? Images.appKit(image)
+            let picker = NSSharingServicePicker(items: [payload])
+            card.sharingPicker = picker
+            picker.show(relativeTo: card.bounds, of: card, preferredEdge: .minX)
+        }
         menu.addItem(.separator())
-        menu.addItem(PropertyMenuItem(title: "Save", run: saveImage))
-        menu.addItem(PropertyMenuItem(title: "Save all…") { [weak self] in self?.chooseExportFolder(exportFolder) })
-        menu.addItem(.separator())
-        menu.addItem(PropertyMenuItem(title: "Hide stack") { [weak self] in self?.hide() })
-        menu.addItem(PropertyMenuItem(title: "Close all") { [weak self] in self?.dismiss() })
-        menu.addItem(PropertyMenuItem(title: "Close") { [weak self, weak panel] in
-            if let panel { self?.dismiss(panel) }
-        })
+        row("Save all…") { [weak self] in self?.chooseExportFolder(exportFolder) }
+        row("Close all") { [weak self] in self?.dismiss() }
+        row("Temporarily hide") { [weak self] in self?.hide() }
+        row("Close", "w", run: closeCard)
         card.menu = menu
-        imageView.menu = menu
+        card.keyActions = ["⌘c": copyImage,
+                           "⌘s": saveImage, "⌘w": closeCard, "\u{1b}": closeCard]
+        if mediaURL == nil || media != nil { card.keyActions["⌘e"] = editImage }
+        if mediaURL == nil {
+            card.keyActions.merge(["e": editImage, "p": pinImage, "o": recognizeImage, "b": background]) { _, new in new }
+        }
         card.onHover = { [weak self, weak panel, weak imageView] hovered in
             imageView?.setFrosted(hovered)
             if present, let panel { self?.scheduleTimeout(panel, hovering: hovered) }
@@ -287,6 +340,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.invalidateShadow()
         let screens = displayFrames()
         let frame = preferences.followPointerDisplay == false ? screens.fixed : screens.active
+        card.screenFrame = frame
         let onTimeout: () -> Void
         switch preferences.timeoutAction ?? .close {
         case .close: onTimeout = {}
@@ -365,7 +419,8 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         card.timeout?.cancel()
         if remember { closed = card.reopen }
         panel.delegate = nil
-        (panel as? QuickAccessPanel)?.releaseActions()
+        panel.initialFirstResponder = nil
+        panel.makeFirstResponder(nil)
         (panel.contentView as? QuickAccessCard)?.releaseImage()
         panel.contentView = nil
         positionCards()
@@ -431,39 +486,111 @@ final class QuickAccess: NSObject, NSWindowDelegate {
 }
 
 private final class QuickAccessPanel: NSPanel {
-    var copyCapture: (() -> Void)?
-    var editCapture: (() -> Void)?
-    var closeCapture: (() -> Void)?
-
     override var canBecomeKey: Bool { true }
 
-    func releaseActions() {
-        copyCapture = nil
-        editCapture = nil
-        closeCapture = nil
+    override func keyDown(with event: NSEvent) {
+        if (contentView as? QuickAccessCard)?.performKey(event) != true { super.keyDown(with: event) }
+    }
+}
+
+@MainActor
+class ContextSurface: NSView {
+    var presentContextMenu: (NSMenu, NSEvent, NSView) -> Void = NSMenu.popUpContextMenu(_:with:for:)
+    var edit: (() -> Void)?
+    let click = CaptureClick()
+    override var acceptsFirstResponder: Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func menu(for event: NSEvent) -> NSMenu? { menu }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let window, let menu = menu(for: event) else { return }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(self)
+        presentContextMenu(menu, contextEvent(event, menu: menu, window: window), self)
+    }
+
+    func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent { event }
+
+    override func mouseDown(with event: NSEvent) { click.begin(event) }
+    override func mouseDragged(with event: NSEvent) { _ = click.dragged(event) }
+    override func mouseUp(with event: NSEvent) {
+        if click.end(event) { edit?() }
+    }
+}
+
+@MainActor
+final class CaptureClick {
+    private var down: NSEvent?
+
+    func begin(_ event: NSEvent) { down = event }
+
+    func dragged(_ event: NSEvent) -> Bool {
+        guard let down else { return false }
+        let a = down.locationInWindow, b = event.locationInWindow
+        guard abs(a.x - b.x) >= 4 || abs(a.y - b.y) >= 4 else { return false }
+        self.down = nil
+        return true
+    }
+
+    func end(_ event: NSEvent) -> Bool {
+        _ = dragged(event)
+        defer { down = nil }
+        return down?.clickCount == 2
+    }
+}
+
+final class ContextChromeButton: ChromeButton {
+    weak var contextOwner: ContextSurface?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func rightMouseDown(with event: NSEvent) { contextOwner?.rightMouseDown(with: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { contextOwner?.menu(for: event) }
+}
+
+final class QuickAccessTint: NSView {
+    weak var contextOwner: ContextSurface?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func rightMouseDown(with event: NSEvent) { contextOwner?.rightMouseDown(with: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { contextOwner?.menu(for: event) }
+}
+
+final class QuickAccessCard: ContextSurface {
+    var sharingPicker: NSSharingServicePicker?
+    var keyActions: [String: () -> Void] = [:]
+    var screenFrame = CGRect.zero
+
+    static func menuOrigin(card: CGRect, menu: CGSize, screen: CGRect) -> CGPoint {
+        let left = card.minX - 8 - menu.width
+        let x = left >= screen.minX ? left : card.maxX + 8
+        return CGPoint(x: min(max(screen.minX, screen.maxX - menu.width), max(x, screen.minX)),
+                       y: min(max(screen.minY, screen.maxY - menu.height), max(card.minY, screen.minY)))
+    }
+
+    override func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent {
+        let visible = window.screen?.visibleFrame ?? screenFrame
+        guard !visible.isEmpty else { return event }
+        let size = menu.size
+        let origin = Self.menuOrigin(card: window.frame, menu: size, screen: visible)
+        let location = window.convertPoint(fromScreen: CGPoint(x: origin.x, y: origin.y + size.height))
+        return NSEvent.mouseEvent(with: .rightMouseDown, location: location, modifierFlags: [],
+                                  timestamp: event.timestamp, windowNumber: window.windowNumber,
+                                  context: nil, eventNumber: event.eventNumber, clickCount: 1, pressure: 1) ?? event
     }
 
     override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if modifiers == .command {
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "c": copyCapture?(); return
-            case "e": editCapture?(); return
-            default: break
-            }
-        } else if modifiers.isEmpty, event.keyCode == 53 {
-            closeCapture?()
-            return
-        }
-        super.keyDown(with: event)
+        if !performKey(event) { super.keyDown(with: event) }
     }
-}
 
-private final class QuickAccessTint: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
+    func performKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let key = event.keyCode == 53 ? "\u{1b}" : event.charactersIgnoringModifiers?.lowercased() ?? ""
+        guard flags.isEmpty || flags == .command,
+              let action = keyActions[(flags == .command ? "⌘" : "") + key] else { return false }
+        action()
+        return true
+    }
 
-private final class QuickAccessCard: NSView {
     var hoverViews: [NSView] = []
     private lazy var countLabel = ShippedChrome.label("", size: 11, weight: .semibold)
 
@@ -508,6 +635,9 @@ private final class QuickAccessCard: NSView {
     override func mouseExited(with event: NSEvent) { setHovered(false) }
     func releaseImage() {
         onHover = nil
+        edit = nil
+        keyActions.removeAll()
+        sharingPicker = nil
         menu = nil
         for view in subviews {
             (view as? PromiseThumbnail)?.releaseImage()
@@ -517,8 +647,8 @@ private final class QuickAccessCard: NSView {
         layer?.contents = nil
     }
 
-    func setHovered(_ value: Bool) {
-        let visible = value || showControls
+    func setHovered(_ value: Bool, useForcedControls: Bool = true) {
+        let visible = value || (useForcedControls && showControls)
         hoverViews.forEach { $0.isHidden = !visible }
         onHover?(visible)
     }
@@ -553,8 +683,21 @@ final class ImageFilePromise: NSObject, NSFilePromiseProviderDelegate {
     }
 }
 
-private final class PromiseThumbnail: NSImageView, NSDraggingSource {
+final class PromiseThumbnail: NSImageView, NSDraggingSource {
     override var needsPanelToBecomeKey: Bool { true }
+    weak var contextOwner: ContextSurface?
+    var click = CaptureClick()
+    var edit: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func rightMouseDown(with event: NSEvent) { contextOwner?.rightMouseDown(with: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { contextOwner?.menu(for: event) }
+    override func mouseDown(with event: NSEvent) {
+        if let contextOwner { window?.makeFirstResponder(contextOwner) }
+        click.begin(event)
+    }
+    override func mouseUp(with event: NSEvent) {
+        if click.end(event) { edit?() }
+    }
     private(set) var source: CGImage?
     private let previewSize: CGSize
     private var mediaURL: URL?
@@ -631,7 +774,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let source else { return }
+        guard click.dragged(event), let source else { return }
         let writer: NSPasteboardWriting = mediaURL.map { $0 as NSURL } ?? ImageFilePromise.make(source)
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
@@ -683,7 +826,7 @@ final class Pins: NSObject, NSWindowDelegate {
         panel.title = "Pinned Capture"
         panel.delegate = self
         panel.hasShadow = shadow
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false
         let pin = PinSurface(size: size, image: image, rounded: rounded)
         pin.layer?.borderWidth = border ? 1 : 0
         pin.layer?.borderColor = ShippedChrome.line.cgColor
@@ -697,15 +840,15 @@ final class Pins: NSObject, NSWindowDelegate {
         }
         pin.reset = { [weak panel] in
             panel?.resizeSurface(to: size)
-            panel?.alphaValue = 1
+            (panel?.contentView as? PinSurface)?.restoreOpacity()
             panel?.constrainToVisibleDisplay()
         }
         pin.edit = edit
         pin.copy = copy
         pin.save = save
-        pin.lock = { [weak panel] in
-            panel?.ignoresMouseEvents = true
-            panel?.isMovable = false
+        pin.lock = { [weak pin] in
+            guard let pin else { return }
+            pin.locked.toggle()
         }
         pin.close = { [weak panel] in panel?.close() }
         pin.installToolbar()
@@ -727,7 +870,7 @@ final class Pins: NSObject, NSWindowDelegate {
     }
 
     func unlock() {
-        for panel in panels { panel.ignoresMouseEvents = false; panel.isMovable = true }
+        for panel in panels { (panel.contentView as? PinSurface)?.locked = false }
     }
 
     func closeAll() {
@@ -745,23 +888,52 @@ final class Pins: NSObject, NSWindowDelegate {
     }
 }
 
-private final class PinSurface: NSView {
+final class PinSurface: ContextSurface {
     var changeScale: ((CGFloat) -> Void)?
     var reset: (() -> Void)?
-    var edit: (() -> Void)?
     var copy: (() -> Void)?
     var save: (() -> Void)?
     var lock: (() -> Void)?
     var close: (() -> Void)?
     private let toolbar = ShippedChrome.surface(ShippedChrome.color(0xF5262628), radius: 12, border: ShippedChrome.line)
     private var tracking: NSTrackingArea?
-    override var acceptsFirstResponder: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { true }
+    var locked = false {
+        didSet {
+            window?.alphaValue = locked ? max(0.1, opacity * 0.85) : opacity
+            window?.ignoresMouseEvents = locked
+            window?.isMovable = !locked
+        }
+    }
+    private var opacity: CGFloat = 1
+    private var dragOrigin: CGPoint?
+    private var dragging = false
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        dragOrigin = window?.convertPoint(toScreen: event.locationInWindow)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !locked, let window, let dragOrigin else { return }
+        dragging = click.dragged(event) || dragging
+        guard dragging else { return }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        window.setFrameOrigin(CGPoint(x: window.frame.minX + point.x - dragOrigin.x,
+                                      y: window.frame.minY + point.y - dragOrigin.y))
+        self.dragOrigin = point
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        dragOrigin = nil
+        dragging = false
+    }
 
     init(size: CGSize, image: CGImage, rounded: Bool) {
         super.init(frame: CGRect(origin: .zero, size: size))
         ShippedChrome.clipCorners(of: self, radius: rounded ? 7 : 0)
-        let thumbnail = NSImageView(image: Images.appKit(image))
+        let thumbnail = PinThumbnail(image: Images.appKit(image))
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.frame = bounds
         thumbnail.autoresizingMask = [.width, .height]
@@ -769,6 +941,20 @@ private final class PinSurface: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func restoreOpacity() {
+        opacity = 1
+        window?.alphaValue = locked ? 0.85 : 1
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let lockItem = menu?.items.first { $0.keyEquivalent == "l" }
+        lockItem?.title = locked ? "Unlock" : "Lock"
+        lockItem?.state = locked ? .on : .off
+        return menu
+    }
+
+    override func rightMouseDown(with event: NSEvent) { super.rightMouseDown(with: event) }
 
     func installToolbar() {
         toolbar.frame = CGRect(x: bounds.midX - 91, y: max(0, bounds.maxY - 40), width: 182, height: 34)
@@ -783,11 +969,14 @@ private final class PinSurface: NSView {
         ]
         let menu = NSMenu()
         for (index, entry) in entries.enumerated() {
-            let button = ChromeButton(entry.0, glyph: entry.1, width: 32, height: 28, glyphOnly: true, run: entry.2)
+            let button = ContextChromeButton(entry.0, glyph: entry.1, width: 32, height: 28, glyphOnly: true, run: entry.2)
+            button.contextOwner = self
             button.frame.origin = CGPoint(x: 7 + CGFloat(index) * 34, y: 3)
             toolbar.addSubview(button)
             if index == 4 { menu.addItem(.separator()) }
-            menu.addItem(PropertyMenuItem(title: entry.0, run: entry.2))
+            let item = PropertyMenuItem(title: entry.0 == "Save" ? "Save…" : entry.0, run: entry.2)
+            if entry.0 == "Lock" { item.keyEquivalent = "l" }
+            menu.addItem(item)
         }
         addSubview(toolbar)
         self.menu = menu
@@ -800,14 +989,17 @@ private final class PinSurface: NSView {
         addTrackingArea(area)
         tracking = area
     }
-    override func mouseEntered(with event: NSEvent) { toolbar.isHidden = false }
-    override func mouseExited(with event: NSEvent) { toolbar.isHidden = true }
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    func setHovered(_ hovered: Bool) { toolbar.isHidden = !hovered }
     override func scrollWheel(with event: NSEvent) {
+        guard !locked else { return }
         let amount = min(12, max(-12, event.scrollingDeltaY))
         if event.modifierFlags.intersection([.command, .control]).isEmpty {
             changeScale?(exp(amount * 0.035))
         } else if let window {
-            window.alphaValue = min(1, max(0.15, window.alphaValue + amount * 0.015))
+            opacity = min(1, max(0.15, opacity + amount * 0.015))
+            window.alphaValue = opacity
         }
     }
 
@@ -817,10 +1009,10 @@ private final class PinSurface: NSView {
         if event.modifierFlags.intersection([.command, .control]).isEmpty {
             switch event.keyCode {
             case 53: close?()
-            case 123: window?.setFrameOrigin(CGPoint(x: origin.x - distance, y: origin.y))
-            case 124: window?.setFrameOrigin(CGPoint(x: origin.x + distance, y: origin.y))
-            case 125: window?.setFrameOrigin(CGPoint(x: origin.x, y: origin.y - distance))
-            case 126: window?.setFrameOrigin(CGPoint(x: origin.x, y: origin.y + distance))
+            case 123 where !locked: window?.setFrameOrigin(CGPoint(x: origin.x - distance, y: origin.y))
+            case 124 where !locked: window?.setFrameOrigin(CGPoint(x: origin.x + distance, y: origin.y))
+            case 125 where !locked: window?.setFrameOrigin(CGPoint(x: origin.x, y: origin.y - distance))
+            case 126 where !locked: window?.setFrameOrigin(CGPoint(x: origin.x, y: origin.y + distance))
             default: super.keyDown(with: event)
             }
         } else {
@@ -833,4 +1025,8 @@ private final class PinSurface: NSView {
             }
         }
     }
+}
+
+private final class PinThumbnail: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
