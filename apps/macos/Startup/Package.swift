@@ -6,6 +6,6 @@ let package = Package(
     platforms: [.macOS("15.0")],
     products: [.library(name: "WinShotStartup", type: .dynamic, targets: ["WinShotStartup"])],
     targets: [
-        .target(name: "WinShotStartup", swiftSettings: [.unsafeFlags(["-Osize", "-Xfrontend", "-disable-reflection-metadata"], .when(configuration: .release))])
+        .target(name: "WinShotStartup", swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))])
     ]
 )

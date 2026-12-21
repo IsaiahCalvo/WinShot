@@ -4574,6 +4574,10 @@ extension ContractParityTests {
         let mark = Mark(fields: ["type": "rectangle", "rect": [50, 28, 32, 20], "thickness": 4,
                                  "color": "#0000FF"])
         let view = canvas(Project(source: source, marks: [mark]))
+        let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
         view.currentTool = .rectangle
         view.snaps = true
         let start = CGPoint(x: 3, y: 81), end = CGPoint(x: 97, y: 49)
@@ -4583,10 +4587,18 @@ extension ContractParityTests {
         view.mouseDragged(with: try mouse(view, .leftMouseDragged, end))
         XCTAssertEqual(view.snapGuides.x, 100)
         XCTAssertEqual(view.snapGuides.y, mark.bounds.maxY)
+        let guideStrip = CGRect(x: 194, y: 206, width: 5, height: 25)
+        func pixels() throws -> Data {
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: guideStrip))
+            view.cacheDisplay(in: guideStrip, to: image)
+            return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        }
+        let guided = try pixels()
         view.snaps = false
         XCTAssertNil(view.snapGuides.x)
         XCTAssertNil(view.snapGuides.y)
         view.mouseDragged(with: try mouse(view, .leftMouseDragged, end))
+        XCTAssertNotEqual(try pixels(), guided)
         view.mouseUp(with: try mouse(view, .leftMouseUp, end))
         XCTAssertEqual(view.project.marks.last?.rect?.maxX, 97)
     }
@@ -4606,12 +4618,120 @@ extension ContractParityTests {
         XCTAssertEqual(view.selectionBounds.minX, before.minX, accuracy: 0.1)
         XCTAssertEqual(view.selectionBounds.minY, before.minY, accuracy: 0.1)
         XCTAssertEqual(view.selectionBounds.width / view.selectionBounds.height, before.width / before.height, accuracy: 0.01)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 88, 40), "#505050")
         let moved = CGPoint(x: view.selectionBounds.maxX, y: view.selectionBounds.maxY)
         try drag(view, moved, CGPoint(x: before.minX - 8, y: before.minY - 9))
         XCTAssertEqual(view.selectionBounds.minX, before.minX, accuracy: 0.1)
         XCTAssertGreaterThan(view.selectionBounds.width, 0)
         XCTAssertGreaterThan(view.selectionBounds.height, 0)
+        XCTAssertEqual(hex(try Renderer.flattened(view.project), 88, 40), "#FFFFFF")
         view.undoChange()
         XCTAssertEqual(view.selectionBounds.width, before.width * 1.25, accuracy: 0.1)
+    }
+}
+
+extension ContractParityTests {
+    @MainActor
+    private func handleModal(_ receive: @escaping (NSWindow) -> Bool, action: () throws -> Void) rethrows {
+        let timer = Timer(timeInterval: 0.05, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let modal = NSApp.modalWindow else { return }
+                if receive(modal) { timer.invalidate() }
+            }
+        }
+        let timeout = Timer(timeInterval: 3, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.stopModal(withCode: .cancel) }
+        }
+        RunLoop.current.add(timer, forMode: .modalPanel)
+        RunLoop.current.add(timeout, forMode: .modalPanel)
+        defer { timer.invalidate(); timeout.invalidate() }
+        try action()
+    }
+
+    @MainActor
+    func testQuickAccessNativeResizeAndBackdropReturnTheEditedCapture() throws {
+        _ = NSApplication.shared
+        let source = try solid(85, width: 60, height: 30)
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.quickAccess = QuickAccessPreferences(timeout: 0)
+        try store.write(settings, as: "settings.json")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+        app.deliver(source, actions: [.thumbnail])
+        let card = try XCTUnwrap(newVisibleWindows(since: baseline).first?.contentView)
+        var resized = false
+        try handleModal({ modal in
+            guard let content = modal.contentView,
+                  let width = self.views(content, NSTextField.self).first(where: { $0.isEditable && $0.stringValue == "60" })
+            else { return false }
+            width.integerValue = 36
+            resized = true
+            NSApp.stopModal(withCode: .alertFirstButtonReturn)
+            return true
+        }, action: { try invoke("Resize…", in: card.menu) })
+        XCTAssertTrue(resized)
+        try press("Copy", in: card)
+        let resizedImage = try XCTUnwrap(Images.clipboard(from: board))
+        XCTAssertEqual(resizedImage.width, 36)
+        XCTAssertEqual(resizedImage.height, 18)
+
+        var applied = false
+        try handleModal({ modal in
+            guard let content = modal.contentView,
+                  let apply = self.views(content, ChromeButton.self).first(where: { $0.title == "Apply" })
+            else { return false }
+            applied = true
+            apply.performClick(nil)
+            return true
+        }, action: { try invoke("Add backdrop…", in: card.menu) })
+        XCTAssertTrue(applied)
+        try press("Copy", in: card)
+        let result = try XCTUnwrap(Images.clipboard(from: board))
+        XCTAssertEqual(result.width, 132)
+        XCTAssertEqual(result.height, 114)
+        XCTAssertEqual(hex(result, 65, 56), "#555555")
+        XCTAssertNotEqual(hex(result, 5, 5), "#555555")
+    }
+
+    @MainActor
+    func testNativeOpenReportsUnsupportedImageWithoutOpeningAnEditor() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let unknown = folder.appendingPathComponent("Invalid.png")
+        try Data("This is not an image.".utf8).write(to: unknown)
+        let store = LocalStore(directory: folder)
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let seen = Set(NSApp.windows.map(ObjectIdentifier.init))
+        var errorShown = false
+        handleModal({ modal in
+            guard let content = modal.contentView else { return false }
+            errorShown = self.views(content, NSTextField.self).contains { $0.stringValue.contains("Could not read this image") }
+            NSApp.stopModal(withCode: .cancel)
+            return true
+        }, action: { app.application(NSApp, open: [unknown]) })
+        XCTAssertTrue(errorShown)
+        XCTAssertTrue(newVisibleWindows(since: seen).isEmpty)
+    }
+
+    func testDestinationUsesUserPicturesByDefaultAndRejectsAFileAsFolder() throws {
+        let pictures = try XCTUnwrap(FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first)
+        XCTAssertEqual(Settings().saveFolder, pictures)
+        let folder = try scratch()
+        let target = folder.appendingPathComponent("New destination")
+        let store = LocalStore(directory: folder)
+        var settings = Settings()
+        settings.saveFolder = target
+        try store.write(settings, as: "settings.json")
+        let reopened = store.load("settings.json", fallback: Settings())
+        let capture = try store.saveCapture(Data([11]), in: reopened.saveFolder, name: "Capture", extension: "png")
+        XCTAssertEqual(capture.deletingLastPathComponent().standardizedFileURL.path, target.standardizedFileURL.path)
+        XCTAssertEqual(try Data(contentsOf: capture), Data([11]))
+        XCTAssertThrowsError(try store.saveCapture(Data([12]), in: capture, name: "Another", extension: "png"))
+        XCTAssertEqual(try Data(contentsOf: capture), Data([11]))
     }
 }

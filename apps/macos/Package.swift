@@ -23,12 +23,12 @@ let package = Package(
         ),
         .target(name: "WinShotLegacyArchive", linkerSettings: [.linkedLibrary("archive")]),
         .executableTarget(name: "WinShotShell", dependencies: [startup],
-                          swiftSettings: [.unsafeFlags(["-Osize", "-Xfrontend", "-disable-reflection-metadata"], .when(configuration: .release))],
+                          swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-dead_strip"], .when(configuration: .release))]),
         .target(
             name: "WinShotX",
             dependencies: ["WinShotCoreBridge", "WinShotLegacyArchive", startup],
-            swiftSettings: [.unsafeFlags(["-Osize", "-Xfrontend", "-disable-reflection-metadata"], .when(configuration: .release))],
+            swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
             linkerSettings: [.unsafeFlags([
                 "-Xlinker", "-dead_strip",
                 // The shell loads only these entry points from the feature library.
