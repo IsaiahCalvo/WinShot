@@ -181,16 +181,16 @@ Image SettingsPixels(Dialog& d) {
                 else text(L"Always saves",rect(746,y-12,120,24),middle.Get(),ui::Muted);
             }
         } else if (d.page==Shortcuts) {
-            constexpr unsigned order[]{0,1,7,5,6,9,2,3,4,8,10};
+            constexpr unsigned order[]{0,1,7,5,6,9,2,3,4,8,10,11,12};
             constexpr PCWSTR titles[]{L"Capture",L"Recording",L"Tools"};
-            constexpr float tops[]{116,392,494}, bottoms[]{380,482,684};
+            constexpr float tops[]{116,350,436}, bottoms[]{338,424,656};
             unsigned occurrence{};
             for (unsigned group=0;group<3;++group) {
                 card(tops[group],bottoms[group],titles[group]);
-                const auto count=group==0 ? 6u : group==1 ? 1u : 4u;
+                const auto count=group==0 ? 6u : group==1 ? 1u : 6u;
                 for (unsigned j=0;j<count;++j) {
                     const auto i=order[occurrence++];
-                    const auto y=tops[group]+56+float(j)*35;
+                    const auto y=tops[group]+56+float(j)*29;
                     const auto area=rect(584,y-14,229,28);
                     text(Fields[i],rect(252,y-14,269,28));
                     const bool conflict=d.Conflict(i);
@@ -217,7 +217,7 @@ Image SettingsPixels(Dialog& d) {
                 }
             }
         } else if (d.page==QuickAccessPage) {
-            card(116,513,L"Card position and size",L"Click a corner on the display or use the buttons.");
+            card(116,552,L"Card position and size",L"Click a corner on the display or use the buttons.");
             const auto monitor=rect(254,193,272,170);
             g.Round(monitor,12,ui::Color(0x14171D));
             ui::Outline(g,monitor,12,ui::Color(0x656A76));
@@ -256,10 +256,11 @@ Image SettingsPixels(Dialog& d) {
             row(L"Auto-dismiss the card",450,v.quickDismiss!=0,[&v]{v.quickDismiss^=1;});
             choices(L"Dismiss after",488,580,72,v.quickDismissSeconds,{L"3 sec",L"5 sec",L"8 sec",L"15 sec"},
                 {3,5,8,15});
-            card(529,654,L"Capture history");
-            row(L"Keep capture history",573,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
-            line(594);
-            choices(L"History retention",622,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
+            row(L"Save images directly to the capture folder",526,v.quickSaveImmediately!=0,[&v]{v.quickSaveImmediately^=1;});
+            card(552,654,L"Capture history");
+            row(L"Keep capture history",599,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
+            line(618);
+            choices(L"History retention",638,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
         } else if (d.page==RecordingPage) {
             card(116,283,L"Video");
             const auto badge=rect(689,128,195,29);
@@ -416,6 +417,7 @@ Image SettingsPixels(Dialog& d) {
             case QuickAccessPage:
                 v.quickCorner=defaults.quickCorner; v.quickScale=defaults.quickScale; v.quickDismiss=defaults.quickDismiss;
                 v.quickDismissSeconds=defaults.quickDismissSeconds;
+                v.quickSaveImmediately=defaults.quickSaveImmediately;
                 break;
             case RecordingPage:
                 v.recordingInputs=defaults.recordingInputs; v.cameraCorner=defaults.cameraCorner;

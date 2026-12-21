@@ -2246,6 +2246,47 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
 }
 void Edit(Image image) { OpenEditor(std::move(image),false,true,Settings().editorTopmost!=0); }
 void Pin(Image image) { OpenEditor(std::move(image), true); }
+static std::vector<HWND> PinWindows() {
+    std::vector<HWND> windows;
+    EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM argument)->BOOL {
+        wchar_t name[64]{};
+        if (!GetClassNameW(window,name,int(std::size(name))) || wcscmp(name,EditorClass)) return TRUE;
+        const auto editor=reinterpret_cast<const Editor*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+        if (editor && editor->pinned) reinterpret_cast<std::vector<HWND>*>(argument)->push_back(window);
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&windows));
+    return windows;
+}
+void TogglePins() {
+    const auto windows=PinWindows();
+    const bool visible=std::any_of(windows.begin(),windows.end(),[](HWND window) { return IsWindowVisible(window); });
+    for (const auto window : windows) ShowWindow(window,visible ? SW_HIDE : SW_SHOWNOACTIVATE);
+}
+void ClosePins() {
+    for (const auto window : PinWindows()) DestroyWindow(window);
+}
+void TestPinnedImage(const Image& image) {
+    const auto windows=PinWindows();
+    struct Cleanup { ~Cleanup() { ClosePins(); } } cleanup;
+    if (windows.size()!=1 || !IsWindowVisible(windows.front()) ||
+        !(GetWindowLongPtrW(windows.front(),GWL_EXSTYLE)&WS_EX_TOPMOST)) Check(E_FAIL);
+    const auto editor=reinterpret_cast<const Editor*>(GetWindowLongPtrW(windows.front(),GWLP_USERDATA));
+    if (editor->image.width!=image.width || editor->image.height!=image.height ||
+        editor->image.pixels!=image.pixels) Check(E_FAIL);
+}
+void TestPinVisibility() {
+    const Image image{2,1,{3,10,20,255,4,12,25,255}};
+    struct Cleanup { ~Cleanup() { ClosePins(); } } cleanup;
+    const auto a=OpenEditor(image,true,true)->window;
+    const auto b=OpenEditor(image,true,true)->window;
+    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(E_FAIL);
+    TogglePins();
+    if (IsWindowVisible(a) || IsWindowVisible(b) || !IsWindow(a) || !IsWindow(b)) Check(E_FAIL);
+    TogglePins();
+    if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(E_FAIL);
+    ClosePins();
+    if (IsWindow(a) || IsWindow(b) || !PinWindows().empty()) Check(E_FAIL);
+}
 HWND PinScreenshot(const Image& image,bool enabled,bool show) {
     return enabled ? OpenEditor(image,true,show)->window : nullptr;
 }
@@ -2472,7 +2513,8 @@ void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
     Editor editor(std::move(input));
     editor.Device(device);
     Document fixture;
-    fixture.marks = {{Text, {{20,20},{400,68}}, L"WINSHOT NATIVE TEST", 0, {}, 0, 0, 28},
+    constexpr PCWSTR url=L"https://example.com";
+    fixture.marks = {{Text, {{20,20},{400,68}}, control==99 ? url : L"WINSHOT NATIVE TEST", 0, {}, 0, 0, 28},
         {Text, {{20,92},{400,140}}, L"READ THE SECOND LINE", 0, {}, 0, 0, 28}};
     editor.Save(std::move(fixture));
     auto oriented = editor.Flatten();
@@ -2486,7 +2528,17 @@ void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
         settings.ocrLanguage=english==languages.end() ? languages.front() : *english;
         constexpr auto lines=L"WINSHOT NATIVE TEST\nREAD THE SECOND LINE";
         constexpr auto joined=L"WINSHOT NATIVE TEST READ THE SECOND LINE";
-        if (control==39) {
+        if (control==99) {
+            for (const auto enabled : {0u,1u}) {
+                settings.ocrDetectLinks=enabled;
+                WriteSettingsFile(path,settings);
+                const auto reopened=ReadSettingsFile(path);
+                if (reopened.ocrDetectLinks!=enabled) Check(E_FAIL);
+                const auto text=Recognize(oriented,reopened.ocrLanguage);
+                if (!text.starts_with(url)) Check(E_FAIL);
+                TestOcrLinkMenu(text,reopened.ocrDetectLinks!=0,url);
+            }
+        } else if (control==39) {
             for (const auto join : {0u,1u}) {
                 settings.ocrJoin=join;
                 WriteSettingsFile(path,settings);

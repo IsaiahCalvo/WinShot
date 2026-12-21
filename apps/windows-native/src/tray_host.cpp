@@ -56,10 +56,12 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::All,L"All-in-one\u2026", '7'}, {Action::Window,L"Capture window", '8'},
     {Action::History,L"History\u2026", 0}, {Action::Previous,L"Capture previous region",0},
     {Action::Measure,L"Measure screen",0},
-    {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0}};
+    {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0},
+    {Action::TogglePins,L"Toggle pin visibility",0}, {Action::ClosePins,L"Close all pins",0}};
 
 constexpr UINT MenuTitle=40;
-constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,12,0,13};
+constexpr UINT MenuOrder[]{1,8,2,7,5,10,0,3,4,6,0,9,11,14,15,12,0,13};
+constexpr UINT CommandFromShortcut(UINT index) { return index<11 ? index : index+2; }
 struct UserAcl {
     std::wstring sid;
     SECURITY_ATTRIBUTES attributes{sizeof(attributes)};
@@ -198,7 +200,8 @@ struct Tray {
         return failed;
     }
     Action HotkeyAction(WPARAM id) const {
-        return id>0 && id<=options.shortcuts.size() && hotkeys[id-1] ? Commands[id-1].action : Action::None;
+        return id>0 && id<=options.shortcuts.size() && hotkeys[id-1] ?
+            Commands[CommandFromShortcut(UINT(id-1))].action : Action::None;
     }
     void Error(const wchar_t* message) {
         if (!iconAdded) { pendingError = message; return; }
@@ -214,6 +217,8 @@ struct Tray {
         const auto action=command.action;
         if (action == Action::Exit) { quit = true; PostQuitMessage(0); return; }
         if (action == Action::None || busy || probe) return;
+        if (action == Action::TogglePins) { TogglePins(); return; }
+        if (action == Action::ClosePins) { ClosePins(); return; }
         if (command.delay) {
             const auto id = ++nextTimer;
             const auto milliseconds = command.delay * 1000u;
@@ -373,8 +378,8 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (message == TrayActionMessage) { tray->Dispatch(static_cast<Action>(wp)); return 0; }
-    if (message == WM_HOTKEY && wp > 0 && wp <= std::size(Commands)) {
-        tray->Dispatch(Commands[wp - 1].action);
+    if (message == WM_HOTKEY) {
+        tray->Dispatch(tray->HotkeyAction(wp));
         return 0;
     }
     if (message==WM_MEASUREITEM) {
@@ -400,8 +405,9 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             } else if (item.itemID>0 && item.itemID<=std::size(Commands)) {
                 const auto index=item.itemID-1;
                 DrawTextW(dc,Commands[index].label,-1,&box,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
-                if (tray->hotkeys[index]) {
-                    const auto hotkey=ShortcutText(tray->options.shortcuts[index]);
+                const auto shortcut=index<11 ? index : index>=13 ? index-2 : UINT_MAX;
+                if (shortcut<tray->options.shortcuts.size() && tray->hotkeys[shortcut]) {
+                    const auto hotkey=ShortcutText(tray->options.shortcuts[shortcut]);
                     SetTextColor(dc,RGB(200,200,202));
                     DrawTextW(dc,hotkey.c_str(),-1,&box,DT_VCENTER|DT_SINGLELINE|DT_RIGHT|DT_NOPREFIX);
                 }
@@ -523,7 +529,7 @@ void TestShortcutBinding(PCWSTR base,UINT index,Action expected) {
     struct Delete { PCWSTR path; ~Delete() { DeleteFileW(path); } } remove{path.c_str()};
     auto settings=DefaultSettings();
     settings.shortcuts.fill({});
-    const Shortcut shortcut{MOD_CONTROL|MOD_ALT|MOD_SHIFT,VK_F13+index};
+    const Shortcut shortcut{MOD_CONTROL|MOD_ALT|MOD_SHIFT,index<11 ? VK_F13+index : VK_F1+index-11};
     settings.shortcuts[index]=shortcut;
     WriteSettingsFile(path,settings);
     Tray tray;

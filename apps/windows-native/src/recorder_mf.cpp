@@ -1088,13 +1088,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         }
         else output.Commit(path);
         RememberLocalFile(path);
-        const auto& actions=Settings().recording;
-        if (actions[1]) CopyFileList(owner,{path});
-        if (actions[0]) {
-            auto preview=VideoFrame(hud.gif ? output.temporary.c_str() : path,0);
-            RecordingCard(std::move(preview),path);
-        }
-        if (actions[3]) EditMediaFile(path,false);
+        FinishRecording(owner,path,hud.gif ? output.temporary.c_str() : path);
     }
     } while (hud.restart && !hud.closed);
 }

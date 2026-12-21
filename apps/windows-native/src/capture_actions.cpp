@@ -3,8 +3,11 @@
 #include "layered_ui.hpp"
 #include <d2d1effects.h>
 #include "settings.hpp"
+#include "media_files.hpp"
 #include <windowsx.h>
 #include <commdlg.h>
+#include <roapi.h>
+#include <shellapi.h>
 #include <dwmapi.h>
 #include <wincodec.h>
 #include <algorithm>
@@ -28,6 +31,9 @@ std::array<std::wstring, 4> ColorRows(const Image& image) {
 namespace {
 constexpr wchar_t CardClass[] = L"WinShotX.Native.CaptureCard";
 constexpr UINT EditId = 10, CopyId = 11, PinId = 12, SaveId = 13, ColorId = 20;
+constexpr UINT SaveAsId = 14;
+void SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook=nullptr);
+void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook);
 
 HWND Control(HWND parent, PCWSTR kind, PCWSTR label, DWORD style, int x, int y, int w, int h, UINT id) {
     auto control = CreateWindowExW(0, kind, label, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
@@ -280,7 +286,8 @@ struct Card {
         else if (id == EditId) { Edit(image); DestroyWindow(window); }
         else if (id == CopyId) { CopyImage(window, image); DestroyWindow(window); }
         else if (id == PinId) { Pin(image); DestroyWindow(window); }
-        else if (id == SaveId) SaveFlatImage(window, image);
+        else if (id == SaveId) SaveCardImage(window,image);
+        else if (id == SaveAsId) SaveFlatImage(window,image);
         else if (id == OcrId) {
             if (!CopyOcrCapture(window,image)) MessageBoxW(window,L"No text found in this capture.",L"WinShot X",MB_OK);
         } else if (id >= ColorId && id < ColorId+4) CopyText(window, ColorRows(image)[id-ColorId]);
@@ -419,7 +426,9 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                     AppendMenuW(menu,MF_STRING,OcrId,L"Extract text");
                 } else AppendMenuW(menu,MF_STRING,CopyId,L"Copy file");
                 AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-                AppendMenuW(menu,MF_STRING,SaveId,L"Save as\u2026");
+                if (card->recording.empty() && Settings().quickSaveImmediately && !Settings().folder.empty())
+                    AppendMenuW(menu,MF_STRING,SaveId,L"Save to capture folder");
+                AppendMenuW(menu,MF_STRING,card->recording.empty() ? SaveAsId : SaveId,L"Save as\u2026");
                 AppendMenuW(menu,MF_STRING,CloseId,L"Close");
                 POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
                 ClientToScreen(window,&at);
@@ -652,6 +661,24 @@ static std::wstring SaveAfterCapture(HWND owner, const NativeSettings& settings,
     chosen.folder=PickFolder(owner,L"Choose an export folder in Settings to save captures automatically");
     return chosen.folder.empty() ? std::wstring{} : ExportScreenshot(chosen,image,time,nullptr,foreground);
 }
+namespace {
+void SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook) {
+    const auto& settings=Settings();
+    if (!settings.quickSaveImmediately || settings.folder.empty()) {
+        SaveFlatImageDialog(owner,image,false,hook);
+        return;
+    }
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    RememberLocalFile(ExportScreenshot(settings,image,time));
+}
+}
+void FinishRecording(HWND owner,const std::wstring& path,PCWSTR previewSource) {
+    const auto actions=Settings().recording;
+    if (actions[1]) CopyFileList(owner,{path});
+    if (actions[0]) RecordingCard(VideoFrame(previewSource,0),path);
+    if (actions[3]) EditMediaFile(path.c_str(),false);
+}
 void ApplyCaptureOverride(NativeSettings& options,unsigned then) {
     if (!then) return;
     options.screenshot = {bool(then & PostCard), bool(then & PostCopy), bool(then & PostSave), bool(then & PostEdit)};
@@ -681,7 +708,8 @@ void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size) 
     WriteFileAtomically(path, data, size);
 }
 
-void SaveFlatImage(HWND owner, const Image& image, bool webp) {
+namespace {
+void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook) {
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
@@ -691,12 +719,17 @@ void SaveFlatImage(HWND owner, const Image& image, bool webp) {
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = owner;
+    dialog.lpstrTitle = L"Save capture";
     dialog.lpstrFilter = webp ? L"Lossless WebP\0*.webp\0\0" : L"PNG image\0*.png\0\0";
     dialog.lpstrFile = path;
     dialog.lpstrInitialDir = Settings().folder.empty() ? nullptr : Settings().folder.c_str();
     dialog.nMaxFile = static_cast<DWORD>(std::size(path));
     dialog.lpstrDefExt = webp ? L"webp" : L"png";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+    if (hook) {
+        dialog.Flags |= OFN_EXPLORER | OFN_ENABLEHOOK;
+        dialog.lpfnHook=hook;
+    }
     if (!GetSaveFileNameW(&dialog)) return;
 #ifdef WINSHOT_USE_RUST_CORE
     if (webp) {
@@ -711,6 +744,10 @@ void SaveFlatImage(HWND owner, const Image& image, bool webp) {
     const auto png = EncodePng(image);
     WriteFileAtomically(path, png.data(), png.size());
     RememberLocalFile(path);
+}
+}
+void SaveFlatImage(HWND owner,const Image& image,bool webp) {
+    SaveFlatImageDialog(owner,image,webp,nullptr);
 }
 
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
@@ -917,6 +954,169 @@ void TestCaptureActions() {
     const auto rows = ColorRows({1, 1, {0, 0, 255, 255}});
     if (rows[0] != L"#FF0000" || rows[1] != L"rgb(255, 0, 0)" ||
         rows[2] != L"hsl(0, 100%, 50%)" || rows[3] != L"cmyk(0%, 100%, 100%, 0%)") Check(E_FAIL);
+}
+void TestCardPin() {
+    const Image image{3,2,std::vector<BYTE>(24,0xff)};
+    QuickAccess(image);
+    const auto window=OpenCaptures().back();
+    auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
+    card->Invoke(window,PinId);
+    if (IsWindow(window)) Check(E_FAIL);
+    TestPinnedImage(image);
+}
+void TestCardSave(PCWSTR base) {
+    const auto folder=std::wstring(base)+L".card-save";
+    const auto ini=folder+L"\\settings.ini",first=folder+L"\\fixture.bmp",second=folder+L"\\fixture 2.bmp";
+    if (!CreateDirectoryW(folder.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Cleanup {
+        const std::wstring &folder,&ini,&first,&second;
+        NativeSettings prior=Settings();
+        ~Cleanup() {
+            Settings()=std::move(prior);
+            for (const auto* path : {&ini,&first,&second}) DeleteFileW(path->c_str());
+            RemoveDirectoryW(folder.c_str());
+        }
+    } cleanup{folder,ini,first,second};
+    auto settings=DefaultSettings();
+    settings.folder=folder;
+    settings.name=L"fixture";
+    settings.imageFormat=unsigned(ImageFormat::Bmp);
+    settings.historyEnabled=0;
+    const Image image{2,1,{1,2,3,255,4,5,6,255}}, replacement{2,1,{9,8,7,255,4,5,6,255}};
+    struct Window {
+        HWND value=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+        ~Window() { if (value) DestroyWindow(value); }
+    } owner;
+    if (!owner.value) Check(E_FAIL);
+    static thread_local bool prompted;
+    prompted=false;
+    const auto cancel=[](HWND hook,UINT message,WPARAM,LPARAM arg)->UINT_PTR {
+        if (message==WM_NOTIFY && reinterpret_cast<const NMHDR*>(arg)->code==CDN_INITDONE) {
+            prompted=true;
+            PostMessageW(GetParent(hook),WM_COMMAND,IDCANCEL,0);
+        }
+        return 0;
+    };
+    WriteSettingsFile(ini,settings);
+    Settings()=ReadSettingsFile(ini);
+    SaveCardImage(owner.value,image,cancel);
+    if (!prompted || Settings().quickSaveImmediately || GetFileAttributesW(first.c_str())!=INVALID_FILE_ATTRIBUTES)
+        Check(E_FAIL);
+    settings.quickSaveImmediately=1;
+    WriteSettingsFile(ini,settings);
+    Settings()=ReadSettingsFile(ini);
+    SaveCardImage(owner.value,image);
+    if (!Settings().quickSaveImmediately || DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
+        GetFileAttributesW(second.c_str())!=INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
+    SaveCardImage(owner.value,replacement);
+    if (DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
+        DecodeLocalImage(second.c_str()).pixels!=replacement.pixels) Check(E_FAIL);
+}
+void TestPostCaptureWindows(PCWSTR base,PCWSTR recording,unsigned control) {
+    const auto ini=std::wstring(base)+L".post-capture.ini";
+    struct Cleanup {
+        PCWSTR path;
+        NativeSettings prior=Settings();
+        ~Cleanup() { Settings()=std::move(prior); DeleteFileW(path); }
+    } cleanup{ini.c_str()};
+    const bool video=control==67 || control==73;
+    const bool edit=control==71 || control==73;
+    PCWSTR title=edit ? (video ? L"WinShot X Video Trimmer" : L"WinShot X Editor") : L"Quick Access";
+    const Image image{4,3,std::vector<BYTE>(48,0xff)};
+    for (const bool enabled : {false,true}) {
+        auto settings=DefaultSettings();
+        settings.historyEnabled=0;
+        settings.screenshot={};
+        settings.recording={false,false,true,false};
+        (video ? settings.recording : settings.screenshot)[edit ? 3 : 0]=enabled;
+        WriteSettingsFile(ini,settings);
+        Settings()=ReadSettingsFile(ini);
+        if ((video ? Settings().recording : Settings().screenshot)[edit ? 3 : 0]!=enabled) Check(E_FAIL);
+        if (video) FinishRecording(nullptr,recording,recording);
+        else FinishScreenshot(nullptr,image);
+        struct Search { PCWSTR title; HWND window{}; } search{title};
+        EnumThreadWindows(GetCurrentThreadId(),[](HWND window,LPARAM arg)->BOOL {
+            auto& search=*reinterpret_cast<Search*>(arg);
+            wchar_t title[64]{};
+            if (GetWindowTextW(window,title,int(std::size(title))) && wcscmp(title,search.title)==0) {
+                search.window=window;
+                return FALSE;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&search));
+        const auto window=search.window;
+        const bool visible=window && IsWindowVisible(window);
+        if (window) DestroyWindow(window);
+        if (visible!=enabled) Check(E_FAIL);
+    }
+}
+int TestCaptureClipboard(PCWSTR base,PCWSTR recording,unsigned control) {
+    // A window station owns its clipboard. Switch only this short-lived child
+    // before it creates any windows, and never open the interactive clipboard.
+    const auto original=GetProcessWindowStation();
+    const auto station=CreateWindowStationW(nullptr,0,WINSTA_ALL_ACCESS,nullptr);
+    if (!station || station==original || !SetProcessWindowStation(station)) return 2;
+    const auto desktop=CreateDesktopW(L"Clipboard",nullptr,nullptr,0,GENERIC_ALL,nullptr);
+    if (!desktop || !SetThreadDesktop(desktop)) return 3;
+    if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 4;
+    struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+    const auto owner=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+    if (!owner) return 5;
+    const auto ini=std::wstring(base)+L".clipboard.ini";
+    struct Cleanup {
+        HWND owner;
+        PCWSTR path;
+        ~Cleanup() { if (IsWindow(owner)) DestroyWindow(owner); DeleteFileW(path); }
+    } cleanup{owner,ini.c_str()};
+    const Image image{2,1,{1,2,3,255,4,5,6,255}};
+    const auto verify=[&](bool file) {
+        if (!OpenClipboard(nullptr)) Check(E_FAIL);
+        struct Close { ~Close() { CloseClipboard(); } } close;
+        const auto data=GetClipboardData(file ? CF_HDROP : CF_DIBV5);
+        if (!data) Check(E_FAIL);
+        if (file) {
+            const auto drop=static_cast<HDROP>(data);
+            wchar_t path[32768]{};
+            if (DragQueryFileW(drop,UINT_MAX,nullptr,0)!=1 ||
+                !DragQueryFileW(drop,0,path,DWORD(std::size(path))) || wcscmp(path,recording)) Check(E_FAIL);
+            return;
+        }
+        if (GlobalSize(data)<sizeof(BITMAPV5HEADER)+image.pixels.size()) Check(E_FAIL);
+        const auto header=static_cast<const BITMAPV5HEADER*>(GlobalLock(data));
+        if (!header) Check(E_FAIL);
+        const bool valid=header->bV5Size==sizeof(*header) && header->bV5Width==2 &&
+            header->bV5Height==-1 && !memcmp(header+1,image.pixels.data(),image.pixels.size());
+        GlobalUnlock(data);
+        if (!valid || !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG"))) Check(E_FAIL);
+    };
+    if (control==2) {
+        for (const bool file : {false,true}) {
+            const auto window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+            if (!window) Check(E_FAIL);
+            Card card;
+            card.image=image;
+            if (file) card.recording=recording;
+            card.Invoke(window,CopyId);
+            verify(file);
+        }
+        return 0;
+    }
+    const bool file=control==69;
+    for (const bool enabled : {false,true}) {
+        auto settings=DefaultSettings();
+        settings.historyEnabled=0;
+        settings.screenshot={false,enabled && !file,false,false};
+        settings.recording={false,enabled && file,true,false};
+        WriteSettingsFile(ini,settings);
+        Settings()=ReadSettingsFile(ini);
+        if ((file ? Settings().recording : Settings().screenshot)[1]!=enabled) return 6;
+        const auto sequence=GetClipboardSequenceNumber();
+        if (file) FinishRecording(owner,recording,recording);
+        else FinishScreenshot(owner,image);
+        if (enabled) verify(file);
+        else if (GetClipboardSequenceNumber()!=sequence) return 7;
+    }
+    return 0;
 }
 void TestScreenshotSave(PCWSTR base) {
     const auto directory=std::wstring(base)+L".after-capture";

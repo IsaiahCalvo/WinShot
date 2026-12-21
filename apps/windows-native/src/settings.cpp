@@ -14,7 +14,8 @@
 namespace ws {
 namespace {
 constexpr const wchar_t* Fields[]{L"Capture region",L"Copy full desktop",L"Record region",L"Copy text",
-    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region",L"Measure screen"};
+    L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region",
+    L"Measure screen",L"Toggle pin visibility",L"Close all pins"};
 std::optional<Shortcut> ParseShortcut(std::wstring text) {
     std::erase_if(text, [](wchar_t c) { return std::iswspace(c); });
     std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){ return wchar_t(std::towupper(c)); });
@@ -75,6 +76,7 @@ constexpr NumberSetting NewSettings[]{
     {L"QuickScale",&NativeSettings::quickScale,75,150},
     {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
     {L"QuickDismissSeconds",&NativeSettings::quickDismissSeconds,3,15},
+    {L"QuickSaveImmediately",&NativeSettings::quickSaveImmediately,0,1},
     {L"RecordingQuality",&NativeSettings::recordingQuality,0,2},
     {L"CameraCorner",&NativeSettings::cameraCorner,0,3},
     {L"AnnotateColor",&NativeSettings::annotateColor,0,5},
@@ -83,17 +85,8 @@ constexpr NumberSetting NewSettings[]{
     {L"SanitizedExport",&NativeSettings::sanitizedExport,0,1},
 };
 constexpr PCWSTR InputKeys[]{L"RecordMic",L"RecordSystemAudio",L"RecordCamera",L"RecordClicks",L"RecordKeystrokes"};
-NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
-    auto result = DefaultSettings();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return result;
-    wchar_t text[32768]{};
-    for (size_t i = 0; i < result.shortcuts.size(); ++i) {
-        const auto key = L"Hotkey" + std::to_wstring(i);
-        if (GetPrivateProfileStringW(L"Native",key.c_str(),L"",text,DWORD(std::size(text)),path.c_str()))
-            if (const auto shortcut = ParseShortcut(text)) result.shortcuts[i] = *shortcut;
-    }
-    result.showIcon=GetPrivateProfileIntW(L"Native",L"ShowIcon",1,path.c_str())!=0;
-    if (trayOnly) return result;
+__declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettings& result) {
+    wchar_t text[32768];
     GetPrivateProfileStringW(L"Native",L"Folder",L"",text,DWORD(std::size(text)),path.c_str());
     result.folder = text;
     GetPrivateProfileStringW(L"Native",L"Name",result.name.c_str(),text,DWORD(std::size(text)),path.c_str());
@@ -118,6 +111,25 @@ NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
         result.recordingInputs[i]=read(InputKeys[i],0)!=0;
     GetPrivateProfileStringW(L"Native",L"OcrLanguage",L"",text,DWORD(std::size(text)),path.c_str());
     result.ocrLanguage=text;
+}
+NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
+    auto result=DefaultSettings();
+    if (GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES) return result;
+    for (size_t i=0;i<result.shortcuts.size();++i) {
+        const auto key=L"Hotkey"+std::to_wstring(i);
+        wchar_t text[64];
+        const auto length=GetPrivateProfileStringW(L"Native",key.c_str(),L"",text,DWORD(std::size(text)),path.c_str());
+        if (!length) continue;
+        if (length==std::size(text)-1) {
+            std::wstring full(32768,L'\0');
+            const auto fullLength=GetPrivateProfileStringW(L"Native",key.c_str(),L"",full.data(),
+                DWORD(full.size()),path.c_str());
+            full.resize(fullLength);
+            if (const auto shortcut=ParseShortcut(std::move(full))) result.shortcuts[i]=*shortcut;
+        } else if (const auto shortcut=ParseShortcut(text)) result.shortcuts[i]=*shortcut;
+    }
+    if (trayOnly) result.showIcon=GetPrivateProfileIntW(L"Native",L"ShowIcon",1,path.c_str())!=0;
+    else ReadFullSettings(path,result);
     return result;
 }
 NativeSettings ReadSettings(bool trayOnly=false) {

@@ -19,6 +19,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     const auto argv = __wargv;
     int code = 1;
     try {
+        if (argc==5 && wcscmp(argv[1],L"--self-test-clipboard")==0)
+            return ws::TestCaptureClipboard(argv[2],argv[3],unsigned(_wtoi(argv[4])));
         const bool test = argc == 4 && wcscmp(argv[1], L"--self-test") == 0;
         const bool webcam = argc == 2 && wcscmp(argv[1], L"--probe-webcam") == 0;
         const bool edit = argc == 3 && wcscmp(argv[1], L"--edit") == 0;

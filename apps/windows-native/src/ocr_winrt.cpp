@@ -107,19 +107,24 @@ std::vector<std::wstring_view> OcrLinks(std::wstring_view text,bool enabled) {
     }
     return links;
 }
-bool CopyOcrCapture(HWND owner,const Image& image) {
-    const auto text=RecognizeCapture(image);
-    if (text.empty()) return false;
-    CopyText(owner,text);
-    const auto links=OcrLinks(text,Settings().ocrDetectLinks!=0);
-    if (links.empty()) return true;
+static HMENU OcrLinkMenu(const std::vector<std::wstring_view>& links) {
+    if (links.empty()) return nullptr;
     const auto menu=CreatePopupMenu();
-    if (!menu) return true;
+    if (!menu) return nullptr;
     for (size_t i=0;i<links.size();++i) {
         std::wstring label(links[i]);
         for (size_t at=0;(at=label.find(L'&',at))!=label.npos;at+=2) label.insert(at,1,L'&');
         AppendMenuW(menu,MF_STRING,i+1,label.c_str());
     }
+    return menu;
+}
+bool CopyOcrCapture(HWND owner,const Image& image) {
+    const auto text=RecognizeCapture(image);
+    if (text.empty()) return false;
+    CopyText(owner,text);
+    const auto links=OcrLinks(text,Settings().ocrDetectLinks!=0);
+    const auto menu=OcrLinkMenu(links);
+    if (!menu) return true;
     POINT cursor{};
     GetCursorPos(&cursor);
     SetForegroundWindow(owner);
@@ -131,6 +136,19 @@ bool CopyOcrCapture(HWND owner,const Image& image) {
         ShellExecuteW(owner,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
     }
     return true;
+}
+void TestOcrLinkMenu(std::wstring_view text,bool enabled,PCWSTR url) {
+    const auto links=OcrLinks(text,enabled);
+    const auto menu=OcrLinkMenu(links);
+    struct Cleanup { HMENU menu; ~Cleanup() { if (menu) DestroyMenu(menu); } } cleanup{menu};
+    if (!enabled) {
+        if (menu || !links.empty()) Check(E_FAIL);
+        return;
+    }
+    wchar_t label[256]{};
+    if (!menu || GetMenuItemCount(menu)!=1 || GetMenuItemID(menu,0)!=1 ||
+        !GetMenuStringW(menu,1,label,int(std::size(label)),MF_BYCOMMAND) ||
+        wcscmp(label,url) || links.front()!=url) Check(E_FAIL);
 }
 void TestOcrFormatting(bool links) {
     const std::vector<std::wstring> lines{L"alpha",L"beta"},codes{L"https://example.com",L"asset-14"};

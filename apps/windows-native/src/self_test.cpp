@@ -11,9 +11,47 @@
 #include <utility>
 #include <cmath>
 #include <initializer_list>
+#include <thread>
+#include <roapi.h>
 
 namespace ws {
 namespace {
+void OnTestDesktop(auto test, bool sta=false) {
+    const auto name=L"WinShotX.Tests."+std::to_wstring(GetCurrentProcessId());
+    const auto desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
+    if (!desktop) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Cleanup { HDESK desktop; ~Cleanup() { CloseDesktop(desktop); } } cleanup{desktop};
+    std::exception_ptr failure;
+    std::thread([&] {
+        try {
+            if (!SetThreadDesktop(desktop)) Check(HRESULT_FROM_WIN32(GetLastError()));
+            Check(RoInitialize(sta ? RO_INIT_SINGLETHREADED : RO_INIT_MULTITHREADED));
+            struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+            test();
+        } catch (...) { failure=std::current_exception(); }
+    }).join();
+    if (failure) std::rethrow_exception(failure);
+}
+void InClipboardTestProcess(PCWSTR report,PCWSTR video,unsigned control) {
+    wchar_t executable[32768]{};
+    const auto length=GetModuleFileNameW(nullptr,executable,DWORD(std::size(executable)));
+    if (!length || length>=std::size(executable)) Check(E_FAIL);
+    auto arguments=L"\""+std::wstring(executable)+L"\" --self-test-clipboard \""+
+        report+L"\" \""+video+L"\" "+std::to_wstring(control);
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable,arguments.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+        nullptr,nullptr,&startup,&process)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    Handle child(process.hProcess), entry(process.hThread);
+    if (WaitForSingleObject(child.value,15000)!=WAIT_OBJECT_0) {
+        TerminateProcess(child.value,1);
+        WaitForSingleObject(child.value,INFINITE);
+        Check(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    }
+    DWORD exitCode{};
+    if (!GetExitCodeProcess(child.value,&exitCode)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    if (exitCode) Check(HRESULT_FROM_WIN32(ERROR_INVALID_DATA+exitCode));
+}
 struct Result {
     HRESULT error{S_OK};
     __declspec(noinline) void Run(void (*callback)(void*), void* context) {
@@ -672,6 +710,11 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CAP-022",[](ID3D11Device* device,PCWSTR){ TestMixedDpiGeometry(device); }},
         {"CAP-023",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,false); }},
         {"CFG-022",[](ID3D11Device* device,PCWSTR report){ TestScreenshotScale(device,report,true); }},
+        {"CFG-096",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,11,Action::TogglePins); }},
+        {"CFG-097",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,12,Action::ClosePins); }},
+        {"PIN-004",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinVisibility); }},
+        {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
+        {"CFG-081",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSave(report); },true); }},
         {"CFG-039",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,39); }},
         {"CFG-040",[](ID3D11Device*,PCWSTR report){ TestEditorTopmost(report); }},
         {"CFG-044",[](ID3D11Device*,PCWSTR report){ TestHistorySettings(report,44); }},
@@ -689,6 +732,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-078",[](ID3D11Device* device,PCWSTR report){ TestCardPlacement(device,report,true); }},
         {"CAP-005",[](ID3D11Device*,PCWSTR){ TestPreviousRegion(); }},
         {"CFG-100",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,100); }},
+        {"CFG-099",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,99); }},
         {"MSR-001",[](ID3D11Device* device,PCWSTR){ TestMeasurement(device,false); }},
         {"MSR-004",[](ID3D11Device* device,PCWSTR){ TestMeasurement(device,true); }},
         {"GIF-003",[](ID3D11Device*,PCWSTR report){ TestGifOutput(report,false); }},
@@ -709,6 +753,16 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"OCR-002",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,2); }},
     };
     for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
+    struct WindowCheck { const char* id; unsigned control; Result result{}; };
+    WindowCheck windowChecks[]{{"CFG-066",66},{"CFG-067",67},{"CFG-071",71},{"CFG-073",73}};
+    for (auto& item : windowChecks) item.result.Run([&] {
+        requireDevice();
+        Check(recording.error);
+        OnTestDesktop([&] { TestPostCaptureWindows(report,video,item.control); });
+    });
+    WindowCheck clipboardChecks[]{{"QAC-002",2},{"CFG-068",68},{"CFG-069",69}};
+    for (auto& item : clipboardChecks)
+        item.result.Run([&] { InClipboardTestProcess(report,video,item.control); });
     fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n", monitorCount, CoreVersion());
     fprintf(out, "  \"conceal_region_max_error\": [%u,%u,%u,%u],\n",
         concealRegion[0], concealRegion[1], concealRegion[2], concealRegion[3]);
@@ -773,6 +827,14 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         fprintf(out, ",\n    ");
         item.result.Print(out,item.id);
     }
+    for (const auto& item : windowChecks) {
+        fprintf(out, ",\n    ");
+        item.result.Print(out,item.id);
+    }
+    for (const auto& item : clipboardChecks) {
+        fprintf(out, ",\n    ");
+        item.result.Print(out,item.id);
+    }
     fprintf(out, "\n  },\n  ");
     Samples(out, "fresh_dxgi_capture_ms", captureSamples);
     fprintf(out, ",\n  "); Samples(out, "reopen_dxgi_duplication_ms", reconnectSamples);
@@ -802,6 +864,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     for (const auto& item : contract) if (FAILED(item.result.error)) return 11;
 #endif
     for (const auto& item : nativeChecks) if (FAILED(item.result.error)) return 11;
+    for (const auto& item : windowChecks) if (FAILED(item.result.error)) return 11;
+    for (const auto& item : clipboardChecks) if (FAILED(item.result.error)) return 11;
     return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||
         FAILED(editor.error) || FAILED(ocr.error) || FAILED(recording.error) ||

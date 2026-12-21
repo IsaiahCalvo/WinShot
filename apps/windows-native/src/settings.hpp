@@ -9,7 +9,7 @@ struct Shortcut {
 enum class ImageFormat { Png, Bmp, WebP, Jpeg };
 inline constexpr unsigned AnnotationColors[]{0xFF453A,0x30D158,0x0A84FF,0xFF9F0A,0x1C1C1E,0xFFFFFF};
 struct NativeSettings {
-    std::array<Shortcut,11> shortcuts{};
+    std::array<Shortcut,13> shortcuts{};
     std::wstring folder;
     bool startAtLogin{}, checkUpdates{true}, playSounds{}, showIcon{true}, hideDesktopIcons{};
     unsigned shutterSound{};
@@ -20,6 +20,7 @@ struct NativeSettings {
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
     unsigned historyEnabled{1}, ocrJoin{}, ocrDetectLinks{}, editorTopmost{}, screenshotPin{};
     unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
+    unsigned quickSaveImmediately{};
     unsigned recordingQuality{}, cameraCorner{3};
     std::array<unsigned,5> recordingInputs{};
     unsigned annotateColor{}, annotateStroke{}, redactionStyle{}, sanitizedExport{1};

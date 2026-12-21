@@ -5007,6 +5007,213 @@
       "direction": "lower",
       "valid": true,
       "evidence": "evals/candidates/windows-native-v8.json#/round8_measurement/fixture_dropped_frames"
+    },
+    "executable_size_standalone_round9": {
+      "value": 915456,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-executable-size",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/build/bytes"
+    },
+    "launch_to_inputs_ready_standalone_round9": {
+      "value": 111.996,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-launch-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/startup/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_p95_standalone_round9": {
+      "value": 122.7175,
+      "unit": "ms",
+      "statistic": "p95",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-launch-to-inputs-ready-p95",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/startup/inputs_ready/p95_ms"
+    },
+    "entry_to_inputs_ready_standalone_round9": {
+      "value": 6.4541,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-entry-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "idle_private_standalone_round9": {
+      "value": 6541312,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-idle-private",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/idle/private_bytes"
+    },
+    "idle_working_set_standalone_round9": {
+      "value": 19787776,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-idle-working-set",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/idle/working_set_bytes"
+    },
+    "idle_cpu_standalone_round9": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_standalone_round9": {
+      "value": 79.108,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-standalone-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_standalone_round9": {
+      "value": 26.782,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-standalone-h264-aac-4k-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "self_test_passed_standalone_round9": {
+      "value": 112,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-standalone-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/self_test_passed"
+    },
+    "self_test_total_standalone_round9": {
+      "value": 112,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-standalone-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/standalone/self_test_total"
+    },
+    "executable_size_linked_round9": {
+      "value": 1632256,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-executable-size",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/build/bytes"
+    },
+    "launch_to_inputs_ready_linked_round9": {
+      "value": 120.1454,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-launch-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/startup/inputs_ready/median_ms"
+    },
+    "launch_to_inputs_ready_p95_linked_round9": {
+      "value": 212.3975,
+      "unit": "ms",
+      "statistic": "p95",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-launch-to-inputs-ready-p95",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/startup/inputs_ready/p95_ms"
+    },
+    "entry_to_inputs_ready_linked_round9": {
+      "value": 5.8483,
+      "unit": "ms",
+      "statistic": "median",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-entry-to-inputs-ready",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/startup/phases_ms_from_entry/inputs_ready/median_ms"
+    },
+    "idle_private_linked_round9": {
+      "value": 6455296,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-idle-private",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/idle/private_bytes"
+    },
+    "idle_working_set_linked_round9": {
+      "value": 19783680,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-idle-working-set",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/idle/working_set_bytes"
+    },
+    "idle_cpu_linked_round9": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_linked_round9": {
+      "value": 78.424,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-linked-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/mf_encode/fps_including_finalize"
+    },
+    "h264_aac_4k_cpu_linked_round9": {
+      "value": 17.36,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-h264-aac-4k-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/mf_encode/process_cpu_percent_of_one_core"
+    },
+    "self_test_passed_linked_round9": {
+      "value": 163,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-linked-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/self_test_passed"
+    },
+    "self_test_total_linked_round9": {
+      "value": 163,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round9-linked-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/self_test_total"
+    },
+    "h264_aac_4k_dropped_frames_linked_round9": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round9-linked-h264-aac-4k-dropped-frames",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round9_measurements/linked/h264_aac_4k_dropped_frames"
     }
   },
   "features": {
@@ -5509,6 +5716,76 @@
       "status": "pass",
       "eval_type": "deterministic-fixture",
       "evidence": "apps/windows-native/src/media_editor.cpp; evals/candidates/windows-native-v8.json#/round8_measurement/self_test/checks/VID-007"
+    },
+    "CFG-066": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-066"
+    },
+    "CFG-067": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-067"
+    },
+    "CFG-068": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-068"
+    },
+    "CFG-069": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-069"
+    },
+    "CFG-071": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-071"
+    },
+    "CFG-073": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-073"
+    },
+    "CFG-081": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-081"
+    },
+    "CFG-096": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-096"
+    },
+    "CFG-097": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-097"
+    },
+    "CFG-099": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-099"
+    },
+    "PIN-004": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/PIN-004"
+    },
+    "QAC-002": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/QAC-002"
+    },
+    "QAC-003": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/CFG-081"
+    },
+    "QAC-005": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "apps/windows-native/src/self_test.cpp; evals/candidates/windows-native-wave4.json#/round9_measurements/linked/checks/QAC-005"
     }
   },
   "round8_conformance": {
@@ -5518,6 +5795,434 @@
     "settings_native_ini_checks": [
       "CFG-014",
       "CFG-022"
+    ]
+  },
+  "round9_measurements": {
+    "standalone": {
+      "timestamp_utc": "2026-12-21T05:07:07.4774935Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "out/MT-Size/WinShotX.Native.exe",
+        "bytes": 915456,
+        "kib": 894,
+        "mib": 0.873047,
+        "sha256": "a5147d7c67ccc675ce1562b60c3bd6c788d04368a26137a47db15862bd7b9572"
+      },
+      "self_test_exit_code": 0,
+      "self_test_passed": 112,
+      "self_test_total": 112,
+      "checks": {
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 79.108,
+        "process_cpu_percent_of_one_core": 26.782,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 36.696,
+        "gpu_fixture_process_cpu_ms": 15.625,
+        "video_submit_wall_ms": 1386.3,
+        "audio_submit_wall_ms": 1.198,
+        "finalize_wall_ms": 129.381,
+        "fps_excluding_finalize": 86.487,
+        "sample_allocate_wall_ms": 1198.233,
+        "gpu_conversion_submit_wall_ms": 71.197,
+        "video_writer_wall_ms": 115.756
+      },
+      "source": "target/round9/standalone-verified/benchmark.json",
+      "startup": {
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 102.0748,
+          "median_ms": 111.996,
+          "p95_ms": 122.7175,
+          "max_ms": 129.6815
+        },
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 9.5112,
+          "median_ms": 11.6908,
+          "p95_ms": 20.8662,
+          "max_ms": 24.7152
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 4.8458,
+            "median_ms": 6.2366,
+            "p95_ms": 6.8972,
+            "max_ms": 7.6466
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 45.3287,
+            "median_ms": 51.2789,
+            "p95_ms": 54.6933,
+            "max_ms": 56.162
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 5.0657,
+            "median_ms": 6.3584,
+            "p95_ms": 8.1851,
+            "max_ms": 11.6695
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 50.537,
+            "median_ms": 56.8148,
+            "p95_ms": 61.9771,
+            "max_ms": 62.166
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 76.6204,
+            "median_ms": 84.7989,
+            "p95_ms": 95.7109,
+            "max_ms": 101.1511
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 77.5751,
+            "median_ms": 85.6201,
+            "p95_ms": 96.5896,
+            "max_ms": 101.8644
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 89.4862,
+            "median_ms": 99.3964,
+            "p95_ms": 108.5483,
+            "max_ms": 118.7311
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 5.1762,
+            "median_ms": 6.4541,
+            "p95_ms": 8.3201,
+            "max_ms": 11.7785
+          }
+        }
+      },
+      "idle": {
+        "private_bytes": 6541312,
+        "working_set_bytes": 19787776,
+        "cpu_percent_of_one_core": 0
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ]
+    },
+    "linked": {
+      "timestamp_utc": "2026-12-21T05:06:04.2341813Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "out/MT-Size-Rust/WinShotX.Native.exe",
+        "bytes": 1632256,
+        "kib": 1594,
+        "mib": 1.556641,
+        "sha256": "a281e5acd71920b368e2820ccb86aea76fafee54024f37d65700456a2c1db9c5"
+      },
+      "self_test_exit_code": 0,
+      "self_test_passed": 163,
+      "self_test_total": 163,
+      "checks": {
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 78.424,
+        "process_cpu_percent_of_one_core": 17.36,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 34.217,
+        "gpu_fixture_process_cpu_ms": 15.625,
+        "video_submit_wall_ms": 1396.086,
+        "audio_submit_wall_ms": 1.028,
+        "finalize_wall_ms": 132.995,
+        "fps_excluding_finalize": 85.891,
+        "sample_allocate_wall_ms": 1199.235,
+        "gpu_conversion_submit_wall_ms": 58.351,
+        "video_writer_wall_ms": 137.664
+      },
+      "source": "target/round9/linked-verified/benchmark.json",
+      "startup": {
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 96.2034,
+          "median_ms": 120.1454,
+          "p95_ms": 212.3975,
+          "max_ms": 217.5626
+        },
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 12.2564,
+          "median_ms": 15.4988,
+          "p95_ms": 26.4913,
+          "max_ms": 27.9203
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 4.8684,
+            "median_ms": 5.6337,
+            "p95_ms": 9.7327,
+            "max_ms": 12.81
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 44.0312,
+            "median_ms": 51.5153,
+            "p95_ms": 81.0971,
+            "max_ms": 81.2034
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 4.995,
+            "median_ms": 5.7561,
+            "p95_ms": 11.2301,
+            "max_ms": 13.3428
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 49.7984,
+            "median_ms": 56.6324,
+            "p95_ms": 88.0772,
+            "max_ms": 88.7426
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 77.4991,
+            "median_ms": 86.9276,
+            "p95_ms": 128.1907,
+            "max_ms": 148.8717
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 78.3705,
+            "median_ms": 87.757,
+            "p95_ms": 129.0463,
+            "max_ms": 149.7878
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 83.9394,
+            "median_ms": 108.5381,
+            "p95_ms": 191.9942,
+            "max_ms": 201.0038
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 5.0955,
+            "median_ms": 5.8483,
+            "p95_ms": 11.3457,
+            "max_ms": 13.4537
+          }
+        }
+      },
+      "idle": {
+        "private_bytes": 6455296,
+        "working_set_bytes": 19783680,
+        "cpu_percent_of_one_core": 0
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "h264_aac_4k_dropped_frames": 0
+    }
+  },
+  "round9_conformance": {
+    "base_passed": 100,
+    "verified_with_round9": 114,
+    "required": 380,
+    "promoted": [
+      "CFG-066",
+      "CFG-067",
+      "CFG-068",
+      "CFG-069",
+      "CFG-071",
+      "CFG-073",
+      "CFG-081",
+      "CFG-096",
+      "CFG-097",
+      "CFG-099",
+      "PIN-004",
+      "QAC-002",
+      "QAC-003",
+      "QAC-005"
     ]
   }
 }
