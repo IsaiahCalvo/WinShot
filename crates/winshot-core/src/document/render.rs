@@ -1,5 +1,5 @@
 use super::{
-    Annotation, CloudVertexFit, Project, RedactionStyle, array,
+    Annotation, CloudVertexFit, Project, RedactionEffect, RedactionStyle, array,
     cloud::{CloudGeometry, ellipse_geometry, rectangle_geometry, vertex_geometry},
     paths::{cloud_arc, polyline_spline},
 };
@@ -446,13 +446,157 @@ pub(super) fn bounds(mark: &Annotation) -> Result<Option<[f64; 4]>> {
     }))
 }
 
+pub(super) enum RedactionMask {
+    Rect(Rect),
+    Polygon([Point; 4]),
+}
+
+impl RedactionMask {
+    pub(super) fn blackout(&self, image: &mut Image) {
+        const BLACK: [u8; 4] = [0, 0, 0, 255];
+        match self {
+            Self::Rect(rect) => image.fill(*rect, BLACK),
+            Self::Polygon(path) => polygon(image, path, BLACK),
+        }
+    }
+
+    fn covers(&self, x: i32, y: i32) -> bool {
+        match self {
+            Self::Rect(rect) => rect.contains(x, y),
+            Self::Polygon(path) => contains(path, [f64::from(x) + 0.5, f64::from(y) + 0.5]),
+        }
+    }
+}
+
+pub(super) fn redaction_masks(
+    image: &Image,
+    mark: &Annotation,
+    origin: Rect,
+    sample_pixel_centers: bool,
+) -> Result<Vec<RedactionMask>> {
+    let [x, y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
+    if w <= 0.0 || h <= 0.0 {
+        return Err(Error::InvalidData);
+    }
+    let corners = |x, y, r, b| [[x, y], [r, y], [r, b], [x, b]];
+    let outer = corners(x, y, x + w, y + h);
+    let place = placement(mark, &outer, [f64::from(origin.x), f64::from(origin.y)])?;
+    let text_only = mark.text_only()?;
+    let mask = |path: [Point; 4]| {
+        let path = path.map(&place);
+        let mut extents = extents(&path).unwrap();
+        let axis_aligned =
+            edges(&path).all(|(a, b)| (a[0] - b[0]).abs() < 1e-7 || (a[1] - b[1]).abs() < 1e-7);
+        // OCR masks and legacy lens sampling use pixel centers, matching
+        // the rasterizer's coverage rule for polygons.
+        if axis_aligned && (text_only || sample_pixel_centers) {
+            extents = extents.map(|edge| (edge - 0.5).ceil());
+        }
+        let bounds = integer_bounds(image, extents)?;
+        Some(if axis_aligned {
+            RedactionMask::Rect(bounds)
+        } else {
+            RedactionMask::Polygon(path)
+        })
+    };
+    if !text_only {
+        return Ok(mask(outer).into_iter().collect());
+    }
+    let mut masks = Vec::new();
+    for rect in mark.text_rects()? {
+        let (right, bottom) = rect.edges().unwrap();
+        let left = f64::from(rect.x).max(0.0);
+        let top = f64::from(rect.y).max(0.0);
+        let right = f64::from(right).min(w);
+        let bottom = f64::from(bottom).min(h);
+        if right > left && bottom > top {
+            masks.extend(mask(corners(x + left, y + top, x + right, y + bottom)));
+        }
+    }
+    Ok(masks)
+}
+
+fn redact(image: &mut Image, mark: &Annotation, origin: Rect) -> Result<()> {
+    let masks = redaction_masks(image, mark, origin, false)?;
+    if masks.is_empty() {
+        return Ok(());
+    }
+    let effect = mark.redaction_effect()?;
+    let legacy = if effect.is_none() {
+        Some(mark.redaction_style()?)
+    } else {
+        None
+    };
+    let effect = effect.unwrap_or_else(|| legacy.unwrap().effect());
+    if effect == RedactionEffect::Blackout {
+        for mask in masks {
+            mask.blackout(image);
+        }
+        return Ok(());
+    }
+    let rects = masks
+        .into_iter()
+        .map(|mask| match mask {
+            RedactionMask::Rect(rect) => Ok(rect),
+            RedactionMask::Polygon(_) => Err(Error::Unsupported),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if effect == RedactionEffect::Erase {
+        return image.erase_regions(&rects);
+    }
+    let strength = mark.number("strength", 45.0).clamp(1.0, 100.0);
+    let cell = mark.redaction_size("pixelateSize", 2)?;
+    let radius = mark.redaction_size("blurRadius", 1)?;
+    let default_cell = 2 + (strength * 0.28).round_ties_even() as u32;
+    let default_radius = 1 + (strength * 0.24).round_ties_even() as u32;
+    if let Some(style) = legacy.filter(|_| radius.is_none() && cell.is_none()) {
+        if !mark.text_only()? {
+            let rect = rects[0];
+            let seed = mark.number("seed", 0.0) as i32;
+            match style {
+                RedactionStyle::SecureBlur => {
+                    image.pixelate(rect, default_cell.max(3), Some(seed))?;
+                    image.gaussian_blur(rect, (default_radius / 2).max(2))?;
+                }
+                RedactionStyle::SmoothBlur => image.gaussian_blur(rect, default_radius)?,
+                RedactionStyle::Pixelate => image.pixelate(rect, default_cell, Some(seed))?,
+                RedactionStyle::Blackout => unreachable!(),
+            }
+            let (right, bottom) = rect.edges().unwrap();
+            for y in rect.y..bottom {
+                for pixel in image.row_mut(y as usize)[rect.x as usize * 4..right as usize * 4]
+                    .chunks_exact_mut(4)
+                {
+                    pixel[3] = 255;
+                }
+            }
+            return Ok(());
+        }
+    }
+    match effect {
+        RedactionEffect::Blur => image.blur_regions(&rects, radius.unwrap_or(default_radius)),
+        RedactionEffect::Pixelate => {
+            let seed = mark
+                .field("seed")
+                .and_then(|value| value.as_u64().or_else(|| value.as_i64().map(|n| n as u64)))
+                .unwrap_or(0);
+            image.pixelate_regions(&rects, cell.unwrap_or(default_cell), Some(seed))
+        }
+        RedactionEffect::Blackout | RedactionEffect::Erase => unreachable!(),
+    }
+}
+
 pub(super) fn draw(
     image: &mut Image,
     mark: &Annotation,
     origin: Rect,
     project: &Project,
+    protected: &[RedactionMask],
 ) -> Result<()> {
     let kind = mark.string("type");
+    if kind == "redact" {
+        return redact(image, mark, origin);
+    }
     let (path, closed) = outline(mark)?;
     let origin = [f64::from(origin.x), f64::from(origin.y)];
     let place = placement(mark, &path, origin)?;
@@ -492,54 +636,6 @@ pub(super) fn draw(
         return Ok(());
     }
     match kind {
-        "redact" => {
-            let [_x, _y, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
-            if w <= 0.0 || h <= 0.0 {
-                return Err(Error::InvalidData);
-            }
-            let [x, y, r, b] = extents(&path).ok_or(Error::InvalidData)?;
-            let area = integer_bounds(image, [x, y, r, b]);
-            let Some(area) = area else {
-                return Ok(());
-            };
-            let strength = mark.number("strength", 45.0).clamp(1.0, 100.0);
-            let cell = 2 + (strength * 0.28).round_ties_even() as u32;
-            let radius = 1 + (strength * 0.24).round_ties_even() as u32;
-            let seed = mark.number("seed", 0.0) as i32;
-            let axis_aligned =
-                edges(&path).all(|(a, b)| (a[0] - b[0]).abs() < 1e-7 || (a[1] - b[1]).abs() < 1e-7);
-            match mark.redaction_style()? {
-                RedactionStyle::Blackout => {
-                    if axis_aligned {
-                        image.fill(area, [0, 0, 0, 255]);
-                    } else {
-                        polygon(image, &path, [0, 0, 0, 255]);
-                    }
-                }
-                style => {
-                    if !axis_aligned {
-                        return Err(Error::Unsupported);
-                    }
-                    match style {
-                        RedactionStyle::SecureBlur => {
-                            image.pixelate(area, cell.max(3), Some(seed))?;
-                            image.gaussian_blur(area, (radius / 2).max(2))?;
-                        }
-                        RedactionStyle::SmoothBlur => image.gaussian_blur(area, radius)?,
-                        RedactionStyle::Pixelate => image.pixelate(area, cell, Some(seed))?,
-                        RedactionStyle::Blackout => unreachable!(),
-                    }
-                    for yy in area.y..area.y + area.height {
-                        for rgba in image.row_mut(yy as usize)
-                            [area.x as usize * 4..(area.x + area.width) as usize * 4]
-                            .chunks_exact_mut(4)
-                        {
-                            rgba[3] = 255;
-                        }
-                    }
-                }
-            }
-        }
         "image" => {
             let [left, top, w, h] = mark.array::<4>("rect").ok_or(Error::InvalidData)?;
             if w <= 0.0 || h <= 0.0 {
@@ -621,14 +717,6 @@ pub(super) fn draw(
             if rx <= 0.0 || ry <= 0.0 {
                 return Err(Error::InvalidData);
             }
-            let mut protected = Vec::new();
-            for redaction in &project.schema.annotations {
-                if redaction.string("type") == "redact" {
-                    let (path, _) = outline(redaction)?;
-                    let place = placement(redaction, &path, origin)?;
-                    protected.push(path.into_iter().map(place).collect::<Vec<_>>());
-                }
-            }
             let source = image.view();
             for yy in 0..area.height {
                 for xx in 0..area.width {
@@ -641,11 +729,11 @@ pub(super) fn draw(
                         .clamp(0, source.width() as i32 - 1);
                     let sy = ((sample[1] + dy / zoom).floor() as i32)
                         .clamp(0, source.height() as i32 - 1);
-                    let position = [f64::from(sx) + 0.5, f64::from(sy) + 0.5];
-                    let mut pixel = source.pixel(sx as usize, sy as usize);
-                    if protected.iter().any(|path| contains(path, position)) {
-                        pixel = [0, 0, 0, 255];
-                    }
+                    let pixel = if protected.iter().any(|mask| mask.covers(sx, sy)) {
+                        [0, 0, 0, 255]
+                    } else {
+                        source.pixel(sx as usize, sy as usize)
+                    };
                     lens.set(xx as usize, yy as usize, pixel);
                 }
             }
