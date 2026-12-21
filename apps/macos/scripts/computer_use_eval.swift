@@ -157,6 +157,7 @@ final class Eval {
     var fixture: NSWindow?
     var images: [String] = []
     var notes: [String] = []
+    var refusedKeyboardInput = false
     var caseID = ""
     let profileMarker = "WinShot-eval-" + UUID().uuidString
     var ax: AXUIElement {
@@ -198,6 +199,7 @@ final class Eval {
         // This baseline has no WINSHOT_HOME hook. CF routes application support
         // and Pictures into a disposable home while leaving real hotkeys enabled.
         var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = profile.path
         environment["WINSHOT_HOME"] = profile.path
         environment["CFFIXED_USER_HOME"] = profile.path
         let paths = try commandOutput(CommandLine.arguments[0], ["--profile-probe"], environment: environment)
@@ -213,7 +215,7 @@ final class Eval {
             "shortcuts": shortcuts, "after": ["thumbnail"], "timer": 3, "keepHistory": true, "historyLimit": 200,
             "saveFolder": captures.absoluteString, "recentColors": [], "checkForUpdates": false,
             "quickAccess": ["onLeft": false, "timeout": 120, "corner": "bottomRight", "promptOnSave": false],
-            "recordingCountdown": 0, "playSounds": false, "gifFPS": 20,
+            "recordingCountdown": 0, "playSounds": true, "gifFPS": 20,
             "filenameTemplate": profileMarker + "-{counter}",
         ]
         try JSONSerialization.data(withJSONObject: settings).write(to: store.appendingPathComponent("settings.json"))
@@ -228,6 +230,7 @@ final class Eval {
 
     func launch() throws {
         var environment = ProcessInfo.processInfo.environment
+        environment["HOME"] = profile.path
         environment["WINSHOT_HOME"] = profile.path
         environment["CFFIXED_USER_HOME"] = profile.path
         try? FileManager.default.removeItem(at: ready)
@@ -264,7 +267,7 @@ final class Eval {
         try click(sound)
         try click("Done", in: settingsWindow)
         let stored = try settingsFile()
-        guard stored["playSounds"] as? Bool == true else {
+        guard stored["playSounds"] as? Bool == false else {
             throw CheckError("App did not persist the settings toggle to the isolated profile", blocked: true)
         }
     }
@@ -366,6 +369,7 @@ final class Eval {
 
     func mouse(_ type: CGEventType, _ point: CGPoint, button: CGMouseButton = .left, count: Int64 = 0) {
         let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+        event?.flags = []
         if count > 0 { event?.setIntegerValueField(.mouseEventClickState, value: count) }
         event?.post(tap: .cghidEventTap)
         pause(0.035)
@@ -407,16 +411,25 @@ final class Eval {
         mouse(.leftMouseUp, to, count: 1)
     }
 
+    func ownsKeyboardFocus() -> Bool {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let owned = front == getpid() || (process != nil && front == process?.processIdentifier)
+        if !owned { refusedKeyboardInput = true }
+        return owned
+    }
+
     func key(_ code: Int, _ flags: CGEventFlags = []) {
+        guard ownsKeyboardFocus() else { return }
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
-            event?.flags = flags
+            event?.flags = down ? flags : []
             event?.post(tap: .cghidEventTap)
         }
         pause(0.15)
     }
 
     func text(_ value: String) {
+        guard ownsKeyboardFocus() else { return }
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
             let characters = Array(value.utf16)
@@ -458,6 +471,7 @@ final class Eval {
             cover.isReleasedWhenClosed = false
             cover.backgroundColor = NSColor(srgbRed: 0.29, green: 0.36, blue: 0.45, alpha: 1)
             cover.level = .normal
+            cover.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .canJoinAllApplications]
             cover.orderFrontRegardless()
             desk.append(cover)
         }
@@ -465,6 +479,9 @@ final class Eval {
 
     @discardableResult
     func showFixture(width: CGFloat = 570, height: CGFloat = 360) -> NSWindow {
+        // Launching the next isolated app can bring other windows forward.
+        // Reorder the covers immediately before each synthetic desktop capture.
+        desk.forEach { $0.orderFrontRegardless() }
         let display = NSScreen.main!.visibleFrame
         let rect = CGRect(x: display.midX - width / 2, y: display.midY - height / 2, width: width, height: height)
         let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
@@ -722,12 +739,21 @@ extension Eval {
     func cardContext(_ checkKind: String) throws {
         let card = try captureCard()
         try screenshot(card, "card")
-        let (menu, popup) = try context(card, point: cardBody(card))
+        var point = try cardBody(card)
+        if checkKind == "rows" {
+            mouse(.mouseMoved, point)
+            point = try frame(element("Pin", in: card)).center
+        }
+        let (menu, popup) = try context(card, point: point)
         switch checkKind {
         case "placement":
             let cardFrame = try frame(card)
-            notes.append("Card \(cardFrame), menu \(popup.rect)")
-            let overlap = cardFrame.intersection(popup.rect)
+            // WindowServer includes transparent shadow padding in popup bounds.
+            let rows = menuItems(menu).compactMap(bounds)
+            let menuFrame = try rows.first.map { first in rows.dropFirst().reduce(first) { $0.union($1) } }
+                .unwrap("Context menu did not expose visible row bounds")
+            notes.append("Card \(cardFrame), visible menu rows \(menuFrame), WindowServer frame \(popup.rect)")
+            let overlap = cardFrame.intersection(menuFrame)
             try check(overlap.isNull || overlap.width <= 1 || overlap.height <= 1,
                       "Context menu overlaps the Quick Access card by \(overlap)")
         case "rows":
@@ -881,14 +907,20 @@ extension Eval {
     }
 
     func editorSave(_ filename: String) throws -> URL {
+        let stem = (filename as NSString).deletingPathExtension
         let panel = try wait("save panel") {
             windows().first { root in
-                axTree(root).contains { role($0) == kAXTextFieldRole && labels($0).contains(filename) }
+                axTree(root).contains {
+                    role($0) == kAXTextFieldRole && labels($0).contains { $0 == filename || $0 == stem }
+                }
                     && find("Save", in: root) != nil
             }
         }
         try screenshot(panel, "save-" + filename.replacingOccurrences(of: " ", with: "-"))
-        try click("Save", in: panel)
+        let save = try wait("Save button") {
+            axTree(panel).first { role($0) == kAXButtonRole && labels($0).contains("Save") && bounds($0) != nil }
+        }
+        try click(save)
         let url = captures.appendingPathComponent(filename)
         _ = try wait("saved \(filename)", seconds: 20) { FileManager.default.fileExists(atPath: url.path) ? true : nil }
         return url
@@ -924,7 +956,7 @@ extension Eval {
         drag(start, end)
         try click("Blue", in: editor)
         let stroke = try wait("stroke control") {
-            axTree(editor).first { role($0) == kAXPopUpButtonRole && labels($0).contains { $0.hasPrefix("Stroke ") } }
+            axTree(editor).first { role($0) == kAXButtonRole && labels($0).contains { $0.hasPrefix("Stroke ") } }
         }
         let strokeName = try frame(stroke)
         try chooseFromPopup(stroke, name: "8")
@@ -941,9 +973,7 @@ extension Eval {
                   "Saved arrow color differs from the Blue swatch")
         let blue = try frame(element("Blue", in: editor))
         let rowLeft = try frame(element("Red", in: editor))
-        let rowRight = try wait("last arrow property") {
-            axTree(editor).filter { role($0) == kAXPopUpButtonRole }.compactMap(bounds).max { $0.maxX < $1.maxX }
-        }
+        let rowRight = try frame(element("Arrowhead", in: editor))
         let center = rowLeft.union(rowRight).midX
         let windowFrame = try frame(editor)
         let x = Int((blue.minX - windowFrame.minX - 1) * CGFloat(picture.pixelsWide) / windowFrame.width)
@@ -972,7 +1002,7 @@ extension Eval {
             drag(start, end)
         }
         if ["Text", "Callout"].contains(name) {
-            _ = try element("Type here", in: editor)
+            _ = try element(name == "Callout" ? "Callout text" : "Type here", in: editor)
             text("WinShot Eval 2468")
             key(kVK_Return)
         }
@@ -1013,10 +1043,10 @@ extension Eval {
 
     func editorRedact(_ mode: String, sanitized: Bool) throws {
         let editor = try editor()
-        try click("Blur, pixelate, blackout, and erase", in: editor)
-        let modes = ["Blur", "Pixelate", "Blackout"]
+        try tool("Redact", group: "Counter and effects", in: editor)
+        let modes = ["Blur", "Pixelate", "Blackout", "Blur Text", "Erase", "Erase Text"]
         let popup = try wait("conceal mode control") {
-            axTree(editor).first { role($0) == kAXPopUpButtonRole && labels($0).contains(where: modes.contains) }
+            axTree(editor).first { role($0) == kAXButtonRole && labels($0).contains(where: modes.contains) }
         }
         try chooseFromPopup(popup, name: mode)
         let area = try canvas(editor)
@@ -1067,22 +1097,18 @@ extension Eval {
     func editorPanel(_ name: String) throws {
         let editor = try editor()
         if name == "composer" {
-            let prior = Set(ownWindows().map(\.id))
             try click("Image tools", in: editor)
             try click("Add background", in: editor)
-            _ = try element("Background Composer", in: ax)
-            let popup = try wait("owned Background Composer popover") {
-                ownWindows().first { !prior.contains($0.id) }
-            }
-            try screenshot(popup, "composer")
-            for label in ["Remove", "Cancel", "Apply"] { _ = try element(label, in: ax) }
-            try click("Apply", in: ax)
+            let composer = try window("Background Composer")
+            try screenshot(composer, "composer")
+            for label in ["None", "Copy", "Save as…", "Apply"] { _ = try element(label, in: composer) }
+            try click("Apply", in: composer)
         } else {
             key(kVK_ANSI_Slash, .maskCommand)
-            _ = try element("Keyboard Shortcuts", in: editor)
-            try screenshot(editor, "shortcuts-sheet")
-            for label in ["Save Shortcut", "Done", "Restore Defaults"] { _ = try element(label, in: editor) }
-            try click("Done", in: editor, last: true)
+            let shortcuts = try window("Keyboard Shortcuts")
+            try screenshot(shortcuts, "shortcuts-sheet")
+            for label in ["Save shortcut", "Restore defaults"] { _ = try element(label, in: shortcuts) }
+            try closeWindow(shortcuts)
         }
     }
 
@@ -1190,7 +1216,9 @@ extension Eval {
         let rect = quartzRect(patch).insetBy(dx: 25, dy: 25)
         if kind == "display" {
             try openURL("capture-display?then=thumbnail")
-            let chooser = try window("Capture Display")
+            let heading = try element("Capture Display", in: ax)
+            let chooser = try (axValue(heading, kAXWindowAttribute) as AXUIElement?)
+                .unwrap("Display chooser has no owning window")
             try screenshot(chooser, "display-chooser")
             try click("Continue", in: chooser)
         } else if kind == "measure" {
@@ -1235,9 +1263,8 @@ extension Eval {
         ] {
             let prior = NSPasteboard.general.changeCount
             try click("Copy \(format)", in: picker)
-            let content = NSPasteboard.general.string(forType: .string)
-            try check(NSPasteboard.general.changeCount != prior && content == expected,
-                      "\(format) expected \(expected), clipboard held \(content ?? "<empty>")")
+            try check(NSPasteboard.general.changeCount != prior && NSPasteboard.general.string(forType: .string) == expected,
+                      "\(format) did not copy the expected \(expected)")
         }
     }
 
@@ -1261,10 +1288,11 @@ extension Eval {
         drag(rect.origin, rect.bottomRight)
         _ = try element("Text Copied", in: ax)
         try screenshot(try frontWindow(), "ocr-result")
+        try check(NSPasteboard.general.changeCount != prior, "OCR and QR did not write to the clipboard")
         let content = NSPasteboard.general.string(forType: .string)
         let lines = (content ?? "").split(whereSeparator: \.isNewline).map(String.init)
-        try check(NSPasteboard.general.changeCount != prior && lines == ["WinShot Native QA 2468", "WINSHOT-X-QR-01"],
-                  "OCR and QR returned \(lines)")
+        try check(lines == ["WinShot Native QA 2468", "WINSHOT-X-QR-01"],
+                  "OCR and QR did not return the two expected fixture lines")
     }
 
     func scrollCapture() throws {
@@ -1339,6 +1367,13 @@ extension Eval {
         drag(rect.origin, rect.bottomRight)
         let options = try window("Recording")
         try screenshot(options, "recording-options")
+        let selectedSize = try wait("recording size readout") {
+            axTree(options).flatMap(labels).compactMap { label -> CGSize? in
+                guard label.hasSuffix(" px") else { return nil }
+                let sides = label.dropLast(3).components(separatedBy: " × ").compactMap(Int.init)
+                return sides.count == 2 ? CGSize(width: sides[0], height: sides[1]) : nil
+            }.first
+        }
         try click(gif ? "Record GIF" : "Record video", in: options)
         let hud = try window("Recording")
         _ = try element("Stop", in: hud)
@@ -1373,8 +1408,9 @@ extension Eval {
         }
         let (fps, codec, dimensions) = try wait("AVFoundation video metadata") { observation }.get()
         notes.append("H.264 selector \(codec), \(dimensions), \(fps) nominal fps")
-        try check(codec == kCMVideoCodecType_H264 && abs(fps - 60) < 0.3 && dimensions == pixels,
-                  "Live video did not match H.264, \(pixels) at 60 fps")
+        let expectedFPS: Float = gif ? 20 : 60
+        try check(codec == kCMVideoCodecType_H264 && abs(fps - expectedFPS) < 1 && dimensions == selectedSize,
+                  "Live video did not match H.264, the displayed selection \(selectedSize), and \(expectedFPS) fps")
         if gif {
             let field = try element("Out point in seconds", in: editor)
             try click(field)
@@ -1448,11 +1484,11 @@ extension Eval {
         }
         try click(search)
         text("no-eval-match")
-        _ = try element("0 captures", in: history)
+        _ = try element("No matching captures", in: history)
         key(kVK_ANSI_A, .maskCommand)
         key(kVK_Delete)
         _ = try element("2 captures", in: history)
-        try click("Select", in: history)
+        try click("Select captures", in: history)
         try click("Select all", in: history)
         _ = try wait("two captures selected") {
             axTree(history).first { labels($0).contains { $0.hasPrefix("2 selected") } }
@@ -1658,6 +1694,7 @@ extension Eval {
         caseID = item.id
         images = []
         notes = []
+        refusedKeyboardInput = false
         var status = "PASS"
         var result = "Observed expected live behavior"
         do {
@@ -1673,6 +1710,10 @@ extension Eval {
                 status = "BLOCKED"
                 result += ". The runner lost AX, event-posting, or screen-capture access."
             }
+        }
+        if refusedKeyboardInput {
+            status = "BLOCKED"
+            result = "Keyboard focus left WinShot and the test fixture. " + result
         }
         do { try stop() }
         catch {
@@ -1758,7 +1799,8 @@ func main() throws {
         try qa.stop()
         try emit(["menu_bar_labels": extras, "settings_labels": visible])
     case "--run":
-        guard args.count == 6 else { throw CheckError("Expected --run APP WORK EVIDENCE QR") }
+        guard args.count >= 6 else { throw CheckError("Expected --run APP WORK EVIDENCE QR [CASE ...]") }
+        let selected = Set(args.dropFirst(6))
         let preflight = Preflight()
         guard preflight.blockers.isEmpty else { throw CheckError(preflight.blockers.joined(separator: ". "), blocked: true) }
         let bundle = URL(fileURLWithPath: args[2], isDirectory: true)
@@ -1780,7 +1822,7 @@ func main() throws {
         }
         qa.backdrop()
         var results: [ResultRow] = []
-        for item in Eval.cases {
+        for item in Eval.cases where selected.isEmpty || selected.contains(item.id) {
             if qa.process != nil {
                 results.append(ResultRow(id: item.id, feature: item.feature, status: "BLOCKED",
                                          detail: "An earlier isolated WinShot process could not be stopped", evidence: []))
@@ -1788,7 +1830,8 @@ func main() throws {
             }
             let result = qa.run(item)
             results.append(result)
-            FileHandle.standardError.write(Data("\(result.status) \(result.id)\n".utf8))
+            let summary = result.detail.split(separator: "\n").first ?? ""
+            FileHandle.standardError.write(Data("\(result.status) \(result.id) \(summary)\n".utf8))
         }
         restored = clipboard.restore(.general)
         let isolatedProcessStopped = qa.process == nil

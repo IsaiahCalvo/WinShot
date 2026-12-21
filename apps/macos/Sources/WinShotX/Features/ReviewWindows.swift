@@ -495,7 +495,11 @@ private final class QuickAccessPanel: NSPanel {
 
 @MainActor
 class ContextSurface: NSView {
-    var presentContextMenu: (NSMenu, NSEvent, NSView) -> Void = NSMenu.popUpContextMenu(_:with:for:)
+    var presentContextMenu: (NSMenu, NSEvent, NSView) -> Void = { menu, event, view in
+        guard let window = view.window else { return }
+        // AppKit's contextual menu helper can add system actions to this list.
+        menu.popUp(positioning: nil, at: window.convertPoint(toScreen: event.locationInWindow), in: nil)
+    }
     var edit: (() -> Void)?
     let click = CaptureClick()
     override var acceptsFirstResponder: Bool { true }
@@ -513,7 +517,15 @@ class ContextSurface: NSView {
 
     func contextEvent(_ event: NSEvent, menu: NSMenu, window: NSWindow) -> NSEvent { event }
 
-    override func mouseDown(with event: NSEvent) { click.begin(event) }
+    func focus() {
+        window?.makeKey()
+        window?.makeFirstResponder(self)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        focus()
+        click.begin(event)
+    }
     override func mouseDragged(with event: NSEvent) { _ = click.dragged(event) }
     override func mouseUp(with event: NSEvent) {
         if click.end(event) { edit?() }
@@ -692,7 +704,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     override func rightMouseDown(with event: NSEvent) { contextOwner?.rightMouseDown(with: event) }
     override func menu(for event: NSEvent) -> NSMenu? { contextOwner?.menu(for: event) }
     override func mouseDown(with event: NSEvent) {
-        if let contextOwner { window?.makeFirstResponder(contextOwner) }
+        contextOwner?.focus()
         click.begin(event)
     }
     override func mouseUp(with event: NSEvent) {

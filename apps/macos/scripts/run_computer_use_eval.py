@@ -136,6 +136,14 @@ def evaluate(options):
         if build.returncode:
             raise RuntimeError(f"Swift compilation failed. {build.stderr.strip()}")
         manifest = json.loads(output(binary, "--list"))
+        if options.cases:
+            requested = set(options.cases)
+            known = {item["id"] for item in manifest if item["id"] != "cleanup"}
+            unknown = requested - known
+            if unknown:
+                raise ValueError(f"Unknown evaluation cases: {', '.join(sorted(unknown))}")
+            manifest = [item for item in manifest if item["id"] in requested or item["id"] == "cleanup"]
+            report["selected_cases"] = [item["id"] for item in manifest if item["id"] != "cleanup"]
         preflight = json.loads(output(binary, "--preflight"))
         report["preflight"] = preflight
         blockers.extend(preflight["blockers"])
@@ -147,7 +155,7 @@ def evaluate(options):
                                                 if inspection.returncode == 0 else inspection.stderr.strip())
             rows = blocked_rows(manifest, blockers)
         else:
-            execution = run(binary, "--run", app, scratch / "profiles", evidence, QR,
+            execution = run(binary, "--run", app, scratch / "profiles", evidence, QR, *options.cases,
                             check=False, stdout=subprocess.PIPE)
             if execution.returncode == 2:
                 blockers.append("Swift runner refused the live session. See its console diagnostics")
@@ -191,7 +199,12 @@ def main():
                         help="Exact app source commit to evaluate (defaults to the original baseline)")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--evidence", type=Path, default=DEFAULT_EVIDENCE)
-    return evaluate(parser.parse_args())
+    parser.add_argument("--case", dest="cases", action="append", default=[], metavar="ID",
+                        help="Run only this case and cleanup. Repeat to select multiple cases.")
+    options = parser.parse_args()
+    if options.cases and options.report.resolve() == DEFAULT_REPORT:
+        parser.error("Use --report for a focused run so it cannot overwrite the full report")
+    return evaluate(options)
 
 
 if __name__ == "__main__":
