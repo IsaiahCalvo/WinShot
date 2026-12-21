@@ -387,11 +387,17 @@ bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
                 IDXGIOutputDuplication* value;
                 ~HeldFrame() { value->ReleaseFrame(); }
             } frame{display.duplication.Get()};
-            ComPtr<ID3D11Texture2D> acquired;
-            Check(resource.As(&acquired));
-            CacheFrame(display, acquired.Get());
-            display.backend = "dxgi";
-            return true;
+            // Screenshots can fall back to WGC when DXGI only reports a pointer update.
+            // DXGI-only readers still receive the available desktop surface.
+            if (!allowWgc || info.LastPresentTime.QuadPart) {
+                ComPtr<ID3D11Texture2D> acquired;
+                Check(resource.As(&acquired));
+                CacheFrame(display, acquired.Get());
+                display.backend = "dxgi";
+                return true;
+            }
+            if (display.snapshot && !timeout) return false;
+            hr=DXGI_ERROR_WAIT_TIMEOUT;
         }
         if (hr == DXGI_ERROR_WAIT_TIMEOUT && display.snapshot && !timeout) return false;
         if (hr == DXGI_ERROR_ACCESS_LOST) Check(hr);

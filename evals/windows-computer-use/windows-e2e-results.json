@@ -1,0 +1,498 @@
+﻿{
+    "generatedUtc":  "2026-12-21T17:48:07.9575612Z",
+    "processInput":  "Win32 SendInput on the interactive desktop",
+    "screenshots":  "CopyFromScreen of eval-owned windows",
+    "executable":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\parity-verified\\MD-Size-Rust\\WinShotX.Native.exe",
+    "exeBytes":  1685504,
+    "work":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0",
+    "idle":  {
+                 "workingSetBytes":  20361216,
+                 "privateBytes":  6574080,
+                 "settleSeconds":  10
+             },
+    "counts":  {
+                   "PASS":  49,
+                   "FAIL":  0,
+                   "BLOCKED":  2
+               },
+    "features":  {
+                     "isolated-app":  {
+                                          "status":  "PASS",
+                                          "evidence":  {
+                                                           "processId":  25504,
+                                                           "fixture":  "{X=90,Y=90,Width=640,Height=360}",
+                                                           "idle":  {
+                                                                        "workingSetBytes":  20361216,
+                                                                        "privateBytes":  6574080,
+                                                                        "settleSeconds":  10
+                                                                    },
+                                                           "isolatedSettings":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\roaming\\WinShot\\Native.ini",
+                                                           "executable":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\parity-verified\\MD-Size-Rust\\WinShotX.Native.exe"
+                                                       }
+                                      },
+                     "global-hotkey-and-region":  {
+                                                      "status":  "PASS",
+                                                      "evidence":  {
+                                                                       "input":  "SendInput keyboard and region drag",
+                                                                       "shortcut":  "Ctrl+Alt+Shift+F8",
+                                                                       "handle":  1187122,
+                                                                       "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\hotkey-first-region.png"
+                                                                   }
+                                                  },
+                     "quick-access-fixture-card":  {
+                                                       "status":  "PASS",
+                                                       "evidence":  1187122
+                                                   },
+                     "quick-access-hover":  {
+                                                "status":  "PASS",
+                                                "evidence":  [
+                                                                 "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-idle.png",
+                                                                 "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-hover.png"
+                                                             ]
+                                            },
+                     "quick-access-menu":  {
+                                               "status":  "PASS",
+                                               "evidence":  {
+                                                                "before":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\card-before-rotate.png",
+                                                                "menu":  "{X=1318,Y=454,Width=334,Height=666}",
+                                                                "rotatedDimensions":  "{Width=361, Height=641}",
+                                                                "command":  "Rotate left then rotate right",
+                                                                "after":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\card-after-rotate.png",
+                                                                "card":  "{X=1645,Y=955,Width=270,Height=180}",
+                                                                "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-menu.png",
+                                                                "rotatedExport":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\Windows E2E.png",
+                                                                "labels":  [
+                                                                               "Open Annotate tool\tCtrl+E",
+                                                                               "Pin to the screen\tP",
+                                                                               "Extract text\tO",
+                                                                               "Add background\tB",
+                                                                               "---",
+                                                                               "Rotate left",
+                                                                               "Rotate right",
+                                                                               "Flip horizontal",
+                                                                               "Flip vertical",
+                                                                               "Resize…",
+                                                                               "---",
+                                                                               "Print…",
+                                                                               "Save\tCtrl+S",
+                                                                               "Save as…",
+                                                                               "---",
+                                                                               "Open with…",
+                                                                               "Show in folder",
+                                                                               "Move to Recycle Bin",
+                                                                               "---",
+                                                                               "Share…",
+                                                                               "---",
+                                                                               "Save all…",
+                                                                               "Close all",
+                                                                               "Temporarily hide",
+                                                                               "Close\tCtrl+W"
+                                                                           ]
+                                                            }
+                                           },
+                     "quick-access-double-click":  {
+                                                       "status":  "PASS",
+                                                       "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor.png"
+                                                   },
+                     "editor-arrow-and-properties":  {
+                                                         "status":  "PASS",
+                                                         "evidence":  [
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-arrow-properties.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-arrow.png"
+                                                                      ]
+                                                     },
+                     "editor-pen":  {
+                                        "status":  "PASS",
+                                        "evidence":  [
+                                                         "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-pen-before.png",
+                                                         "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-pen-after.png"
+                                                     ]
+                                    },
+                     "editor-highlighter":  {
+                                                "status":  "PASS",
+                                                "evidence":  [
+                                                                 "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-highlighter-before.png",
+                                                                 "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-highlighter-after.png"
+                                                             ]
+                                            },
+                     "editor-rectangle":  {
+                                              "status":  "PASS",
+                                              "evidence":  [
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-rectangle-before.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-rectangle-after.png"
+                                                           ]
+                                          },
+                     "editor-ellipse":  {
+                                            "status":  "PASS",
+                                            "evidence":  [
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-ellipse-before.png",
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-ellipse-after.png"
+                                                         ]
+                                        },
+                     "editor-polygon":  {
+                                            "status":  "PASS",
+                                            "evidence":  [
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-polygon-before.png",
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-polygon-after.png"
+                                                         ]
+                                        },
+                     "editor-text":  {
+                                         "status":  "PASS",
+                                         "evidence":  [
+                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-text-before.png",
+                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-text-after.png"
+                                                      ]
+                                     },
+                     "editor-callout":  {
+                                            "status":  "PASS",
+                                            "evidence":  [
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-callout-before.png",
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-callout-after.png"
+                                                         ]
+                                        },
+                     "editor-counter":  {
+                                            "status":  "PASS",
+                                            "evidence":  [
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-counter-before.png",
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-counter-after.png"
+                                                         ]
+                                        },
+                     "editor-magnifier":  {
+                                              "status":  "PASS",
+                                              "evidence":  [
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-magnifier-before.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-magnifier-after.png"
+                                                           ]
+                                          },
+                     "editor-redaction":  {
+                                              "status":  "PASS",
+                                              "evidence":  [
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-redaction-before.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-redaction-after.png"
+                                                           ]
+                                          },
+                     "editor-cloud":  {
+                                          "status":  "PASS",
+                                          "evidence":  [
+                                                           "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-cloud-tool.png",
+                                                           "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-cloud-drawing.png"
+                                                       ]
+                                      },
+                     "editor-spotlight":  {
+                                              "status":  "PASS",
+                                              "evidence":  [
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-spotlight-tool.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-spotlight-drawing.png"
+                                                           ]
+                                          },
+                     "editor-distinct-redaction-modes":  {
+                                                             "status":  "PASS",
+                                                             "evidence":  [
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-blackout-ready.png",
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-blackout-applied.png",
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-soft-ready.png",
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-soft-applied.png",
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-pixelate-ready.png",
+                                                                              "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\redaction-pixelate-applied.png"
+                                                                          ]
+                                                         },
+                     "editor-arrow-bend-handle":  {
+                                                      "status":  "PASS",
+                                                      "evidence":  {
+                                                                       "before":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\arrow-straight-live.png",
+                                                                       "bendHandleMovedPixels":  60,
+                                                                       "after":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\arrow-bent-live.png"
+                                                                   }
+                                                  },
+                     "editor-undo-redo":  {
+                                              "status":  "PASS",
+                                              "evidence":  [
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-before-undo.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-undo.png",
+                                                               "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-redo.png"
+                                                           ]
+                                          },
+                     "editor-shortcut-sheet":  {
+                                                   "status":  "PASS",
+                                                   "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-shortcuts.png"
+                                               },
+                     "background-composer":  {
+                                                 "status":  "PASS",
+                                                 "evidence":  [
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\background-composer.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\background-composer-gradient-changed.png"
+                                                              ]
+                                             },
+                     "editor-project-roundtrip":  {
+                                                      "status":  "PASS",
+                                                      "evidence":  {
+                                                                       "reopened":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\editor-project-reopened.png",
+                                                                       "editableMarks":  11,
+                                                                       "project":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\marks.winshot",
+                                                                       "version":  1
+                                                                   }
+                                                  },
+                     "editor-sanitized-pixels-and-exif":  {
+                                                              "status":  "PASS",
+                                                              "evidence":  {
+                                                                               "output":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\sanitized.png",
+                                                                               "leakedPixels":  0,
+                                                                               "exifChunks":  0,
+                                                                               "chunks":  [
+                                                                                              "IHDR",
+                                                                                              "IDAT",
+                                                                                              "IEND"
+                                                                                          ],
+                                                                               "inspectedInteriorPixels":  14504
+                                                                           }
+                                                          },
+                     "quick-access-keyboard-edit":  {
+                                                        "status":  "PASS",
+                                                        "evidence":  {
+                                                                         "E":  20979268,
+                                                                         "CtrlE":  11148392
+                                                                     }
+                                                    },
+                     "quick-access-keyboard-save":  {
+                                                        "status":  "PASS",
+                                                        "evidence":  {
+                                                                         "bytes":  28412,
+                                                                         "path":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\Windows E2E 2.png"
+                                                                     }
+                                                    },
+                     "quick-access-keyboard-pin":  {
+                                                       "status":  "PASS",
+                                                       "evidence":  4922580
+                                                   },
+                     "pin-hover-and-menu":  {
+                                                "status":  "PASS",
+                                                "evidence":  {
+                                                                 "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\pin-menu.png",
+                                                                 "items":  [
+                                                                               "Edit",
+                                                                               "Copy",
+                                                                               "Save…",
+                                                                               "Lock (Ctrl+L)",
+                                                                               "---",
+                                                                               "Close"
+                                                                           ],
+                                                                 "hover":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\pin-hover.png"
+                                                             }
+                                            },
+                     "pin-double-click":  {
+                                              "status":  "PASS",
+                                              "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\pin-double-click-editor.png"
+                                          },
+                     "pin-zoom-opacity-lock-close":  {
+                                                         "status":  "PASS",
+                                                         "evidence":  {
+                                                                          "widthBefore":  641,
+                                                                          "lockAndUnlock":  "verified by wheel, body click-through and the unlock chip",
+                                                                          "opacityByte":  229,
+                                                                          "widthAfter":  705
+                                                                      }
+                                                     },
+                     "quick-access-keyboard-close":  {
+                                                         "status":  "PASS",
+                                                         "evidence":  "Both captures closed on focused keyboard input."
+                                                     },
+                     "quick-access-ocr-and-background-shortcuts":  {
+                                                                       "status":  "PASS",
+                                                                       "evidence":  {
+                                                                                        "recognizedText":  "Sam Ie ro•ect board\nWINSHOT TEST CAPTURE\nPRIVATE FIXTURE 0741 62",
+                                                                                        "backgroundShortcut":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-background-shortcut.png"
+                                                                                    }
+                                                                   },
+                     "quick-access-resize-and-save-as":  {
+                                                             "status":  "PASS",
+                                                             "evidence":  {
+                                                                              "savedPng":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\card-save-as.png",
+                                                                              "resize":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-resize-dialog.png"
+                                                                          }
+                                                         },
+                     "quick-access-hide-and-close-stack":  {
+                                                               "status":  "PASS",
+                                                               "evidence":  {
+                                                                                "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-stack-restored.png",
+                                                                                "restoredCount":  3
+                                                                            }
+                                                           },
+                     "quick-access-menu-edit-and-discard":  {
+                                                                "status":  "PASS",
+                                                                "evidence":  {
+                                                                                 "discard":  "Unsaved card closed",
+                                                                                 "editor":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-menu-open-editor.png"
+                                                                             }
+                                                            },
+                     "quick-access-save-all-folder-dialog":  {
+                                                                 "status":  "PASS",
+                                                                 "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-save-all-folder.png"
+                                                             },
+                     "color-picker":  {
+                                          "status":  "PASS",
+                                          "evidence":  {
+                                                           "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\color-picker.png",
+                                                           "clipboardRows":  [
+                                                                                 "#4682B4",
+                                                                                 "rgb(70, 130, 180)",
+                                                                                 "hsl(207, 44%, 49%)",
+                                                                                 "cmyk(61%, 28%, 0%, 29%)"
+                                                                             ]
+                                                       }
+                                      },
+                     "recording-hud-ratios":  {
+                                                  "status":  "PASS",
+                                                  "evidence":  {
+                                                                   "before":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-hud.png",
+                                                                   "rows":  [
+                                                                                "Freeform",
+                                                                                "1:1",
+                                                                                "5:4",
+                                                                                "4:3",
+                                                                                "7:5",
+                                                                                "3:2",
+                                                                                "16:10",
+                                                                                "16:9",
+                                                                                "1.85:1",
+                                                                                "2.35:1",
+                                                                                "4:5",
+                                                                                "3:4",
+                                                                                "2:3",
+                                                                                "9:16"
+                                                                            ],
+                                                                   "after":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-hud-16x9.png"
+                                                               }
+                                              },
+                     "recording-hud-input-toggles":  {
+                                                         "status":  "PASS",
+                                                         "evidence":  [
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-0-off.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-0-on.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-1-off.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-1-on.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-2-off.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-2-on.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-3-off.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-3-on.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-4-off.png",
+                                                                          "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\recording-toggle-4-on.png"
+                                                                      ]
+                                                     },
+                     "history-search":  {
+                                            "status":  "PASS",
+                                            "evidence":  [
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\history.png",
+                                                             "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\history-search.png"
+                                                         ]
+                                        },
+                     "history-filters-and-bulk-actions":  {
+                                                              "status":  "PASS",
+                                                              "evidence":  {
+                                                                               "filter":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\history-filter-video.png",
+                                                                               "clipboardFiles":  [
+                                                                                                      "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\card-save-as.png",
+                                                                                                      "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\Windows E2E 2.png",
+                                                                                                      "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\sanitized.png",
+                                                                                                      "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\marks.winshot",
+                                                                                                      "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\Windows E2E.png"
+                                                                                                  ],
+                                                                               "bulk":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\history-select-all.png"
+                                                                           }
+                                                          },
+                     "settings-eight-tabs":  {
+                                                 "status":  "PASS",
+                                                 "evidence":  [
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-general.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-shortcuts.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-quick-access.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-recording.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-screenshots.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-annotate.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-advanced.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-about.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\settings-reopened.png",
+                                                                  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\roaming\\WinShot\\Native.ini"
+                                                              ]
+                                             },
+                     "video-editor":  {
+                                          "status":  "PASS",
+                                          "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\video-editor.png"
+                                      },
+                     "gif-editor":  {
+                                        "status":  "PASS",
+                                        "evidence":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\gif-editor.png"
+                                    },
+                     "tray-icon-right-click":  {
+                                                   "status":  "PASS",
+                                                   "evidence":  {
+                                                                    "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\tray-context-menu.png",
+                                                                    "iconBounds":  "{X=1535,Y=1140,Width=40,Height=60}",
+                                                                    "itemCount":  22
+                                                                }
+                                               },
+                     "tray-context-menu":  {
+                                               "status":  "PASS",
+                                               "evidence":  {
+                                                                "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\tray-context-menu.png",
+                                                                "iconBounds":  "{X=1535,Y=1140,Width=40,Height=60}",
+                                                                "itemCount":  22
+                                                            }
+                                           },
+                     "quick-access-media-menu":  {
+                                                     "status":  "PASS",
+                                                     "evidence":  {
+                                                                      "editOpened":  1841874,
+                                                                      "screenshot":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\evidence\\quick-access-media-menu.png",
+                                                                      "capturedMedia":  "C:\\Users\\icalvo\\winshot\\apps\\windows-native\\out\\windows-e2e\\cbf7768fcfe64f49b0176fcc52a1bff0\\captures\\live-media-card.mp4",
+                                                                      "rows":  [
+                                                                                   "Open",
+                                                                                   "Edit video\tCtrl+E",
+                                                                                   "---",
+                                                                                   "Save a copy…\tCtrl+S",
+                                                                                   "---",
+                                                                                   "Open with…",
+                                                                                   "Show in folder",
+                                                                                   "Move to Recycle Bin",
+                                                                                   "---",
+                                                                                   "Share…",
+                                                                                   "---",
+                                                                                   "Save all…",
+                                                                                   "Close all",
+                                                                                   "Temporarily hide",
+                                                                                   "Close\tCtrl+W"
+                                                                               ]
+                                                                  }
+                                                 },
+                     "quick-access-print-dialog":  {
+                                                       "status":  "BLOCKED",
+                                                       "evidence":  "The native print command started, but the Windows print dialog did not appear during the live check."
+                                                   },
+                     "quick-access-each-menu-command":  {
+                                                            "status":  "BLOCKED",
+                                                            "evidence":  "The suite verifies menu labels and exercises rotation, resize, Save as, Print, Hide and Close all. Shell open, Windows Share, moving an existing file to the Recycle Bin, and confirming a Save all destination lack independent live assertions."
+                                                        }
+                 },
+    "comparisonFiles":  {
+                            "quick-access":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\quick-access-comparison.png",
+                            "quick-access-menu":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\quick-access-menu-comparison.png",
+                            "editor":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\editor-comparison.png",
+                            "editor-arrow":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\editor-arrow-comparison.png",
+                            "background-composer":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\background-composer-comparison.png",
+                            "color-picker":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\color-picker-comparison.png",
+                            "recording-hud":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\recording-hud-comparison.png",
+                            "history":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\history-comparison.png",
+                            "settings":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\settings-comparison.png",
+                            "video-editor":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\video-editor-comparison.png",
+                            "gif-editor":  "C:\\Users\\icalvo\\winshot\\artifacts\\evals\\windows-native-visual\\gif-editor-comparison.png"
+                        },
+    "visualReview":  [
+                         "Native Settings uses a vertical sidebar. The shipped Settings reference uses top tabs and different controls.",
+                         "The native Background Composer has a live preview, gradients, solid colors, wallpaper selection and layout controls. The shipped view also has a preset picker and blurred backgrounds.",
+                         "The editor comparison shows the centered Arrow controls. The palettes, control shapes and window chrome still differ.",
+                         "The native Color Picker adds CMYK and Display-P3 controls beyond the shown shipped results reference.",
+                         "Comparison panels show different fixture content at their original pixel sizes."
+                     ],
+    "failureLocations":  {
+
+                         }
+}

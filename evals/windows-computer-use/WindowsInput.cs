@@ -1,0 +1,180 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class WindowsInput
+{
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct Mouse { public int x, y, data, flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct Key { public ushort vk, scan; public uint flags, time; public IntPtr extra; }
+    [StructLayout(LayoutKind.Explicit)] struct Payload {
+        [FieldOffset(0)] public Mouse mouse;
+        [FieldOffset(0)] public Key key;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public Payload payload; }
+    [StructLayout(LayoutKind.Sequential)] struct TrayIcon { public int size; public IntPtr hwnd; public uint id; public Guid guid; }
+    delegate bool EnumProc(IntPtr hwnd, IntPtr state);
+    [DllImport("user32")] static extern bool EnumWindows(EnumProc call, IntPtr state);
+    [DllImport("user32")] static extern bool EnumChildWindows(IntPtr hwnd, EnumProc call, IntPtr state);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
+    [DllImport("user32")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32", SetLastError=true)] static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp,uint flags,uint ms,out IntPtr result);
+    [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,StringBuilder text,int size,uint flags);
+    [DllImport("user32")] static extern bool GetMenuItemRect(IntPtr hwnd,IntPtr menu,uint item,out Rect rect);
+    [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern uint GetDoubleClickTime();
+    [DllImport("user32")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out int color,out byte alpha,out int flags);
+    [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
+    [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref TrayIcon icon,out Rect rect);
+    [DllImport("user32")] static extern IntPtr FindWindow(string cls,string title);
+
+    public static void Close(IntPtr hwnd) { PostMessage(hwnd,0x10,IntPtr.Zero,IntPtr.Zero); }
+    public static IntPtr NativeHost() { return FindWindow("WinShotX.Native.Host",null); }
+    public static bool PostTrayContextCallback(IntPtr host) {
+        return PostMessage(host,0x8001,new IntPtr(1),new IntPtr(0x205));
+    }
+    public static IntPtr ShellTaskbar() { return FindWindow("Shell_TrayWnd",null); }
+    public static Rectangle TrayBounds(IntPtr host) {
+        var icon=new TrayIcon { size=Marshal.SizeOf(typeof(TrayIcon)),hwnd=host,id=1 };
+        Rect r;
+        return Shell_NotifyIconGetRect(ref icon,out r)==0 ? ToRectangle(r) : Rectangle.Empty;
+    }
+    public static string[] PngChunks(string path) {
+        var chunks=new List<string>();
+        using (var reader=new System.IO.BinaryReader(System.IO.File.OpenRead(path))) {
+            if (BitConverter.ToUInt64(reader.ReadBytes(8),0)!=0x0A1A0A0D474E5089UL)
+                throw new InvalidOperationException("Invalid PNG signature.");
+            while (reader.BaseStream.Position<reader.BaseStream.Length) {
+                var length=reader.ReadBytes(4);
+                if (BitConverter.IsLittleEndian) Array.Reverse(length);
+                var size=BitConverter.ToUInt32(length,0);
+                chunks.Add(Encoding.ASCII.GetString(reader.ReadBytes(4)));
+                reader.BaseStream.Seek(size+4L,System.IO.SeekOrigin.Current);
+            }
+        }
+        return chunks.ToArray();
+    }
+    public static Rectangle FindColor(Rectangle area,int rgb) {
+        using (var image=Screenshot(area)) {
+            int left=image.Width,top=image.Height,right=-1,bottom=-1;
+            for (int y=0;y<image.Height;y++) for (int x=0;x<image.Width;x++) {
+                if ((image.GetPixel(x,y).ToArgb()&0xffffff)!=rgb) continue;
+                left=Math.Min(left,x); top=Math.Min(top,y);
+                right=Math.Max(right,x); bottom=Math.Max(bottom,y);
+            }
+            return right<0 ? Rectangle.Empty : Rectangle.FromLTRB(area.X+left,area.Y+top,area.X+right+1,area.Y+bottom+1);
+        }
+    }
+    public static string Title(IntPtr h) { var b=new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
+    public static string Class(IntPtr h) { var b=new StringBuilder(256); GetClassName(h,b,b.Capacity); return b.ToString(); }
+    public static IntPtr[] Windows(int owner, string cls, string title) {
+        var found=new List<IntPtr>();
+        EnumWindows((h,_) => {
+            int pid; GetWindowThreadProcessId(h,out pid);
+            if (pid==owner && IsWindowVisible(h) && (String.IsNullOrEmpty(cls) || Class(h)==cls) &&
+                (String.IsNullOrEmpty(title) || Title(h)==title)) found.Add(h);
+            return true;
+        },IntPtr.Zero);
+        return found.ToArray();
+    }
+    public static string[] ChildClasses(IntPtr parent) {
+        var children=new List<string>();
+        EnumChildWindows(parent,(h,_) => { children.Add(Class(h)); return true; },IntPtr.Zero);
+        return children.ToArray();
+    }
+    public static Rectangle Bounds(IntPtr hwnd, bool client) {
+        Rect r;
+        if (!client && GetWindowRect(hwnd,out r)) return ToRectangle(r);
+        if (client && GetClientRect(hwnd,out r)) {
+            var p=new Point();
+            if (ClientToScreen(hwnd,ref p)) return new Rectangle(p.X,p.Y,r.right,r.bottom);
+        }
+        throw new InvalidOperationException("Window no longer has a screen rectangle.");
+    }
+    static Rectangle ToRectangle(Rect r) { return Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom); }
+    static IntPtr Menu(IntPtr hwnd) {
+        IntPtr menu;
+        SendMessageTimeout(hwnd,0x1E1,IntPtr.Zero,IntPtr.Zero,2,500,out menu); // MN_GETHMENU
+        if (menu==IntPtr.Zero) throw new InvalidOperationException("No Win32 menu handle for the live popup.");
+        return menu;
+    }
+    public static string[] MenuRows(IntPtr hwnd) {
+        var menu=Menu(hwnd);
+        int count=GetMenuItemCount(menu);
+        if (count<1) throw new InvalidOperationException("Unable to read live Win32 menu items.");
+        var rows=new string[count];
+        for (uint i=0;i<rows.Length;++i) {
+            var text=new StringBuilder(256);
+            GetMenuString(menu,i,text,text.Capacity,0x400);
+            rows[i]=(GetMenuState(menu,i,0x400)&0x800)!=0 ? "---" : text.ToString();
+        }
+        return rows;
+    }
+    public static void ChooseMenuRow(IntPtr popup,uint index) {
+        Rect r;
+        if (!GetMenuItemRect(popup,Menu(popup),index,out r)) throw new InvalidOperationException("No screen rectangle for menu row.");
+        Click((r.left+r.right)/2,(r.top+r.bottom)/2,false);
+    }
+    static void Send(params Input[] inputs) {
+        if (SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))!=inputs.Length)
+            throw new Win32Exception(Marshal.GetLastWin32Error(),"SendInput did not deliver every event.");
+    }
+    static Input MouseInput(int flags,int data=0,int x=0,int y=0) {
+        return new Input { payload=new Payload { mouse=new Mouse { x=x,y=y,flags=flags,data=data } } };
+    }
+    static Input KeyInput(ushort vk,uint flags,ushort scan=0) {
+        return new Input { type=1,payload=new Payload { key=new Key { vk=vk,flags=flags,scan=scan } } };
+    }
+    public static void Move(int x,int y) {
+        var left=GetSystemMetrics(76); var top=GetSystemMetrics(77);
+        double w=GetSystemMetrics(78),h=GetSystemMetrics(79);
+        Send(MouseInput(0xC001,0,(int)((x-left+.5)*65536/w),(int)((y-top+.5)*65536/h)));
+    }
+    public static void Click(int x,int y,bool right) {
+        Move(x,y); Thread.Sleep(40);
+        Send(MouseInput(right ? 8 : 2),MouseInput(right ? 16 : 4));
+    }
+    public static void DoubleClick(int x,int y) { Click(x,y,false); Thread.Sleep(90); Click(x,y,false); }
+    public static void Drag(int x,int y,int endX,int endY) {
+        Move(x,y); Thread.Sleep(90); Send(MouseInput(2));
+        try { for (int i=1;i<=8;i++) { Move(x+(endX-x)*i/8,y+(endY-y)*i/8); Thread.Sleep(20); } }
+        finally { Send(MouseInput(4)); }
+    }
+    public static void Wheel(int delta,bool ctrl) {
+        if (ctrl) Send(KeyInput(0x11,0));
+        try { Send(MouseInput(0x800,delta)); }
+        finally { if (ctrl) Send(KeyInput(0x11,2)); }
+    }
+    public static void Press(params ushort[] keys) {
+        var input=new List<Input>();
+        foreach (var key in keys) input.Add(KeyInput(key,0));
+        for (int i=keys.Length-1;i>=0;--i) input.Add(KeyInput(keys[i],2));
+        Send(input.ToArray());
+    }
+    public static void Type(string text) {
+        foreach (var c in text) Send(KeyInput(0,4,c),KeyInput(0,6,c));
+    }
+    public static Bitmap Screenshot(Rectangle r) {
+        var image=new Bitmap(r.Width,r.Height,PixelFormat.Format24bppRgb);
+        using (var graphics=Graphics.FromImage(image)) graphics.CopyFromScreen(r.Location,Point.Empty,r.Size,CopyPixelOperation.SourceCopy);
+        return image;
+    }
+}

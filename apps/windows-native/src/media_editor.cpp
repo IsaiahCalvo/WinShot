@@ -2,22 +2,69 @@
 #include "chrome.hpp"
 #include <windowsx.h>
 #include <commdlg.h>
+#include <commctrl.h>
 #include <algorithm>
 #include <climits>
 #include <cwchar>
 #include <cmath>
 
+#pragma comment(lib, "comctl32.lib")
+
 namespace ws {
 namespace {
 enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput, PlayId, CancelId, GifAspect, GifScale, GifQuality };
 constexpr auto MediaClass = L"WinShotX.Native.MediaEditor";
+constexpr PCWSTR AspectOptions[]{L"Source aspect",L"1:1",L"4:3",L"16:9",L"9:16"};
+constexpr PCWSTR ScaleOptions[]{L"100%",L"75%",L"50%",L"25%"};
+constexpr PCWSTR QualityOptions[]{L"256 colors",L"128 colors",L"64 colors",L"32 colors"};
+constexpr int FieldHeight=28, FieldFromBottom=82;
+
+struct MediaPainter {
+    ComPtr<ID2D1DCRenderTarget> draw;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<IDWriteTextFormat> text;
+
+    MediaPainter() {
+        ComPtr<ID2D1Factory> factory;
+        Check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
+        const auto props=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96,96);
+        Check(factory->CreateDCRenderTarget(&props,&draw));
+        Check(draw->CreateSolidColorBrush(ui::Ink,&brush));
+        Graphics fonts;
+        fonts.Text();
+        text=ui::Format(fonts,13);
+    }
+    void Begin(HDC dc, const RECT& rect) {
+        Check(draw->BindDC(dc,&rect));
+        draw->BeginDraw();
+    }
+    void Round(D2D1_RECT_F box,float radius,D2D1_COLOR_F color) {
+        brush->SetColor(color);
+        draw->FillRoundedRectangle({box,radius,radius},brush.Get());
+    }
+    void Outline(D2D1_RECT_F box,float radius,D2D1_COLOR_F color) {
+        brush->SetColor(color);
+        draw->DrawRoundedRectangle({box,radius,radius},brush.Get());
+    }
+    void Label(PCWSTR label,D2D1_RECT_F box,D2D1_COLOR_F color=ui::Ink,bool center=false) {
+        text->SetTextAlignment(center ? DWRITE_TEXT_ALIGNMENT_CENTER : DWRITE_TEXT_ALIGNMENT_LEADING);
+        brush->SetColor(color);
+        draw->DrawTextW(label,UINT32(wcslen(label)),text.Get(),box,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    }
+};
+
 struct MediaWindow {
     std::wstring path;
     std::unique_ptr<GifFile> gif;
     VideoInfo video;
     HWND window{}, status{};
+    MediaPainter painter;
     struct ControlSlot { HWND child; int x, y, width, height; bool trailing; };
     std::vector<ControlSlot> controls;
+    struct NumberField { int x; UINT id; };
+    std::vector<NumberField> numberFields;
+    std::array<unsigned,3> choices{};
     bool playing{};
     int trimDrag{};
     Image preview;
@@ -88,6 +135,113 @@ struct MediaWindow {
     }
 };
 
+void PaintToggle(MediaPainter& painter,HWND button,HDC dc) {
+    RECT rect{};
+    GetClientRect(button,&rect);
+    if (!Width(rect) || !Height(rect)) return;
+    painter.Begin(dc,rect);
+    painter.draw->Clear(ui::Canvas);
+    const bool enabled=IsWindowEnabled(button)!=FALSE;
+    const auto on=SendMessageW(button,BM_GETCHECK,0,0)==BST_CHECKED;
+    const auto mid=Height(rect)*.5f;
+    const auto track=D2D1::RectF(1,mid-8,30,mid+8);
+    painter.Round(track,8,on && enabled ? ui::Accent : ui::Chrome);
+    painter.Outline(track,8,GetFocus()==button ? ui::Accent : ui::Hairline);
+    const auto thumb=on ? 22.0f : 9.0f;
+    painter.Round({thumb-5,mid-5,thumb+5,mid+5},5,enabled ? ui::Ink : ui::Disabled);
+    wchar_t label[32]{};
+    GetWindowTextW(button,label,int(std::size(label)));
+    painter.Label(label,{38,0,float(rect.right),float(rect.bottom)},enabled ? ui::Ink : ui::Disabled);
+    Check(painter.draw->EndDraw());
+}
+
+LRESULT CALLBACK ToggleProc(HWND button,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data) {
+    auto& painter=*reinterpret_cast<MediaPainter*>(data);
+    if (msg==WM_PAINT || msg==WM_PRINTCLIENT) {
+        PAINTSTRUCT paint{};
+        const auto dc=msg==WM_PAINT ? BeginPaint(button,&paint) : reinterpret_cast<HDC>(wp);
+        try { PaintToggle(painter,button,dc); } catch (...) {}
+        if (msg==WM_PAINT) EndPaint(button,&paint);
+        return 0;
+    }
+    if (msg==WM_NCDESTROY) RemoveWindowSubclass(button,ToggleProc,id);
+    const auto result=DefSubclassProc(button,msg,wp,lp);
+    if (msg==BM_SETCHECK || msg==WM_SETFOCUS || msg==WM_KILLFOCUS || msg==WM_ENABLE)
+        InvalidateRect(button,nullptr,FALSE);
+    return result;
+}
+
+void PaintButton(MediaPainter& painter,const DRAWITEMSTRUCT& item) {
+    const auto width=float(Width(item.rcItem)), height=float(Height(item.rcItem));
+    const bool menu=item.CtlType==ODT_MENU;
+    const bool dropdown=item.CtlID>=GifAspect && item.CtlID<=GifQuality;
+    const bool pressed=(item.itemState&ODS_SELECTED)!=0;
+    const auto box=D2D1::RectF(0,0,width,height);
+    painter.Begin(item.hDC,item.rcItem);
+    if (menu) {
+        painter.draw->Clear(pressed ? ui::Selected : ui::Chrome);
+        painter.Label(reinterpret_cast<PCWSTR>(item.itemData),{10,0,width-22,height});
+        if (item.itemState&ODS_CHECKED) {
+            const auto x=width-13, y=height*.5f;
+            painter.brush->SetColor(ui::Accent);
+            painter.draw->DrawLine({x-4,y},{x-1,y+3},painter.brush.Get(),1.4f);
+            painter.draw->DrawLine({x-1,y+3},{x+4,y-3},painter.brush.Get(),1.4f);
+        }
+    } else {
+        painter.draw->Clear(ui::Canvas);
+        const auto face=D2D1::RectF(.5f,.5f,width-.5f,height-.5f);
+        painter.Round(face,8,item.CtlID==Save ? (pressed ? ui::Primary : ui::Accent) :
+            (pressed ? ui::Selected : dropdown ? ui::Chrome : ui::Field));
+        if (dropdown || (item.itemState&ODS_FOCUS))
+            painter.Outline(face,8,item.itemState&ODS_FOCUS ? ui::Accent : ui::Hairline);
+        wchar_t label[100]{};
+        GetWindowTextW(item.hwndItem,label,int(std::size(label)));
+        painter.Label(label,dropdown ? D2D1::RectF(10,0,width-19,height) : box,ui::Ink,!dropdown);
+        if (dropdown) {
+            const auto x=width-13, y=height*.5f;
+            painter.brush->SetColor(ui::Muted);
+            painter.draw->DrawLine({x-3,y-1},{x,y+2},painter.brush.Get(),1.4f);
+            painter.draw->DrawLine({x,y+2},{x+3,y-1},painter.brush.Get(),1.4f);
+        }
+    }
+    Check(painter.draw->EndDraw());
+}
+
+void ChooseGifOption(MediaWindow& editor,UINT id) {
+    const std::span<const PCWSTR> options=id==GifAspect ? std::span<const PCWSTR>(AspectOptions) :
+        id==GifScale ? std::span<const PCWSTR>(ScaleOptions) : std::span<const PCWSTR>(QualityOptions);
+    auto& selected=editor.choices[id-GifAspect];
+    struct Menu {
+        HMENU handle=CreatePopupMenu();
+        HBRUSH background=CreateSolidBrush(RGB(38,38,40));
+        ~Menu() { DestroyMenu(handle); DeleteObject(background); }
+    } menu;
+    if (!menu.handle) Check(HRESULT_FROM_WIN32(GetLastError()));
+    MENUINFO info{sizeof(info),MIM_BACKGROUND};
+    info.hbrBack=menu.background;
+    SetMenuInfo(menu.handle,&info);
+    for (UINT i=0;i<options.size();++i) {
+        MENUITEMINFOW row{sizeof(row),MIIM_ID|MIIM_FTYPE|MIIM_DATA|MIIM_STRING|MIIM_STATE};
+        row.wID=i+1;
+        row.fType=MFT_OWNERDRAW;
+        row.fState=i==selected ? MFS_CHECKED : MFS_UNCHECKED;
+        row.dwItemData=ULONG_PTR(options[i]);
+        row.dwTypeData=const_cast<PWSTR>(options[i]);
+        if (!InsertMenuItemW(menu.handle,i,TRUE,&row)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    }
+    const auto button=GetDlgItem(editor.window,id);
+    RECT bounds{};
+    GetWindowRect(button,&bounds);
+    TPMPARAMS placement{sizeof(placement),bounds};
+    const auto choice=TrackPopupMenuEx(menu.handle,TPM_RETURNCMD|TPM_NOANIMATION|TPM_WORKAREA,
+        bounds.left,bounds.bottom,editor.window,&placement);
+    if (choice && IsWindow(button)) {
+        selected=choice-1;
+        SetWindowTextW(button,options[selected]);
+        InvalidateRect(button,nullptr,FALSE);
+    }
+}
+
 HWND Control(HWND owner, const wchar_t* kind, const wchar_t* text, DWORD style,
     int x, int y, int w, int h, UINT id = 0) {
     const auto child = CreateWindowExW(0, kind, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, owner,
@@ -137,6 +291,16 @@ void Paint(MediaWindow& editor,HDC dc) {
     for (const RECT box : {RECT{left-3,bar.top,left+3,bar.bottom},RECT{right-3,bar.top,right+3,bar.bottom},
         RECT{cursor-1,bar.top+3,cursor+1,bar.bottom-3}}) FillRect(dc,&box,blue);
     DeleteObject(shade); DeleteObject(blue); DeleteObject(range);
+    for (const auto& field : editor.numberFields) {
+        const auto top=client.bottom-FieldFromBottom;
+        editor.painter.Begin(dc,{field.x,top,field.x+49,top+FieldHeight});
+        editor.painter.draw->Clear(ui::Canvas);
+        const auto box=D2D1::RectF(.5f,.5f,48.5f,FieldHeight-.5f);
+        editor.painter.Round(box,8,ui::Chrome);
+        editor.painter.Outline(box,8,GetFocus()==GetDlgItem(editor.window,int(field.id)) ?
+            ui::Accent : ui::Hairline);
+        Check(editor.painter.draw->EndDraw());
+    }
 }
 void Layout(MediaWindow& editor) {
     RECT client{};
@@ -159,13 +323,9 @@ void Export(MediaWindow& editor) {
     if (editor.gif) {
         repeats = GetDlgItemInt(window, LoopsInput, &valid, FALSE);
         if (!valid || repeats > USHRT_MAX || editor.first > editor.last) Check(E_INVALIDARG);
-        const auto selected=[&](UINT id) {
-            const auto index=SendDlgItemMessageW(window,id,CB_GETCURSEL,0,0);
-            return index==CB_ERR ? 0u : UINT(index);
-        };
         constexpr double aspects[]{0,1,4.0/3,16.0/9,9.0/16}, scales[]{1,.75,.5,.25};
         constexpr UINT palettes[]{256,128,64,32};
-        gifOutput={aspects[selected(GifAspect)],scales[selected(GifScale)],palettes[selected(GifQuality)]};
+        gifOutput={aspects[editor.choices[0]],scales[editor.choices[1]],palettes[editor.choices[2]]};
     } else {
         w = GetDlgItemInt(window, WidthInput, &valid, FALSE);
         if (!valid) Check(E_INVALIDARG);
@@ -213,7 +373,11 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 editor->Read(); break;
             case WidthInput: case HeightInput: case FpsInput:
                 if (HIWORD(wp) == EN_CHANGE) editor->UpdateStatus();
+                [[fallthrough]];
+            case LoopsInput:
+                if (HIWORD(wp)==EN_SETFOCUS || HIWORD(wp)==EN_KILLFOCUS) InvalidateRect(window,nullptr,FALSE);
                 break;
+            case GifAspect: case GifScale: case GifQuality: ChooseGifOption(*editor,LOWORD(wp)); break;
             case Audio: editor->UpdateStatus(); break;
             case Save: Export(*editor); break;
             case FramePng: SaveFlatImage(window,editor->preview); break;
@@ -223,11 +387,24 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN:
-        case WM_CTLCOLOREDIT:
-            return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),message==WM_CTLCOLOREDIT));
+            return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp)));
+        case WM_CTLCOLOREDIT: {
+            static const auto field=CreateSolidBrush(RGB(38,38,40));
+            const auto dc=reinterpret_cast<HDC>(wp);
+            SetTextColor(dc,RGB(242,242,244));
+            SetBkColor(dc,RGB(38,38,40));
+            return reinterpret_cast<LRESULT>(field);
+        }
+        case WM_MEASUREITEM: {
+            auto& item=*reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
+            if (item.CtlType!=ODT_MENU || !item.itemData) break;
+            item.itemWidth=104;
+            item.itemHeight=24;
+            return TRUE;
+        }
         case WM_DRAWITEM: {
             const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
-            ui::DarkButton(item,item.CtlID==Save);
+            PaintButton(editor->painter,item);
             return TRUE;
         }
         case WM_TIMER:
@@ -291,13 +468,17 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         case WM_CAPTURECHANGED: editor->trimDrag=0; return 0;
         case WM_SIZE: Layout(*editor); InvalidateRect(window,nullptr,FALSE); return 0;
         case WM_GETMINMAXINFO:
-            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {700, 480};
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize = {editor->gif ? 730 : 700, 480};
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
             auto dc = BeginPaint(window, &paint);
+            struct FinishPaint {
+                HWND window;
+                const PAINTSTRUCT& paint;
+                ~FinishPaint() { EndPaint(window,&paint); }
+            } finish{window,paint};
             Paint(*editor, dc);
-            EndPaint(window, &paint);
             return 0;
         }
         case WM_NCDESTROY:
@@ -322,8 +503,16 @@ void AddControls(MediaWindow& editor) {
         child(L"BUTTON",label,WS_TABSTOP|BS_OWNERDRAW,x,fromBottom,w,26,id,right);
     };
     const auto number=[&](PCWSTR label,int x,int labelWidth,UINT value,UINT id) {
-        child(L"STATIC",label,0,x,77,labelWidth,22);
-        child(L"EDIT",std::to_wstring(value).c_str(),WS_TABSTOP|ES_NUMBER,x+labelWidth,80,49,24,id);
+        const auto field=x+labelWidth;
+        child(L"STATIC",label,SS_CENTERIMAGE,x,FieldFromBottom,labelWidth,FieldHeight);
+        child(L"EDIT",std::to_wstring(value).c_str(),WS_TABSTOP|ES_NUMBER|ES_CENTER,
+            field+6,FieldFromBottom-6,37,16,id);
+        editor.numberFields.push_back({field,id});
+    };
+    const auto toggle=[&](PCWSTR label,int x,int width,UINT id) {
+        const auto button=child(L"BUTTON",label,WS_TABSTOP|BS_AUTOCHECKBOX,x,FieldFromBottom,width,FieldHeight,id);
+        if (!SetWindowSubclass(button,ToggleProc,id,reinterpret_cast<DWORD_PTR>(&editor.painter))) Check(E_FAIL);
+        return button;
     };
     button(L"Play",16,190,62,PlayId);
     if (!editor.gif) button(L"Save frame",86,190,92,FramePng);
@@ -333,21 +522,16 @@ void AddControls(MediaWindow& editor) {
     button(L"Cancel",202,41,66,CancelId,true);
     if (editor.gif) {
         number(L"FPS",16,34,12,FpsInput);
-        number(L"Plays (0 = forever)",119,112,0,LoopsInput);
-        child(L"BUTTON",L"Ping-pong",WS_TABSTOP|BS_AUTOCHECKBOX,318,80,100,26,PingPong);
-        const auto choices=[&](UINT id,int x,int width,std::initializer_list<PCWSTR> items) {
-            const auto list=child(L"COMBOBOX",L"",WS_TABSTOP|CBS_DROPDOWNLIST,x,80,width,160,id);
-            for (auto item : items) SendMessageW(list,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(item));
-            SendMessageW(list,CB_SETCURSEL,0,0);
-        };
-        choices(GifAspect,418,93,{L"Source aspect",L"1:1",L"4:3",L"16:9",L"9:16"});
-        choices(GifScale,515,62,{L"100%",L"75%",L"50%",L"25%"});
-        choices(GifQuality,581,94,{L"256 colors",L"128 colors",L"64 colors",L"32 colors"});
+        number(L"Plays (0 = forever)",116,109,0,LoopsInput);
+        toggle(L"Ping-pong",291,104,PingPong);
+        button(AspectOptions[0],405,FieldFromBottom-1,116,GifAspect);
+        button(ScaleOptions[0],529,FieldFromBottom-1,66,GifScale);
+        button(QualityOptions[0],603,FieldFromBottom-1,93,GifQuality);
     } else {
         number(L"Width",16,40,std::min(editor.video.width,3840u)&~1u,WidthInput);
         number(L"Height",119,44,std::min(editor.video.height,2160u)&~1u,HeightInput);
         number(L"FPS",235,34,std::clamp(UINT(double(editor.video.fps)/editor.video.denominator+.5),1u,60u),FpsInput);
-        const auto audio=child(L"BUTTON",L"Keep audio",WS_TABSTOP|BS_AUTOCHECKBOX,344,80,106,26,Audio);
+        const auto audio=toggle(L"Keep audio",344,112,Audio);
         CheckDlgButton(editor.window,Audio,editor.video.audio ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(audio,editor.video.audio);
     }
@@ -401,7 +585,7 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
         nullptr, nullptr, MediaClass};
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
     const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, MediaClass, gif ? L"WinShot X GIF Editor" : L"WinShot X Video Trimmer",
-        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, gif ? 700 : 760, gif ? 560 : 600, nullptr, nullptr, instance, nullptr);
+        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, gif ? 730 : 760, gif ? 560 : 600, nullptr, nullptr, instance, nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(window);
     editor->window = window;

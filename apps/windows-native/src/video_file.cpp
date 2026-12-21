@@ -54,11 +54,20 @@ struct Reader {
         Check(rgb->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
         Check(rgb->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32));
         Check(source->SetCurrentMediaType(video, nullptr, rgb.Get()));
-        Check(source->GetCurrentMediaType(video, rgb.ReleaseAndGetAddressOf()));
+        ReadRgbLayout();
+        Check(source->SetStreamSelection(video, TRUE));
+    }
+    void ReadRgbLayout() {
+        ComPtr<IMFMediaType> rgb;
+        Check(source->GetCurrentMediaType(video, &rgb));
+        GUID subtype{};
+        UINT width{}, height{};
+        Check(rgb->GetGUID(MF_MT_SUBTYPE, &subtype));
+        Check(MFGetAttributeSize(rgb.Get(), MF_MT_FRAME_SIZE, &width, &height));
+        if (subtype!=MFVideoFormat_RGB32 || width<info.width || height<info.height) Check(E_FAIL);
         UINT32 pitch{};
         if (SUCCEEDED(rgb->GetUINT32(MF_MT_DEFAULT_STRIDE, &pitch))) stride = static_cast<LONG>(pitch);
-        else Check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, info.width, &stride));
-        Check(source->SetStreamSelection(video, TRUE));
+        else Check(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, width, &stride));
     }
     void Seek(LONGLONG time) {
         PROPVARIANT position{};
@@ -139,16 +148,22 @@ Image VideoFrame(const wchar_t* path, LONGLONG time) {
     time = std::clamp(time, 0LL, reader.info.duration - 1);
     reader.Seek(time);
     ComPtr<IMFSample> current;
+    LONG currentStride{};
     for (;;) {
         DWORD flags{};
         LONGLONG timestamp{};
         ComPtr<IMFSample> sample;
         Check(reader.source->ReadSample(reader.video, 0, nullptr, &flags, &timestamp, &sample));
-        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
-        if (sample && (timestamp <= time || !current)) current = std::move(sample);
+        // The decoder can announce its RGB layout alongside the first usable sample.
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) reader.ReadRgbLayout();
+        if (sample && (timestamp <= time || !current)) {
+            current = std::move(sample);
+            currentStride=reader.stride;
+        }
         if ((current && timestamp >= time) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
     }
     if (!current) Check(E_FAIL);
+    reader.stride=currentStride;
     Image frame{reader.info.width, reader.info.height, std::vector<BYTE>(size_t(reader.info.width) * reader.info.height * 4)};
     reader.ReadPixels(current.Get(), [&](const BYTE* pixels, LONG stride) {
         for (UINT y = 0; y < frame.height; ++y) {
@@ -175,7 +190,7 @@ void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT fra
             DWORD flags{};
             ComPtr<IMFSample> sample;
             Check(reader.source->ReadSample(reader.video,0,nullptr,&flags,&timestamp,&sample));
-            if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
+            if (flags&MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) reader.ReadRgbLayout();
             eof=(flags&MF_SOURCE_READERF_ENDOFSTREAM)!=0;
             if (!sample || (decoded && timestamp<at)) continue;
             reader.ReadPixels(sample.Get(),[&](const BYTE* raw,LONG pitch) {
@@ -263,7 +278,10 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
         ComPtr<IMFSample> sample;
         const auto next = videoDone ? reader.audio : audioDone ? reader.video : MF_SOURCE_READER_ANY_STREAM;
         Check(reader.source->ReadSample(next, 0, &stream, &flags, &time, &sample));
-        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) Check(E_FAIL);
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+            if (stream!=reader.video) Check(E_FAIL);
+            reader.ReadRgbLayout();
+        }
         const auto done = (flags & MF_SOURCE_READERF_ENDOFSTREAM) || (sample && time >= last);
         if (stream == reader.video) {
             drainVideo(done ? last : time);

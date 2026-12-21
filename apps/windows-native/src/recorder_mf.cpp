@@ -679,7 +679,6 @@ void OpenHud(Hud& hud, HWND owner) {
         hud.area.left,hud.area.top,HudWidth,HudHeight,owner,nullptr,instance,&hud);
     if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(hud.window);
-    SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
     hud.dpi=GetDpiForWindow(hud.window);
     PositionHud(hud);
     ShowWindow(hud.window, SW_SHOW);
@@ -1119,6 +1118,7 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     Handle timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
     if (!timer) Check(HRESULT_FROM_WIN32(GetLastError()));
     hud.recording = true;
+    SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
     hud.area=area; hud.seconds=0;
     PositionHud(hud);
     if (audio) audio->Start();

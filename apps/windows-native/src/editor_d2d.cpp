@@ -34,6 +34,8 @@ constexpr const wchar_t* ToolNames[]{L"Select", L"Pan", L"Pen", L"Highlighter", 
     L"Soft Blur (visual effect)", L"Pixelate", L"Blackout", L"Crop", L"Polygon", L"Polyline",
     L"Eraser", L"Partial Eraser", L"Letter Counter", L"Spotlight", L"Magnifier", L"Image Layer...", L"Erase", L"Blur Text", L"Erase Text", L"Mosaic and Blur", L"Emoji"};
 constexpr float ToolbarHeight = 53, CanvasTop = ToolbarHeight + 6, RailWidth = 48, FooterHeight = 42;
+constexpr float ArrowPropertiesWidth=436, ArrowStrokeX=178, ArrowHeadX=268, ArrowPatternX=358;
+float ArrowPropertiesOffset(float rail) { return std::max(0.f,(rail-ArrowPropertiesWidth)/2); }
 using ui::Icon;
 struct Chip { UINT id; Icon icon; D2D1_RECT_F box; bool selected{}, enabled{true}; };
 enum EditorGroup { SelectGroup, DrawGroup, ShapesGroup, TextGroup, EffectsGroup, ImageGroup };
@@ -73,7 +75,7 @@ constexpr UINT CopyId = 201, UndoId = 202, RedoId = 203, PinId = 204, PreviewId 
 constexpr int TangentHandleBase=0x10000000;
 constexpr UINT ShortcutsId = 209, BackgroundId = 210, RemoveBackgroundId = 211;
 constexpr UINT HistoryId = 212;
-constexpr UINT OpacityId = 213, LockId = 214, ThroughId = 215;
+constexpr UINT LockId = 214, ClosePinId = 215;
 constexpr UINT PaddingBase = 220, AspectBase = 230, ShadowId = 240, GradientId = 241;
 constexpr unsigned ShiftKey=0x100;
 struct EditorBinding { UINT id; unsigned key; PCWSTR label; };
@@ -694,7 +696,10 @@ struct Editor {
     size_t picked{SIZE_MAX};
     std::vector<size_t> groupDraft;
     size_t editingText{SIZE_MAX};
-    bool dragging{}, dragOut{}, pinned{}, erased{}, changed{}, locked{}, passThrough{};
+    bool dragging{}, dragOut{}, pinned{}, erased{}, changed{}, locked{};
+    bool pinHover{}, pinPressed{}, pinMoved{}, pinBodyClick{};
+    UINT pinButton{};
+    POINT pinStart{}, pinOrigin{};
     int handle{-1}, pinOpacity{255};
     uint32_t color{Palette[0]};
     float stroke{};
@@ -1829,9 +1834,10 @@ struct Editor {
             return;
         }
         const bool colorable = activeTool != Crop;
+        const float propertiesOffset=activeTool==Arrow ? ArrowPropertiesOffset(rail) : 0;
         if (colorable) {
             for (size_t i = 0; i < std::size(Palette); ++i) {
-                const float x = 14 + 26 * float(i);
+                const float x=propertiesOffset+14+26*float(i);
                 if (color == Palette[i]) ui::Outline(g,{x-3,ToolbarHeight+5,x+23,ToolbarHeight+30},12,ui::Ink);
                 g.Round({x,ToolbarHeight+8,x+20,ToolbarHeight+27},10,D2D1::ColorF(Palette[i]));
             }
@@ -1841,10 +1847,17 @@ struct Editor {
             head == 2 ? L"Arrow both" : head ? L"Arrow end" : L"No arrowhead", L"Counter " + std::to_wstring(counter)};
         for (size_t i = 0; i < std::size(props); ++i) {
             if (!PropertyVisible(activeTool,i)) continue;
-            const float x = 178 + 90 * float(i);
+            const float x=propertiesOffset+(activeTool==Arrow ? (i==0 ? ArrowStrokeX : ArrowHeadX) : 178+90*float(i));
             if (x+86>rail-43) continue;
             g.Round({x,ToolbarHeight+4,x+86,ToolbarHeight+31},6,ui::Field);
             ui::Text(g,props[i],{x+7,ToolbarHeight+4,x+86,ToolbarHeight+31},chromeText.Get());
+        }
+        if (activeTool==Arrow) {
+            const float x=propertiesOffset+ArrowPatternX;
+            constexpr PCWSTR patterns[]{L"Solid",L"Dashed",L"Dotted"};
+            const auto style=picked<Current().marks.size() ? Current().marks[picked].pattern : pattern;
+            g.Round({x,ToolbarHeight+4,x+78,ToolbarHeight+31},6,ui::Field);
+            ui::Text(g,patterns[std::min(style,2u)],{x+7,ToolbarHeight+4,x+78,ToolbarHeight+31},chromeText.Get());
         }
     }
     static bool PropertyVisible(Tool tool, size_t property) {
@@ -2473,32 +2486,228 @@ void SaveProject(HWND hwnd, Editor& editor) {
 #endif
 Editor* OpenEditor(Image image, bool pin, bool show = true, bool topmost=false);
 
-void ComposeBackground(HWND hwnd, Editor& e) {
-    const auto bg = e.Current().background;
-    const auto menu = CreatePopupMenu();
-    if (!menu) Check(HRESULT_FROM_WIN32(GetLastError()));
-    const wchar_t* padding[]{L"No padding", L"24 px padding", L"48 px padding", L"96 px padding"};
-    const wchar_t* aspects[]{L"Original aspect", L"Square", L"4:3", L"16:9", L"9:16"};
-    for (UINT i = 0; i < std::size(padding); ++i)
-        AppendMenuW(menu, MF_STRING | (bg.padding == PaddingValues[i] ? MF_CHECKED : MF_UNCHECKED), PaddingBase + i, padding[i]);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    for (UINT i = 0; i < std::size(aspects); ++i)
-        AppendMenuW(menu, MF_STRING | (bg.aspect == AspectValues[i] ? MF_CHECKED : MF_UNCHECKED), AspectBase + i, aspects[i]);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (bg.shadow ? MF_CHECKED : MF_UNCHECKED), ShadowId, L"Drop shadow");
-    AppendMenuW(menu, MF_STRING | (bg.frame ? MF_CHECKED : MF_UNCHECKED), BgFrameId, L"Frame");
-    AppendMenuW(menu, MF_STRING | (bg.inset ? MF_CHECKED : MF_UNCHECKED), BgInsetId, L"Inset");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (!bg.gradient && !bg.wallpaper ? MF_CHECKED : MF_UNCHECKED), BgSolidId, L"Solid color");
-    AppendMenuW(menu, MF_STRING | (bg.gradient ? MF_CHECKED : MF_UNCHECKED), GradientId, L"Gradient");
-    AppendMenuW(menu, MF_STRING | (bg.wallpaper ? MF_CHECKED : MF_UNCHECKED), BgWallpaperId, L"Desktop wallpaper");
-    AppendMenuW(menu, MF_STRING, BgColorId, L"Custom color...");
-    AppendMenuW(menu, MF_STRING, RemoveBackgroundId, L"Reset background");
-    POINT point{12, 0};
-    ClientToScreen(hwnd, &point);
-    const auto id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, hwnd, nullptr);
-    DestroyMenu(menu);
-    if (id) SendMessageW(hwnd,WM_COMMAND,id,0);
+constexpr SIZE ComposerSize{1060,650};
+constexpr float ComposerRail=280;
+struct ComposerSwatch { PCWSTR name; unsigned first,last; };
+constexpr ComposerSwatch ComposerGradients[]{
+    {L"Azure",0x0A84FF,0x64D2FF},{L"Deep Ocean",0x0F2027,0x2C5364},
+    {L"Purple Haze",0xCC2B5E,0x753A88},{L"Lavender",0x9796F0,0xFBC7D4},
+    {L"Sunset",0xFF512F,0xF09819},{L"Dusk",0x355C7D,0xC06C84},
+    {L"Emerald",0x11998E,0x38EF7D},{L"Aurora",0x43CEA2,0x185A9D},
+    {L"Graphite",0x232526,0x414345},{L"Mesh",0x6448B5,0xE8B969},
+    {L"Peach",0xFFD3A5,0xFD6585},{L"Mint",0xA8FF78,0x78FFD6},
+    {L"Cobalt",0x141E30,0x243B55},{L"Blush",0xF6D5F7,0xFBE9D7},
+    {L"Ember",0x870000,0x190A05},{L"Citrus",0xFDC830,0xF37335},
+    {L"Slate",0x3E5151,0xDECBA4},{L"Ultraviolet",0x654EA3,0xEAAFC8},
+    {L"Ice",0xE0EAFC,0xCFDEF3},{L"Nebula",0x2B1055,0xFF61A6}
+};
+constexpr unsigned ComposerSolids[]{0xFFFFFF,0xF2F2F7,0xD1D1D6,0x8E8E93,0x3A3A3C,0x1E1E1E,
+    0x000000,0x0A84FF,0x5AC8FA,0x34C759,0x30D158,0xFFD60A,0xFF9F0A,0xFF453A,0xFF375F,
+    0xAF52DE,0x5E5CE6,0x64D2FF};
+
+struct Composer {
+    Editor& editor;
+    Document draft=editor.Current();
+    Graphics graphics;
+    Image output, pixels;
+    std::vector<std::pair<D2D1_RECT_F,std::function<void(HWND)>>> hits;
+    std::wstring style=L"Custom";
+    bool apply{};
+
+    void Gradient(size_t index) {
+        const auto& swatch=ComposerGradients[index];
+        constexpr unsigned size=192;
+        auto image=std::make_shared<Image>(Image{size,size,std::vector<BYTE>(size*size*4,255)});
+        for (unsigned y=0;y<size;++y) for (unsigned x=0;x<size;++x) {
+            const float mix=float(x+y)/(2*(size-1));
+            auto dest=image->pixels.data()+4*(y*size+x);
+            for (unsigned i=0;i<3;++i)
+                dest[i]=BYTE(std::lround(BYTE(swatch.first>>(8*i))*(1-mix)+BYTE(swatch.last>>(8*i))*mix));
+        }
+        draft.background.wallpaper=std::move(image);
+        draft.background.wallpaperBitmap=editor.MakeBitmap(*draft.background.wallpaper);
+        draft.background.gradient=false;
+        if (!draft.background.padding) draft.background.padding=64;
+        style=swatch.name;
+    }
+
+    void Refresh(HWND hwnd) {
+        output=editor.Flatten(editor.sanitizedExport,&draft);
+        auto preview=ImageBitmap(graphics,output);
+        const auto text=ui::Format(graphics,13),muted=ui::Format(graphics,12),center=ui::Format(graphics,13,true);
+        hits.clear();
+        pixels=RenderPixels(graphics,editor.device.Get(),ComposerSize.cx,ComposerSize.cy,[&] {
+            auto& g=graphics;
+            g.draw->Clear(D2D1::ColorF(0x1C1C1D));
+            g.Fill({0,0,ComposerRail,650},D2D1::ColorF(0x252526));
+            const auto label=[&](std::wstring_view value,float y) {
+                ui::Text(g,value,{14,y,263,y+22},muted.Get(),ui::Muted);
+            };
+            const auto button=[&](D2D1_RECT_F box,std::wstring_view title,std::function<void(HWND)> action,
+                D2D1_COLOR_F color=ui::Raised) {
+                g.Round(box,6,color);
+                ui::Text(g,title,box,center.Get());
+                hits.emplace_back(box,std::move(action));
+            };
+            const auto tile=[&](D2D1_RECT_F box,unsigned a,unsigned b,std::function<void(HWND)> action) {
+                const D2D1_GRADIENT_STOP stops[]{{0,D2D1::ColorF(a)},{1,D2D1::ColorF(b)}};
+                ComPtr<ID2D1GradientStopCollection> colors;
+                ComPtr<ID2D1LinearGradientBrush> brush;
+                Check(g.draw->CreateGradientStopCollection(stops,2,&colors));
+                Check(g.draw->CreateLinearGradientBrush({{box.left,box.top},{box.right,box.bottom}},colors.Get(),&brush));
+                g.draw->FillRoundedRectangle(D2D1::RoundedRect(box,4,4),brush.Get());
+                hits.emplace_back(box,std::move(action));
+            };
+            ui::Text(g,L"Background",{14,8,262,42},text.Get());
+            label(style,45);
+            button({15,72,260,107},L"None",[&](HWND) { draft.background={}; style=L"None"; });
+            label(L"Gradients",119);
+            for (size_t i=0;i<std::size(ComposerGradients);++i) {
+                const float x=16+50.f*float(i%4),y=147+37.f*float(i/4);
+                const auto& item=ComposerGradients[i];
+                const D2D1_RECT_F box{x,y,x+38,y+25};
+                tile(box,item.first,item.last,[&,i](HWND){Gradient(i);});
+                if (style==item.name) ui::Outline(g,{x-2,y-2,x+40,y+27},6,ui::Ink);
+            }
+            label(L"Plain color",331);
+            for (size_t i=0;i<std::size(ComposerSolids);++i) {
+                const float x=17+27.f*float(i%9),y=358+27.f*float(i/9);
+                const auto color=ComposerSolids[i];
+                const D2D1_RECT_F box{x,y,x+19,y+19};
+                g.Round(box,9,D2D1::ColorF(color));
+                ui::Outline(g,box,9,ui::Muted);
+                hits.emplace_back(box,[&,color](HWND) {
+                    auto& bg=draft.background;
+                    bg.wallpaper.reset(); bg.wallpaperBitmap.Reset(); bg.gradient=false; bg.color=color;
+                    if (!bg.padding) bg.padding=64;
+                    style=L"Plain color";
+                });
+            }
+            label(L"Layout",417);
+            const auto step=[&](float y,PCWSTR name,float& value,int delta,int limit) {
+                label(std::wstring(name)+L"  "+std::to_wstring(int(value))+L" px",y);
+                button({182,y,216,y+23},L"-",[&value,delta](HWND){value=std::max(0.f,value-delta);});
+                button({224,y,258,y+23},L"+",[&value,delta,limit](HWND){value=std::min(float(limit),value+delta);});
+            };
+            step(443,L"Padding",draft.background.padding,8,200);
+            step(474,L"Inset",draft.background.inset,4,64);
+            button({14,506,135,534},draft.background.shadow ? L"Shadow on" : L"Shadow off",
+                [&](HWND) { draft.background.shadow=!draft.background.shadow; });
+            constexpr float aspects[]{0,1,4.f/3,16.f/9,9.f/16};
+            constexpr PCWSTR names[]{L"Auto",L"1:1",L"4:3",L"16:9",L"9:16"};
+            size_t next=0;
+            for (size_t i=0;i<std::size(aspects);++i) if (draft.background.aspect==aspects[i]) next=(i+1)%std::size(aspects);
+            button({141,506,259,534},names[(next+std::size(aspects)-1)%std::size(aspects)],
+                [&,next](HWND){draft.background.aspect=aspects[next];});
+            button({14,546,134,575},L"Wallpaper...",[&](HWND owner) {
+                wchar_t path[32768]{};
+                OPENFILENAMEW dialog{sizeof(dialog)};
+                dialog.hwndOwner=owner; dialog.lpstrFile=path; dialog.nMaxFile=DWORD(std::size(path));
+                dialog.lpstrFilter=L"Image files\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0\0";
+                dialog.Flags=OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+                if (!GetOpenFileNameW(&dialog)) return;
+                auto& bg=draft.background;
+                bg.wallpaper=std::make_shared<Image>(DecodeLocalImage(path));
+                bg.wallpaperBitmap=editor.MakeBitmap(*bg.wallpaper);
+                bg.gradient=false;
+                if (!bg.padding) bg.padding=64;
+                style=L"Wallpaper";
+            });
+            button({141,546,258,575},L"Apply",[&](HWND window){apply=true; DestroyWindow(window);});
+            g.Fill({0,591,ComposerRail,592},ui::Hairline);
+            label(std::to_wstring(output.width)+L" x "+std::to_wstring(output.height)+L" px",610);
+            button({109,604,168,634},L"Copy",[&](HWND window){CopyImage(window,output);});
+            button({178,604,259,634},L"Save as...",[&](HWND window){SaveFlatImage(window,output);},ui::Primary);
+            const float fit=std::min(724.f/output.width,576.f/output.height);
+            const float width=output.width*fit,height=output.height*fit;
+            const float x=ComposerRail+(ComposerSize.cx-ComposerRail-width)/2;
+            const float y=(ComposerSize.cy-height)/2;
+            g.draw->DrawBitmap(preview.Get(),{x,y,x+width,y+height},1,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        });
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }
+};
+
+LRESULT CALLBACK ComposerProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp) {
+    if (message==WM_NCCREATE)
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,LPARAM(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams));
+    const auto composer=reinterpret_cast<Composer*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if (!composer) return DefWindowProcW(hwnd,message,wp,lp);
+    if (message==WM_LBUTTONUP) {
+        RECT client{};
+        GetClientRect(hwnd,&client);
+        const D2D1_POINT_2F point{GET_X_LPARAM(lp)*float(ComposerSize.cx)/Width(client),
+            GET_Y_LPARAM(lp)*float(ComposerSize.cy)/Height(client)};
+        for (const auto& [box,action] : composer->hits) if (ui::Contains(box,point)) {
+            const auto invoke=action;
+            try { invoke(hwnd); if (IsWindow(hwnd)) composer->Refresh(hwnd); }
+            catch (...) { MessageBoxW(hwnd,L"WinShot X could not update the background.",L"Background Composer",MB_ICONWARNING); }
+            break;
+        }
+        return 0;
+    }
+    if (message==WM_KEYDOWN && (wp==VK_ESCAPE || wp==VK_RETURN)) {
+        composer->apply=wp==VK_RETURN;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    if (message==WM_PAINT) {
+        PAINTSTRUCT paint{};
+        const auto dc=BeginPaint(hwnd,&paint);
+        RECT client{};
+        GetClientRect(hwnd,&client);
+        const auto& image=composer->pixels;
+        if (image.width) {
+            const BITMAPINFO bitmap{{sizeof(BITMAPINFOHEADER),LONG(image.width),-LONG(image.height),1,32,BI_RGB}};
+            StretchDIBits(dc,0,0,Width(client),Height(client),0,0,image.width,image.height,
+                image.pixels.data(),&bitmap,DIB_RGB_COLORS,SRCCOPY);
+        }
+        EndPaint(hwnd,&paint);
+        return 0;
+    }
+    return DefWindowProcW(hwnd,message,wp,lp);
+}
+void ComposeBackground(HWND hwnd,Editor& e) {
+    Composer composer{e};
+    composer.graphics.Open(e.device.Get());
+    composer.graphics.Text();
+    const auto& bg=composer.draft.background;
+    if (!bg.padding && !bg.inset && !bg.frame && !bg.aspect && !bg.shadow && !bg.gradient && !bg.wallpaper) {
+        composer.Gradient(0);
+        composer.draft.background.shadow=true;
+    }
+    const auto instance=GetModuleHandleW(nullptr);
+    constexpr PCWSTR name=L"WinShotX.Native.Background";
+    const WNDCLASSW cls{0,ComposerProc,0,0,instance,nullptr,LoadCursorW(nullptr,IDC_ARROW),nullptr,nullptr,name};
+    if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor)) Check(E_FAIL);
+    const DWORD style=WS_CAPTION|WS_SYSMENU;
+    RECT size{0,0,ComposerSize.cx,ComposerSize.cy};
+    const auto dpi=GetDpiForWindow(hwnd);
+    AdjustWindowRectExForDpi(&size,style,FALSE,0,dpi);
+    const float fit=std::min({dpi/96.f,float(Width(monitor.rcWork))/Width(size),float(Height(monitor.rcWork))/Height(size)});
+    const int width=int(Width(size)*fit),height=int(Height(size)*fit);
+    const int x=monitor.rcWork.left+(Width(monitor.rcWork)-width)/2,y=monitor.rcWork.top+(Height(monitor.rcWork)-height)/2;
+    const auto window=CreateWindowExW(WS_EX_DLGMODALFRAME,name,L"Background Composer",style,
+        x,y,width,height,hwnd,nullptr,instance,&composer);
+    if (!window) Check(E_FAIL);
+    struct Cleanup {
+        HWND window,owner;
+        ~Cleanup() { if (IsWindow(window)) DestroyWindow(window); EnableWindow(owner,TRUE); SetActiveWindow(owner); }
+    } cleanup{window,hwnd};
+    composer.Refresh(window);
+    ui::DarkTitle(window);
+    EnableWindow(hwnd,FALSE);
+    ShowWindow(window,SW_SHOW);
+    MSG message{};
+    while (IsWindow(window)) {
+        const auto result=GetMessageW(&message,nullptr,0,0);
+        if (result<=0) { if (!result) PostQuitMessage(int(message.wParam)); break; }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    if (composer.apply) e.Save(std::move(composer.draft));
 }
 void ChangeBackground(HWND hwnd,Editor& e,UINT id,std::shared_ptr<Image> wallpaper={}) {
     auto doc = e.Current();
@@ -2611,6 +2820,40 @@ LRESULT CALLBACK ZoomEntryProc(HWND control,UINT msg,WPARAM wp,LPARAM lp) {
     return CallWindowProcW(editor->zoomProc,control,msg,wp,lp);
 }
 
+constexpr UINT PinCommands[]{EditPinnedId,CopyId,SaveId,LockId,ClosePinId};
+constexpr wchar_t PinGlyphs[]{L'\uE70F',L'\uE8C8',L'\uE74E',L'\uE72E',L'\uE711'};
+constexpr UINT_PTR PinLockTimer=20;
+
+RECT PinButtonBox(HWND hwnd,LONG width,size_t index) {
+    const int step=std::min<LONG>(MulDiv(28,GetDpiForWindow(hwnd),96),width/LONG(std::size(PinCommands)));
+    const int left=(width-step*int(std::size(PinCommands)))/2+step*int(index);
+    return {left,6,left+step,6+step};
+}
+UINT PinHit(HWND hwnd,LONG width,POINT at,bool locked) {
+    for (size_t i=locked ? 3 : 0;i<std::size(PinCommands);++i) {
+        const auto box=PinButtonBox(hwnd,width,i);
+        if (PtInRect(&box,at)) return PinCommands[i];
+    }
+    return 0;
+}
+void PaintPinToolbar(HWND hwnd,HDC dc,LONG width,bool locked) {
+    const auto font=CreateFontW(-MulDiv(15,GetDpiForWindow(hwnd),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,
+        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe MDL2 Assets");
+    const auto previous=SelectObject(dc,font);
+    const auto brush=CreateSolidBrush(RGB(33,35,40));
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,RGB(247,249,252));
+    for (size_t i=locked ? 3 : 0;i<std::size(PinCommands);++i) {
+        auto box=PinButtonBox(hwnd,width,i);
+        FillRect(dc,&box,brush);
+        const auto glyph=locked && PinCommands[i]==LockId ? L'\uE785' : PinGlyphs[i];
+        DrawTextW(dc,&glyph,1,&box,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+    }
+    DeleteObject(brush);
+    SelectObject(dc,previous);
+    DeleteObject(font);
+}
+
 LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto e = reinterpret_cast<Editor*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!e) return DefWindowProcW(hwnd, msg, wp, lp);
@@ -2621,6 +2864,22 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     GetClientRect(hwnd,&client);
     const float width=client.right/e->uiScale,height=client.bottom/e->uiScale;
     const auto physical=[&](float value){return LONG(std::lround(value*e->uiScale));};
+    const auto updatePinInput=[&] {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        ScreenToClient(hwnd,&cursor);
+        const bool inside=PtInRect(&client,cursor);
+        const bool through=e->locked && (!inside || !PinHit(hwnd,client.right,cursor,true));
+        const auto before=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+        auto style=before;
+        if (through) style|=WS_EX_TRANSPARENT|WS_EX_LAYERED;
+        else style&=~WS_EX_TRANSPARENT;
+        if (style!=before) {
+            SetWindowLongPtrW(hwnd,GWL_EXSTYLE,style);
+            if (style&WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
+        }
+        if (e->pinHover!=inside) { e->pinHover=inside; redraw(); }
+    };
     const auto popup = [&](std::initializer_list<std::pair<UINT,PCWSTR>> items, POINT position) {
         const auto menu = CreatePopupMenu();
         for (const auto& [id,label] : items) AppendMenuW(menu,MF_STRING,id,label);
@@ -2716,22 +2975,6 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             for (auto& vertex : path) vertex=e->ToDocument(vertex);
             e->SelectArea(path,marquee,contained,GetKeyState(VK_CONTROL)<0);
             e->selectionMode=0;
-        }
-    };
-    const auto setThrough = [&](bool enabled) {
-        e->passThrough = enabled;
-        auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        if (enabled) style |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        else {
-            style &= ~WS_EX_TRANSPARENT;
-            if (e->pinOpacity==255) style &= ~WS_EX_LAYERED;
-        }
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
-        if (style & WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd, 0, BYTE(e->pinOpacity), LWA_ALPHA);
-        if (enabled) SetTimer(hwnd, 1, 100, nullptr);
-        else {
-            KillTimer(hwnd, 1);
-            RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME);
         }
     };
     try {
@@ -3012,17 +3255,13 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (id==EditPinnedId && e->pinned) Edit(e->image);
             else if (id == BackgroundId) { finish(); ComposeBackground(hwnd, *e); }
             else if (id == HistoryId) ShowHistory(hwnd);
-            else if (id == LockId) e->locked = !e->locked;
-            else if (id == ThroughId) setThrough(!e->passThrough);
-            else if (id == OpacityId) {
-                e->pinOpacity = e->pinOpacity <= 105 ? 255 : e->pinOpacity-38;
-                auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
-                if (e->pinOpacity<255 || e->passThrough) style|=WS_EX_LAYERED;
-                else style&=~WS_EX_LAYERED;
-                SetWindowLongPtrW(hwnd,GWL_EXSTYLE,style);
-                if (style&WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
-                RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME);
+            else if (id==LockId) {
+                e->locked=!e->locked;
+                if (e->locked) SetTimer(hwnd,PinLockTimer,16,nullptr);
+                else KillTimer(hwnd,PinLockTimer);
+                updatePinInput();
             }
+            else if (id==ClosePinId) { DestroyWindow(hwnd); return 0; }
             else if (id == ShortcutsId) {
                 auto prefs=ReadEditorPreferences();
                 const auto keys=prefs.keys;
@@ -3042,7 +3281,16 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_MBUTTONDOWN:
         case WM_LBUTTONDOWN: {
             if (e->pinned) {
-                if (!e->locked) { ReleaseCapture(); SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0); }
+                if (msg==WM_MBUTTONDOWN) { DestroyWindow(hwnd); return 0; }
+                SetFocus(hwnd);
+                e->pinButton=e->pinHover ? PinHit(hwnd,client.right,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},e->locked) : 0;
+                e->pinPressed=true;
+                e->pinMoved=false;
+                GetCursorPos(&e->pinStart);
+                RECT frame{};
+                GetWindowRect(hwnd,&frame);
+                e->pinOrigin={frame.left,frame.top};
+                SetCapture(hwnd);
                 return 0;
             }
             const auto screen = clientPoint();
@@ -3094,12 +3342,18 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         return 0;
                     }
                     bool changed = false;
+                    const auto offset=activeTool==Arrow ? ArrowPropertiesOffset(width-RailWidth) : 0;
+                    const auto propertyX=screen.x-offset;
                     if (activeTool != Crop &&
-                        screen.x >= 14 && screen.x < 14+std::size(Palette)*26) {
-                        e->color = Palette[size_t(screen.x-14)/26];
+                        propertyX >= 14 && propertyX < 14+std::size(Palette)*26) {
+                        e->color = Palette[size_t(propertyX-14)/26];
                         changed = true;
-                    } else if (screen.x >= 178 && screen.x<width-RailWidth-43) {
-                        const auto property = size_t(screen.x-178)/90;
+                    } else if (activeTool==Arrow && propertyX>=ArrowPatternX && propertyX<ArrowPropertiesWidth) {
+                        popup({{StrokePatternBase,L"Solid"},{StrokePatternBase+1,L"Dashed"},
+                            {StrokePatternBase+2,L"Dotted"}},{LONG(offset+ArrowPatternX),LONG(ToolbarHeight+31)});
+                    } else if (propertyX>=178 && screen.x<width-RailWidth-43 &&
+                        (activeTool!=Arrow || propertyX<ArrowPatternX)) {
+                        const auto property=activeTool==Arrow ? (propertyX<ArrowHeadX ? 0u : 3u) : size_t(propertyX-178)/90;
                         changed = e->PropertyVisible(activeTool,property);
                         if (changed) switch (property) {
                         case 0: e->stroke = e->stroke >= 14 ? 0 : e->stroke+2; break;
@@ -3238,6 +3492,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONDBLCLK:
+            if (e->pinned) {
+                if (!e->locked && e->pinBodyClick && !PinHit(hwnd,client.right,
+                    {GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},false)) command(EditPinnedId);
+                e->pinBodyClick=false;
+                return 0;
+            }
             if (e->tool == SelectTool && e->EditableSelection()) {
                 const auto& mark = e->Current().marks[e->picked];
                 if (HasText(mark.tool)) {
@@ -3249,8 +3509,27 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_CTLCOLOREDIT: return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),true));
-        case WM_MOUSELEAVE: e->hover = 0; redraw(); return 0;
+        case WM_MOUSELEAVE: e->hover=0; if (!e->locked) e->pinHover=false; redraw(); return 0;
         case WM_MOUSEMOVE:
+            if (e->pinned) {
+                if (!e->pinHover) {
+                    e->pinHover=true;
+                    TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+                    TrackMouseEvent(&tracking);
+                    redraw();
+                }
+                if (e->pinPressed && !e->pinButton && !e->locked) {
+                    POINT cursor{};
+                    GetCursorPos(&cursor);
+                    const auto dx=cursor.x-e->pinStart.x,dy=cursor.y-e->pinStart.y;
+                    if (e->pinMoved || abs(dx)>=GetSystemMetrics(SM_CXDRAG) || abs(dy)>=GetSystemMetrics(SM_CYDRAG)) {
+                        e->pinMoved=true;
+                        SetWindowPos(hwnd,nullptr,e->pinOrigin.x+dx,e->pinOrigin.y+dy,0,0,
+                            SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+                    }
+                }
+                return 0;
+            }
             if (!e->pinned) {
                 const auto screen = clientPoint();
                 if (!e->selectionPath.empty()) {
@@ -3337,6 +3616,16 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_MBUTTONUP:
         case WM_LBUTTONUP:
+            if (e->pinned) {
+                if (!e->pinPressed) return 0;
+                const auto button=std::exchange(e->pinButton,0);
+                const auto hit=PinHit(hwnd,client.right,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},e->locked);
+                e->pinPressed=false;
+                e->pinBodyClick=!e->pinMoved && !button && !hit;
+                ReleaseCapture();
+                if (button && button==hit) command(button);
+                return 0;
+            }
             e->guideX.reset(); e->guideY.reset();
             if (!e->selectionPath.empty()) {
                 e->selectionPath.back()=clientPoint();
@@ -3361,22 +3650,24 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             redraw();
             return 0;
         case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
             if (e->pinned) {
                 auto menu = CreatePopupMenu();
-                AppendMenuW(menu,MF_STRING,EditPinnedId,L"Edit image");
-                AppendMenuW(menu,MF_STRING,CopyId,L"Copy image");
-                AppendMenuW(menu,MF_STRING,SaveId,L"Save image...");
+                AppendMenuW(menu,MF_STRING,EditPinnedId,L"Edit");
+                AppendMenuW(menu,MF_STRING,CopyId,L"Copy");
+                AppendMenuW(menu,MF_STRING,SaveId,L"Save\u2026");
+                AppendMenuW(menu,MF_STRING,LockId,e->locked ? L"Unlock (Ctrl+L)" : L"Lock (Ctrl+L)");
                 AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-                AppendMenuW(menu, MF_STRING, OpacityId, L"Change opacity");
-                AppendMenuW(menu, MF_STRING | (e->locked ? MF_CHECKED : 0), LockId, L"Lock position and zoom");
-                AppendMenuW(menu, MF_STRING, ThroughId, L"Click through (hold Ctrl to restore)");
+                AppendMenuW(menu,MF_STRING,ClosePinId,L"Close");
                 POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
-                ClientToScreen(hwnd, &p);
+                if (msg==WM_RBUTTONUP) ClientToScreen(hwnd,&p);
+                else if (p.x==-1 && p.y==-1) { p={client.right/2,client.bottom/2}; ClientToScreen(hwnd,&p); }
                 const auto id = TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
                 DestroyMenu(menu);
                 if (id) command(id);
                 return 0;
             }
+            if (msg==WM_CONTEXTMENU) break;
             if (IsPath(e->tool) && e->draft) { finish(); redraw(); return 0; }
             if (e->actions) {
                 POINT at{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
@@ -3388,6 +3679,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_CAPTURECHANGED:
+            e->pinPressed=false;
             e->guideX.reset(); e->guideY.reset();
             if (!e->selectionPath.empty()) { e->selectionPath.clear(); redraw(); }
             e->temporaryPan=false;
@@ -3413,6 +3705,17 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp==VK_SPACE) e->spacePan=false;
             break;
         case WM_KEYDOWN:
+            if (e->pinned) {
+                const bool control=GetKeyState(VK_CONTROL)<0;
+                if (wp==VK_ESCAPE) command(ClosePinId);
+                else if (wp=='L' && control) command(LockId);
+                else if (wp=='C' && control) command(CopyId);
+                else if (wp=='S' && control) command(SaveId);
+                else if (wp=='E' && control) command(EditPinnedId);
+                else if (wp==VK_APPS || (wp==VK_F10 && GetKeyState(VK_SHIFT)<0))
+                    SendMessageW(hwnd,WM_CONTEXTMENU,WPARAM(hwnd),-1);
+                return 0;
+            }
             if (!e->pinned && !(e->draft && HasText(e->draft->tool))) {
                 if (wp==VK_TAB) {
                     e->FocusNext(width,height,GetKeyState(VK_SHIFT)<0);
@@ -3468,8 +3771,29 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             redraw();
             return 0;
         case WM_MOUSEWHEEL: {
+            if (e->pinned && (GET_KEYSTATE_WPARAM(wp)&MK_CONTROL)) {
+                const int step=GET_WHEEL_DELTA_WPARAM(wp)>0 ? 26 : -26;
+                e->pinOpacity=std::clamp(e->pinOpacity+step,77,255);
+                SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_LAYERED);
+                SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
+                return 0;
+            }
             if (e->locked || (!e->pinned && !(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL))) return 0;
             POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            if (e->pinned) {
+                RECT frame{};
+                GetWindowRect(hwnd,&frame);
+                const auto next=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.1f : 1.f/1.1f),
+                    std::min(.2f,e->zoom),3.f);
+                const auto ratio=next/e->zoom;
+                e->zoom=next;
+                SetWindowPos(hwnd,nullptr,screen.x-int(std::lround((screen.x-frame.left)*ratio)),
+                    screen.y-int(std::lround((screen.y-frame.top)*ratio)),
+                    std::max(1,int(std::lround(e->image.width*next))),
+                    std::max(1,int(std::lround(e->image.height*next))),SWP_NOZORDER|SWP_NOACTIVATE);
+                redraw();
+                return 0;
+            }
             ScreenToClient(hwnd, &screen);
             const auto target=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.15f : 1.f/1.15f),.1f,10.f);
             e->ZoomTo(target,{screen.x/e->uiScale,screen.y/e->uiScale});
@@ -3477,6 +3801,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
+            if (wp==PinLockTimer && e->pinned) { updatePinInput(); return 0; }
             if (wp == ConcealTimer) {
                 const auto& marks = e->Current().marks;
                 if (std::none_of(marks.begin(),marks.end(),[](const Mark& mark) {
@@ -3487,10 +3812,8 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 return 0;
             }
-            if (e->passThrough && GetAsyncKeyState(VK_CONTROL) < 0) setThrough(false);
             return 0;
         case WM_NCHITTEST:
-            if (e->passThrough) return HTTRANSPARENT;
             if (e->locked) return HTCLIENT;
             break;
         case WM_DPICHANGED:
@@ -3528,6 +3851,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 StretchDIBits(dc,int(e->offset.x),int(e->offset.y),int(e->image.width*e->zoom),
                     int(e->image.height*e->zoom),0,0,e->image.width,e->image.height,e->image.pixels.data(),&bitmap,
                     DIB_RGB_COLORS,SRCCOPY);
+                if (e->pinHover) PaintPinToolbar(hwnd,dc,client.right,e->locked);
             }
             EndPaint(hwnd, &paint);
             if (!e->pinned) e->Paint();
@@ -3648,12 +3972,23 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tools), L"Tools");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(edit), L"Image");
     }
-    const int w = std::clamp(int(e->image.width) + 30, pin ? 300 : 980, pin ? 620 : 1303);
-    const int h = std::clamp(int(e->image.height) + 65, pin ? 240 : 520, pin ? 520 : 850);
+    int w=std::clamp(int(e->image.width)+30,980,1303),h=std::clamp(int(e->image.height)+65,520,850);
+    int x=CW_USEDEFAULT,y=CW_USEDEFAULT;
+    if (pin) {
+        POINT pointer{};
+        GetCursorPos(&pointer);
+        MONITORINFO monitor{sizeof(monitor)};
+        if (!GetMonitorInfoW(MonitorFromPoint(pointer,MONITOR_DEFAULTTOPRIMARY),&monitor)) Check(E_FAIL);
+        e->zoom=std::min({1.f,Width(monitor.rcWork)*.6f/e->image.width,Height(monitor.rcWork)*.6f/e->image.height});
+        w=std::max(1,int(std::lround(e->image.width*e->zoom)));
+        h=std::max(1,int(std::lround(e->image.height*e->zoom)));
+        x=monitor.rcWork.left+(Width(monitor.rcWork)-w)/2;
+        y=monitor.rcWork.top+(Height(monitor.rcWork)-h)/2;
+    }
     const DWORD style=(pin ? WS_EX_TOOLWINDOW : 0)|((pin || topmost) ? WS_EX_TOPMOST : 0);
     auto window = CreateWindowExW(style, EditorClass,
-        pin ? L"Pinned capture" : L"WinShot X Editor", WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, w, h, nullptr, nullptr, instance, nullptr);
+        pin ? L"Pinned capture" : L"WinShot X Editor", (pin ? WS_POPUP : WS_OVERLAPPEDWINDOW)|WS_CLIPCHILDREN,
+        x, y, w, h, nullptr, nullptr, instance, nullptr);
     if (!window) {
         if (menu) DestroyMenu(menu);
         Check(HRESULT_FROM_WIN32(GetLastError()));

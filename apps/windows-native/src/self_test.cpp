@@ -111,13 +111,18 @@ std::vector<uint8_t> FixtureBytes(const std::wstring& relative) {
     if (!length || length >= MAX_PATH) Check(E_FAIL);
     const std::wstring executable(module, length);
     auto end = executable.size();
-    // <root>/apps/windows-native/out/<configuration>/<executable>.
-    for (int i = 0; i < 5; ++i) {
-        if (!end) Check(E_FAIL);
+    // Find the checkout for both the default output and nested build directories.
+    std::wstring path;
+    while (end) {
         end = executable.rfind(L'\\', end - 1);
-        if (end == std::wstring::npos) Check(E_FAIL);
+        if (end == std::wstring::npos) break;
+        auto candidate=executable.substr(0,end)+L"\\evals\\fixtures\\"+relative;
+        if (GetFileAttributesW(candidate.c_str())!=INVALID_FILE_ATTRIBUTES) {
+            path=std::move(candidate);
+            break;
+        }
     }
-    const auto path = executable.substr(0, end) + L"\\evals\\fixtures\\" + relative;
+    if (path.empty()) Check(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     FILE* file{};
     if (_wfopen_s(&file, path.c_str(), L"rb")) Check(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     std::unique_ptr<FILE, decltype(&fclose)> input(file, fclose);
