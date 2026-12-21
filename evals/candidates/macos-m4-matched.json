@@ -542,5 +542,640 @@
     "rust_warnings": 0,
     "fixtures_passed": 86,
     "fixtures_total": 86
+  },
+  "round_9_verification": {
+    "base_commit": "6da0eb5cd62647f442d12a4c9f084fd78c1a60a3",
+    "hardware": {
+      "model": "Mac mini Mac16,10",
+      "chip": "Apple M4",
+      "memory_gib": 16
+    },
+    "os_build": "25D125",
+    "date": "2026-12-20",
+    "display": {
+      "width_pixels": 1920,
+      "height_pixels": 1080,
+      "scale": 1,
+      "crop": [
+        100,
+        100,
+        800,
+        600
+      ]
+    },
+    "capture_protocol": {
+      "trials_per_workflow_per_size": 50,
+      "warmups_per_workflow_per_size": 4,
+      "pair_order": "Alternating WinShot first and Apple first",
+      "write_volume": "APFS",
+      "timing": "Fresh ScreenCaptureKit frame through in-process PNG encode and atomic file write. Apple screencapture includes process startup and exit.",
+      "verification_per_variant": "ImageIO decoded all 216 trial and warmup PNGs and checked dimensions. All 108 WinShot PNGs matched their own newly captured source pixels in the source color space. Apple has no exposed source image for a pixel check.",
+      "session": "The Aqua desktop was reachable for both capture APIs with preflight allowed while the system console reported loginwindow. The static scene and Apple CLI timings differed from Round 6."
+    },
+    "capture": {
+      "baseline": {
+        "decision": "Retain the existing adaptive PNG encoder. The 10x target was missed at both sizes.",
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 26.1511875,
+                "p95": 28.387334
+              },
+              "bytes": {
+                "median": 757118.0,
+                "p95": 757118
+              },
+              "acquire_ms": {
+                "median": 18.1601875,
+                "p95": 20.943209
+              },
+              "encode_ms": {
+                "median": 7.4636665,
+                "p95": 8.022875
+              },
+              "atomic_write_ms": {
+                "median": 0.408896,
+                "p95": 0.716625
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 138.5485005,
+                "p95": 144.27725
+              },
+              "bytes": {
+                "median": 883193.0,
+                "p95": 883213
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 5.29798122934188,
+              "p95": 5.0824515609672964
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 16.5412495,
+                "p95": 18.925042
+              },
+              "bytes": {
+                "median": 159035.0,
+                "p95": 159035
+              },
+              "acquire_ms": {
+                "median": 15.135146,
+                "p95": 17.443875
+              },
+              "encode_ms": {
+                "median": 1.2209585,
+                "p95": 1.39725
+              },
+              "atomic_write_ms": {
+                "median": 0.21902149999999998,
+                "p95": 0.2485
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 141.622979,
+                "p95": 143.859791
+              },
+              "bytes": {
+                "median": 186278.0,
+                "p95": 186278
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 8.561806591454895,
+              "p95": 7.601557291127808
+            }
+          }
+        }
+      },
+      "rle": {
+        "decision": "Reverted. Output shrank on this desktop but region latency regressed and the 1080p speed gain fell short.",
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 26.0784165,
+                "p95": 27.896458
+              },
+              "bytes": {
+                "median": 679534.0,
+                "p95": 679535
+              },
+              "acquire_ms": {
+                "median": 17.98525,
+                "p95": 19.786
+              },
+              "encode_ms": {
+                "median": 7.3475005,
+                "p95": 8.252375
+              },
+              "atomic_write_ms": {
+                "median": 0.348417,
+                "p95": 0.577667
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 139.081146,
+                "p95": 144.928417
+              },
+              "bytes": {
+                "median": 883255.0,
+                "p95": 883255
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 5.333189843025936,
+              "p95": 5.195226469252835
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 16.6133125,
+                "p95": 19.074083
+              },
+              "bytes": {
+                "median": 134609.0,
+                "p95": 134609
+              },
+              "acquire_ms": {
+                "median": 15.1171455,
+                "p95": 17.627
+              },
+              "encode_ms": {
+                "median": 1.1569165,
+                "p95": 1.281958
+              },
+              "atomic_write_ms": {
+                "median": 0.20985399999999998,
+                "p95": 0.240875
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 141.296896,
+                "p95": 144.537541
+              },
+              "bytes": {
+                "median": 186304.0,
+                "p95": 186304
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 8.505040520967748,
+              "p95": 7.577692778205903
+            }
+          }
+        }
+      },
+      "simd": {
+        "decision": "Reverted. Vector Paeth and alpha scanning regressed 1080p encode latency.",
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 26.315728999999997,
+                "p95": 28.446042
+              },
+              "bytes": {
+                "median": 757168.0,
+                "p95": 757168
+              },
+              "acquire_ms": {
+                "median": 18.225542,
+                "p95": 20.535333
+              },
+              "encode_ms": {
+                "median": 7.692646,
+                "p95": 8.396459
+              },
+              "atomic_write_ms": {
+                "median": 0.3711045,
+                "p95": 0.718958
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 138.74729150000002,
+                "p95": 145.117417
+              },
+              "bytes": {
+                "median": 883237.0,
+                "p95": 883342
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 5.272409192996327,
+              "p95": 5.101497670572236
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 16.2234375,
+                "p95": 18.465375
+              },
+              "bytes": {
+                "median": 159072.0,
+                "p95": 159072
+              },
+              "acquire_ms": {
+                "median": 14.851124500000001,
+                "p95": 16.91825
+              },
+              "encode_ms": {
+                "median": 1.20825,
+                "p95": 1.475416
+              },
+              "atomic_write_ms": {
+                "median": 0.2139585,
+                "p95": 0.249458
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.0767915,
+                "p95": 144.067666
+              },
+              "bytes": {
+                "median": 186324.0,
+                "p95": 186324
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 8.634223881344507,
+              "p95": 7.802043879422974
+            }
+          }
+        }
+      },
+      "stored": {
+        "decision": "Reverted. Retested the Round 6 stored-DEFLATE encoder against this desktop. It trades away adaptive compression and did not meet the endpoint gates.",
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 22.281458,
+                "p95": 26.694208
+              },
+              "bytes": {
+                "median": 6222461.0,
+                "p95": 6222461
+              },
+              "acquire_ms": {
+                "median": 17.9658125,
+                "p95": 20.871042
+              },
+              "encode_ms": {
+                "median": 2.6983750000000004,
+                "p95": 3.0175
+              },
+              "atomic_write_ms": {
+                "median": 1.6187915,
+                "p95": 4.020792
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.781208,
+                "p95": 144.402625
+              },
+              "bytes": {
+                "median": 883171.0,
+                "p95": 883374
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 6.3183122038064115,
+              "p95": 5.409511494028967
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 15.3650205,
+                "p95": 17.844709
+              },
+              "bytes": {
+                "median": 1440811.0,
+                "p95": 1440811
+              },
+              "acquire_ms": {
+                "median": 14.600312500000001,
+                "p95": 17.023416
+              },
+              "encode_ms": {
+                "median": 0.301437,
+                "p95": 0.400583
+              },
+              "atomic_write_ms": {
+                "median": 0.5040834999999999,
+                "p95": 0.54325
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 140.419521,
+                "p95": 144.019958
+              },
+              "bytes": {
+                "median": 186482.0,
+                "p95": 186482
+              }
+            },
+            "apple_to_winshot_elapsed_ratio": {
+              "median": 9.13890879611908,
+              "p95": 8.070737270078206
+            }
+          }
+        }
+      }
+    },
+    "acquisition_probes": {
+      "one_shot": {
+        "protocol": "Four warmups and 24 interleaved acquisition-only calls per API and size. No encoding or output writes were timed. Compare APIs within this probe.",
+        "measurements": {
+          "1920": {
+            "direct": {
+              "samples": 24,
+              "median_ms": 27.957291499999997,
+              "p95_ms": 30.956583
+            },
+            "prepared": {
+              "samples": 24,
+              "median_ms": 37.41981199999999,
+              "p95_ms": 41.250917
+            },
+            "sample_buffer": {
+              "samples": 24,
+              "median_ms": 44.889229,
+              "p95_ms": 48.781208
+            },
+            "screenshot_rect": {
+              "samples": 24,
+              "median_ms": 33.251875,
+              "p95_ms": 39.127708
+            }
+          },
+          "800": {
+            "direct": {
+              "samples": 24,
+              "median_ms": 24.9136875,
+              "p95_ms": 26.648083
+            },
+            "prepared": {
+              "samples": 24,
+              "median_ms": 33.033229,
+              "p95_ms": 35.128583
+            },
+            "sample_buffer": {
+              "samples": 24,
+              "median_ms": 46.0192715,
+              "p95_ms": 50.695541
+            },
+            "screenshot_rect": {
+              "samples": 24,
+              "median_ms": 31.407124500000002,
+              "p95_ms": 37.147083
+            }
+          }
+        },
+        "decision": "Kept the direct ScreenCaptureKit rectangle call."
+      },
+      "warm_stream": {
+        "protocol": "After a 500 ms warmup, checked 24 consecutive 150 ms windows per size for a complete frame whose display timestamp followed the request.",
+        "fresh_complete_frames": {
+          "1920": 0,
+          "800": 0
+        },
+        "idle_callbacks": {
+          "1920": 146,
+          "800": 190
+        },
+        "decision": "Rejected as a replacement for on-demand capture."
+      }
+    },
+    "package": {
+      "release_status": "Blocked. The unmodified build-app.sh found no valid Apple or trusted local signing identity.",
+      "local_diagnostic_method": "Arm64 release build with the same linker, stripping and bundle layout in a separate build output, ad hoc signed and verified with codesign --deep --strict. Excluded from the accepted signed-release gates.",
+      "bundle": {
+        "logical_bytes": 2318491,
+        "allocated_bytes": 2326528,
+        "executable_bytes": 90880
+      },
+      "idle": {
+        "launch": {
+          "elapsed_ms": 336.337791,
+          "registered_hotkeys": 0,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 265.047541,
+          "swift_entry_to_appkit_delegate_ms": 36.641917,
+          "status_item_menu_and_services_ms": 27.366667,
+          "hotkey_registration_ms": 0.001333,
+          "after_hotkey_registration_ms": 7.280333,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 30.010124958,
+            "cpu_percent_one_core": 0.0015041790083571967,
+            "footprint_peak_sample_mib": 10.844367980957031,
+            "footprint_end_mib": 10.250617980957031,
+            "footprint_peak_sample_bytes": 11371144,
+            "footprint_end_bytes": 10748552
+          },
+          {
+            "window": "settled",
+            "seconds": 30.010131292,
+            "cpu_percent_one_core": 9.026951510612538e-06,
+            "footprint_peak_sample_mib": 10.266242980957031,
+            "footprint_end_mib": 10.266242980957031,
+            "footprint_peak_sample_bytes": 10764936,
+            "footprint_end_bytes": 10764936
+          }
+        ]
+      },
+      "shottr_live_context": {
+        "version": "1.10.0",
+        "logical_bytes": 7266713,
+        "allocated_bytes": 7376896,
+        "executable_bytes": 5947776,
+        "footprint_before": {
+          "phys_footprint": 164054120,
+          "phys_footprint_peak": 441566408
+        },
+        "footprint_after": {
+          "phys_footprint": 164054120,
+          "phys_footprint_peak": 441566408
+        }
+      },
+      "shottr_to_diagnostic_ratio": {
+        "logical_bundle": 3.1342424878940656,
+        "allocated_bundle": 3.170774647887324,
+        "executable": 65.44647887323944,
+        "idle_footprint_at_30s": 5.751262495636621,
+        "idle_footprint_at_60s": 5.742509198382601,
+        "idle_reference": "Uses the recorded Shottr 58.954 MiB idle observation for both ratios. The current long-running Shottr process has different history and is context only."
+      }
+    },
+    "acceptance": {
+      "capture_10x_met": false,
+      "replaced_accepted_observations": false,
+      "production_changes_retained": false,
+      "historical_capture_reference": "Round 6 stored-DEFLATE observations and the separate Apple matched endpoint baseline."
+    },
+    "verification": {
+      "swift_test": {
+        "passed": 182,
+        "skipped": 11,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fast_capture_png_tests_release": {
+        "passed_on_rle_and_simd": 6,
+        "matched_suite_passed_on_baseline_and_stored": 1
+      },
+      "cargo_workspace_release_locked_arm64": {
+        "passed": 127,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "arm64_rust_microbench": {
+        "clone_4k": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.702,
+            0.66,
+            0.65
+          ],
+          "median_of_run_medians_ms": 0.66,
+          "accepted_ms": 0.677
+        },
+        "blur_4k_in_place": {
+          "samples_per_run": 9,
+          "run_medians_ms": [
+            6.69,
+            5.986,
+            6.011
+          ],
+          "median_of_run_medians_ms": 6.011,
+          "accepted_ms": 6.434
+        },
+        "seeded_mosaic_4k_in_place": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.885,
+            0.804,
+            0.803
+          ],
+          "median_of_run_medians_ms": 0.804,
+          "accepted_ms": 0.808
+        },
+        "blur_4k": {
+          "samples_per_run": 9,
+          "run_medians_ms": [
+            6.229,
+            6.136,
+            6.112
+          ],
+          "median_of_run_medians_ms": 6.136,
+          "accepted_ms": 5.86
+        },
+        "seeded_mosaic_4k": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            1.578,
+            1.395,
+            1.391
+          ],
+          "median_of_run_medians_ms": 1.395,
+          "accepted_ms": 1.378
+        },
+        "scroll_stitch": {
+          "samples_per_run": 13,
+          "run_medians_ms": [
+            0.121,
+            0.111,
+            0.113
+          ],
+          "median_of_run_medians_ms": 0.113,
+          "accepted_ms": 0.11
+        },
+        "qr_decode": {
+          "samples_per_run": 31,
+          "run_medians_ms": [
+            0.151,
+            0.145,
+            0.136
+          ],
+          "median_of_run_medians_ms": 0.145,
+          "accepted_ms": 0.142
+        },
+        "project_8x7": {
+          "samples_per_run": 31,
+          "run_medians_ms": [
+            0.011,
+            0.012,
+            0.012
+          ],
+          "median_of_run_medians_ms": 0.012,
+          "accepted_ms": 0.011
+        },
+        "project_save_reload": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.772,
+            0.683,
+            0.694
+          ],
+          "median_of_run_medians_ms": 0.694,
+          "accepted_ms": 0.684
+        },
+        "project_1080p_save": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.01,
+            0.01,
+            0.009
+          ],
+          "median_of_run_medians_ms": 0.01,
+          "accepted_ms": 0.01
+        },
+        "project_1080p_reload": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.677,
+            0.677,
+            0.679
+          ],
+          "median_of_run_medians_ms": 0.677,
+          "accepted_ms": 0.669
+        },
+        "webp_4k": {
+          "samples_per_run": 11,
+          "run_medians_ms": [
+            0.646,
+            0.618,
+            0.649
+          ],
+          "median_of_run_medians_ms": 0.646,
+          "accepted_ms": 0.617
+        }
+      },
+      "rust_baseline_decision": "Retained Round 6 values. Seven medians were above the accepted values. The standalone 1080p project save reuses cached source PNG bytes."
+    }
   }
 }
