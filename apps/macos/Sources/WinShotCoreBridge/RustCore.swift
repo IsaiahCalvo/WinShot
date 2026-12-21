@@ -45,6 +45,38 @@ public enum RustCore {
         return (rgba.r, rgba.g, rgba.b, rgba.a)
     }
 
+    public static func revisionCloudPaths(_ mark: Data, filled: Bool) throws -> (stroke: CGPath, fill: CGPath) {
+        struct Cubic: Decodable {
+            let start: CGPoint
+            let first: CGPoint
+            let second: CGPoint
+            let end: CGPoint
+        }
+        struct Curves: Decodable {
+            let strokes: [[Cubic]]
+            let fill: [[Cubic]]
+        }
+        let data = try buffer { output in
+            bytes(mark) { winshot_annotation_cloud_paths($0, $1, filled ? 1 : 0, output) }
+        }
+        let curves = try JSONDecoder().decode(Curves.self, from: data)
+
+        func path(_ figures: [[Cubic]], closed: Bool) -> CGPath {
+            let path = CGMutablePath()
+            for figure in figures {
+                guard let first = figure.first else { continue }
+                path.move(to: first.start)
+                for curve in figure {
+                    if path.currentPoint != curve.start { path.addLine(to: curve.start) }
+                    path.addCurve(to: curve.end, control1: curve.first, control2: curve.second)
+                }
+                if closed { path.closeSubpath() }
+            }
+            return path
+        }
+        return (path(curves.strokes, closed: false), path(curves.fill, closed: true))
+    }
+
     public enum ColorSpace {
         case rgbToHSL, hslToRGB, rgbToCMYK, cmykToRGB
 

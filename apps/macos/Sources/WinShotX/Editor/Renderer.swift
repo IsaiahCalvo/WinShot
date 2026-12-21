@@ -225,9 +225,7 @@ enum Renderer {
         default: break
         }
 
-        if mark.fields["lineStyle"] as? String == "cloud",
-           let cloud = cloudImage(mark) {
-            drawImage(cloud.image, in: cloud.bounds, alpha: min(1, max(0, mark.number("macOpacity", default: 1))))
+        if (mark.fields["lineStyle"] as? String)?.lowercased() == "cloud", drawCloud(mark, cg: cg) {
             return
         }
         let points = mark.points
@@ -235,7 +233,6 @@ enum Renderer {
             switch mark.kind {
             case "rectangle", "ellipse":
                 if mark.kind == "ellipse" { path.appendOval(in: r) }
-                else if mark.fields["lineStyle"] as? String == "cloud" { cloud(r, path: path) }
                 else { path.appendRect(r) }
                 if let fill = mark.fields["fillColor"] as? String { color(fill).setFill(); path.fill() }
                 else if mark.fields["fill"] as? String == "Solid" { path.fill() }
@@ -279,21 +276,26 @@ enum Renderer {
                     r.fill()
                 }
                 if mark.kind == "callout" {
-                    let box = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
-                    color(mark.fields["fillColor"] as? String, fallback: NSColor.black.withAlphaComponent(0.8)).setFill()
-                    box.fill()
-                    box.stroke()
+                    let box = CGPath(roundedRect: r, cornerWidth: 7, cornerHeight: 7, transform: nil)
                     if let tip = points.first {
-                        let knee = CGPoint(x: r.midX, y: r.midY)
-                        let edge = CGPoint(x: tip.x < r.midX ? r.minX : r.maxX, y: knee.y)
-                        path.move(to: edge)
-                        let bend = points.count >= 2 ? points[1] : CGPoint(x: (tip.x + edge.x) / 2, y: edge.y)
+                        let edgeX = tip.x < r.midX ? r.minX : r.maxX
+                        let bend = points.count >= 2 ? points[1] : CGPoint(x: (tip.x + edgeX) / 2, y: r.midY)
+                        cg.saveGState()
+                        cg.addRect(cg.boundingBoxOfClipPath)
+                        cg.addPath(box)
+                        cg.clip(using: .evenOdd)
+                        path.move(to: CGPoint(x: r.midX, y: r.midY))
                         path.line(to: bend)
                         path.line(to: tip)
                         path.stroke()
                         stroke.setFill()
                         arrow(from: bend, to: tip, width: path.lineWidth, style: mark.fields["head"] as? String)
+                        cg.restoreGState()
                     }
+                    color(mark.fields["fillColor"] as? String, fallback: NSColor.black.withAlphaComponent(0.8)).setFill()
+                    cg.setLineWidth(1)
+                    cg.addPath(box)
+                    cg.drawPath(using: .fillStroke)
                 }
                 drawText(mark, in: r.insetBy(dx: 6, dy: 4), color: mark.kind == "callout" ? .white : stroke)
             default: break
@@ -412,50 +414,67 @@ enum Renderer {
         }
     }
 
-    private static let cloudCache: NSCache<NSData, NSImage> = {
-        let cache = NSCache<NSData, NSImage>()
-        cache.totalCostLimit = 16 * 1024 * 1024
+    private final class CloudPaths {
+        let stroke: CGPath
+        let fill: CGPath
+
+        init(stroke: CGPath, fill: CGPath) {
+            self.stroke = stroke
+            self.fill = fill
+        }
+    }
+
+    private static let cloudCache: NSCache<NSData, CloudPaths> = {
+        let cache = NSCache<NSData, CloudPaths>()
+        cache.countLimit = 128
         return cache
     }()
 
-    static func cloudImage(_ mark: Mark) -> (image: CGImage, bounds: CGRect)? {
-        let bounds = mark.localBounds.insetBy(dx: -96, dy: -96).integral
-        guard !bounds.isNull, bounds.width <= 8192, bounds.height <= 8192,
-              bounds.width * bounds.height <= 16_777_216 else { return nil }
-        var fields = mark.fields
-        for key in ["tx", "ty", "angle", "macFlipX", "macFlipY", "macOpacity"] { fields.removeValue(forKey: key) }
-        fields["tx"] = -bounds.minX
-        fields["ty"] = -bounds.minY
-        guard let key = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return nil }
-        if let cached = cloudCache.object(forKey: key as NSData) {
-            var rect = CGRect(origin: .zero, size: cached.size)
-            if let image = cached.cgImage(forProposedRect: &rect, context: nil, hints: nil) { return (image, bounds) }
-        }
-        guard let context = Images.context(Int(bounds.width), Int(bounds.height)), let image = context.makeImage(),
-              let rust = try? Project(source: image, marks: [Mark(fields: fields)]).makeRustProject(),
-              let png = try? rust.flatten(), let rendered = Images.decode(png) else { return nil }
-        cloudCache.setObject(Images.appKit(rendered), forKey: key as NSData, cost: rendered.bytesPerRow * rendered.height)
-        return (rendered, bounds)
-    }
-
-    private static func cloud(_ rect: CGRect, path: NSBezierPath) {
-        func scallops(_ origin: CGPoint, length: CGFloat, angle: CGFloat) {
-            let count = max(1, Int((length / 20).rounded()))
-            let radius = length / CGFloat(count) / 2
-            let dx = cos(angle), dy = sin(angle)
-            for step in 0..<count {
-                let distance = (CGFloat(step) * 2 + 1) * radius
-                path.appendArc(withCenter: CGPoint(x: origin.x + dx * distance, y: origin.y + dy * distance),
-                               radius: radius, startAngle: angle * 180 / .pi + 180, endAngle: angle * 180 / .pi + 360,
-                               clockwise: false)
+    private static func drawCloud(_ mark: Mark, cg: CGContext) -> Bool {
+        let stroke = color(mark.fields["color"] as? String, fallback: .blue)
+        let fill: NSColor?
+        if let raw = mark.fields["fillColor"] as? String, RustCore.parseColor(raw) != nil {
+            fill = color(raw)
+        } else {
+            switch mark.fields["fill"] as? String {
+            case "Solid": fill = stroke
+            case "Quarter": fill = stroke.withAlphaComponent(stroke.alphaComponent / 4)
+            default: fill = nil
             }
         }
-        path.move(to: rect.origin)
-        scallops(rect.origin, length: rect.width, angle: 0)
-        scallops(CGPoint(x: rect.maxX, y: rect.minY), length: rect.height, angle: .pi / 2)
-        scallops(CGPoint(x: rect.maxX, y: rect.maxY), length: rect.width, angle: .pi)
-        scallops(CGPoint(x: rect.minX, y: rect.maxY), length: rect.height, angle: -.pi / 2)
-        path.close()
+
+        let geometryKeys: Set = ["type", "linestyle", "rect", "points", "cloudintensity", "cloudfit"]
+        var fields = mark.fields.filter { geometryKeys.contains($0.key.lowercased()) }
+        fields["filled"] = fill != nil
+        guard let key = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return false }
+        let paths: CloudPaths
+        if let cached = cloudCache.object(forKey: key as NSData) {
+            paths = cached
+        } else {
+            guard let curves = try? RustCore.revisionCloudPaths(key, filled: fill != nil) else { return false }
+            paths = CloudPaths(stroke: curves.stroke, fill: curves.fill)
+            cloudCache.setObject(paths, forKey: key as NSData)
+        }
+
+        cg.setAllowsAntialiasing(true)
+        cg.setShouldAntialias(true)
+        cg.setAlpha(min(1, max(0, mark.number("opacity", default: 1))) *
+                    min(1, max(0, mark.number("macOpacity", default: 1))))
+        if let fill, !paths.fill.isEmpty {
+            cg.setFillColor(fill.cgColor)
+            cg.addPath(paths.fill)
+            cg.fillPath()
+        }
+        let width = min(512, max(0, mark.number("thickness", default: 2)))
+        if width > 0 {
+            cg.setStrokeColor(stroke.cgColor)
+            cg.setLineWidth(width)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            cg.addPath(paths.stroke)
+            cg.strokePath()
+        }
+        return true
     }
 
     private static func drawConceal(_ mark: Mark, on project: Project, excluding masks: [CGRect], cg: CGContext) {

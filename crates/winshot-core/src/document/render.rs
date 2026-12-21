@@ -7,7 +7,7 @@ use crate::{Error, Result, color::Rgba, geometry::Rect, pixels::Image};
 
 pub type Point = [f64; 2];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Cubic {
     pub start: Point,
     pub first: Point,
@@ -282,6 +282,30 @@ fn cloud(mark: &Annotation) -> Result<Option<(CloudGeometry, Vec<Point>)>> {
         return Err(Error::Limit);
     }
     Ok(Some((geometry, ring)))
+}
+
+#[derive(serde::Serialize)]
+pub struct RevisionCloudPaths {
+    pub strokes: Vec<Vec<Cubic>>,
+    pub fill: Vec<Vec<Cubic>>,
+}
+
+impl Annotation {
+    /// Return local-space curves for a native vector renderer.
+    pub fn revision_cloud_paths(&self, filled: bool) -> Result<Option<RevisionCloudPaths>> {
+        let Some((geometry, ring)) = cloud(self)? else {
+            return Ok(None);
+        };
+        let fill = if filled && self.string("type") != "polyline" {
+            geometry.fill(&ring, self.number("cloudIntensity", 2.0))
+        } else {
+            Vec::new()
+        };
+        Ok(Some(RevisionCloudPaths {
+            strokes: geometry.strokes,
+            fill,
+        }))
+    }
 }
 
 fn sample(curves: &[Cubic]) -> Vec<Point> {

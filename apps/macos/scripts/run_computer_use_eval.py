@@ -32,7 +32,7 @@ def output(*args):
     return run(*args, stdout=subprocess.PIPE).stdout.strip()
 
 
-def inspect_app(path, declared_commit):
+def inspect_app(path, declared_commit, baseline):
     info = {"path": str(path), "declared_source_commit": declared_commit}
     if not path.is_dir():
         return info, [f"No app bundle at {path}"]
@@ -57,7 +57,7 @@ def inspect_app(path, declared_commit):
         blockers.append(f"App bundle did not pass the WinShot certificate-signature check: {detail}")
     if info.get("Identifier") != ["com.kalvoe.winshotx"]:
         blockers.append("Bundle identifier is not com.kalvoe.winshotx")
-    if declared_commit != BASELINE:
+    if declared_commit != baseline:
         blockers.append("No signed bundle was identified as a build of the exact baseline commit")
     return info, blockers
 
@@ -81,13 +81,14 @@ def write_report(path, report):
 
 def evaluate(options):
     source_commit = output("git", "rev-parse", "HEAD")
+    baseline = output("git", "rev-parse", "--verify", f"{options.baseline}^{{commit}}")
     declared_commit = (output("git", "rev-parse", "--verify", f"{options.app_commit}^{{commit}}")
                        if options.app_commit else None)
     blockers = []
-    if source_commit != BASELINE:
+    if source_commit != baseline:
         # The evaluator commit itself changes HEAD. Permit later evaluator
         # commits only when the macOS app and its Rust inputs still match.
-        source_diff = run("git", "diff", "--quiet", BASELINE, "--",
+        source_diff = run("git", "diff", "--quiet", baseline, "--",
                           "apps/macos/Sources", "apps/macos/Startup", "apps/macos/Package.swift",
                           "apps/macos/Info.plist", "apps/macos/Entitlements.plist", "apps/macos/Resources",
                           "crates", "Cargo.toml", "Cargo.lock", "src/WinShot/Overlay/QuickActionsMenu.cs",
@@ -106,12 +107,12 @@ def evaluate(options):
     now = datetime.now(timezone.utc)
     evidence = options.evidence.resolve() / now.strftime("%Y%m%dT%H%M%S.%fZ")
     app = options.app.resolve()
-    bundle_info, signature_blockers = inspect_app(app, declared_commit)
+    bundle_info, signature_blockers = inspect_app(app, declared_commit, baseline)
     blockers.extend(signature_blockers)
     app_verified = not blockers
     report = {
         "schema": 1,
-        "baseline_commit": BASELINE,
+        "baseline_commit": baseline,
         "checkout_head": source_commit,
         "started_utc": now.isoformat(),
         "host": platform.node(),
@@ -186,6 +187,8 @@ def main():
                         help="Certificate-signed WinShot X.app built from the baseline")
     parser.add_argument("--app-commit",
                         help="Build provenance from the operator or build record, required for a live run")
+    parser.add_argument("--baseline", default=BASELINE,
+                        help="Exact app source commit to evaluate (defaults to the original baseline)")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--evidence", type=Path, default=DEFAULT_EVIDENCE)
     return evaluate(parser.parse_args())

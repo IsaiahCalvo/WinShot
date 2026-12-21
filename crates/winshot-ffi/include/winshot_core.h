@@ -103,6 +103,10 @@ WINSHOT_API int32_t winshot_project_set_schema(winshot_project_handle *project, 
 WINSHOT_API int32_t winshot_project_add_image(winshot_project_handle *project, winshot_bgra image, uint32_t *index);
 /* Returns a flattened PNG. Unsupported annotations fail the complete export. */
 WINSHOT_API int32_t winshot_project_flatten(const winshot_project_handle *project, uint32_t expand, winshot_buffer *out);
+/* Return local-space revision-cloud curves as JSON with "strokes" and "fill" lists.
+ * Each figure contains cubics with start, first, second, and end [x,y] pairs.
+ * data is readable for len bytes; out is writable and owns the returned buffer on success. */
+WINSHOT_API int32_t winshot_annotation_cloud_paths(const uint8_t *data, size_t len, uint32_t filled, winshot_buffer *out);
 
 /* Use -1 for source pixels or a zero-based index for an embedded image. */
 WINSHOT_API int32_t winshot_project_image(const winshot_project_handle *project, int32_t index, winshot_raster *out);
