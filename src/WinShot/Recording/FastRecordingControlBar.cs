@@ -10,7 +10,7 @@ namespace WinShot.Recording;
 /// The controls for a running take: an owner-drawn capsule of glyph cells split by full-height
 /// hairlines, anchored just below the recorded rectangle. Capture-excluded and draggable.
 /// </summary>
-public sealed class FastRecordingControlBar : WF.Form
+public sealed class FastRecordingControlBar : LayeredCardForm
 {
     private static readonly SD.Color Back = ThemePalette.ToolbarBg;
     private static readonly SD.Color Hairline = ThemePalette.BorderStrong;
@@ -199,7 +199,6 @@ public sealed class FastRecordingControlBar : WF.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        UpdateWindowRegion();
         PositionUnderRegion();
         ExcludeFromCapture();
         PlayEntrance();
@@ -210,11 +209,7 @@ public sealed class FastRecordingControlBar : WF.Form
         }
     }
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateWindowRegion();
-    }
+    protected override float LayeredCornerRadius => Height / 2f;
 
     protected override void OnPaint(WF.PaintEventArgs e)
     {
@@ -247,24 +242,7 @@ public sealed class FastRecordingControlBar : WF.Form
     /// Paints the pill into a bitmap through the real OnPaint, so a test can pixel-scan exactly
     /// what ships rather than what DrawToBitmap happens to have cached.
     /// </summary>
-    internal SD.Bitmap RenderToBitmap()
-    {
-        var image = new SD.Bitmap(
-            Math.Max(1, ClientSize.Width),
-            Math.Max(1, ClientSize.Height),
-            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (SD.Graphics g = SD.Graphics.FromImage(image))
-        using (var capsule = GdiPaths.RoundedRect(
-            new SD.Rectangle(SD.Point.Empty, image.Size), image.Height / 2))
-        using (var args = new WF.PaintEventArgs(g, new SD.Rectangle(SD.Point.Empty, image.Size)))
-        {
-            // The window Region rounds the real pill; clip the same shape so what a harness
-            // renders is the shape that ships rather than a square-cornered slab.
-            g.SetClip(capsule);
-            OnPaint(args);
-        }
-        return image;
-    }
+    internal SD.Bitmap RenderToBitmap() => CopyLayeredSurface();
 
     protected override void OnClosed(EventArgs e)
     {
@@ -906,14 +884,6 @@ public sealed class FastRecordingControlBar : WF.Form
         _dim.To(1);
         Invalidate();
         action?.Invoke();
-    }
-
-    private void UpdateWindowRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-
-        PopupChrome.ApplyRegion(this, Height / 2); // full capsule
     }
 
     private void ExcludeFromCapture()

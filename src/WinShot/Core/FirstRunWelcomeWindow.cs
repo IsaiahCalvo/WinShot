@@ -8,11 +8,8 @@ namespace WinShot.Core;
 /// What a new user sees on their first launch. Before this, WinShot installed, put a 16 px
 /// icon in the tray, and told nobody that eight hotkeys were already bound.
 ///
-/// One surface, not two: a pointer bubble anchored under the tray icon — the same anchored,
-/// DPI-scaled, drop-shadowed chrome the toast uses, plus a triangle tail — whose three rows
-/// <b>run</b> the commands rather than describing them, so the first capture happens inside
-/// onboarding. Two stacked first-launch popups (a bubble and then a card) would be noise on
-/// a surface whose entire job is to not be noise.
+/// A rounded card near the tray icon. Its actions run their commands so the user
+/// can take a first capture directly from onboarding.
 ///
 /// Non-modal, dismissible, and shown exactly once: <see cref="Settings.HasCompletedFirstRun"/>
 /// is set the moment it appears, so a crash mid-onboarding does not re-teach the user.
@@ -27,9 +24,6 @@ public sealed class FirstRunWelcomeWindow : WF.Form
     private const int HeaderHeightDip = 62;
     private const int FooterHeightDip = 42;
     private const int PadDip = 14;
-    private const int TailWidthDip = 18;
-    private const int TailHeightDip = 9;
-    private const int CornerDip = 14;
 
     private readonly double _scale;
     private readonly WF.Screen _screen;
@@ -40,12 +34,12 @@ public sealed class FirstRunWelcomeWindow : WF.Form
     private readonly SD.Font _subtitleFont;
     private IDisposable? _entrance;
     private SD.Point _restLocation;
-    private bool _tailOnTop;
+    private bool _belowAnchor;
 
     private int S(int logical) => Recording.RecordingMonitorDpi.Px(logical, _scale);
 
     /// <param name="anchorScreen">A point on the tray icon, in screen pixels. The bubble sits
-    /// above it with the tail pointing down at it; null falls back to the pointer's monitor.</param>
+    /// near it. A null anchor uses the pointer's monitor.</param>
     public FirstRunWelcomeWindow(
         SD.Point? anchorScreen,
         IReadOnlyList<WelcomeAction> actions,
@@ -62,10 +56,10 @@ public sealed class FirstRunWelcomeWindow : WF.Form
         // Inherited by the "Got it" button, which sets no face of its own.
         Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale);
         FormBorderStyle = WF.FormBorderStyle.None;
+        PopupChrome.AttachNativeCorners(this);
         ShowInTaskbar = false;
         StartPosition = WF.FormStartPosition.Manual;
         TopMost = true;
-        Opacity = 0;
         DoubleBuffered = true;
         SetStyle(
             WF.ControlStyles.AllPaintingInWmPaint |
@@ -81,7 +75,7 @@ public sealed class FirstRunWelcomeWindow : WF.Form
         Actions = actions;
         ClientSize = new SD.Size(
             S(CardWidthDip),
-            S(HeaderHeightDip + RowHeightDip * actions.Count + FooterHeightDip) + S(TailHeightDip));
+            S(HeaderHeightDip + RowHeightDip * actions.Count + FooterHeightDip));
 
         _titleFont = ThemePalette.ScaledUiFont(ThemePalette.TextTitlePt, _scale, SD.FontStyle.Bold);
         _subtitleFont = ThemePalette.ScaledUiFont(ThemePalette.TextCaptionPt, _scale);
@@ -142,7 +136,7 @@ public sealed class FirstRunWelcomeWindow : WF.Form
             Motion.ExitDurationMs,
             Motion.EaseInCubic,
             p => ApplyEntrance(1 - p),
-            // Disposed mid-fade (the card retiring the bubble races a Dispose in tests):
+            // Disposed during the exit (the card retiring the bubble races a Dispose in tests):
             // the tween still runs to its end, and Close on a dead form throws.
             () => { if (!IsDisposed) Close(); });
     }
@@ -198,16 +192,6 @@ public sealed class FirstRunWelcomeWindow : WF.Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    protected override WF.CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW, matching the toast and the card
-            return cp;
-        }
-    }
-
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
@@ -223,19 +207,10 @@ public sealed class FirstRunWelcomeWindow : WF.Form
 
     private void ApplyEntrance(double amount)
     {
-        // The tween outlives a form disposed mid-flight (Motion.Run's own frame is already
-        // queued); touching Opacity on a dead window throws.
         if (IsDisposed || !IsHandleCreated) return;
-
-        // Opacity is the one property that HAS to be clamped - Form.Opacity throws outside
-        // 0..1. The rise is not: EaseOutBack passes 1.0 about halfway through, and letting
-        // the offset go negative is what makes the bubble overshoot the anchor and settle
-        // back. Clamping both meant the tween reached its rest pose at 140 ms and then sat
-        // still for the other 140, which is the overshoot paid for and thrown away.
-        Opacity = Math.Clamp(amount, 0, 1) * 0.98;
         int rise = S(10);
         int offset = (int)Math.Round((1 - amount) * rise);
-        Location = new SD.Point(_restLocation.X, _restLocation.Y + (_tailOnTop ? -offset : offset));
+        Location = new SD.Point(_restLocation.X, _restLocation.Y + (_belowAnchor ? -offset : offset));
     }
 
     private void Position()
@@ -247,38 +222,28 @@ public sealed class FirstRunWelcomeWindow : WF.Form
         {
             x = a.X - Width / 2;
             y = a.Y - Height - gap;
-            _tailOnTop = false;
+            _belowAnchor = false;
             if (y < area.Top + gap)
             {
                 // No room above the anchor (a top-docked taskbar): flip and point up.
                 y = a.Y + gap;
-                _tailOnTop = true;
+                _belowAnchor = true;
             }
             x = Math.Clamp(x, area.Left + gap, Math.Max(area.Left + gap, area.Right - Width - gap));
             y = Math.Clamp(y, area.Top + gap, Math.Max(area.Top + gap, area.Bottom - Height - gap));
-            _tailCenterX = Math.Clamp(a.X - x, S(CornerDip) + S(TailWidthDip), Width - S(CornerDip) - S(TailWidthDip));
         }
         else
         {
             x = area.Right - Width - S(24);
             y = area.Bottom - Height - S(24);
-            _tailOnTop = false;
-            _tailCenterX = Width - S(48);
+            _belowAnchor = false;
         }
         Location = new SD.Point(x, y);
-        UpdateRegion();
     }
-
-    private int _tailCenterX;
-
-    /// <summary>The body box, i.e. everything but the tail strip.</summary>
-    private SD.Rectangle BodyBounds => _tailOnTop
-        ? new SD.Rectangle(0, S(TailHeightDip), ClientSize.Width, ClientSize.Height - S(TailHeightDip))
-        : new SD.Rectangle(0, 0, ClientSize.Width, ClientSize.Height - S(TailHeightDip));
 
     private void LayoutRows()
     {
-        SD.Rectangle body = BodyBounds;
+        SD.Rectangle body = ClientRectangle;
         int y = body.Top + S(HeaderHeightDip);
         foreach (WelcomeRow row in _rows)
         {
@@ -296,7 +261,7 @@ public sealed class FirstRunWelcomeWindow : WF.Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(ThemePalette.ToolbarBg);
 
-        SD.Rectangle body = BodyBounds;
+        SD.Rectangle body = ClientRectangle;
 
         (SD.Rectangle title, SD.Rectangle subtitle) = HeaderBounds(body, _scale);
         WF.TextRenderer.DrawText(
@@ -307,8 +272,6 @@ public sealed class FirstRunWelcomeWindow : WF.Form
             g, "Try one now, or find everything in the tray icon.",
             _subtitleFont, subtitle, ThemePalette.TextSecondary,
             WF.TextFormatFlags.Left | WF.TextFormatFlags.VerticalCenter);
-
-        PopupChrome.DrawBorder(g, ClientSize, S(CornerDip));
     }
 
     /// <summary>
@@ -344,43 +307,6 @@ public sealed class FirstRunWelcomeWindow : WF.Form
             new SD.Rectangle(Px(10), Px(12), Px(24), Px(24)),
             new SD.Rectangle(textX, Px(4), textW, Px(22)),
             new SD.Rectangle(textX, Px(26), textW, Px(18)));
-    }
-
-    /// <summary>
-    /// The rounded body plus a triangular tail pointing at the tray icon. The whole thing is
-    /// one region so the drop shadow and the border follow the tail instead of cutting it off.
-    /// </summary>
-    private void UpdateRegion()
-    {
-        SD.Rectangle body = BodyBounds;
-        int r = S(CornerDip);
-        int tw = S(TailWidthDip);
-        int th = S(TailHeightDip);
-
-        using var path = new GraphicsPath();
-        path.AddPath(GdiPaths.RoundedRect(body, r), false);
-
-        int cx = Math.Clamp(_tailCenterX, r + tw, Math.Max(r + tw, ClientSize.Width - r - tw));
-        if (_tailOnTop)
-        {
-            path.AddPolygon(new[]
-            {
-                new SD.Point(cx - tw / 2, body.Top),
-                new SD.Point(cx, body.Top - th),
-                new SD.Point(cx + tw / 2, body.Top),
-            });
-        }
-        else
-        {
-            path.AddPolygon(new[]
-            {
-                new SD.Point(cx - tw / 2, body.Bottom),
-                new SD.Point(cx, body.Bottom + th),
-                new SD.Point(cx + tw / 2, body.Bottom),
-            });
-        }
-        Region?.Dispose();
-        Region = new SD.Region(path);
     }
 
     protected override void OnFormClosed(WF.FormClosedEventArgs e)

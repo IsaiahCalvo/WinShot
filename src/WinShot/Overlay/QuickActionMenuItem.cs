@@ -208,7 +208,6 @@ internal sealed class QuickActionMenuItem : WF.ToolStripMenuItem
 /// </summary>
 internal sealed class QuickActionsContextMenu : WF.ContextMenuStrip
 {
-    private const int CornerRadius = 8;
     /// <summary>Inset of the row highlight from both menu borders.</summary>
     internal const int HighlightGutter = 3;
 
@@ -344,8 +343,6 @@ internal sealed class QuickActionsContextMenu : WF.ContextMenuStrip
         }
     }
 
-    private int Radius => RecordingMonitorDpi.Px(CornerRadius, UiScale);
-
     public override SD.Size GetPreferredSize(SD.Size proposedSize)
     {
         SD.Size size = base.GetPreferredSize(proposedSize);
@@ -356,7 +353,6 @@ internal sealed class QuickActionsContextMenu : WF.ContextMenuStrip
     protected override void OnLayoutCompleted(EventArgs e)
     {
         base.OnLayoutCompleted(e);
-        PopupChrome.ApplyRegion(this, Radius);
 
         // The drop-down can settle wider than the rows asked for; one more pass hands them
         // that width so every highlight spans the menu. Guarded: this re-enters layout.
@@ -380,22 +376,12 @@ internal sealed class QuickActionsContextMenu : WF.ContextMenuStrip
         }
     }
 
-    protected override void OnResize(EventArgs e)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        base.OnResize(e);
-        PopupChrome.ApplyRegion(this, Radius);
+        base.OnHandleCreated(e);
+        PopupChrome.TryApplyNativeCorners(Handle);
     }
 
-    protected override void OnPaint(WF.PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        // Drawn last so the hairline follows the curve the region cut, matching the
-        // capture card and the app's other popups.
-        PopupChrome.DrawBorder(e.Graphics, ClientSize, Radius, SD.Color.FromArgb(70, 70, 74));
-    }
-
-    /// <summary>The dark menu look, minus its square border — the rounded one is painted
-    /// over the region instead, and a rectangle would lose its corners to the clip.</summary>
     private sealed class RoundedMenuRenderer : DarkDropDown.DarkMenuRenderer
     {
         /// <summary>The card's plate is pinned by hand and stays where it is; every other menu in

@@ -493,10 +493,12 @@ public static class CaptureService
             if (WindowEnumerator.FrameBoundsOf(window) is not Rectangle frame || !frame.Contains(screenRect))
                 return capture;
 
-            // An explicit HRGN describes the actual window, even when the user
-            // disables the optional DWM shadow trim. Never round it a second time.
+            // Explicit window shapes exclude desktop pixels even when optional
+            // DWM shadow trim is off. Custom layered cards have their own outline.
             using Region? shape = WindowEnumerator.WindowRegionInCapture(window, screenRect);
-            int radius = shape is null && trimShadow ? WindowEnumerator.CornerRadius(window) : 0;
+            int radius = System.Windows.Forms.Control.FromHandle(window) is LayeredCardForm card
+                ? card.CaptureCornerRadius
+                : shape is null && trimShadow ? WindowEnumerator.CornerRadius(window) : 0;
             if (shape is null && radius == 0) return capture;
 
             // Live DXGI/BitBlt frames are BGRX. The unused byte isn't an alpha channel.

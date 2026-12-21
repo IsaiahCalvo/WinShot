@@ -1,6 +1,7 @@
 #include "native.hpp"
 #include "rust_core.hpp"
 #include "chrome.hpp"
+#include "layered_ui.hpp"
 #include "media_files.hpp"
 #include "recorder_camera.hpp"
 #include "settings.hpp"
@@ -451,6 +452,8 @@ RECT Fit(RECT area, RECT bounds, unsigned ratio) {
 
 constexpr int HudWidth=456, HudHeight=177, LiveWidth=238, LiveHeight=40;
 constexpr RECT GifRow{8,76,448,106}, VideoRow{8,110,448,140}, AspectRow{116,0,208,56};
+constexpr ui::RoundedPanel SetupPanels[]{{{0,0,HudWidth,56},12},{{0,66,HudWidth,150},12},{{182,156,274,177},11}};
+constexpr ui::RoundedPanel LivePanel{{0,0,LiveWidth,LiveHeight},20};
 constexpr PCWSTR HudOptions[]{L"Microphone",L"System audio",L"Webcam",L"Mouse clicks",L"Shortcut keys"};
 struct Hud {
     HWND window{};
@@ -461,8 +464,22 @@ struct Hud {
     std::array<bool, std::size(HudOptions)> options{};
     bool begin{}, paused{}, closed{}, recording{}, restart{};
     ComPtr<ID3D11Device> device;
-    Image surface;
+    ui::LayeredWindow layer;
+    ui::RoundedFrame frame;
+    UINT dpi{96};
     Graphics graphics;
+    int Scale(int value) const { return MulDiv(value,dpi,96); }
+    SIZE Size() const { return {Scale(recording ? LiveWidth : HudWidth),Scale(recording ? LiveHeight : HudHeight)}; }
+    int Margin() const { return ui::ShadowMargin(dpi); }
+    std::span<ui::RoundedPanel> Panels(std::array<ui::RoundedPanel,3>& scaled) const {
+        const auto panels=recording ? std::span(&LivePanel,1) : std::span<const ui::RoundedPanel>(SetupPanels);
+        for (size_t i=0; i<panels.size(); ++i) {
+            const auto& box=panels[i].box;
+            scaled[i]={{Scale(box.left),Scale(box.top),Scale(box.right),Scale(box.bottom)},
+                panels[i].radius*float(dpi)/96};
+        }
+        return {scaled.data(),panels.size()};
+    }
     ~Hud() { if (window) DestroyWindow(window); }
 };
 RECT HudOption(size_t i) {
@@ -470,16 +487,16 @@ RECT HudOption(size_t i) {
     return {x+4,8,x+44,48};
 }
 D2D1_RECT_F HudBox(RECT r) { return {float(r.left),float(r.top),float(r.right),float(r.bottom)}; }
-Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud,bool proof=false) {
+Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud) {
     const auto label=ui::Format(g,13), centered=ui::Format(g,13,true), bold=ui::Format(g,16,true,true);
     const auto end=ui::Format(g,13);
     Check(end->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING));
     const int width=hud.recording ? LiveWidth : HudWidth, height=hud.recording ? LiveHeight : HudHeight;
-    return RenderPixels(g,device,proof ? 600 : width,proof ? 294 : height,[&] {
-        g.draw->Clear(proof ? D2D1::ColorF(0x8C8C8C) : ui::Canvas);
-        if (proof) g.draw->SetTransform(D2D1::Matrix3x2F::Translation(72,73));
+    const auto size=hud.Size();
+    return RenderPixels(g,device,size.cx,size.cy,[&] {
+        g.draw->SetTransform(D2D1::Matrix3x2F::Scale(float(size.cx)/width,float(size.cy)/height));
+        g.draw->Clear(ui::Canvas);
         if (hud.recording) {
-            g.Round({0,0,LiveWidth,LiveHeight},20,ui::Canvas);
             const auto dot=D2D1::ColorF(hud.paused ? 0xFF9F0A : 0xFF453A);
             g.Round({11,16,19,24},4,dot);
             wchar_t timer[16]{};
@@ -494,7 +511,6 @@ Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud,bool proof=false
                 ui::Glyph(g,icons[i],box,17,i>=2?dot:ui::Ink);
             }
         } else {
-            g.Round({0,0,HudWidth,56},12,ui::Canvas);
             const auto selected=hud.ratio ? Fit(hud.area,hud.desktop,hud.ratio) : hud.area;
             const auto dims=std::to_wstring(Width(selected))+L" \u00d7 "+std::to_wstring(Height(selected));
             ui::Text(g,dims,{0,0,116,56},bold.Get());
@@ -507,36 +523,38 @@ Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud,bool proof=false
                 if (hud.options[i]) g.Round(HudBox(cell),7,ui::Accent);
                 ui::Glyph(g,icons[i],HudBox(cell),21);
             }
-            g.Round({0,66,HudWidth,150},12,ui::Canvas);
             g.Round(HudBox(GifRow),6,ui::Field);
             g.Round(HudBox(VideoRow),6,ui::Accent);
             ui::Text(g,L"Record GIF",{19,76,330,106},label.Get());
             ui::Text(g,L"Alt+\u21b5",{360,76,436,106},end.Get(),ui::Muted);
             ui::Text(g,L"Record video",{19,110,330,140},label.Get());
             ui::Text(g,L"\u21b5",{360,110,436,140},end.Get());
-            g.Round({182,156,274,177},11,ui::Chrome);
+            // The shared frame adds the rounded mask after all the panel content is drawn.
+            g.Fill({181,155,275,178},ui::Chrome);
             ui::Text(g,L"Esc to cancel",{182,156,274,177},centered.Get(),ui::Muted);
         }
         g.draw->SetTransform(D2D1::Matrix3x2F::Identity());
     });
 }
+ui::RoundedFrame HudFrame(const Hud& hud, const Image& content) {
+    std::array<ui::RoundedPanel,3> panels{};
+    return ui::RoundFrame(content,hud.Panels(panels),hud.Margin());
+}
+void RefreshHud(Hud& hud, const POINT* position=nullptr) {
+    hud.frame=HudFrame(hud,HudPixels(hud.graphics,hud.device.Get(),hud));
+    hud.layer.Present(hud.window,hud.frame,position);
+}
 void PositionHud(Hud& hud) {
     MONITORINFO info{sizeof(info)};
     GetMonitorInfoW(MonitorFromRect(&hud.area,MONITOR_DEFAULTTONEAREST),&info);
-    const LONG w=hud.recording ? LiveWidth : HudWidth, h=hud.recording ? LiveHeight : HudHeight;
+    const auto [w,h]=hud.Size();
     const auto x=std::clamp((hud.area.left+hud.area.right-w)/2,info.rcWork.left,
         std::max(info.rcWork.left,info.rcWork.right-w));
-    const auto preferred=hud.area.bottom+12+h<=info.rcWork.bottom ? hud.area.bottom+12 : hud.area.top-h-12;
+    const auto gap=hud.Scale(12);
+    const auto preferred=hud.area.bottom+gap+h<=info.rcWork.bottom ? hud.area.bottom+gap : hud.area.top-h-gap;
     const auto y=std::clamp(preferred,info.rcWork.top,std::max(info.rcWork.top,info.rcWork.bottom-h));
-    SetWindowPos(hud.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE);
-    const auto mask=CreateRoundRectRgn(0,0,w+1,hud.recording ? h+1 : 57,hud.recording ? 40 : 24,hud.recording ? 40 : 24);
-    if (!hud.recording) {
-        const auto rows=CreateRoundRectRgn(0,66,w+1,151,24,24);
-        const auto foot=CreateRoundRectRgn(182,156,275,178,21,21);
-        CombineRgn(mask,mask,rows,RGN_OR); CombineRgn(mask,mask,foot,RGN_OR);
-        DeleteObject(rows); DeleteObject(foot);
-    }
-    if (!SetWindowRgn(hud.window,mask,FALSE)) DeleteObject(mask);
+    const POINT origin{x-hud.Margin(),y-hud.Margin()};
+    RefreshHud(hud,&origin);
 }
 void ActivateHud(Hud& hud,int action) {
     if (action==0) hud.paused=!hud.paused;
@@ -545,9 +563,11 @@ void ActivateHud(Hud& hud,int action) {
     else if (action==3 && MessageBoxW(hud.window,L"Discard this recording?",L"WinShot X",
         MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES) hud.discard=hud.closed=true;
 }
-void RefreshHud(Hud& hud) {
-    hud.surface = HudPixels(hud.graphics,hud.device.Get(),hud);
-    InvalidateRect(hud.window, nullptr, FALSE);
+POINT HudClient(const Hud& hud, LPARAM lp) {
+    const auto size=hud.Size();
+    const int w=hud.recording ? LiveWidth : HudWidth, h=hud.recording ? LiveHeight : HudHeight;
+    return {((GET_X_LPARAM(lp)-hud.Margin())*2+1)*w/(2*size.cx),
+        ((GET_Y_LPARAM(lp)-hud.Margin())*2+1)*h/(2*size.cy)};
 }
 LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) {
@@ -558,19 +578,34 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (!hud) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case WM_NCHITTEST: {
+            POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            ScreenToClient(window,&p);
+            p.x-=hud->Margin();
+            p.y-=hud->Margin();
+            std::array<ui::RoundedPanel,3> panels{};
+            return ui::PanelHit(p,hud->Panels(panels)) ? HTCLIENT : HTTRANSPARENT;
+        }
+        case WM_WINDOWPOSCHANGED:
+            hud->layer.Follow(window);
+            break;
+        case WM_DPICHANGED:
+            if (hud->window && hud->dpi!=HIWORD(wp)) {
+                hud->dpi=HIWORD(wp);
+                const auto& suggested=*reinterpret_cast<const RECT*>(lp);
+                const POINT origin{suggested.left,suggested.top};
+                RefreshHud(*hud,&origin);
+            }
+            return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
-            const auto dc = BeginPaint(window, &paint);
-            const auto& image = hud->surface;
-            BITMAPINFO bitmap{};
-            bitmap.bmiHeader = {sizeof(BITMAPINFOHEADER), LONG(image.width), -LONG(image.height), 1, 32, BI_RGB};
-            if (image.width) SetDIBitsToDevice(dc, 0, 0, image.width, image.height, 0, 0, 0, image.height,
-                image.pixels.data(), &bitmap, DIB_RGB_COLORS);
+            BeginPaint(window, &paint);
             EndPaint(window, &paint);
+            if (hud->frame.face.width) hud->layer.Present(window,hud->frame);
             return 0;
         }
         case WM_LBUTTONUP: {
-            POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            const POINT p=HudClient(*hud,lp);
             if (hud->recording) {
                 if (p.x>=81 && p.x<233 && p.y>=0 && p.y<40) ActivateHud(*hud,(p.x-81)/38);
             } else if (PtInRect(&GifRow,p) || PtInRect(&VideoRow,p)) {
@@ -580,9 +615,9 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 auto menu = CreatePopupMenu();
                 for (UINT i = 0; i < std::size(AspectNames); ++i)
                     AppendMenuW(menu, MF_STRING | (i == hud->ratio ? MF_CHECKED : 0), i+1, AspectNames[i]);
-                p = {AspectRow.left,AspectRow.bottom};
-                ClientToScreen(window,&p);
-                const auto choice = TrackPopupMenu(menu,TPM_RETURNCMD,p.x,p.y,0,window,nullptr);
+                POINT anchor{hud->Margin()+hud->Scale(AspectRow.left),hud->Margin()+hud->Scale(AspectRow.bottom)};
+                ClientToScreen(window,&anchor);
+                const auto choice = TrackPopupMenu(menu,TPM_RETURNCMD,anchor.x,anchor.y,0,window,nullptr);
                 DestroyMenu(menu);
                 if (choice) hud->ratio = choice-1;
             } else if (!hud->recording) {
@@ -595,9 +630,11 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONDOWN:
-            if (hud->recording && GET_X_LPARAM(lp)<81) {
+            if (hud->recording && HudClient(*hud,lp).x<81) {
+                POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+                ClientToScreen(window,&p);
                 ReleaseCapture();
-                SendMessageW(window,WM_NCLBUTTONDOWN,HTCAPTION,0);
+                SendMessageW(window,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(p.x,p.y));
             }
             return 0;
         case WM_SYSKEYDOWN:
@@ -622,22 +659,26 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(window, message, wp, lp);
 }
 
-void OpenHud(Hud& hud, HWND owner) {
+HINSTANCE HudWindowClass() {
     const auto instance = GetModuleHandleW(nullptr);
     WNDCLASSW window{0, HudProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, HudClass};
     if (!RegisterClassW(&window) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         Check(HRESULT_FROM_WIN32(GetLastError()));
+    return instance;
+}
+void OpenHud(Hud& hud, HWND owner) {
+    const auto instance=HudWindowClass();
     Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         nullptr, 0, D3D11_SDK_VERSION, &hud.device, nullptr, nullptr));
     hud.graphics.Open(hud.device.Get());
     hud.graphics.Text();
-    hud.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,HudClass,L"WinShot X Recorder",WS_POPUP,
-        0,0,HudWidth,HudHeight,owner,nullptr,instance,&hud);
+    hud.window=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,HudClass,L"WinShot X Recorder",WS_POPUP,
+        hud.area.left,hud.area.top,HudWidth,HudHeight,owner,nullptr,instance,&hud);
     if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(hud.window);
     SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
+    hud.dpi=GetDpiForWindow(hud.window);
     PositionHud(hud);
-    RefreshHud(hud);
     ShowWindow(hud.window, SW_SHOW);
     SetForegroundWindow(hud.window);
 }
@@ -956,7 +997,6 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     hud.recording = true;
     hud.area=area; hud.seconds=0;
     PositionHud(hud);
-    RefreshHud(hud);
     if (audio) audio->Start();
     bool paused{};
     UINT64 index{};
@@ -1081,6 +1121,51 @@ Image RecorderVisual(ID3D11Device* device) {
     hud.area={132,20,468,175};
     hud.desktop={0,0,600,294};
     hud.options={true,false,false,false,false};
-    return HudPixels(g,device,hud,true);
+    const auto frame=ui::CompositeFrame(HudFrame(hud,HudPixels(g,device,hud)),0x8C8C8C);
+    Image result{600,294,std::vector<BYTE>(600*294*4,0x8C)};
+    for (size_t i=3; i<result.pixels.size(); i+=4) result.pixels[i]=255;
+    for (UINT y=0; y<frame.height; ++y)
+        std::memcpy(result.pixels.data()+(size_t(73-hud.Margin()+y)*result.width+72-hud.Margin())*4,
+            frame.pixels.data()+size_t(y)*frame.width*4,size_t(frame.width)*4);
+    return result;
+}
+void ui::TestHudCorners(ID3D11Device* device, PCWSTR report) {
+    Hud hud;
+    hud.device=device;
+    hud.graphics.Open(device);
+    hud.graphics.Text();
+    hud.area={132,20,468,175};
+    hud.desktop={0,0,600,294};
+    hud.options={true,false,false,false,false};
+    hud.window=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW,HudClass,L"",WS_POPUP,
+        0,0,HudWidth,HudHeight,nullptr,nullptr,HudWindowClass(),&hud);
+    if (!hud.window) Check(HRESULT_FROM_WIN32(GetLastError()));
+    for (const bool live : {false,true}) {
+        hud.recording=live;
+        hud.dpi=live ? 96 : 120;
+        const auto margin=hud.Margin();
+        RefreshHud(hud);
+        std::array<RoundedPanel,3> storage{};
+        const auto panels=hud.Panels(storage);
+        constexpr DWORD colors[]{0x1C1C1E,0x1C1C1E,0x262628};
+        CheckCornerFrame(hud.frame,panels,std::span(colors,panels.size()),margin,report,
+            live ? L"recorder-live" : L"recorder-setup");
+        const auto hit=[&](int x,int y) {
+            POINT p{margin+hud.Scale(x),margin+hud.Scale(y)};
+            ClientToScreen(hud.window,&p);
+            return SendMessageW(hud.window,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y));
+        };
+        if (hit(-2,20)!=HTTRANSPARENT || hit(0,0)!=HTTRANSPARENT ||
+            hit(live ? 100 : 160,20)!=HTCLIENT) Check(E_FAIL);
+        if (!live) {
+            for (const int y : {61,153}) {
+                if (hit(228,y)!=HTTRANSPARENT) Check(E_FAIL);
+                const auto pixel=(size_t(margin+hud.Scale(y))*hud.frame.face.width+margin+hud.Scale(228))*4;
+                if (hud.frame.face.pixels[pixel+3]!=0) Check(E_FAIL);
+            }
+            const auto video=HudClient(hud,MAKELPARAM(margin+hud.Scale(40),margin+hud.Scale(125)));
+            if (hit(40,125)!=HTCLIENT || !PtInRect(&VideoRow,video)) Check(E_FAIL);
+        }
+    }
 }
 }

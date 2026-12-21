@@ -143,11 +143,14 @@ public class PinInteractionTests
             using var pin = new FastPinWindow(bitmap);
             pin.CreateControl();
 
-            Assert.NotNull(pin.Region);
+            Assert.Null(pin.Region);
             var createParams = (WF.CreateParams)typeof(FastPinWindow)
                 .GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(pin)!;
-            Assert.NotEqual(0, createParams.ClassStyle & 0x00020000);
+            Assert.Equal(0, createParams.ClassStyle & 0x00020000);
+            Assert.NotEqual(0, createParams.ExStyle & LayeredCardForm.LayeredStyle);
+            Assert.True((int)typeof(FastPinWindow).GetProperty("LayeredShadowPadding",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pin)! > 0);
         });
     }
 
@@ -526,12 +529,15 @@ public class PinInteractionTests
             using var pin = new FastPinWindow(bitmap, settings);
             pin.CreateControl();
 
-            Assert.NotNull(pin.Region);
+            Assert.Null(pin.Region);
 
             var createParams = (WF.CreateParams)typeof(FastPinWindow)
                 .GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .GetValue(pin)!;
-            Assert.NotEqual(0, createParams.ClassStyle & 0x00020000);
+            Assert.Equal(0, createParams.ClassStyle & 0x00020000);
+            Assert.NotEqual(0, createParams.ExStyle & LayeredCardForm.LayeredStyle);
+            Assert.True((int)typeof(FastPinWindow).GetProperty("LayeredShadowPadding",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pin)! > 0);
 
             WF.AccessibleObject accessible = pin.AccessibilityObject;
             Assert.Equal("Pinned screenshot", accessible.Name);
@@ -599,12 +605,13 @@ public class PinInteractionTests
                      })
             {
                 pin.ClientSize = size;
-                Assert.NotNull(pin.Region);
-                Assert.False(pin.Region!.IsVisible(0, 0));
-                Assert.False(pin.Region.IsVisible(size.Width - 1, 0));
-                Assert.False(pin.Region.IsVisible(0, size.Height - 1));
-                Assert.False(pin.Region.IsVisible(size.Width - 1, size.Height - 1));
-                Assert.True(pin.Region.IsVisible(size.Width / 2, size.Height / 2));
+                Assert.Null(pin.Region);
+                using var frame = pin.CopyLayeredSurface();
+                Assert.Equal(0, frame.GetPixel(0, 0).A);
+                Assert.Equal(0, frame.GetPixel(size.Width - 1, 0).A);
+                Assert.Equal(0, frame.GetPixel(0, size.Height - 1).A);
+                Assert.Equal(0, frame.GetPixel(size.Width - 1, size.Height - 1).A);
+                Assert.Equal(255, frame.GetPixel(size.Width / 2, size.Height / 2).A);
             }
         });
     }

@@ -6,7 +6,7 @@ using WF = System.Windows.Forms;
 
 namespace WinShot.Capture;
 
-public sealed class FastSelfTimerWindow : WF.Form
+public sealed class FastSelfTimerWindow : LayeredCardForm
 {
     private static readonly SD.Color Back = ThemePalette.ToolbarBg;
     private static readonly SD.Color Border = ThemePalette.BorderStrong;
@@ -144,7 +144,6 @@ public sealed class FastSelfTimerWindow : WF.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        UpdateWindowRegion();
         MakeClickThrough();
         PositionCenterScreen();
         InstallEscapeHook();
@@ -177,7 +176,6 @@ public sealed class FastSelfTimerWindow : WF.Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        UpdateWindowRegion();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -239,15 +237,7 @@ public sealed class FastSelfTimerWindow : WF.Form
         SetWindowLongW(Handle, GwlExstyle, style | WsExTransparent | WsExToolWindow | WsExNoActivate);
     }
 
-    private void UpdateWindowRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-
-        IntPtr regionHandle = CreateEllipticRgn(0, 0, Width + 1, Height + 1);
-        Region = SD.Region.FromHrgn(regionHandle);
-        DeleteObject(regionHandle);
-    }
+    protected override float LayeredCornerRadius => Math.Min(Width, Height) / 2f;
 
     private const int GwlExstyle = -20;
     private const int WsExTransparent = 0x00000020;
@@ -281,12 +271,6 @@ public sealed class FastSelfTimerWindow : WF.Form
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? lpModuleName);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateEllipticRgn(int left, int top, int right, int bottom);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr handle);
 
     [DllImport("user32.dll")]
     private static extern int GetWindowLongW(IntPtr hWnd, int nIndex);

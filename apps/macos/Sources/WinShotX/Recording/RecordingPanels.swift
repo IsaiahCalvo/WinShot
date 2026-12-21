@@ -18,6 +18,32 @@ final class RecordingPanel: NSPanel {
         return panel
     }
 
+    func installSurface(_ view: NSView) {
+        contentView = view
+        view.layoutSubtreeIfNeeded()
+        invalidateShadow()
+    }
+
+    func resizeSurface(to size: CGSize) {
+        setContentSize(CGSize(width: size.width.rounded(), height: size.height.rounded()))
+        contentView?.layoutSubtreeIfNeeded()
+        invalidateShadow()
+    }
+
+    static func countdown(label: NSTextField) -> RecordingPanel {
+        let size = CGSize(width: 130, height: 86)
+        let panel = floating(size: size, canActivate: false)
+        panel.ignoresMouseEvents = true
+        ShippedChrome.clipCorners(of: label, radius: 16)
+        label.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        label.frame = CGRect(origin: .zero, size: size)
+        label.alignment = .center
+        label.font = .monospacedDigitSystemFont(ofSize: 52, weight: .semibold)
+        label.textColor = .white
+        panel.installSurface(label)
+        return panel
+    }
+
     static func controlBar(timer: NSTextField, pause: @escaping () -> Void, restart: @escaping () -> Void,
                            stop: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
         let size = CGSize(width: 238, height: 40)
@@ -27,7 +53,6 @@ final class RecordingPanel: NSPanel {
         let root = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96), radius: 20,
                                          border: ShippedChrome.line)
         root.frame = CGRect(origin: .zero, size: size)
-        panel.contentView = root
         timer.frame = CGRect(x: 9, y: 10, width: 68, height: 20)
         timer.font = NSFont(name: "Consolas", size: 14) ?? .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
         timer.textColor = ShippedChrome.ink
@@ -63,6 +88,7 @@ final class RecordingPanel: NSPanel {
             button.frame.origin = CGPoint(x: 115 + CGFloat(index) * 38, y: 4)
             root.addSubview(button)
         }
+        panel.installSurface(root)
         return panel
     }
 }
@@ -90,7 +116,6 @@ final class RecordingChoice {
         panel = RecordingPanel.floating(size: size, canActivate: true)
         panel.title = "Recording"
         let root = NSView(frame: CGRect(origin: .zero, size: size))
-        panel.contentView = root
 
         let bar = ShippedChrome.surface(ShippedChrome.canvas, radius: 14)
         bar.frame = CGRect(x: 0, y: 129, width: 476, height: 56)
@@ -171,6 +196,7 @@ final class RecordingChoice {
         cancel.keyEquivalent = "\u{1b}"
         cancel.keyEquivalentModifierMask = []
         root.addSubview(cancel)
+        panel.installSurface(root)
         panel.initialFirstResponder = preferGIF ? gif : video
     }
 

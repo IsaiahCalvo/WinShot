@@ -18,7 +18,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
     private readonly List<SwatchButton> _swatches = [];
     private readonly WF.TextBox[] _values;
     private readonly WF.Label _status;
-    private readonly WF.Panel _sample;
+    private readonly RoundedPanel _sample;
     private SD.Color _selected;
     private int _selectionGeneration;
     private bool _canCloak = true;
@@ -65,6 +65,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         HandleCreated += (_, _) =>
         {
             DarkTitleBar.ApplyToHandle(Handle);
+            PopupChrome.TryApplyNativeCorners(Handle);
             int disabled = 1;
             DwmSetWindowAttribute(Handle, DwmwaTransitionsForcedDisabled, ref disabled, sizeof(int));
         };
@@ -83,8 +84,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
         _history = new WF.Panel { Bounds = Box(83, 8, 304, 28), AccessibleName = "Recent colors" };
         Controls.Add(_history);
-        _sample = new WF.Panel { Bounds = Box(14, 54, 26, 160) };
-        PopupChrome.ApplyRegion(_sample, S(7));
+        _sample = new RoundedPanel(S(7)) { Bounds = Box(14, 54, 26, 160) };
         Controls.Add(_sample);
 
         _values = new WF.TextBox[Formats.Length];
@@ -92,8 +92,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         {
             int index = i;
             string format = Formats[i];
-            var row = new WF.Panel { Bounds = Box(50, 54 + 41 * i, 376, 37), BackColor = ThemePalette.SurfaceAlt };
-            PopupChrome.ApplyRegion(row, S(7));
+            var row = new RoundedPanel(S(7)) { Bounds = Box(50, 54 + 41 * i, 376, 37), BackColor = ThemePalette.SurfaceAlt };
             row.Controls.Add(new WF.Label
             {
                 Bounds = Box(11, 0, 48, 37), Text = format, TextAlign = SD.ContentAlignment.MiddleLeft,
@@ -114,6 +113,15 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         _status = new WF.Label { Bounds = Box(50, 217, 376, 26), ForeColor = ThemePalette.TextSecondary };
         Controls.Add(_status);
         Controls.Add(new WF.Panel { Bounds = Box(0, 44, 440, 1), BackColor = ThemePalette.SurfaceAlt });
+    }
+
+    private sealed class RoundedPanel(int radius) : WF.Panel
+    {
+        protected override void OnPaintBackground(WF.PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent?.BackColor ?? ThemePalette.WindowBg);
+            PopupChrome.DrawFace(e.Graphics, ClientRectangle, radius, BackColor);
+        }
     }
 
     private int S(int value) => RecordingMonitorDpi.Px(value, _scale);

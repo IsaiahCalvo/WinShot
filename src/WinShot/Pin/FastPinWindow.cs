@@ -8,7 +8,7 @@ using WF = System.Windows.Forms;
 
 namespace WinShot.Pin;
 
-public sealed class FastPinWindow : WF.Form
+public sealed class FastPinWindow : LayeredCardForm
 {
     /// <summary>The pin wants to be reopened in the editor. Raised with a private copy of the
     /// image, so the pin stays on screen and keeps its own bitmap; App routes it through the
@@ -36,7 +36,6 @@ public sealed class FastPinWindow : WF.Form
     private const int WmNchittest = 0x0084;
     private const int WmSizing = 0x0214;
     private static readonly IntPtr HtCaption = new(2);
-    private const int CsDropShadow = 0x00020000;
 
     // WM_NCHITTEST results for the resize border / interior.
     /// <summary>"Not mine" -- the message is re-sent to whatever is underneath. A locked pin
@@ -283,17 +282,6 @@ public sealed class FastPinWindow : WF.Form
         OpenPins.Add(this);
     }
 
-    protected override WF.CreateParams CreateParams
-    {
-        get
-        {
-            WF.CreateParams parameters = base.CreateParams;
-            if (_shadow)
-                parameters.ClassStyle |= CsDropShadow;
-            return parameters;
-        }
-    }
-
     /// <summary>
     /// Everything this pin owns outside the Controls tree, released once. Closed and
     /// Dispose both come here: a pin disposed without being closed never raises Closed (so
@@ -344,12 +332,6 @@ public sealed class FastPinWindow : WF.Form
 
     protected override WF.AccessibleObject CreateAccessibilityInstance() =>
         new FastPinAccessibleObject(this);
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        ApplyRoundedRegion();
-    }
 
     public static void UnlockAllPins()
     {
@@ -1661,30 +1643,17 @@ public sealed class FastPinWindow : WF.Form
         base.OnResize(e);
         if (!_locked)
             SyncScaleFromClientSize();
-        ApplyRoundedRegion();
         Invalidate();
     }
 
     protected override void OnDpiChanged(WF.DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
-        ApplyRoundedRegion();
         Invalidate();
     }
 
-    private void ApplyRoundedRegion()
-    {
-        SD.Region? next = null;
-        if (_roundedCorners && ClientSize.Width > 0 && ClientSize.Height > 0)
-        {
-            using var path = PinWindowGeometry.RoundedClipPath(ClientSize, Dpi);
-            next = new SD.Region(path);
-        }
-
-        SD.Region? previous = Region;
-        Region = next;
-        previous?.Dispose();
-    }
+    protected override float LayeredCornerRadius => _roundedCorners ? PinWindowGeometry.CornerRadius(Dpi) : 0;
+    protected override int LayeredShadowPadding => _shadow ? Ui(8) : 0;
 
     private void DrawWindowBorder(SD.Graphics graphics, SD.Pen pen) =>
         PinWindowGeometry.DrawBorder(

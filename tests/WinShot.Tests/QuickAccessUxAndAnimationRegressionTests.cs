@@ -234,15 +234,15 @@ public class QuickAccessUxAndAnimationRegressionTests
         using var image = new SD.Bitmap(320, 200);
         using var card = new FastQuickActionsWindow(image, Settings());
         Invoke(card, "BuildLayout", image, dpi);
-        Invoke(card, "ApplyCardRegion");
         using var edge = new SD.Bitmap(card.Width, card.Height);
         using (var g = SD.Graphics.FromImage(edge))
         {
             g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clip = card.Region!;
             Invoke(card, "DrawCardEdge", g);
         }
-        Assert.False(card.Region!.IsVisible(0, 0));
+        Assert.Null(card.Region);
+        using var surface = card.CopyLayeredSurface();
+        Assert.Equal(0, surface.GetPixel(0, 0).A);
         Assert.All(EdgeSamples(edge, 0), c => Assert.Equal(0, c.A));
         Assert.All(EdgeSamples(edge, 1), c => Assert.InRange(c.A, 44, 46));
         Assert.All(EdgeSamples(edge, 2), c => Assert.Equal(0, c.A));

@@ -32,9 +32,10 @@ public class QuickAccessDragPerformanceTests(ITestOutputHelper output)
             dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.SystemIdle);
             var spare = Assert.IsType<FastQuickActionsWindow>(typeof(FastQuickActionsWindow)
                 .GetField("_spare", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
-            Assert.NotNull(spare.Region);
-            Assert.False(spare.Region.IsVisible(spare.ClientRectangle));
-            Assert.Equal(1, GetWindowRgnBox(spare.Handle, out _)); // NULLREGION
+            Assert.Null(spare.Region);
+            Assert.Equal(0, GetWindowRgnBox(spare.Handle, out _));
+            using var parkedFrame = spare.CopyLayeredSurface();
+            Assert.Equal(0, parkedFrame.GetPixel(spare.Width / 2, spare.Height / 2).A);
 
             Assert.True(spare.IsHandleCreated);
             var preview = Field<DragPreview>(spare, "_dragPreview");
@@ -49,9 +50,11 @@ public class QuickAccessDragPerformanceTests(ITestOutputHelper output)
             output.WriteLine($"{image.Width}px {card.DeviceDpi} dpi create {created:F2} show {totals[i]-created:F2} total {totals[i]:F2} through paint {sw.Elapsed.TotalMilliseconds:F2} ms");
             Assert.Same(spare, card);
             Assert.True(card.Visible && IsWindowVisible(card.Handle));
-            Assert.True(GetWindowRgnBox(card.Handle, out _) > 1);
-            Assert.True(card.Region!.IsVisible(card.Width / 2, card.Height / 2));
-            Assert.False(card.Region.IsVisible(0, 0));
+            Assert.Equal(0, GetWindowRgnBox(card.Handle, out _));
+            Assert.Null(card.Region);
+            using var liveFrame = card.CopyLayeredSurface();
+            Assert.Equal(255, liveFrame.GetPixel(card.Width / 2, card.Height / 2).A);
+            Assert.Equal(0, liveFrame.GetPixel(0, 0).A);
             Assert.Same(preview, Field<DragPreview>(card, "_dragPreview"));
             Assert.Same(firstButton, Field<System.Collections.IList>(card, "_buttons")[0]);
             Assert.True(Field<bool>(card, "_dragPrepared"));

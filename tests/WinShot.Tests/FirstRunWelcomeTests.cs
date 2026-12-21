@@ -48,11 +48,11 @@ public class FirstRunWelcomeTests
     }
 
     [Fact]
-    public void ItSizesItselfForItsRowsAndItsTail()
+    public void ItSizesItselfForItsRows()
     {
         using var window = Build(null, out _, out _);
         Assert.True(window.ClientSize.Width >= 300, $"width was {window.ClientSize.Width}");
-        // Header + three rows + footer + the tail strip.
+        // Header, three rows, and footer.
         Assert.True(window.ClientSize.Height >= 3 * 46, $"height was {window.ClientSize.Height}");
     }
 
@@ -224,14 +224,17 @@ public class FirstRunWelcomeTests
             PumpOnce();
 
             var msg = WF.Message.Create(window.Handle, 0x0100, (IntPtr)(int)WF.Keys.Escape, IntPtr.Zero);
+            var rest = (SD.Point)typeof(FirstRunWelcomeWindow).GetField("_restLocation",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(window)!;
             typeof(WF.Form)
                 .GetMethod("ProcessCmdKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                 .Invoke(window, new object[] { msg, WF.Keys.Escape });
 
-            // Still open one frame later: the exit is running.
-            PumpOnce();
+            // The native window slides away while the rounded DWM frame stays opaque.
+            PumpUntil(() => closed > 0 || window.Top > rest.Y);
             Assert.Equal(0, closed);
-            Assert.True(window.Opacity < 0.98, $"the bubble should be fading; opacity is {window.Opacity}");
+            Assert.True(window.Top > rest.Y);
+            Assert.Equal(1, window.Opacity);
 
             PumpUntil(() => closed > 0);
             Assert.Equal(1, closed);

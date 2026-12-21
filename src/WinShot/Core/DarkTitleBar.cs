@@ -95,6 +95,7 @@ public static class DarkTitleBar
         {
             int on = 1;
             DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref on, sizeof(int));
+            PopupChrome.TryApplyNativeCorners(hwnd);
 
             int caption = CaptionColorRef;
             DwmSetWindowAttribute(hwnd, DwmwaCaptionColor, ref caption, sizeof(int));

@@ -167,7 +167,7 @@ void TestScreenshotSave(PCWSTR base);
 void TestEditorOpenFile(PCWSTR base);
 void TestHistorySettings(PCWSTR base, unsigned control);
 void TestCardLayout();
-void TestCardPlacement(PCWSTR base, bool scale);
+void TestCardPlacement(ID3D11Device* device, PCWSTR base, bool scale);
 void TestCardDismiss(PCWSTR base, bool varyingDelay);
 void RenderVisualProof(const wchar_t* directory, bool settingsOnly=false);
 void TestRedactions(ID3D11Device* device);

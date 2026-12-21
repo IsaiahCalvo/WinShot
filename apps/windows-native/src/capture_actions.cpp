@@ -1,5 +1,6 @@
 #include "rust_core.hpp"
 #include "chrome.hpp"
+#include "layered_ui.hpp"
 #include <d2d1effects.h>
 #include "settings.hpp"
 #include <windowsx.h>
@@ -153,10 +154,13 @@ int CardHit(POINT p, bool color, size_t recent) {
     return 0;
 }
 Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, bool color,
-    const std::vector<DWORD>& recent, int active, bool hover,bool recording=false) {
+    const std::vector<DWORD>& recent, int active, bool hover,bool recording=false, SIZE size={}) {
     const auto copy = ui::Format(g,13);
     const auto mono = ui::Format(g,13,false,false,L"Consolas");
-    return RenderPixels(g,device,color ? ColorWidth : CardWidth,color ? ColorHeight : CaptureHeight,[&] {
+    const int w=color ? ColorWidth : CardWidth, h=color ? ColorHeight : CaptureHeight;
+    if (!size.cx) size={w,h};
+    return RenderPixels(g,device,size.cx,size.cy,[&] {
+        g.draw->SetTransform(D2D1::Matrix3x2F::Scale(float(size.cx)/w,float(size.cy)/h));
         g.draw->Clear(ui::Canvas);
         if (color) {
             const auto& p = image.pixels;
@@ -192,14 +196,10 @@ Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, boo
             return;
         }
         auto thumb = ImageBitmap(g,image);
-        ComPtr<ID2D1Factory> factory;
-        ComPtr<ID2D1RoundedRectangleGeometry> clip;
-        g.draw->GetFactory(&factory);
-        Check(factory->CreateRoundedRectangleGeometry({{0,0,CardWidth,CaptureHeight},11,11},&clip));
-        g.draw->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(),clip.Get()),nullptr);
         const float scale = std::max(float(CardWidth)/image.width,float(CaptureHeight)/image.height);
-        const float w = image.width*scale, h = image.height*scale;
-        const D2D1_RECT_F dest{(CardWidth-w)/2,(CaptureHeight-h)/2,(CardWidth+w)/2,(CaptureHeight+h)/2};
+        const float thumbWidth=image.width*scale, thumbHeight=image.height*scale;
+        const D2D1_RECT_F dest{(CardWidth-thumbWidth)/2,(CaptureHeight-thumbHeight)/2,
+            (CardWidth+thumbWidth)/2,(CaptureHeight+thumbHeight)/2};
         if (hover) {
             ComPtr<ID2D1Effect> fit, blur;
             Check(g.draw->CreateEffect(CLSID_D2D12DAffineTransform,&fit));
@@ -225,13 +225,18 @@ Image PaintCardPixels(Graphics& g, ID3D11Device* device, const Image& image, boo
                 } else ui::Glyph(g,button.icon,box,16,D2D1::ColorF(0xF7F9FC));
             }
         } else g.draw->DrawBitmap(thumb.Get(),dest);
-        g.draw->PopLayer();
-        ui::Outline(g,{0,0,CardWidth,CaptureHeight},11,D2D1::ColorF(0xFFFFFF,46.f/255));
     });
 }
 
+ui::RoundedPanel CardPanel(SIZE size, bool color) {
+    const float scale=std::min(float(size.cx)/(color ? ColorWidth : CardWidth),
+        float(size.cy)/(color ? ColorHeight : CaptureHeight));
+    return {{0,0,size.cx,size.cy},11*scale};
+}
 struct Card {
-    Image image, surface;
+    Image image;
+    ui::LayeredWindow layer;
+    ui::RoundedFrame frame;
     std::wstring recording;
     ComPtr<ID3D11Device> device;
     Graphics graphics;
@@ -242,9 +247,14 @@ struct Card {
     POINT dragStart{};
     int active{};
     int scale{100};
-    void Refresh(HWND window) {
-        surface = PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),active,hover,!recording.empty());
-        InvalidateRect(window, nullptr, FALSE);
+    int margin{};
+    SIZE size{};
+    void Refresh(HWND window, const POINT* position=nullptr) {
+        if (!size.cx) return;
+        const auto panel=CardPanel(size,color);
+        frame=ui::RoundFrame(PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),
+            active,hover,!recording.empty(),size),std::span(&panel,1),margin);
+        layer.Present(window,frame,position);
     }
     void Invoke(HWND window, int id) {
         if (id == NewColorId) { const auto target=owner; DestroyWindow(window); PostMessageW(target,TrayActionMessage,WPARAM(Action::Color),0); }
@@ -295,12 +305,21 @@ RECT CaptureCardBounds(RECT work, UINT dpi, unsigned corner, int scale, int edge
     const int y=corner&2 ? edge-h : edge;
     return {x,y,x+w,y+h};
 }
-void PlaceCaptureCard(HWND window, const RECT& bounds, bool show) {
-    SetWindowPos(window,HWND_TOPMOST,bounds.left,bounds.top,Width(bounds),Height(bounds),
-        SWP_NOACTIVATE|(show ? SWP_SHOWWINDOW : 0));
-    const auto radius=MulDiv(22,GetDpiForWindow(window),96);
-    auto region=CreateRoundRectRgn(0,0,Width(bounds)+1,Height(bounds)+1,radius,radius);
-    if (!SetWindowRgn(window,region,FALSE)) DeleteObject(region);
+void PlaceCaptureCard(HWND window, Card& card, const RECT& bounds, UINT dpi) {
+    const int margin=ui::ShadowMargin(dpi);
+    const POINT origin{bounds.left-margin,bounds.top-margin};
+    const SIZE size{Width(bounds),Height(bounds)};
+    if (card.size.cx!=size.cx || card.size.cy!=size.cy || card.margin!=margin) {
+        card.size=size;
+        card.margin=margin;
+        card.Refresh(window,&origin);
+    } else {
+        SetWindowPos(window,HWND_TOPMOST,origin.x,origin.y,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+    }
+}
+RECT ColorCardBounds(RECT work, UINT dpi) {
+    const int right=work.right-MulDiv(16,dpi,96), bottom=work.bottom-MulDiv(16,dpi,96);
+    return {right-MulDiv(ColorWidth,dpi,96),bottom-MulDiv(ColorHeight,dpi,96),right,bottom};
 }
 void ArmCardDismiss(HWND window, const NativeSettings& options) {
     if (options.quickDismiss && !SetTimer(window,DismissCardTimer,options.quickDismissSeconds*1000,nullptr))
@@ -322,24 +341,48 @@ void ArrangeCaptures(HMONITOR monitor) {
         if (index==0) edge+=bottom ? -margin : margin;
         const auto bounds=CaptureCardBounds(info.rcWork,dpi,corner,card->scale,edge);
         if (index>=5 || bounds.top<info.rcWork.top+margin || bounds.bottom>info.rcWork.bottom-margin) ShowWindow(window,SW_HIDE);
-        else PlaceCaptureCard(window,bounds,true);
+        else {
+            PlaceCaptureCard(window,*card,bounds,dpi);
+            ShowWindow(window,SW_SHOWNOACTIVATE);
+        }
         const auto step=Height(bounds)+MulDiv(12,dpi,96);
         edge+=bottom ? -step : step;
         ++index;
     }
 }
-POINT CardClient(HWND window,LPARAM value) {
-    RECT r{};
-    GetClientRect(window,&r);
-    const auto card=reinterpret_cast<const Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-    return {MulDiv(GET_X_LPARAM(value),card->color ? ColorWidth : CardWidth,Width(r)),
-        MulDiv(GET_Y_LPARAM(value),card->color ? ColorHeight : CaptureHeight,Height(r))};
+POINT CardClient(const Card& card,LPARAM value) {
+    const int width=card.color ? ColorWidth : CardWidth, height=card.color ? ColorHeight : CaptureHeight;
+    // Mouse coordinates name a physical pixel. Map its center into the logical button grid.
+    return {((GET_X_LPARAM(value)-card.margin)*2+1)*width/(2*card.size.cx),
+        ((GET_Y_LPARAM(value)-card.margin)*2+1)*height/(2*card.size.cy)};
 }
 LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     auto card = reinterpret_cast<Card*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (!card) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case WM_NCHITTEST: {
+            POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            ScreenToClient(window,&p);
+            p.x-=card->margin;
+            p.y-=card->margin;
+            const auto panel=CardPanel(card->size,card->color);
+            return ui::PanelHit(p,std::span(&panel,1)) ? HTCLIENT : HTTRANSPARENT;
+        }
+        case WM_WINDOWPOSCHANGED:
+            card->layer.Follow(window);
+            break;
+        case WM_MOUSEACTIVATE:
+            return card->color ? MA_ACTIVATE : MA_NOACTIVATE;
+        case WM_DPICHANGED: {
+            const auto dpi=HIWORD(wp);
+            if (card->color) {
+                MONITORINFO info{sizeof(info)};
+                if (GetMonitorInfoW(card->monitor,&info))
+                    PlaceCaptureCard(window,*card,ColorCardBounds(info.rcWork,dpi),dpi);
+            } else ArrangeCaptures(card->monitor);
+            return 0;
+        }
         case WM_TIMER:
             if (wp==DismissCardTimer && !card->hover && !card->dragReady) {
                 KillTimer(window,DismissCardTimer);
@@ -348,19 +391,17 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
-            const auto dc = BeginPaint(window, &paint);
-            RECT client{};
-            GetClientRect(window,&client);
-            ui::Blit(dc,card->surface,client);
+            BeginPaint(window, &paint);
             EndPaint(window, &paint);
+            if (card->size.cx) card->layer.Present(window,card->frame);
             return 0;
         }
         case WM_LBUTTONUP:
             if (card->dragReady) { card->dragReady = false; ReleaseCapture(); return 0; }
-            card->Invoke(window, CardHit(CardClient(window,lp),card->color,RecentColors().size()));
+            card->Invoke(window, CardHit(CardClient(*card,lp),card->color,RecentColors().size()));
             return 0;
         case WM_LBUTTONDOWN:
-            if (!card->color && card->recording.empty() && (!card->hover || !CardHit(CardClient(window,lp),false,0))) {
+            if (!card->color && card->recording.empty() && (!card->hover || !CardHit(CardClient(*card,lp),false,0))) {
                 card->dragStart = {GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
                 card->dragReady = true;
                 SetCapture(window);
@@ -388,7 +429,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_MOUSEMOVE: {
-            const auto id=CardHit(CardClient(window,lp),card->color,RecentColors().size());
+            const auto id=CardHit(CardClient(*card,lp),card->color,RecentColors().size());
             if (!card->hover || card->active!=id) {
                 card->hover=true; card->active=id; card->Refresh(window);
                 TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,window,0};
@@ -431,11 +472,14 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 card->Refresh(window);
             }
             return 0;
-        case WM_NCDESTROY:
+        case WM_NCDESTROY: {
             SetWindowLongPtrW(window, GWLP_USERDATA, 0);
-            if (!card->color && std::erase(OpenCaptures(),window)) ArrangeCaptures(card->monitor);
+            const auto monitor=card->monitor;
+            const bool arrange=!card->color && std::erase(OpenCaptures(),window);
             delete card;
+            if (arrange) ArrangeCaptures(monitor);
             break;
+        }
         }
     } catch (...) {
         MessageBoxW(window, L"WinShot X could not finish this action.", L"WinShot X", MB_ICONERROR);
@@ -474,7 +518,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     if (!GetMonitorInfoW(card->monitor,&monitor))
         Check(HRESULT_FROM_WIN32(GetLastError()));
     const DWORD style = WS_POPUP;
-    const DWORD extended = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    const DWORD extended = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
     RECT size{0,0,card->color ? ColorWidth : CardWidth,card->color ? ColorHeight : CaptureHeight};
     AdjustWindowRectExForDpi(&size, style, FALSE, extended, GetDpiForSystem());
     auto window = CreateWindowExW(extended, CardClass, card->color ? L"Screen color" : L"Quick Access", style,
@@ -485,20 +529,17 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
     try {
         if (color) {
             const auto dpi=GetDpiForWindow(window);
-            const int w=MulDiv(Width(size),dpi,96), h=MulDiv(Height(size),dpi,96);
-            const int right=monitor.rcWork.right-MulDiv(16,dpi,96);
-            const int bottom=monitor.rcWork.bottom-MulDiv(16,dpi,96);
-            PlaceCaptureCard(window,{right-w,bottom-h,right,bottom},false);
-        } else ArmCardDismiss(window,Settings());
-        card->Refresh(window);
+            PlaceCaptureCard(window,*card,ColorCardBounds(monitor.rcWork,dpi),dpi);
+        } else {
+            ArmCardDismiss(window,Settings());
+            OpenCaptures().push_back(window);
+        }
+        const auto display=card->monitor;
+        SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(card.release()));
+        if (color) ShowWindow(window,SW_SHOWNOACTIVATE);
+        else ArrangeCaptures(display);
     }
     catch (...) { DestroyWindow(window); throw; }
-    const auto isColor=card->color;
-    const auto display=card->monitor;
-    if (!isColor) OpenCaptures().push_back(window);
-    SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(card.release()));
-    if (isColor) ShowWindow(window,SW_SHOWNOACTIVATE);
-    else ArrangeCaptures(display);
 }
 bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t size, bool replace=true) {
     GUID id{};
@@ -909,13 +950,21 @@ void TestCardLayout() {
     AddColor(colors, 5);
     if (colors.size() != 8 || colors.front() != 5 || std::count(colors.begin(), colors.end(), DWORD(5)) != 1) Check(E_FAIL);
 }
-void TestCardPlacement(PCWSTR base, bool scale) {
+void TestCardPlacement(ID3D11Device* device, PCWSTR base, bool scale) {
     const auto path=std::wstring(base)+L".card-placement.ini";
     struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
     const auto instance=CardWindowClass();
     struct Window { HWND handle; ~Window() { if (handle) DestroyWindow(handle); } } window{
-        CreateWindowExW(WS_EX_TOOLWINDOW,CardClass,L"",WS_POPUP,0,0,1,1,nullptr,nullptr,instance,nullptr)};
+        CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,CardClass,L"",WS_POPUP,
+            0,0,1,1,nullptr,nullptr,instance,nullptr)};
     if (!window.handle) Check(E_FAIL);
+    auto state=std::make_unique<Card>();
+    state->device=device;
+    state->graphics.Open(device);
+    state->graphics.Text();
+    state->image={1,1,{0x44,0x3A,0x08,255}};
+    const auto card=state.release();
+    SetWindowLongPtrW(window.handle,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(card));
     auto settings=DefaultSettings();
     constexpr RECT work{-1300,-580,-120,348};
     constexpr UINT dpi=144;
@@ -927,9 +976,17 @@ void TestCardPlacement(PCWSTR base, bool scale) {
         const auto v=ReadSettingsFile(path);
         if (v.quickCorner!=corner || v.quickScale!=percent) Check(E_FAIL);
         const auto edge=corner&2 ? work.bottom-margin : work.top+margin;
-        PlaceCaptureCard(window.handle,CaptureCardBounds(work,dpi,v.quickCorner,int(v.quickScale),edge),false);
+        PlaceCaptureCard(window.handle,*card,CaptureCardBounds(work,dpi,v.quickCorner,int(v.quickScale),edge),dpi);
         RECT actual{};
-        if (!GetWindowRect(window.handle,&actual) || Width(actual)!=w || Height(actual)!=h ||
+        if (!GetWindowRect(window.handle,&actual)) Check(E_FAIL);
+        const auto hit=[&](int x,int y) {
+            return SendMessageW(window.handle,WM_NCHITTEST,0,MAKELPARAM(actual.left+x,actual.top+y));
+        };
+        if (hit(1,1)!=HTTRANSPARENT || hit(card->margin,card->margin)!=HTTRANSPARENT ||
+            hit(card->margin+w/2,card->margin+h/2)!=HTCLIENT ||
+            CardHit(CardClient(*card,MAKELPARAM(card->margin+w/2,card->margin+h/2)),false,0)!=CopyId) Check(E_FAIL);
+        InflateRect(&actual,-card->margin,-card->margin);
+        if (Width(actual)!=w || Height(actual)!=h ||
             (corner&1 ? actual.right!=work.right-margin : actual.left!=work.left+margin) ||
             (corner&2 ? actual.bottom!=work.bottom-margin : actual.top!=work.top+margin) ||
             IsWindowVisible(window.handle)) Check(E_FAIL);
@@ -990,18 +1047,47 @@ void TestCardDismiss(PCWSTR base, bool varyingDelay) {
         if (!IsWindow(second.handle)) Check(E_FAIL);
     }
 }
+Image CardSample(Graphics& g, ID3D11Device* device) {
+    return RenderPixels(g,device,192,120,[&] {
+        g.draw->SetTransform(D2D1::Matrix3x2F::Identity());
+        g.draw->Clear(D2D1::ColorF(0x083A44));
+        g.Round({16,13,170,105},5,D2D1::ColorF(0xE7ECF2));
+        g.Round({27,27,52,48},4,ui::Accent);
+        g.Fill({61,65,150,73},D2D1::ColorF(0xC7CED8));
+    });
+}
 Image CardVisual(ID3D11Device* device, bool color) {
     Graphics g;
     g.Open(device);
     g.Text();
     if (color) return PaintCardPixels(g,device,{1,1,{32,160,255,255}},true,
         {0xFFFFFF,0x3C83B1,0xFFA020},0,false);
-    const auto sample = RenderPixels(g,device,192,120,[&] {
-        g.draw->Clear(D2D1::ColorF(0x083A44));
-        g.Round({16,13,170,105},5,D2D1::ColorF(0xE7ECF2));
-        g.Round({27,27,52,48},4,ui::Accent);
-        g.Fill({61,65,150,73},D2D1::ColorF(0xC7CED8));
-    });
-    return PaintCardPixels(g,device,sample,false,{},0,true);
+    return PaintCardPixels(g,device,CardSample(g,device),false,{},0,true);
+}
+void ui::TestCardCorners(ID3D11Device* device, PCWSTR report) {
+    Graphics g;
+    g.Open(device);
+    g.Text();
+    const auto sample=CardSample(g,device);
+    constexpr UINT dpi=144;
+    const auto margin=ShadowMargin(dpi);
+    for (const bool color : {false,true}) {
+        const SIZE size{MulDiv(color ? ColorWidth : CardWidth,dpi,96),
+            MulDiv(color ? ColorHeight : CaptureHeight,dpi,96)};
+        const auto panel=CardPanel(size,color);
+        const auto content=PaintCardPixels(g,device,color ? Image{1,1,{32,160,255,255}} : sample,
+            color,{},0,false,false,size);
+        const auto panels=std::span(&panel,1);
+        const DWORD expected[]{color ? 0x1C1C1Eu : 0x083A44u};
+        CheckCornerFrame(RoundFrame(content,panels,margin),panels,expected,margin,report,
+            color ? L"color-picker" : L"quick-access");
+    }
+    const SIZE size{CardWidth,CaptureHeight};
+    const auto panel=CardPanel(size,false);
+    const auto panels=std::span(&panel,1);
+    const DWORD expected[]{0x093039};
+    const auto content=PaintCardPixels(g,device,sample,false,{},CopyId,true);
+    CheckCornerFrame(RoundFrame(content,panels,ShadowMargin(96)),panels,expected,ShadowMargin(96),
+        report,L"quick-access-hover");
 }
 }

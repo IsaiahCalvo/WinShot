@@ -375,17 +375,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     func countdown(_ seconds: Int) async {
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 130, height: 86), styleMask: .borderless,
-                            backing: .buffered, defer: false)
-        panel.level = .floating
-        panel.ignoresMouseEvents = true
-        panel.backgroundColor = NSColor.black.withAlphaComponent(0.82)
-        panel.isOpaque = false
         let text = NSTextField(labelWithString: "")
-        text.alignment = .center
-        text.font = .monospacedDigitSystemFont(ofSize: 52, weight: .semibold)
-        text.textColor = .white
-        panel.contentView = text
+        let panel = RecordingPanel.countdown(label: text)
         panel.center()
         panel.orderFrontRegardless()
         defer { panel.close() }

@@ -70,12 +70,12 @@ public abstract class AlphaOverlayWindow : WF.Form
         }
     }
 
-    private static bool PresentNative(nint window, nint destinationDc, nint sourceDc, SD.Size frame, SD.Point topLeft)
+    private static bool PresentNative(nint window, nint destinationDc, nint sourceDc, SD.Size frame, SD.Point topLeft, byte opacity = 255)
     {
         var size = new NativeSize(frame.Width, frame.Height);
         var source = new NativePoint(0, 0);
         var destination = new NativePoint(topLeft.X, topLeft.Y);
-        var blend = new BlendFunction { BlendOp = AcSrcOver, SourceConstantAlpha = 255, AlphaFormat = AcSrcAlpha };
+        var blend = new BlendFunction { BlendOp = AcSrcOver, SourceConstantAlpha = opacity, AlphaFormat = AcSrcAlpha };
         return UpdateLayeredWindow(window, destinationDc, ref destination, ref size, sourceDc,
             ref source, 0, ref blend, UlwAlpha);
     }
@@ -84,6 +84,7 @@ public abstract class AlphaOverlayWindow : WF.Form
     internal sealed class ReusableFrame : IDisposable
     {
         private nint _dc, _dib, _previous;
+        private nint _pixels;
         private SD.Bitmap? _bitmap;
         private SD.Graphics? _graphics;
 
@@ -103,7 +104,7 @@ public abstract class AlphaOverlayWindow : WF.Form
                     Size = (uint)Marshal.SizeOf<BitmapInfoHeader>(),
                     Width = width, Height = -height, Planes = 1, Bits = 32,
                 };
-                _dib = CreateDIBSection(_dc, ref header, 0, out nint pixels, 0, 0);
+                _dib = CreateDIBSection(_dc, ref header, 0, out _pixels, 0, 0);
                 if (_dib == 0)
                     return null;
                 _previous = SelectObject(_dc, _dib);
@@ -114,7 +115,7 @@ public abstract class AlphaOverlayWindow : WF.Form
                 }
                 try
                 {
-                    _bitmap = new SD.Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, pixels);
+                    _bitmap = new SD.Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, _pixels);
                     _graphics = SD.Graphics.FromImage(_bitmap);
                 }
                 catch
@@ -128,12 +129,35 @@ public abstract class AlphaOverlayWindow : WF.Form
             return _graphics;
         }
 
-        internal bool Present(nint window, SD.Size size, SD.Point topLeft)
+        internal unsafe Span<uint> PixelRow(int y) =>
+            new((uint*)_pixels + y * _bitmap!.Width, _bitmap.Width);
+
+        internal unsafe SD.Bitmap Copy(SD.Size size)
+        {
+            // GDI+ may share scan memory when cloning a bitmap backed by external
+            // pixels. Copy the rows so a snapshot can outlive this DIB.
+            _graphics!.Flush(SD.Drawing2D.FlushIntention.Sync);
+            var copy = new SD.Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+            var data = copy.LockBits(new SD.Rectangle(SD.Point.Empty, size),
+                ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                for (int y = 0; y < size.Height; y++)
+                {
+                    var destination = new Span<uint>((byte*)data.Scan0 + y * data.Stride, size.Width);
+                    PixelRow(y)[..size.Width].CopyTo(destination);
+                }
+            }
+            finally { copy.UnlockBits(data); }
+            return copy;
+        }
+
+        internal bool Present(nint window, SD.Size size, SD.Point topLeft, byte opacity = 255)
         {
             if (_graphics is null || _bitmap is null || size.Width > _bitmap.Width || size.Height > _bitmap.Height)
                 return false;
             _graphics.Flush(SD.Drawing2D.FlushIntention.Sync);
-            return PresentNative(window, 0, _dc, size, topLeft);
+            return PresentNative(window, 0, _dc, size, topLeft, opacity);
         }
 
         private void ReleaseBitmap()

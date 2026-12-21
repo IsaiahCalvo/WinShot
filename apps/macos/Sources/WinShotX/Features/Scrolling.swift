@@ -45,24 +45,29 @@ final class ScrollingCapture: NSObject {
         stitcher = ScrollStitcher(try await snapshot.image(), direction: direction)
     }
 
+    static func makeHUD(status: NSTextField, buttons: [NSButton]) -> NSPanel {
+        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 76),
+                            styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.title = "Scrolling Capture"
+        let stack = NSStackView(views: [status, NSStackView(views: buttons)])
+        stack.orientation = .vertical
+        stack.spacing = 7
+        stack.edgeInsets = NSEdgeInsets(top: 9, left: 8, bottom: 8, right: 8)
+        panel.contentView = stack
+        return panel
+    }
+
     func run() async -> CGImage? {
         await withCheckedContinuation { continuation in
             result = continuation
-            let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 76),
-                                styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
-            panel.isFloatingPanel = true
-            panel.becomesKeyOnlyIfNeeded = true
-            panel.title = "Scrolling Capture"
-            let buttons = NSStackView(views: [
-                NSButton(title: "Auto-scroll", target: self, action: #selector(toggle(_:))),
+            let autoScroll = NSButton(title: "Auto-scroll", target: self, action: #selector(toggle(_:)))
+            let panel = Self.makeHUD(status: status, buttons: [
+                autoScroll,
                 NSButton(title: "Done", target: self, action: #selector(done)),
                 NSButton(title: "Cancel", target: self, action: #selector(cancel))
             ])
-            let stack = NSStackView(views: [status, buttons])
-            stack.orientation = .vertical
-            stack.spacing = 7
-            stack.edgeInsets = NSEdgeInsets(top: 9, left: 8, bottom: 8, right: 8)
-            panel.contentView = stack
             if let available = NSScreen.main?.visibleFrame {
                 panel.setFrameTopLeftPoint(CGPoint(x: available.maxX - 380, y: available.maxY - 16))
             }
@@ -86,7 +91,7 @@ final class ScrollingCapture: NSObject {
                             stepsWithoutMatch += 1
                             if stepsWithoutMatch >= 3 {
                                 automatic = false
-                                buttons.views.compactMap { $0 as? NSButton }.first?.title = "Auto-scroll"
+                                autoScroll.title = "Auto-scroll"
                                 status.stringValue = "Auto-scroll paused. Check overlap or choose Done."
                             }
                         }

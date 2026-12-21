@@ -27,6 +27,7 @@ final class FrozenOverlay {
                                          backing: .buffered, defer: false, screen: display.screen)
                 panel.setFrame(display.screen.frame, display: false)
                 panel.level = .screenSaver
+                panel.hasShadow = false
                 panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
                 panel.acceptsMouseMovedEvents = true
                 panel.isReleasedWhenClosed = false
@@ -443,14 +444,13 @@ final class SelectorView: NSView {
         frame.addClip()
         context.setFillColor(NSColor.black.cgColor)
         context.fill(lens)
+        context.saveGState()
         context.interpolationQuality = .none
         context.translateBy(x: lens.minX, y: lens.maxY)
         context.scaleBy(x: 1, y: -1)
         context.draw(detail, in: CGRect(x: (crop.minX - sample.minX) * 8, y: (sample.maxY - crop.maxY) * 8,
                                         width: crop.width * 8, height: crop.height * 8))
         context.restoreGState()
-        NSColor.white.setStroke()
-        frame.stroke()
         ShippedChrome.color(0x45FFFFFF).setStroke()
         for cell in 1..<15 {
             let offset = CGFloat(cell) * 8
@@ -461,6 +461,10 @@ final class SelectorView: NSView {
         }
         ShippedChrome.accent.setStroke()
         NSBezierPath(rect: CGRect(x: lens.midX - 4, y: lens.midY - 4, width: 8, height: 8)).stroke()
+        NSColor.white.setStroke()
+        frame.lineWidth = 2
+        frame.stroke()
+        context.restoreGState()
         if let value = ScreenColor.sample(display.image, x: x, y: y) {
             label("\(x), \(y)   \(value.hex)", at: CGPoint(x: lens.minX, y: lens.maxY + 5))
         }

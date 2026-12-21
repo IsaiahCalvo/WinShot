@@ -142,10 +142,9 @@ public sealed class FastDisplayPickerDialog : WF.Form
                 Native.ReleaseCaptureAndDrag(Handle);
         };
 
-        UpdateWindowRegion();
         Location = target.CenterPixels(PreferredSize);
         Load += (_, _) => Location = target.CenterPixels(Size);
-        PopupChrome.AttachEntrance(this);
+        PopupChrome.AttachNativeCorners(this);
     }
 
     public SD.Rectangle[]? SelectedDisplays { get; private set; }
@@ -174,39 +173,6 @@ public sealed class FastDisplayPickerDialog : WF.Form
         base.OnKeyDown(e);
     }
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateWindowRegion();
-    }
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        UpdateWindowRegion();
-    }
-
-    protected override WF.CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW, matching the Quick Access card
-            return cp;
-        }
-    }
-
-    protected override void OnPaint(WF.PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        PopupChrome.DrawBorder(e.Graphics, ClientSize, S(14));
-    }
-
-    private void UpdateWindowRegion()
-    {
-        PopupChrome.ApplyRegion(this, S(14));
-    }
-
     private DarkButton Button(string text, int width, SD.Color fillColor) =>
         new()
         {
@@ -232,12 +198,6 @@ public sealed class FastDisplayPickerDialog : WF.Form
             ReleaseCapture();
             SendMessage(handle, WmNclbuttondown, HtCaption, IntPtr.Zero);
         }
-
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
-
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        public static extern bool DeleteObject(IntPtr handle);
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         private static extern bool ReleaseCapture();

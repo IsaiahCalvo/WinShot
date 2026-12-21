@@ -1292,7 +1292,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
     private WindowInfo? ResolveWindow(SD.Point screenPoint)
     {
         IntPtr top = WindowEnumerator.TopLevelWindowFromPoint(screenPoint);
-        if (top != IntPtr.Zero && top != Handle && top != _toolbar.Handle && !IsPaneHandle(top))
+        if (top != IntPtr.Zero && top != Handle && !_toolbar.OwnsSurface(top) && !IsPaneHandle(top))
         {
             var match = _windows.FirstOrDefault(w => w.Handle == top);
             if (match is not null)
@@ -1306,7 +1306,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
     /// it stays above the panes when <see cref="SelectorForeground.KeepOnTop"/> re-raises them.</summary>
     private List<IntPtr> SurfaceHandles()
     {
-        var handles = new List<IntPtr>(_panes.Count + 2);
+        var handles = new List<IntPtr>(_panes.Count + 3);
         if (IsHandleCreated)
             handles.Add(Handle);
         foreach (var pane in _panes)
@@ -1314,8 +1314,8 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             if (!pane.IsDisposed && pane.IsHandleCreated)
                 handles.Add(pane.Handle);
         }
-        if (!_toolbar.IsDisposed && _toolbar.IsHandleCreated)
-            handles.Add(_toolbar.Handle);
+        if (!_toolbar.IsDisposed)
+            _toolbar.AddSurfaces(handles);
         // The app's own confirmation HUD is not an intruder either - it is TopMost and
         // hit-testable, so a pointer resting on it reads as "something covered the overlay".
         if (ToastWindow.LiveHandle is IntPtr toast && toast != IntPtr.Zero)
@@ -1553,10 +1553,10 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
     /// Window, Scrolling, Timer, OCR, Recording) and, to its right, a smaller bar holding the two
     /// size fields, an expand/aspect-lock toggle, and a crop/confirm button. Everything except the
     /// two real size text boxes is owner-drawn so there are no WinForms focus rectangles and the
-    /// bars get true rounded corners. The window's Region is the union of the two bar shapes, so the
-    /// frozen desktop shows through the gap between them, matching CleanShot.
+    /// mode bar uses a per-pixel surface. The size bar has its own native window
+    /// so the text boxes retain editing, focus, and accessibility.
     /// </summary>
-    private sealed class ToolbarForm : WF.Form
+    private sealed class ToolbarForm : LayeredCardForm
     {
         // CleanShot look, WinShot palette: every color aliases a ThemePalette token so the
         // bar cannot drift from the rest of the app when the palette is tuned.
@@ -1613,6 +1613,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         private readonly SD.Font _labelFont;
         private readonly SD.Font _fieldFont;
         private readonly List<BarButton> _buttons = new();
+        private readonly SizePane _sizePane;
         private readonly WF.TextBox _widthBox;
         private readonly WF.TextBox _heightBox;
         private readonly WF.ToolTip _toolTip = new() { InitialDelay = 350, ReshowDelay = 120, OwnerDraw = true };
@@ -1674,8 +1675,9 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
 
             _widthBox = SizeBox();
             _heightBox = SizeBox();
-            Controls.Add(_widthBox);
-            Controls.Add(_heightBox);
+            _sizePane = new SizePane(this);
+            _sizePane.Controls.Add(_widthBox);
+            _sizePane.Controls.Add(_heightBox);
 
             BuildLayout();
 
@@ -1708,6 +1710,45 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         }
 
         protected override bool ShowWithoutActivation => true;
+        protected override float LayeredCornerRadius => U(CornerRadius);
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (_sizePane is null || _sizePane.IsDisposed)
+                return;
+            if (Visible)
+            {
+                PlaceSizePane();
+                _sizePane.Show(this);
+            }
+            else
+                _sizePane.Hide();
+        }
+
+        protected override void OnLocationChanged(EventArgs e)
+        {
+            base.OnLocationChanged(e);
+            PlaceSizePane();
+        }
+
+        private void PlaceSizePane()
+        {
+            if (_sizePane is not null && !_sizePane.IsDisposed)
+                _sizePane.Location = new SD.Point(Left + _sizeBar.X, Top + _sizeBar.Y);
+        }
+
+        internal bool OwnsSurface(nint window) =>
+            (IsHandleCreated && window == Handle) ||
+            (_sizePane.IsHandleCreated && window == _sizePane.Handle);
+
+        internal void AddSurfaces(List<nint> handles)
+        {
+            if (IsHandleCreated)
+                handles.Add(Handle);
+            if (_sizePane.IsHandleCreated)
+                handles.Add(_sizePane.Handle);
+        }
 
         /// <summary>
         /// The chosen preset ratio, which constrains the live drag. Freeform returns null.
@@ -1718,7 +1759,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
 
         public void PositionWithin(SD.Rectangle monitorBounds)
         {
-            Left = monitorBounds.X + Math.Max(0, (monitorBounds.Width - Width) / 2);
+            Left = monitorBounds.X + Math.Max(0, (monitorBounds.Width - _sizeBar.Right) / 2);
             Top = monitorBounds.Y + 18;
         }
 
@@ -1846,7 +1887,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
                 for (int i = 0; i < _cellHover.Length; i++)
                     _cellHover[i] = hoverTarget == i ? 1d : 0d;
                 _cropAmount = cropTarget;
-                Invalidate(_sizeBar);
+                _sizePane.Invalidate();
                 return;
             }
 
@@ -1860,7 +1901,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
                     for (int i = 0; i < _cellHover.Length; i++)
                         _cellHover[i] = from[i] + (((hoverTarget == i ? 1d : 0d) - from[i]) * progress);
                     _cropAmount = fromCrop + ((cropTarget - fromCrop) * progress);
-                    Invalidate(_sizeBar);
+                    _sizePane.Invalidate();
                 },
                 () => _cellTween = null);
         }
@@ -1881,7 +1922,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             if (_ratioIndex == 0)
                 return;
             _ratioIndex = 0;
-            Invalidate();
+            InvalidateBars();
         }
 
         /// <summary>The ratio list, opened from the crop cell.</summary>
@@ -1915,7 +1956,8 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             // logged it. Picking a ratio looked like it worked and left the menu machinery
             // half torn down.
             menu.Closed += (_, _) => menu.BeginInvoke(new Action(menu.Dispose));
-            menu.Show(this, new SD.Point(_ratioRect.Left, _ratioRect.Bottom + U(4)));
+            PopupChrome.AttachNativeCorners(menu);
+            menu.Show(_sizePane, new SD.Point(_ratioRect.Left - _sizeBar.Left, _ratioRect.Bottom + U(4)));
         }
 
         private void ChooseRatio(int index)
@@ -1938,7 +1980,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             {
                 _badgeIndex = index;
                 _badgeFade = 1d;
-                Invalidate();
+                InvalidateBars();
                 return;
             }
             if (chosen)
@@ -1947,14 +1989,14 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             _badgeTween = WinShot.Core.Motion.Run(
                 WinShot.Core.Motion.QuickMs,
                 WinShot.Core.Motion.EaseOutCubic,
-                progress => { _badgeFade = chosen ? progress : 1d - progress; Invalidate(_sizeBar); },
+                progress => { _badgeFade = chosen ? progress : 1d - progress; _sizePane.Invalidate(); },
                 () =>
                 {
                     _badgeTween = null;
                     if (!chosen)
                         _badgeIndex = index; // faded out; stop holding the outgoing preset
                 });
-            Invalidate();
+            InvalidateBars();
         }
 
         /// <summary>The chosen ratio index, for tests.</summary>
@@ -1985,11 +2027,11 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             int sx = sizeBarLeft + innerPad;
             int fieldY = (barHeight - fieldH) / 2;
 
-            _widthBox.SetBounds(sx, fieldY, fieldW, fieldH);
+            _widthBox.SetBounds(sx - sizeBarLeft, fieldY, fieldW, fieldH);
             sx += fieldW;
             _xLabelRect = new SD.Rectangle(sx, 0, U(16), barHeight);
             sx += U(16);
-            _heightBox.SetBounds(sx, fieldY, fieldW, fieldH);
+            _heightBox.SetBounds(sx - sizeBarLeft, fieldY, fieldW, fieldH);
             sx += fieldW + U(8);
 
             _ratioRect = new SD.Rectangle(sx, (barHeight - U(40)) / 2, iconW, U(40));
@@ -2001,24 +2043,14 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
 
             _sizeBar = new SD.Rectangle(sizeBarLeft, 0, sx - sizeBarLeft, barHeight);
 
-            ClientSize = new SD.Size(_sizeBar.Right, barHeight);
-            ApplyRegion();
+            ClientSize = _mainBar.Size;
+            _sizePane.ClientSize = _sizeBar.Size;
         }
 
-        private void ApplyRegion()
+        private void InvalidateBars()
         {
-            // The host window is shaped to the two bars only, so the desktop shows through the gap.
-            IntPtr main = CreateRoundRectRgn(
-                _mainBar.Left, _mainBar.Top, _mainBar.Right + 1, _mainBar.Bottom + 1,
-                U(CornerRadius) * 2, U(CornerRadius) * 2);
-            IntPtr size = CreateRoundRectRgn(
-                _sizeBar.Left, _sizeBar.Top, _sizeBar.Right + 1, _sizeBar.Bottom + 1,
-                U(CornerRadius) * 2, U(CornerRadius) * 2);
-            CombineRgn(main, main, size, RgnOr);
-            Region?.Dispose();
-            Region = SD.Region.FromHrgn(main);
-            DeleteObject(main);
-            DeleteObject(size);
+            Invalidate();
+            _sizePane.Invalidate();
         }
 
         // ---------------------------------------------------------------- painting
@@ -2030,13 +2062,11 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             g.Clear(BarFill);
 
             PaintBar(g, _mainBar);
-            PaintBar(g, _sizeBar);
             PaintSelectedChip(g);
 
             for (int i = 0; i < _buttons.Count; i++)
                 PaintButton(g, _buttons[i], i == _hoverIndex);
 
-            PaintSizeBar(g);
             base.OnPaint(e);
         }
 
@@ -2087,11 +2117,12 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         private void PaintSizeBar(SD.Graphics g)
         {
             // Soft rounded wells behind the two size fields, plus the "×" separator.
-            DrawFieldWell(g, _widthBox.Bounds);
-            DrawFieldWell(g, _heightBox.Bounds);
+            DrawFieldWell(g, SizePaneToToolbar(_widthBox.Bounds));
+            DrawFieldWell(g, SizePaneToToolbar(_heightBox.Bounds));
             WF.TextRenderer.DrawText(g, "×", _fieldFont, _xLabelRect, LabelColor,
                 WF.TextFormatFlags.HorizontalCenter | WF.TextFormatFlags.VerticalCenter |
-                WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.NoPadding);
+                WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.NoPadding |
+                WF.TextFormatFlags.PreserveGraphicsTranslateTransform);
 
             // Aspect-ratio menu: crop glyph with the chosen ratio as a badge under it.
             AspectRatioPreset preset = AspectRatioPresets.At(_badgeIndex);
@@ -2190,8 +2221,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
 
         private void OnBarMouseMove(object? sender, WF.MouseEventArgs e)
         {
-            int hit = HitTest(e.Location);
-            SetHover(hit);
+            SetHover(HitTest(BarPoint(sender, e.Location)));
         }
 
         private void SetHover(int index)
@@ -2201,15 +2231,15 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             _hoverIndex = index;
             AnimateCells();
             bool cropDisabled = index == HoverCrop && _owner._pendingPx is null;
-            Cursor = index == -1 || cropDisabled ? WF.Cursors.Default : WF.Cursors.Hand;
+            Cursor = _sizePane.Cursor = index == -1 || cropDisabled ? WF.Cursors.Default : WF.Cursors.Hand;
             // Tooltips only for the two caption-less controls; the mode buttons already
             // carry visible captions under their glyphs.
-            _toolTip.SetToolTip(this,
+            _toolTip.SetToolTip(_sizePane,
                 index == HoverRatio ? "Aspect ratio"
                 : index == HoverExpand ? "Select the whole screen"
                 : index == HoverCrop ? (cropDisabled ? "Capture selected region (draw or restore one first)" : "Capture selected region")
                 : null);
-            Invalidate();
+            InvalidateBars();
         }
 
         private void OnBarMouseClick(object? sender, WF.MouseEventArgs e)
@@ -2217,7 +2247,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             if (e.Button != WF.MouseButtons.Left)
                 return;
 
-            int hit = HitTest(e.Location);
+            int hit = HitTest(BarPoint(sender, e.Location));
             if (hit == HoverRatio)
             {
                 ShowRatioMenu();
@@ -2308,6 +2338,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
                 _labelFont.Dispose();
                 _fieldFont.Dispose();
                 _toolTip.Dispose();
+                _sizePane.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -2323,15 +2354,56 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             public SD.Rectangle Bounds { get; set; }
         }
 
-        private const int RgnOr = 2;
+        private SD.Rectangle SizePaneToToolbar(SD.Rectangle bounds)
+        {
+            bounds.Offset(_sizeBar.Location);
+            return bounds;
+        }
 
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int width, int height);
+        private SD.Point BarPoint(object? sender, SD.Point point) =>
+            ReferenceEquals(sender, _sizePane) ? new SD.Point(point.X + _sizeBar.X, point.Y) : point;
 
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        private static extern int CombineRgn(IntPtr dst, IntPtr src1, IntPtr src2, int mode);
+        private sealed class SizePane : WF.Form
+        {
+            private readonly ToolbarForm _toolbar;
 
-        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
-        private static extern bool DeleteObject(IntPtr handle);
+            internal SizePane(ToolbarForm toolbar)
+            {
+                _toolbar = toolbar;
+                AutoScaleMode = WF.AutoScaleMode.None;
+                FormBorderStyle = WF.FormBorderStyle.None;
+                ShowInTaskbar = false;
+                StartPosition = WF.FormStartPosition.Manual;
+                BackColor = BarFill;
+                DoubleBuffered = true;
+                KeyPreview = true;
+                PopupChrome.AttachNativeCorners(this);
+                SelectorForeground.KeepAboveOnCreate(this);
+                MouseMove += toolbar.OnBarMouseMove;
+                MouseLeave += (_, _) => toolbar.SetHover(-1);
+                MouseClick += toolbar.OnBarMouseClick;
+                KeyDown += (_, e) =>
+                {
+                    if (e.KeyCode == WF.Keys.Escape)
+                        toolbar._owner.Cancel();
+                };
+            }
+
+            protected override bool ShowWithoutActivation => true;
+
+            protected override void OnPaint(WF.PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                var state = e.Graphics.Save();
+                try
+                {
+                    SD.Rectangle bar = _toolbar._sizeBar;
+                    e.Graphics.TranslateTransform(-bar.Left, 0);
+                    e.Graphics.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+                    _toolbar.PaintSizeBar(e.Graphics);
+                }
+                finally { e.Graphics.Restore(state); }
+            }
+        }
     }
 }

@@ -338,7 +338,7 @@ public sealed class ScrollControlsBar : WF.Form
 
         // Fixed width so the live status text ("12 frames — 4000px") never grows the
         // bar mid-capture (which would otherwise leave the rounded region stale and clip Done).
-        _status = new WF.Label
+        _status = new StatusPill
         {
             Name = "ScrollCaptureStatus",
             AutoSize = false,
@@ -352,15 +352,13 @@ public sealed class ScrollControlsBar : WF.Form
             // reading "ready" and a toggle for a run that hasn't begun are both answers to
             // questions nobody has asked yet. Start() reveals them.
             Visible = false,
-            TextAlign = SD.ContentAlignment.MiddleLeft,
+            TextAlign = SD.ContentAlignment.MiddleCenter,
             Anchor = WF.AnchorStyles.None,
             AccessibleName = "Scrolling capture status",
             AccessibleDescription = "Live capture progress and recovery guidance.",
             AccessibleRole = WF.AccessibleRole.StaticText,
         };
 
-        _status.Resize += (_, _) => RoundStatus();
-        RoundStatus();
         var cancel = MakeButton("Cancel · Esc", "ScrollCaptureCancel", "Cancel scrolling capture",
             "Discard the capture. Keyboard shortcut: Alt+X or Escape.",
             ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
@@ -423,14 +421,12 @@ public sealed class ScrollControlsBar : WF.Form
         _region = regionScreen;
         Shown += (_, _) =>
         {
-            ApplyRoundedRegion(Width, Height, S(12));
             PositionNear(_region);
         };
         // Re-round AND re-center when the bar resizes (Start swaps to Done), so it never
         // clips the content or drifts off-center.
         SizeChanged += (_, _) =>
         {
-            ApplyRoundedRegion(Width, Height, S(12));
             if (!_reveal.IsActive) PositionNear(_region); // the glide owns the position while it runs
         };
     }
@@ -450,6 +446,7 @@ public sealed class ScrollControlsBar : WF.Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        PopupChrome.TryApplyNativeCorners(Handle);
         CaptureExclusion.ApplyLayeredOpaque(Handle);
         CaptureExclusion.SetLayeredAlpha(Handle, 0); // the fade in OnShown brings it up
     }
@@ -526,15 +523,13 @@ public sealed class ScrollControlsBar : WF.Form
             });
     }
 
-    private void RoundStatus()
+    private sealed class StatusPill : WF.Label
     {
-        int h = _status.Height;
-        using var path = new SD.Drawing2D.GraphicsPath();
-        path.AddArc(0, 0, h, h, 90, 180);
-        path.AddArc(_status.Width - h, 0, h, h, 270, 180);
-        path.CloseFigure();
-        _status.Region = new SD.Region(path);
-        _status.TextAlign = SD.ContentAlignment.MiddleCenter;
+        protected override void OnPaintBackground(WF.PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent?.BackColor ?? ThemePalette.Elevated);
+            PopupChrome.DrawFace(e.Graphics, ClientRectangle, Height / 2, BackColor);
+        }
     }
 
     private void ToggleAuto()
@@ -696,18 +691,6 @@ public sealed class ScrollControlsBar : WF.Form
         x = Math.Clamp(x, mon.Left + pad, Math.Max(mon.Left + pad, mon.Right - Width - pad));
         y = Math.Clamp(y, mon.Top + pad, Math.Max(mon.Top + pad, mon.Bottom - Height - pad));
         Location = new SD.Point(x, y);
-    }
-
-    private void ApplyRoundedRegion(int w, int h, int r)
-    {
-        if (w < r * 2 || h < r * 2) return;
-        using var path = new GraphicsPath();
-        path.AddArc(0, 0, r, r, 180, 90);
-        path.AddArc(w - r, 0, r, r, 270, 90);
-        path.AddArc(w - r, h - r, r, r, 0, 90);
-        path.AddArc(0, h - r, r, r, 90, 90);
-        path.CloseFigure();
-        Region = new SD.Region(path);
     }
 
 }

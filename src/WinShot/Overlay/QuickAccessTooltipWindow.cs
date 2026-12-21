@@ -124,9 +124,8 @@ internal static class QuickAccessTooltipRenderer
     }
 }
 
-internal sealed class QuickAccessTooltipWindow : WF.Form
+internal sealed class QuickAccessTooltipWindow : LayeredCardForm
 {
-    private const int CsDropShadow = 0x00020000;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
     private readonly string _text;
@@ -166,22 +165,15 @@ internal sealed class QuickAccessTooltipWindow : WF.Form
         get
         {
             WF.CreateParams parameters = base.CreateParams;
-            parameters.ClassStyle |= CsDropShadow;
             parameters.ExStyle |= WsExToolWindow | WsExNoActivate;
             return parameters;
         }
     }
 
+    protected override float LayeredCornerRadius => _layout.CornerRadius;
+
     protected override void OnPaint(WF.PaintEventArgs e)
         => QuickAccessTooltipRenderer.Draw(e.Graphics, _layout, _text, _font, _visuals);
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        using var path = GdiPaths.RoundedRect(new SD.Rectangle(SD.Point.Empty, ClientSize), _layout.CornerRadius);
-        Region?.Dispose();
-        Region = new SD.Region(path);
-    }
 
     protected override void Dispose(bool disposing)
     {

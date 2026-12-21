@@ -85,9 +85,8 @@ internal static class TallCapturePreviewLayout
 /// whole capture. Additive on purpose - the quick-actions card's own chrome, geometry and
 /// dismissal are untouched; this window only appears beside it.
 /// </summary>
-internal sealed class TallCapturePreviewWindow : WF.Form
+internal sealed class TallCapturePreviewWindow : LayeredCardForm
 {
-    private const int CsDropShadow = 0x00020000;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
     // Click-through: the pointer must keep reaching whatever is underneath, and the preview
@@ -134,7 +133,6 @@ internal sealed class TallCapturePreviewWindow : WF.Form
         get
         {
             WF.CreateParams parameters = base.CreateParams;
-            parameters.ClassStyle |= CsDropShadow;
             parameters.ExStyle |= WsExToolWindow | WsExNoActivate | WsExTransparent;
             return parameters;
         }
@@ -222,16 +220,15 @@ internal sealed class TallCapturePreviewWindow : WF.Form
         return scaled is null ? null : new TallCapturePreviewWindow(scaled, true, bounds, dpi, visuals);
     }
 
+    protected override float LayeredCornerRadius => _cornerRadius;
+    protected override int LayeredShadowPadding => Math.Max(4, _cornerRadius);
+
     protected override void OnPaint(WF.PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(_visuals.CardFill);
-        // The fill uses the same rect the region does (OnShown), so no raw background shows
-        // through on the right and bottom.
-        using (var path = GdiPaths.RoundedRect(new SD.Rectangle(SD.Point.Empty, ClientSize), _cornerRadius))
-        using (var brush = new SD.TextureBrush(_scaled))
-            g.FillPath(brush, path);
+        g.DrawImageUnscaled(_scaled, 0, 0);
 
         // FastQuickActionsWindow.DrawCardEdge's recipe, verbatim: a hairline laid ON the
         // fill's own boundary picks up more ink on one side than the other (measured 96 vs 69
@@ -257,9 +254,6 @@ internal sealed class TallCapturePreviewWindow : WF.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        using var path = GdiPaths.RoundedRect(new SD.Rectangle(SD.Point.Empty, ClientSize), _cornerRadius);
-        Region?.Dispose();
-        Region = new SD.Region(path);
         _fade?.Dispose();
         _fade = Motion.Run(Motion.QuickMs, Motion.EaseOutCubic, SetOpacity);
     }

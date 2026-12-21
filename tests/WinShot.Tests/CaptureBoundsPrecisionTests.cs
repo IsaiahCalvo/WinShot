@@ -292,24 +292,22 @@ public class CaptureBoundsPrecisionTests
         using var preview = new Bitmap(320, 200);
         using var card = new FastQuickActionsWindow(preview, new SettingsService());
         _ = card.Handle;
-        typeof(FastQuickActionsWindow).GetMethod("ApplyCardRegion", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(card, null);
         var frame = WindowEnumerator.FrameBoundsOf(card.Handle)!.Value;
-        using var graphics = card.CreateGraphics();
-        IntPtr region = card.Region!.GetHrgn(graphics);
-        try
+        int radius = card.CaptureCornerRadius;
+        bool Inside(int x, int y)
         {
-            bool Inside(int x, int y) =>
-                PtInRegion(region, frame.Left - card.Left + x, frame.Top - card.Top + y);
-            Assert.False(Inside(frame.Width - 1, frame.Height - 1));
-            Assert.True(Inside(frame.Width / 2, frame.Height / 2));
-            using var frozen = DesktopCrop(frame.Size, PixelFormat.Format32bppArgb, Inside);
-            using var drag = CaptureService.MaskWindowCapture(frozen, IntPtr.Zero, frame, true);
-            Assert.Equal(Color.White.ToArgb(), drag.GetPixel(frame.Width - 1, frame.Height - 1).ToArgb());
-            using var window = CaptureService.MaskWindowCapture((Bitmap)drag.Clone(), card.Handle, frame, true);
-            AssertPixels(window, frame.Size, Inside);
+            double dx = Math.Max(0, radius - Math.Min(x, frame.Width - 1 - x) - 0.5);
+            double dy = Math.Max(0, radius - Math.Min(y, frame.Height - 1 - y) - 0.5);
+            return dx * dx + dy * dy <= radius * radius;
         }
-        finally { card.Region.ReleaseHrgn(region); }
+        Assert.Null(card.Region);
+        Assert.False(Inside(frame.Width - 1, frame.Height - 1));
+        Assert.True(Inside(frame.Width / 2, frame.Height / 2));
+        using var frozen = DesktopCrop(frame.Size, PixelFormat.Format32bppArgb, Inside);
+        using var drag = CaptureService.MaskWindowCapture(frozen, IntPtr.Zero, frame, true);
+        Assert.Equal(Color.White.ToArgb(), drag.GetPixel(frame.Width - 1, frame.Height - 1).ToArgb());
+        using var window = CaptureService.MaskWindowCapture((Bitmap)drag.Clone(), card.Handle, frame, false);
+        AssertPixels(window, frame.Size, Inside);
     }
 
     [Theory]

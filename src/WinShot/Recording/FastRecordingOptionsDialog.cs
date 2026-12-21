@@ -120,6 +120,7 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale);
         ClientSize = new SD.Size(S(DialogWidth), S(400)); // height is owned by Reflow()
         FormBorderStyle = WF.FormBorderStyle.None;
+        PopupChrome.AttachNativeCorners(this);
         KeyPreview = true;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -366,7 +367,6 @@ public sealed class FastRecordingOptionsDialog : WF.Form
             // where those devices still exist.
             dialog.LoadDevices();
             dialog.ApplySettings(settings);
-            dialog.Opacity = 1;
             dialog.ShowInTaskbar = false;
             dialog.Location = target.CenterPixels(dialog.Size);
             return dialog;
@@ -382,7 +382,6 @@ public sealed class FastRecordingOptionsDialog : WF.Form
 
         dialog.DialogResult = WF.DialogResult.None;
         dialog._completion = null;
-        dialog.Opacity = 1;
         dialog.Hide();
         if (_cached is null)
             _cached = dialog;
@@ -394,7 +393,6 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     {
         _completion = new TaskCompletionSource<WF.DialogResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        Opacity = .97;
         Show();
         Activate();
         Focus();
@@ -519,32 +517,6 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         }
 
         base.OnFormClosing(e);
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        UpdateWindowRegion();
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateWindowRegion();
-    }
-
-    protected override void OnPaint(WF.PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        PopupChrome.DrawBorder(e.Graphics, ClientSize, S(10));
-    }
-
-    private void UpdateWindowRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-
-        PopupChrome.ApplyRegion(this, S(10));
     }
 
     private void Complete(WF.DialogResult result)

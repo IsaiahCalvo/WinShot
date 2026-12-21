@@ -323,6 +323,8 @@ public static class WindowEnumerator
     private static Rectangle? VisibleFrameOf(IntPtr hwnd, out bool shaped)
     {
         shaped = false;
+        if (System.Windows.Forms.Control.FromHandle(hwnd) is LayeredCardForm { HasCaptureSurface: false })
+            return null;
         Rectangle? frame = DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds,
             out Rect dwm, Marshal.SizeOf<Rect>()) == 0 && dwm.Right > dwm.Left && dwm.Bottom > dwm.Top
             ? dwm.Bounds : null;

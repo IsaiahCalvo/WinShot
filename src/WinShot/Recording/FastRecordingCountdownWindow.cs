@@ -5,7 +5,7 @@ using WF = System.Windows.Forms;
 
 namespace WinShot.Recording;
 
-public sealed class FastRecordingCountdownWindow : WF.Form
+public sealed class FastRecordingCountdownWindow : LayeredCardForm
 {
     private static readonly SD.Color Back = ThemePalette.ToolbarBg;
     private static readonly SD.Color Ring = ThemePalette.Accent;
@@ -75,7 +75,6 @@ public sealed class FastRecordingCountdownWindow : WF.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        UpdateWindowRegion();
         PositionOverRegion();
         Activate();
         Focus();
@@ -86,7 +85,6 @@ public sealed class FastRecordingCountdownWindow : WF.Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
-        UpdateWindowRegion();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -244,23 +242,9 @@ public sealed class FastRecordingCountdownWindow : WF.Form
         }
     }
 
-    private void UpdateWindowRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-
-        IntPtr regionHandle = CreateEllipticRgn(0, 0, Width + 1, Height + 1);
-        Region = SD.Region.FromHrgn(regionHandle);
-        DeleteObject(regionHandle);
-    }
+    protected override float LayeredCornerRadius => Math.Min(Width, Height) / 2f;
 
     private static readonly IntPtr HwndTopmost = new(-1);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateEllipticRgn(int left, int top, int right, int bottom);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr handle);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);

@@ -1,45 +1,47 @@
 ﻿using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using SD = System.Drawing;
 using WF = System.Windows.Forms;
 
 namespace WinShot.Core;
 
-/// <summary>
-/// One recipe for the app's rounded popup cards: the window Region and the painted
-/// hairline border derive from the same corner radius, so the border follows the
-/// curve instead of being clipped square at the corners (the old
-/// DrawRectangle-over-CreateRoundRectRgn combo lost its border wherever the
-/// region curved away).
-/// </summary>
 public static class PopupChrome
 {
     /// <summary>Translucent light hairline shared by every dark popup card.</summary>
     public static readonly SD.Color Hairline = ThemePalette.BorderStrong;
 
-    internal static void AttachEntrance(WF.Form popup)
-    {
-        if (!Motion.AnimationsEnabled())
-            return;
+    internal const int WindowCornerPreference = 33;
+    internal const int Round = 2;
 
-        popup.Opacity = 0;
-        IDisposable? entrance = null;
-        popup.Shown += (_, _) => entrance = Motion.Run(Motion.EnterDurationMs, Motion.EaseOutCubic, amount =>
-        {
-            if (!popup.IsDisposed)
-                popup.Opacity = amount;
-        });
-        popup.Disposed += (_, _) => entrance?.Dispose();
+    internal static void AttachNativeCorners(WF.Control popup)
+    {
+        popup.HandleCreated += (_, _) => TryApplyNativeCorners(popup.Handle);
+        if (popup.IsHandleCreated)
+            TryApplyNativeCorners(popup.Handle);
     }
 
-    /// <summary>Rounds a popup's outline. Takes a Control, not a Form: the quick-actions
-    /// context menu is a ToolStripDropDown and wants the same corners as the cards.</summary>
-    public static void ApplyRegion(WF.Control popup, int cornerRadius)
+    internal static bool TryApplyNativeCorners(nint window)
     {
-        if (popup.Width <= 0 || popup.Height <= 0)
-            return;
-        using var path = GdiPaths.RoundedRect(new SD.Rectangle(0, 0, popup.Width, popup.Height), cornerRadius);
-        popup.Region?.Dispose();
-        popup.Region = new SD.Region(path);
+        if (window == 0 || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            return false;
+        int preference = Round;
+        return DwmSetWindowAttribute(window, WindowCornerPreference, ref preference, sizeof(int)) >= 0;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+
+    internal static void DrawFace(SD.Graphics graphics, SD.Rectangle bounds, int radius, SD.Color color)
+    {
+        var state = graphics.Save();
+        try
+        {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var fill = new SD.SolidBrush(color);
+            using var path = GdiPaths.RoundedRect(bounds, radius);
+            graphics.FillPath(fill, path);
+        }
+        finally { graphics.Restore(state); }
     }
 
     public static void DrawBorder(SD.Graphics g, SD.Size clientSize, int cornerRadius)

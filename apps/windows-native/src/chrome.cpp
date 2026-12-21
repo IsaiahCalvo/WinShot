@@ -99,6 +99,8 @@ void Text(Graphics& g, std::wstring_view value, D2D1_RECT_F box, IDWriteTextForm
 void DarkTitle(HWND hwnd) {
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    const auto round=DWMWCP_ROUND;
+    DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&round,sizeof(round));
 }
 ComPtr<ID3D11Device> SurfaceDevice(Graphics& g) {
     ComPtr<ID3D11Device> device;

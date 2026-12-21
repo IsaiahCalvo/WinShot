@@ -1584,11 +1584,17 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         e->passThrough = enabled;
         auto style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if (enabled) style |= WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        else style &= ~WS_EX_TRANSPARENT;
+        else {
+            style &= ~WS_EX_TRANSPARENT;
+            if (e->pinOpacity==255) style &= ~WS_EX_LAYERED;
+        }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
         if (style & WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd, 0, BYTE(e->pinOpacity), LWA_ALPHA);
         if (enabled) SetTimer(hwnd, 1, 100, nullptr);
-        else KillTimer(hwnd, 1);
+        else {
+            KillTimer(hwnd, 1);
+            RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME);
+        }
     };
     try {
         switch (msg) {
@@ -1712,8 +1718,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (id == ThroughId) setThrough(!e->passThrough);
             else if (id == OpacityId) {
                 e->pinOpacity = e->pinOpacity <= 105 ? 255 : e->pinOpacity-38;
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
-                SetLayeredWindowAttributes(hwnd, 0, BYTE(e->pinOpacity), LWA_ALPHA);
+                auto style=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+                if (e->pinOpacity<255 || e->passThrough) style|=WS_EX_LAYERED;
+                else style&=~WS_EX_LAYERED;
+                SetWindowLongPtrW(hwnd,GWL_EXSTYLE,style);
+                if (style&WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
+                RedrawWindow(hwnd,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME);
             }
             else if (id == ShortcutsId) {
                 MessageBoxW(hwnd, L"Ctrl+C   Copy image\nCtrl+Z   Undo\nCtrl+Y or Ctrl+Shift+Z   Redo\n"
@@ -2221,8 +2231,7 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     }
     SetAppWindowIcons(window);
     e->window = window;
-    const BOOL dark = TRUE;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    ui::DarkTitle(window);
     try { if (!pin) e->WindowSurface(); }
     catch (...) { DestroyWindow(window); throw; }
     RECT client{};

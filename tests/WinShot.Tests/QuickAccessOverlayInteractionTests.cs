@@ -792,16 +792,24 @@ public class QuickAccessOverlayInteractionTests
     }
 
     [Fact]
-    public void NativeWindowClassRequestsDropShadow()
+    public void CardShowsASoftShadowThatLetsClicksThrough()
     {
         RunSta(() =>
         {
             using var bitmap = new SD.Bitmap(1200, 760);
             using var overlay = new FastQuickActionsWindow(bitmap, new SettingsService());
-            var property = typeof(FastQuickActionsWindow).GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var createParams = (WF.CreateParams)property.GetValue(overlay)!;
+            overlay.Show();
+            var shadow = Assert.Single(overlay.OwnedForms.OfType<AlphaOverlayWindow>());
+            Assert.True(shadow.Visible);
+            Assert.Null(shadow.Region);
 
-            Assert.NotEqual(0, createParams.ClassStyle & 0x00020000);
+            var property = typeof(WF.Form).GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var cardParams = (WF.CreateParams)property.GetValue(overlay)!;
+            var shadowParams = (WF.CreateParams)property.GetValue(shadow)!;
+            Assert.Equal(0, cardParams.ClassStyle & 0x00020000);
+            Assert.Equal(0, cardParams.ExStyle & 0x20);
+            Assert.Equal(LayeredCardForm.LayeredStyle | 0x20,
+                shadowParams.ExStyle & (LayeredCardForm.LayeredStyle | 0x20));
         });
     }
 

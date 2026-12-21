@@ -12,11 +12,10 @@ using W = System.Windows;
 
 namespace WinShot.Overlay;
 
-public sealed class FastQuickActionsWindow : WF.Form
+public sealed class FastQuickActionsWindow : LayeredCardForm
 {
     // The idle surface is only the capture thumbnail. Hover reveals four restrained corner
     // actions and one centered primary Copy control; OCR and Background stay in the menu.
-    private const int CsDropShadow = 0x00020000;
     // Long enough to read three words, short enough not to be in the way. It is the floor,
     // not the whole story: StatusHoldMs stretches it for the longer lines the failure paths
     // now put here (see FlashStatus).
@@ -131,7 +130,6 @@ public sealed class FastQuickActionsWindow : WF.Form
     private long _shortcutArmedAt = long.MinValue / 2;
     private IntPtr _shortcutForeground;
     private bool _allowImmediateClose;
-    private bool _regionUpdateQueued;
     private SD.Point _dragStart;
 
     public event Action<FastQuickActionsWindow>? EditRequested;
@@ -330,7 +328,6 @@ public sealed class FastQuickActionsWindow : WF.Form
         get
         {
             var cp = base.CreateParams;
-            cp.ClassStyle |= CsDropShadow;
             // A tool window needs no hidden taskbar owner. Remove WS_EX_APPWINDOW
             // as well so Windows never adds the card to the taskbar or Alt+Tab.
             cp.ExStyle = (cp.ExStyle & ~0x40000) | 0x80;
@@ -354,7 +351,6 @@ public sealed class FastQuickActionsWindow : WF.Form
         }
         // Trim only after Windows confirms the actual monitor DPI.
         if (!_standby) TrimStackToCapacity();
-        QueueRegionUpdate();
     }
 
     public static FastQuickActionsWindow CreateWithDeferredImageRelease(
@@ -453,11 +449,9 @@ public sealed class FastQuickActionsWindow : WF.Form
         {
             card = new FastQuickActionsWindow(sample, settings, null, null, null, standby: true);
             card.PrepareDragGhost();
-            // ShowWindow and the native shadow can take a frame. Do this at
-            // idle with an empty region: no pixels are visible or hit-testable.
-            card.Region = new SD.Region(SD.Rectangle.Empty);
             card.Show();
             card._parked = true;
+            card.WarmLayeredShadow();
             _spare = card;
         }
         catch (Exception ex)
@@ -498,12 +492,6 @@ public sealed class FastQuickActionsWindow : WF.Form
         Close();
     }
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        QueueRegionUpdate();
-    }
-
     protected override void SetVisibleCore(bool value)
     {
         if (!_parked || !value)
@@ -513,17 +501,20 @@ public sealed class FastQuickActionsWindow : WF.Form
             return;
         }
 
-        // The HWND is already shown, but clipped to nothing. Reveal the real
+        // The standby HWND already has a transparent frame. Present the real
         // capture on the first Show, then use the normal hide/restore path.
         _parked = false;
-        ApplyCardRegion();
         Invalidate();
         OnVisibleChanged(EventArgs.Empty);
     }
 
     protected override void OnVisibleChanged(EventArgs e)
     {
-        if (_standby) return;
+        if (_standby)
+        {
+            base.OnVisibleChanged(e);
+            return;
+        }
         if (Visible)
         {
             // The explicit target belongs to the first show only. Reopening
@@ -531,7 +522,6 @@ public sealed class FastQuickActionsWindow : WF.Form
             _targetWorkingArea = null;
             PrepareDragGhost();
         }
-        base.OnVisibleChanged(e);
         if (Visible)
         {
             // Before the first paint, not from Shown: Shown fires after the window has
@@ -541,9 +531,9 @@ public sealed class FastQuickActionsWindow : WF.Form
             if (!_returningFromStepAside)
                 BeginEnterMotion();
             SetShortcutHook(_hovering);
-            if (Region is null) QueueRegionUpdate();
             QueuePreviewLoad();
         }
+        base.OnVisibleChanged(e);
     }
 
     private void QueuePreviewLoad()
@@ -781,16 +771,16 @@ public sealed class FastQuickActionsWindow : WF.Form
         _hoverMotion = null;
     }
 
+    protected override SD.Rectangle LayeredCardBounds => _cardRect;
+    protected override float LayeredCornerRadius => _cornerRadius;
+    protected override bool LayeredContentVisible => !_standby && !_parked;
+    protected override int LayeredShadowPadding => Math.Max(4, _dpi / 12);
+
     protected override void OnPaint(WF.PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(SD.Color.Transparent);
-
-        // Idle is only the rounded thumbnail card. The native window class supplies the soft shadow.
-        using (var fill = new SD.SolidBrush(_visuals.CardFill))
-        using (var cardPath = GdiPaths.RoundedRect(_cardRect, _cornerRadius))
-            g.FillPath(fill, cardPath);
+        g.Clear(_visuals.CardFill);
 
         bool flashing = _flashMessage is not null;
         // A message reuses the hover treatment verbatim: FlashStatus seeds _hoverAmount to
@@ -804,8 +794,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         if (chrome)
         {
             using var scrim = new SD.SolidBrush(Fade(_visuals.HoverTint, hover));
-            using var cardPath = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
-            g.FillPath(scrim, cardPath);
+            g.FillRectangle(scrim, _cardRect);
         }
 
         // After the hover scrim, before the buttons. Drawn under it, the strip's own scrim
@@ -830,8 +819,7 @@ public sealed class FastQuickActionsWindow : WF.Form
         if (_dragging)
         {
             using var dim = new SD.SolidBrush(SD.Color.FromArgb(48, SD.Color.Black));
-            using var path = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
-            g.FillPath(dim, path);
+            g.FillRectangle(dim, _cardRect);
         }
         DrawCardEdge(g);
     }
@@ -843,7 +831,7 @@ public sealed class FastQuickActionsWindow : WF.Form
     /// </summary>
     private void DrawCardEdge(SD.Graphics g)
     {
-        // Leave one solid pixel between the native region and the hairline.
+        // Keep the hairline one pixel inside the outer alpha boundary.
         _cardEdge ??= PopupChrome.RenderHairline(new SD.Size(_cardRect.Width - 2, _cardRect.Height - 2),
             _cornerRadius - 1, _visuals.CardEdge);
         DrawHairline(g, _cardEdge, _cardRect.X + 1, _cardRect.Y + 1, 1d);
@@ -1378,7 +1366,6 @@ public sealed class FastQuickActionsWindow : WF.Form
             if (_previewClosed || bmp is null)
                 return;
 
-            using var clip = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
             using var attributes = new ImageAttributes();
             attributes.SetColorMatrix(new ColorMatrix { Matrix33 = (float)Math.Clamp(alpha, 0d, 1d) });
             // Same reason as CreateBlurred: without it the edge pixels fade toward clear.
@@ -1386,7 +1373,6 @@ public sealed class FastQuickActionsWindow : WF.Form
             GraphicsState state = g.Save();
             try
             {
-                g.SetClip(clip, CombineMode.Intersect);
                 g.InterpolationMode = InterpolationMode.HighQualityBilinear;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 g.DrawImage(
@@ -1414,13 +1400,9 @@ public sealed class FastQuickActionsWindow : WF.Form
             if (_previewClosed || bmp is null)
                 return;
 
-            using var clip = GdiPaths.RoundedRect(_cardRect, _cornerRadius);
-            // Save/Restore instead of get/set Clip: the Clip getter allocates a NEW native
-            // Region per call, which leaked one per paint in this hot path.
             GraphicsState state = g.Save();
             try
             {
-                g.SetClip(clip, CombineMode.Intersect);
                 g.InterpolationMode = blurred ? InterpolationMode.HighQualityBilinear : InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.Half;
                 g.DrawImage(bmp, _thumbRect);
@@ -2730,43 +2712,6 @@ public sealed class FastQuickActionsWindow : WF.Form
                 await SaveCoreAsync(askForDestination: false, closeAfterSave: true);
                 break;
         }
-    }
-
-    private void QueueRegionUpdate()
-    {
-        if (_standby || _parked || !Visible || Width <= 0 || Height <= 0 || _regionUpdateQueued)
-            return;
-
-        _regionUpdateQueued = true;
-        BeginInvoke(new Action(() =>
-        {
-            _regionUpdateQueued = false;
-            if (IsDisposed || Width <= 0 || Height <= 0)
-                return;
-
-            ApplyCardRegion();
-        }));
-    }
-
-    private void ApplyCardRegion()
-    {
-        // Converting the four GDI+ arcs to an HRGN rounds them differently. Mirror
-        // the same pixel-centre test on each row so the inset edge is never cut.
-        int r = _cornerRadius;
-        var mask = new SD.Region(_cardRect);
-        for (int y = 0; y < r; y++)
-        {
-            double dy = r - y - 0.5;
-            int inset = (int)Math.Round(r - Math.Sqrt(r * r - dy * dy));
-            if (inset == 0) break;
-            int bottom = _cardRect.Bottom - 1 - y;
-            int right = _cardRect.Right - inset;
-            mask.Exclude(new SD.Rectangle(_cardRect.Left, _cardRect.Top + y, inset, 1));
-            mask.Exclude(new SD.Rectangle(right, _cardRect.Top + y, inset, 1));
-            mask.Exclude(new SD.Rectangle(_cardRect.Left, bottom, inset, 1));
-            mask.Exclude(new SD.Rectangle(right, bottom, inset, 1));
-        }
-        Region = mask; // WinForms owns this and disposes the previous region.
     }
 
     private async Task WatchHistoryPathAsync(Task<string?> task)

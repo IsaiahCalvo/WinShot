@@ -1,6 +1,7 @@
 #include "native.hpp"
 #include "rust_core.hpp"
 #include "graphics.hpp"
+#include "layered_ui.hpp"
 #include "settings.hpp"
 #include <cstdio>
 #include <array>
@@ -637,6 +638,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         Result result{};
     };
     NativeCheck nativeChecks[]{
+        {"antialiased_quick_access_and_color_picker",ui::TestCardCorners},
+        {"antialiased_recorder_setup_and_live_pill",ui::TestHudCorners},
         {"app_icon_resource_16_32_48_256",[](ID3D11Device*,PCWSTR){ TestAppIcon(); }},
         {"settings_v2_general",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,0,report); }},
         {"settings_v2_shortcuts",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,1,report); }},
@@ -682,8 +685,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-072",[](ID3D11Device*,PCWSTR report){ TestScreenshotPin(report); }},
         {"CFG-074",[](ID3D11Device*,PCWSTR report){ TestCardDismiss(report,false); }},
         {"CFG-075",[](ID3D11Device*,PCWSTR report){ TestCardDismiss(report,true); }},
-        {"CFG-076",[](ID3D11Device*,PCWSTR report){ TestCardPlacement(report,false); }},
-        {"CFG-078",[](ID3D11Device*,PCWSTR report){ TestCardPlacement(report,true); }},
+        {"CFG-076",[](ID3D11Device* device,PCWSTR report){ TestCardPlacement(device,report,false); }},
+        {"CFG-078",[](ID3D11Device* device,PCWSTR report){ TestCardPlacement(device,report,true); }},
         {"CAP-005",[](ID3D11Device*,PCWSTR){ TestPreviousRegion(); }},
         {"CFG-100",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,100); }},
         {"MSR-001",[](ID3D11Device* device,PCWSTR){ TestMeasurement(device,false); }},

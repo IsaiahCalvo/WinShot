@@ -53,8 +53,7 @@ public sealed class ToastExtras
 /// <summary>
 /// The app's one in-place confirmation HUD: a severity glyph, a title, a body line and an
 /// optional action, shown near whatever it is confirming — CleanShot-style instant feedback
-/// instead of the slow, Focus-Assist-throttled Windows tray balloon. Auto-dismisses. Fades
-/// and rises in, and reverses on the way out, so it never pops or vanishes.
+/// instead of the Windows tray balloon. It rises in and reverses when it dismisses.
 /// </summary>
 public sealed class ToastWindow : WF.Form
 {
@@ -63,13 +62,8 @@ public sealed class ToastWindow : WF.Form
     /// <summary>
     /// The toast currently on screen. One feedback channel means one toast — a second lands
     /// on top of the first, exactly, whether they share the corner or an anchor rect. The
-    /// rule lives here rather than in the caller because there is more than one caller: the
-    /// quick-actions card raises its own share failures, and routing them past App's field
-    /// put two cards on the same spot. Closed, not disposed: Dispose() never raises
-    /// OnFormClosing, which is where the exit tween lives, so the outgoing toast vanished at
-    /// full opacity and left the corner empty for the 280 ms the replacement spent rising.
-    /// That is the whole "Reading text" -> result handoff, and a designed sequence must not
-    /// blink; the outgoing card sinks and fades under the arriving one instead.
+    /// rule lives here because both the app and Quick Access raise toasts. Close allows
+    /// the outgoing toast to slide away while the replacement arrives.
     /// </summary>
     private static ToastWindow? _live;
 
@@ -106,19 +100,9 @@ public sealed class ToastWindow : WF.Form
     }
     private readonly SD.Point? _anchor;
 
-    /// <summary>Entrance/exit: fade plus a short rise. A toast is a surface arriving on
-    /// screen, which is what EnterDurationMs names; scale is deliberately not used — the
-    /// toast's children sit at fixed offsets, so resizing the form would crop them rather
-    /// than scale them.
-    ///
-    /// Declared deviation from F6, whose Fix column reads "~180 ms opacity + 0.92→1.0 scale
-    /// in/out": this is a rise instead of a scale, over the F2 vocabulary's EnterDurationMs
-    /// (280) rather than an invented 180. The intent F6 was after — nothing pops, entrance
-    /// and exit symmetric, one shared timing vocabulary — is met; the shape is not. Changing
-    /// it means moving the scale onto a content panel the way ThemedMessageDialog.Enter
-    /// does, which is a layout rewrite of the toast body, not a motion change.</summary>
+    // Move the native form as a whole so Windows can keep its rounded frame
+    // and its child controls keep their positions.
     private const int RiseMs = Motion.EnterDurationMs;
-    private const double RestOpacity = 0.97;
 
     /// <summary>An error is the message the user most needs to finish reading, so it holds
     /// the screen as long as an action toast does instead of the 1.7 s a confirmation gets.</summary>
@@ -227,7 +211,7 @@ public sealed class ToastWindow : WF.Form
         // boxes sized for this one.
         Font = ActionFont(_scale);
         FormBorderStyle = WF.FormBorderStyle.None;
-        Opacity = 0;            // OnShown fades it up to RestOpacity
+        PopupChrome.AttachNativeCorners(this);
         Padding = new WF.Padding(S(14));
         ShowInTaskbar = false;
         StartPosition = WF.FormStartPosition.Manual;
@@ -535,7 +519,6 @@ public sealed class ToastWindow : WF.Form
             try { previous.Close(); }
             catch (Exception ex) { Log.Error("Could not close the outgoing toast (non-fatal)", ex); }
         }
-        UpdateRegion();
         Position();
         _restLocation = Location;
         _motion?.Dispose();
@@ -633,9 +616,7 @@ public sealed class ToastWindow : WF.Form
 
         _exiting = false;
         _motion?.Dispose();
-        // Resume from wherever the fade-out had reached — the mirror of OnFormClosing. A fresh
-        // run from 0 dropped a half-faded toast to transparent for a frame and climbed back,
-        // which flashed on exactly the gesture this method exists to serve.
+        // Reverse from the current position so the toast stays under the pointer.
         double from = _entranceAmount;
         _motion = Motion.Run(RiseMs, Motion.EaseOutCubic, p => ApplyEntrance(from + ((1d - from) * p)));
     }
@@ -649,21 +630,17 @@ public sealed class ToastWindow : WF.Form
         _dismiss.Start();
     }
 
-    /// <summary>0 = fully out (transparent, dropped by the rise distance), 1 = at rest.</summary>
+    /// <summary>0 = dropped by the rise distance, 1 = at rest.</summary>
     private void ApplyEntrance(double amount)
     {
         if (IsDisposed || !IsHandleCreated) return;
         _entranceAmount = Math.Clamp(amount, 0d, 1d);
-        Opacity = RestOpacity * Math.Clamp(amount, 0d, 1d);
         Location = new SD.Point(_restLocation.X, _restLocation.Y + (int)Math.Round(S(8) * (1d - amount)));
     }
 
     protected override void OnFormClosing(WF.FormClosingEventArgs e)
     {
-        // Entrance and exit are the same move in reverse; without this the toast
-        // disappeared at full opacity the instant the dismiss timer fired. Windows shutting
-        // down is the exception: nothing is left to watch the fade and the pump may already
-        // be gone, so a cancelled close there would never come back.
+        // Shutdown cannot wait for a timer on a message loop that is already ending.
         bool ordinaryClose =
             e.CloseReason is WF.CloseReason.None or WF.CloseReason.UserClosing or WF.CloseReason.FormOwnerClosing;
         if (!_exiting && ordinaryClose && IsHandleCreated && !IsDisposed && Motion.AnimationsEnabled())
@@ -672,12 +649,7 @@ public sealed class ToastWindow : WF.Form
             _exiting = true;
             _dismiss.Stop();
             _motion?.Dispose();
-            // From wherever the entrance had reached, not from full opacity: a toast replaced
-            // 60 ms in used to snap to rest before fading.
             double from = _entranceAmount;
-            // EaseInCubic, not EaseOutCubic: the amount runs backwards here, so easing out
-            // over reversed time would drop the card below 12 % opacity in the first 120 ms
-            // and then leave an invisible window sitting there for the rest of the tween.
             _motion = Motion.Run(RiseMs, Motion.EaseInCubic, p => ApplyEntrance(from * (1d - p)), CloseIfStillExiting);
             return;
         }
@@ -685,17 +657,11 @@ public sealed class ToastWindow : WF.Form
         base.OnFormClosing(e);
     }
 
-    /// <summary>The exit tween's onDone. A hover during the fade-out cancels the exit and
+    /// <summary>The exit tween's onDone. A hover during the slide out cancels the exit and
     /// runs the entrance forward again, so the close must not land afterwards.</summary>
     private void CloseIfStillExiting()
     {
         if (_exiting) Close();
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateRegion();
     }
 
     /// <summary>
@@ -901,22 +867,6 @@ public sealed class ToastWindow : WF.Form
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? lpModuleName);
 
-    protected override WF.CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW, matching the Quick Access card
-            return cp;
-        }
-    }
-
-    protected override void OnPaint(WF.PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        PopupChrome.DrawBorder(e.Graphics, ClientSize, S(14));
-    }
-
     private void Position()
     {
         SD.Rectangle area = _screen.WorkingArea;
@@ -1011,8 +961,6 @@ public sealed class ToastWindow : WF.Form
         }
         return cut + "…";
     }
-
-    private void UpdateRegion() => PopupChrome.ApplyRegion(this, S(14));
 
     private DarkButton ActionButton(string text, SD.Color fill) => new()
     {

@@ -44,6 +44,7 @@ public sealed class FastQuickPreviewWindow : WF.Form
         BackColor = Back;
         DoubleBuffered = true;
         FormBorderStyle = WF.FormBorderStyle.None;
+        PopupChrome.AttachNativeCorners(this);
         KeyPreview = true;
         ShowInTaskbar = false;
         StartPosition = WF.FormStartPosition.Manual;
@@ -57,7 +58,8 @@ public sealed class FastQuickPreviewWindow : WF.Form
             true);
 
         ClientSize = CalculateSize();
-        Opacity = 0;    // OnShown fades it up; see the entrance note there.
+        CenterOnScreen();
+        Opacity = Motion.AnimationsEnabled() ? 0 : 1;
         KeyDown += (_, e) =>
         {
             if (e.KeyCode is WF.Keys.Space or WF.Keys.Escape)
@@ -72,12 +74,10 @@ public sealed class FastQuickPreviewWindow : WF.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        UpdateWindowRegion();
-        CenterOnScreen();
         // Quick Look was the last surface in the app that blinked. It reads worst on a
         // repeated gesture: History rebuilds the window on every Left/Right step, so arrowing
-        // through ten captures was ten hard cuts. Same recipe as the toast —
-        // EaseOutCubic in and EaseInCubic back out.
+        // through ten captures was ten hard cuts. EaseOutCubic brings in each
+        // preview, and EaseInCubic takes it back out.
         _motion?.Dispose();
         _motion = Motion.Run(Motion.EnterDurationMs, Motion.EaseOutCubic, ApplyEntrance);
     }
@@ -88,13 +88,8 @@ public sealed class FastQuickPreviewWindow : WF.Form
     {
         if (IsDisposed || !IsHandleCreated) return;
         _enterAmount = Math.Clamp(amount, 0d, 1d);
-        Opacity = _enterAmount;
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateWindowRegion();
+        if (Opacity != _enterAmount)
+            Opacity = _enterAmount;
     }
 
     protected override void OnFormClosing(WF.FormClosingEventArgs e)
@@ -151,17 +146,6 @@ public sealed class FastQuickPreviewWindow : WF.Form
             DrawFallback(e.Graphics, content);
         }
 
-        PopupChrome.DrawBorder(e.Graphics, ClientSize, S(14));
-    }
-
-    protected override WF.CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW, matching the Quick Access card
-            return cp;
-        }
     }
 
     private SD.Size CalculateSize()
@@ -208,14 +192,6 @@ public sealed class FastQuickPreviewWindow : WF.Form
         Location = new SD.Point(
             area.Left + Math.Max(0, (area.Width - Width) / 2),
             area.Top + Math.Max(0, (area.Height - Height) / 2));
-    }
-
-    private void UpdateWindowRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-
-        PopupChrome.ApplyRegion(this, S(14));
     }
 
     private void CloseOnce()
