@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Interop = System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -37,7 +37,7 @@ public partial class EditorWindow : Window
     private const double MaxZoom = 40.0;
 
     private const string SaveDialogFilter =
-        "PNG image|*.png|JPEG image|*.jpg|WebP image|*.webp|WinShot project|*.winshot";
+        "PNG image|*.png|JPEG image|*.jpg|WebP image|*.webp|WinShot project|*.winshot|Sanitized PNG (black out concealed pixels)|*.png";
 
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
@@ -185,7 +185,8 @@ public partial class EditorWindow : Window
     // Redaction defaults for the NEXT mark; a selected redaction carries its own. Survey's
     // separate Pixelate and Blur tools are two of these four styles.
     private RedactStyle _redactStyle = RedactStyle.Pixelate;
-    private int _redactStrength = Redaction.DefaultStrength;
+    private int _redactDegree = 12;
+    private bool _redactTextOnly;
     private int _activeRedactSeed;
     private readonly System.Diagnostics.Stopwatch _redactPreviewClock = new();
 

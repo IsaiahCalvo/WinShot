@@ -13,6 +13,36 @@ namespace WinShot.Editor;
 
 public static class BitmapEffects
 {
+    internal static unsafe void Pixelate(SD.Bitmap bitmap, SD.Rectangle region, int size)
+    {
+        var data = bitmap.LockBits(region, SD.Imaging.ImageLockMode.ReadWrite, SD.Imaging.PixelFormat.Format32bppRgb);
+        try
+        {
+            for (int y = 0; y < region.Height; y += size)
+            for (int x = 0; x < region.Width; x += size)
+            {
+                int h = Math.Min(size, region.Height - y), w = Math.Min(size, region.Width - x);
+                int b = 0, g = 0, r = 0;
+                for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                {
+                    byte* pixel = (byte*)data.Scan0 + (y + j) * data.Stride + (x + i) * 4;
+                    b += pixel[0]; g += pixel[1]; r += pixel[2];
+                }
+                int count = w * h;
+                for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                {
+                    byte* pixel = (byte*)data.Scan0 + (y + j) * data.Stride + (x + i) * 4;
+                    pixel[0] = (byte)(count == 1 ? 0 : b / count);
+                    pixel[1] = (byte)(count == 1 ? 0 : g / count);
+                    pixel[2] = (byte)(count == 1 ? 0 : r / count);
+                }
+            }
+        }
+        finally { bitmap.UnlockBits(data); }
+    }
+
     /// <summary>
     /// Pixelates a region of the bitmap in place using roughly cellSize-pixel blocks,
     /// where every mosaic cell additionally gets random brightness/channel jitter so

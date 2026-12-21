@@ -415,6 +415,9 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     Desktop desktop;
     ComPtr<ID3D11Device> gpu;
     ComPtr<ID3D11DeviceContext> context;
+    Result conceal;
+    std::array<ConcealMetrics, 2> concealText{};
+    std::array<unsigned, 4> concealRegion{};
     Result nativeDevice, duplication, overlay, crop, rotation, editor, ocr, recording, color, redactions, wgc, aspects;
     Result editorTools, composition, magnifierPrivacy, imageFiles, uri, history, gif, videoEdit;
     Result selectorGeometry, selectorActions, cardLayout, editorHandles, audioMix, cardVisual, editorVisual, hudVisual, settings, settingsVisual, historyVisual;
@@ -483,6 +486,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     ocr.Run([&] { requireDevice(); TestOcr(gpu.Get()); });
     color.Run(TestCaptureActions);
     aspects.Run(TestRecordingAspects);
+    conceal.Run([&] { requireDevice(); TestConceal(gpu.Get(),concealText,concealRegion); });
     redactions.Run([&] { requireDevice(); TestRedactions(gpu.Get()); });
     wgc.Run([&] {
         if (desktop.displays.empty()) Check(E_FAIL);
@@ -702,7 +706,17 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"OCR-002",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,2); }},
     };
     for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
-    fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n  \"checks\": {\n    ", monitorCount, CoreVersion());
+    fprintf(out, "{\n  \"monitor_count\": %u,\n  \"rust_core_abi\": %u,\n", monitorCount, CoreVersion());
+    fprintf(out, "  \"conceal_region_max_error\": [%u,%u,%u,%u],\n",
+        concealRegion[0], concealRegion[1], concealRegion[2], concealRegion[3]);
+    fprintf(out, "  \"conceal_text\": [");
+    for (size_t i=0; i<concealText.size(); ++i) {
+        const auto& m=concealText[i];
+        fprintf(out, "%s{\"words\":%u,\"outside_unchanged\":%u,\"blur_changed\":%u,\"pixelate_changed\":%u,"
+            "\"light_edges\":%u,\"strong_edges\":%u,\"erase_max_error\":%u}", i ? "," : "",
+            m.words,m.unchanged,m.blurred,m.pixelated,m.lightEdges,m.strongEdges,m.eraseError);
+    }
+    fprintf(out, "],\n  \"checks\": {\n    ");
     nativeDevice.Print(out, "hardware_d3d11");
     fprintf(out, ",\n    "); crop.Print(out, "negative_origin_crop_hex_and_png");
     fprintf(out, ",\n    "); rotation.Print(out, "synthetic_gpu_portrait_rotation");
@@ -712,6 +726,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     fprintf(out, ",\n    "); ocr.Print(out, "ocr_horizontal_and_rotated_fixture");
     fprintf(out, ",\n    "); recording.Print(out, "mf_hardware_h264_aac_4k60");
     fprintf(out, ",\n    "); color.Print(out, "native_four_format_color_picker");
+    fprintf(out, ",\n    "); conceal.Print(out, "winrt_text_conceal_and_background_erase");
     fprintf(out, ",\n    "); redactions.Print(out, "flattened_redaction_pixels_and_png_chunks");
     fprintf(out, ",\n    "); wgc.Print(out, "wgc_monitor_gpu_frame");
     fprintf(out, ",\n    "); aspects.Print(out, "recording_13_aspects_and_freeform");
@@ -787,7 +802,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||
         FAILED(editor.error) || FAILED(ocr.error) || FAILED(recording.error) ||
-        FAILED(color.error) || FAILED(redactions.error) || FAILED(wgc.error) || FAILED(aspects.error) ||
+        FAILED(color.error) || FAILED(conceal.error) || FAILED(redactions.error) || FAILED(wgc.error) || FAILED(aspects.error) ||
         FAILED(editorTools.error) || FAILED(composition.error) || FAILED(magnifierPrivacy.error) ||
         FAILED(imageFiles.error) || FAILED(uri.error) || FAILED(history.error) || FAILED(historyPersistence.error) || FAILED(gif.error) ||
         FAILED(videoEdit.error) || FAILED(selectorGeometry.error) || FAILED(selectorActions.error) ||

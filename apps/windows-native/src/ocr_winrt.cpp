@@ -7,6 +7,7 @@
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <algorithm>
+#include <cmath>
 #include <cwctype>
 #include <shellapi.h>
 #include "rust_core.hpp"
@@ -15,6 +16,43 @@ namespace ws {
 namespace {
 using namespace winrt::Windows::Media::Ocr;
 using namespace winrt::Windows::Graphics::Imaging;
+}
+std::vector<RECT> ConcealWordBoxes(const Image& crop) {
+    auto engine = OcrEngine::TryCreateFromUserProfileLanguages();
+    if (!engine) {
+        const auto languages = OcrEngine::AvailableRecognizerLanguages();
+        if (!languages.Size()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+        engine = OcrEngine::TryCreateFromLanguage(languages.GetAt(0));
+    }
+    if (!engine) Check(E_FAIL);
+    if (!crop.width || !crop.height) return {};
+    const double fit = std::min(1.0, OcrEngine::MaxImageDimension() / double(std::max(crop.width, crop.height)));
+    const UINT w = std::max(1u, UINT(std::lround(crop.width * fit)));
+    const UINT h = std::max(1u, UINT(std::lround(crop.height * fit)));
+    std::vector<BYTE> fitted;
+    if (fit < 1) {
+        fitted.resize(size_t(w) * h * 4);
+        for (UINT y = 0; y < h; ++y) for (UINT x = 0; x < w; ++x)
+            std::copy_n(crop.pixels.data() + (size_t(y) * crop.height / h * crop.width + size_t(x) * crop.width / w) * 4,
+                4, fitted.data() + (size_t(y) * w + x) * 4);
+    }
+    winrt::Windows::Storage::Streams::DataWriter writer;
+    writer.WriteBytes(fitted.empty() ? crop.pixels : fitted);
+    const auto bitmap = SoftwareBitmap::CreateCopyFromBuffer(writer.DetachBuffer(), BitmapPixelFormat::Bgra8,
+        int(w), int(h), BitmapAlphaMode::Ignore);
+    const auto result = engine.RecognizeAsync(bitmap).get();
+    const double sx = crop.width / double(w), sy = crop.height / double(h);
+    std::vector<RECT> boxes;
+    for (const auto& line : result.Lines()) for (const auto& word : line.Words()) {
+        const auto bounds = word.BoundingRect();
+        const LONG pad = std::clamp(LONG(std::ceil(.12 * bounds.Height * sy)), 1L, 4L);
+        RECT box{std::max(0L, LONG(std::floor(bounds.X * sx)) - pad),
+            std::max(0L, LONG(std::floor(bounds.Y * sy)) - pad),
+            std::min(LONG(crop.width), LONG(std::ceil((bounds.X + bounds.Width) * sx)) + pad),
+            std::min(LONG(crop.height), LONG(std::ceil((bounds.Y + bounds.Height) * sy)) + pad)};
+        if (!IsRectEmpty(&box)) boxes.push_back(box);
+    }
+    return boxes;
 }
 bool CheckOcr() { return OcrEngine::AvailableRecognizerLanguages().Size() > 0; }
 std::vector<std::wstring> OcrLanguages() {

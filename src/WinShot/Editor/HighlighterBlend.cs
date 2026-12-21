@@ -45,7 +45,7 @@ internal static class HighlighterBlend
         FrameworkElement canvasHost, UIElement screenshot, Canvas annotations, Rect region,
         Rect? source = null, IReadOnlyList<BitmapSource>? sourceTiles = null)
     {
-        var children = annotations.Children.Cast<UIElement>().ToList();
+        var children = annotations.Children.Cast<UIElement>().OrderBy(Panel.GetZIndex).ToList();
         bool anyHighlighter = children.Any(IsHighlighter);
         if (!anyHighlighter && sourceTiles is null)
             return BitmapEffects.RenderVisual(canvasHost, region, source);

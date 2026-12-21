@@ -54,20 +54,26 @@ internal static class AnnotationFactory
     /// </summary>
     public static void PaintRedaction(
         Rectangle target, SD.Bitmap? source, Rect bounds,
-        RedactStyle style, int strength, int seed)
+        RedactStyle style, int strength, int seed) =>
+        PaintRedaction(target, source, bounds, AnnotationData.ForRedaction(bounds, style, strength, seed));
+
+    internal static SD.Rectangle PixelBounds(Rect bounds) => new(
+        (int)Math.Round(bounds.X), (int)Math.Round(bounds.Y),
+        (int)Math.Round(bounds.Width), (int)Math.Round(bounds.Height));
+
+    public static void PaintRedaction(
+        Rectangle target, SD.Bitmap? source, Rect bounds, AnnotationData mark,
+        IReadOnlyList<SD.Rectangle>? eraseMasks = null, IReadOnlyList<SD.Rectangle>? opaqueMasks = null)
     {
         target.Width = Math.Max(1, bounds.Width);
         target.Height = Math.Max(1, bounds.Height);
 
         SD.Bitmap? effected = null;
-        if (source is not null && style != RedactStyle.BlackOut)
+        if (source is not null)
         {
-            var region = new SD.Rectangle(
-                (int)Math.Round(bounds.X), (int)Math.Round(bounds.Y),
-                (int)Math.Round(bounds.Width), (int)Math.Round(bounds.Height));
             try
             {
-                effected = Redaction.Render(source, region, style, strength, seed);
+                effected = Redaction.Render(source, PixelBounds(bounds), mark, eraseMasks, opaqueMasks);
             }
             catch (Exception ex)
             {

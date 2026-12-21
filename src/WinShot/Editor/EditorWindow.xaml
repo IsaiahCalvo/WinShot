@@ -1,4 +1,4 @@
-﻿<Window x:Class="WinShot.Editor.EditorWindow"
+<Window x:Class="WinShot.Editor.EditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WinShot Editor" Background="{StaticResource WindowBgBrush}"
@@ -1213,18 +1213,20 @@
                                                         <ComboBox x:Name="RedactStyleBox" Style="{StaticResource SurveyDropdown}" Tag="HIDE WITH" SelectedIndex="0"
                                                                   SelectionChanged="OnRedactStyleChanged" MinWidth="120" Padding="8,0,21,2.4"
                                                                   ToolTip="Redaction style" AutomationProperties.Name="Redaction style"
-                                                                  AutomationProperties.HelpText="Choose pixelate, blur (secure), blur (smooth) or black out. The style can be changed after the mark is drawn.">
+                                                                  AutomationProperties.HelpText="Choose an effect. You can change it after drawing the mark.">
                                                             <ComboBoxItem Content="Pixelate" Tag="Pixelate"/>
                                                             <ComboBoxItem Content="Blur (secure)" Tag="BlurSecure"/>
-                                                            <ComboBoxItem Content="Blur (smooth)" Tag="BlurSmooth"
+                                                            <ComboBoxItem Content="Blur" Tag="BlurSmooth"
                                                                           ToolTip="Visual effect. Choose Black out to remove sensitive pixels from export."/>
-                                                            <ComboBoxItem Content="Black out" Tag="BlackOut"/>
+                                                            <ComboBoxItem Content="Blackout" Tag="BlackOut"/>
+                                                            <ComboBoxItem Content="Erase" Tag="Erase"/>
                                                         </ComboBox>
                                                         <!-- Text only belongs to the STYLE, not the strength: "black out only the words"
                                                              is one of the four things this row exists for, and living inside the strength
                                                              group made it vanish for the one style that has no strength. -->
                                                         <CheckBox x:Name="RedactTextOnlyCheck" Style="{StaticResource DarkCheckBox}"
                                                                   Content="Text only" ContentTemplate="{StaticResource SettingsCheckLabel}"
+                                                                  Checked="OnConcealTextOnlyChanged" Unchecked="OnConcealTextOnlyChanged"
                                                                   Margin="12,0,0,0" VerticalAlignment="Center"
                                                                   ToolTip="Cover only the words in the region, leaving pictures visible"
                                                                   AutomationProperties.Name="Redact text only"
@@ -1235,12 +1237,13 @@
                                                          or weaker black rectangle. -->
                                                     <StackPanel x:Name="RedactStrengthPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,8,0">
                                                         <Slider x:Name="RedactStrengthSlider" Style="{StaticResource DarkSlider}" Width="110"
-                                                                Minimum="1" Maximum="100" Value="45" SmallChange="1" LargeChange="10"
+                                                                Minimum="0" Maximum="7" Value="2" SmallChange="1" LargeChange="1"
+                                                                TickFrequency="1" IsSnapToTickEnabled="True"
                                                                 ValueChanged="OnRedactStrengthChanged" PreviewMouseUp="OnRedactStrengthReleased"
                                                                 LostMouseCapture="OnRedactStrengthReleased" KeyUp="OnRedactStrengthReleased"
                                                                 ToolTip="Redaction strength" AutomationProperties.Name="Redaction strength"
                                                                 AutomationProperties.HelpText="How coarse the mosaic or how wide the blur is."/>
-                                                        <TextBlock x:Name="RedactStrengthValue" Text="45" Style="{StaticResource ValueLabel}" MinWidth="28"
+                                                        <TextBlock x:Name="RedactStrengthValue" Text="12 px" Style="{StaticResource ValueLabel}" MinWidth="38"
                                                                    TextAlignment="Right" Margin="6,0,0,0" VerticalAlignment="Center"/>
                                                     </StackPanel>
 

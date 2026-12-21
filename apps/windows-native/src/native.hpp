@@ -31,6 +31,7 @@ struct Image {
     UINT width{}, height{};
     std::vector<std::uint8_t> pixels;
 };
+std::vector<RECT> ConcealWordBoxes(const Image& crop);
 HICON AppIcon(int width, int height);
 void SetAppWindowIcons(HWND window);
 Image AppIconPixels(unsigned size);
@@ -170,6 +171,10 @@ void TestCardPlacement(PCWSTR base, bool scale);
 void TestCardDismiss(PCWSTR base, bool varyingDelay);
 void RenderVisualProof(const wchar_t* directory, bool settingsOnly=false);
 void TestRedactions(ID3D11Device* device);
+struct ConcealMetrics {
+    unsigned words{}, unchanged{}, blurred{}, pixelated{}, lightEdges{}, strongEdges{}, eraseError{};
+};
+void TestConceal(ID3D11Device* device, std::array<ConcealMetrics, 2>& text, std::array<unsigned, 4>& region);
 double TestEditor(ID3D11Device* device);
 struct EncodeResult {
     double fps{}, cpuPercent{}, fixtureMs{}, fixtureCpuMs{}, frameSubmitMs{}, audioSubmitMs{}, finalizeMs{};

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -947,10 +947,6 @@ public partial class EditorWindow : Window
         Color.FromArgb((byte)Math.Clamp(Math.Round(c.A * opacity), 0, 255), c.R, c.G, c.B);
 
     // --------------------------------------------------- redaction / magnifier strength
-    // Survey's three-step LIGHT/MEDIUM/STRONG combo is gone: the redaction is one mark with
-    // a continuous strength, and the strength belongs to THAT mark, so changing it restyles
-    // the selected redaction as one undo entry rather than only setting a default.
-
     private void OnRedactStyleChanged(object sender, SelectionChangedEventArgs e)
     {
         // A ComboBox raises SelectionChanged from its own EndInit, which happens DURING
@@ -966,7 +962,7 @@ public partial class EditorWindow : Window
     private RedactStyle? SelectedRedactStyle() =>
         _selected is FrameworkElement fe && fe.Tag is AnnotationData meta &&
         meta.Type == AnnotationData.TypeRedact
-            ? Redaction.Parse(meta.Style)
+            ? Redaction.Mode(meta)
             : null;
 
     /// <summary>
@@ -976,53 +972,70 @@ public partial class EditorWindow : Window
     /// </summary>
     private void ApplyRedactStyle(RedactStyle style)
     {
-        RestyleSelectedRedaction(style, strength: null, push: true);
+        CommitRedactStrengthGesture();
         _redactStyle = style;
+        if (style == RedactStyle.BlackOut) _redactTextOnly = false;
+        ChangeConcealSelection(mark =>
+        {
+            bool only = style != RedactStyle.BlackOut && mark.TextOnly == true;
+            Redaction.SetMode(mark, style, only);
+            if (style == RedactStyle.Pixelate) mark.PixelateSize ??= _redactDegree;
+            if (style is RedactStyle.BlurSmooth or RedactStyle.BlurSecure) mark.BlurRadius ??= _redactDegree;
+        });
         UpdateContextPanels();
     }
 
-    /// <summary>Pulls the selected redaction's own style and strength into the row.</summary>
+    private void OnConcealTextOnlyChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || _syncingContext) return;
+        CommitRedactStrengthGesture();
+        _redactTextOnly = RedactTextOnlyCheck.IsChecked == true;
+        ChangeConcealSelection(mark =>
+        {
+            Redaction.SetMode(mark, Redaction.Mode(mark), _redactTextOnly);
+            mark.TextRects = null;
+        });
+    }
+
     private void SyncRedactControls()
     {
-        RedactStyle style = SelectedRedactStyle() ?? _redactStyle;
-        int strength = _selected is FrameworkElement fe && fe.Tag is AnnotationData meta &&
-            meta.Type == AnnotationData.TypeRedact
-                ? Redaction.ClampStrength(meta.Strength ?? Redaction.DefaultStrength)
-                : _redactStrength;
-
+        var mark = (_selected as FrameworkElement)?.Tag as AnnotationData;
+        if (mark?.Type != AnnotationData.TypeRedact) mark = null;
+        var style = mark is null ? _redactStyle : Redaction.Mode(mark);
+        int degree = mark is null ? _redactDegree : Redaction.Degree(mark);
         bool wasSyncing = _syncingContext;
         _syncingContext = true;
         try
         {
             SelectComboByTag(RedactStyleBox, style.ToString());
-            if (RedactStrengthSlider is not null) RedactStrengthSlider.Value = strength;
-            if (RedactStrengthValue is not null)
-                RedactStrengthValue.Text = strength.ToString(CultureInfo.InvariantCulture);
+            RedactTextOnlyCheck.IsEnabled = style != RedactStyle.BlackOut;
+            RedactTextOnlyCheck.IsChecked = mark is null ? _redactTextOnly : mark.TextOnly == true;
+            RedactStrengthSlider.Value = Enumerable.Range(0, Redaction.Degrees.Length)
+                .MinBy(i => Math.Abs(Redaction.Degrees[i] - degree));
+            RedactStrengthValue.Text = $"{degree} px";
         }
         finally { _syncingContext = wasSyncing; }
     }
 
     private void OnRedactStrengthChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        int value = Redaction.ClampStrength((int)Math.Round(e.NewValue));
-        if (RedactStrengthValue is not null)
-            RedactStrengthValue.Text = value.ToString(CultureInfo.InvariantCulture);
         if (!IsLoaded || _syncingContext) return;
-        _redactStrength = value;
-
-        // Live preview on the selection, with ONE undo entry for the whole drag: the
-        // "before" is captured at the first tick and committed when the slider is let go.
-        if (_selected is FrameworkElement fe && fe.Tag is AnnotationData meta &&
-            meta.Type == AnnotationData.TypeRedact)
+        int degree = Redaction.Degrees[(int)Math.Round(e.NewValue)];
+        RedactStrengthValue.Text = $"{degree} px";
+        _redactDegree = degree;
+        if (SelectedIsLocked || _selected is not FrameworkElement fe ||
+            fe.Tag is not AnnotationData { Type: AnnotationData.TypeRedact } mark) return;
+        if (_redactStrengthBefore is null || !ReferenceEquals(_redactStrengthElement, fe))
         {
-            if (_redactStrengthBefore is null || !ReferenceEquals(_redactStrengthElement, _selected))
-            {
-                CommitRedactStrengthGesture();
-                _redactStrengthBefore = meta.Clone();
-                _redactStrengthElement = _selected;
-            }
-            RestyleSelectedRedaction(style: null, strength: value, push: false);
+            CommitRedactStrengthGesture();
+            _redactStrengthBefore = mark.Clone();
+            _redactStrengthElement = fe;
         }
+        var after = mark.Clone();
+        if (Redaction.Mode(after) == RedactStyle.Pixelate) after.PixelateSize = degree;
+        else after.BlurRadius = degree;
+        fe.Tag = after;
+        RefreshRedaction(fe);
     }
 
     private void OnRedactStrengthReleased(object sender, RoutedEventArgs e) => CommitRedactStrengthGesture();
@@ -1039,7 +1052,8 @@ public partial class EditorWindow : Window
         UIElement el = _redactStrengthElement;
         _redactStrengthBefore = null;
         _redactStrengthElement = null;
-        if (before.Strength == after.Strength) return;
+        if (before.BlurRadius == after.BlurRadius && before.PixelateSize == after.PixelateSize &&
+            before.Effect == after.Effect) return;
 
         Push(new EditorAction(
             undo: () => { fe.Tag = before; RefreshRedaction(el); },

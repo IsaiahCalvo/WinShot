@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using WinShot.Core;
@@ -191,91 +191,4 @@ public partial class EditorWindow : Window
     /// <summary>An OCR pass is in flight; the button is disabled and a second click is dropped.</summary>
     private bool _ocrRunning;
 
-    /// <summary>
-    /// "Text only": covers each WORD the OCR engine finds inside the dragged region and
-    /// leaves photos and graphics visible. Every box becomes an ordinary redaction object,
-    /// so each one can still be moved, restyled or deleted afterwards — and the whole set is
-    /// one undo step, because "hide the text here" was one gesture.
-    /// </summary>
-    private const int MaxTextOnlyBoxes = 250;
-
-    private async Task RedactTextInRegionAsync(Rect area)
-    {
-        SD.Rectangle region = ToPixelRect(area);
-        if (region.Width < 4 || region.Height < 4) return;
-
-        IReadOnlyList<SD.Rectangle> boxes;
-        try
-        {
-            using SD.Bitmap crop = CaptureService.Crop(_source, region);
-            boxes = await OcrService.ExtractWordBoxesAsync(crop);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Text-only redaction failed to read the region", ex);
-            App.Toast("Redact text", "WinShot could not read that area.", severity: ToastSeverity.Error);
-            return;
-        }
-        if (_closed) return;
-
-        if (boxes.Count == 0)
-        {
-            // An empty result and a missing language pack look identical from here, and
-            // "no text found" sends the user hunting for text that was never readable.
-            bool havePack = OcrService.HasLanguagePack();
-            // A missing pack is a failure that names its own fix, and Error is what buys the
-            // 4.5 s dwell — the same sentence is already Error on the tray and OCR paths.
-            App.Toast("Redact text", havePack
-                    ? "No text found in that area."
-                    : "No OCR language pack is installed. Add one in Settings > Time & language.",
-                severity: havePack ? ToastSeverity.Info : ToastSeverity.Error, holdLong: true);
-            return;
-        }
-
-        if (boxes.Count > MaxTextOnlyBoxes)
-        {
-            // Every box is a live redaction: its own GDI render now, and another one each
-            // time the picture is cropped, rotated or resized. A full page of text is ~800
-            // of them on the UI thread, which is where a nice feature becomes a freeze.
-            // Two clauses, and the second one is the way out — so it has to survive the
-            // toast's three-row box whole. The original was 108 characters and landed ON the
-            // clamp, i.e. one word from having the instruction ellipsed away.
-            App.Toast("Redact text",
-                $"That area has over {MaxTextOnlyBoxes} words. Redact a smaller piece, or turn Text only off.",
-                holdLong: true);
-            return;
-        }
-
-        var added = new List<UIElement>();
-        foreach (SD.Rectangle box in boxes)
-        {
-            // The engine's boxes hug the glyphs; a couple of pixels of margin stops a
-            // descender or an antialiased edge peeking out from under the mark.
-            var padded = SD.Rectangle.Inflate(box, 2, 2);
-            var bounds = new Rect(
-                region.X + padded.X, region.Y + padded.Y,
-                Math.Max(1, padded.Width), Math.Max(1, padded.Height));
-
-            int seed = ToolRandom.Next();
-            var mark = new System.Windows.Shapes.Rectangle();
-            Canvas.SetLeft(mark, bounds.X);
-            Canvas.SetTop(mark, bounds.Y);
-            AnnotationFactory.PaintRedaction(mark, _source, bounds, _redactStyle, _redactStrength, seed);
-            mark.Tag = AnnotationData.ForRedaction(bounds, _redactStyle, _redactStrength, seed);
-            AnnotationCanvas.Children.Add(mark);
-            added.Add(mark);
-        }
-
-        Push(new EditorAction(
-            undo: () =>
-            {
-                foreach (UIElement el in added) AnnotationCanvas.Children.Remove(el);
-            },
-            redo: () =>
-            {
-                foreach (UIElement el in added)
-                    if (!AnnotationCanvas.Children.Contains(el))
-                        AnnotationCanvas.Children.Add(el);
-            }), apply: false);
-    }
 }

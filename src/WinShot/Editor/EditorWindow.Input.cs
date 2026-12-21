@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -614,17 +614,10 @@ public partial class EditorWindow : Window
                     AnnotationCanvas.Children.Remove(mark);
                     return;
                 }
-                if (RedactTextOnlyCheck.IsChecked == true)
-                {
-                    // The dragged rectangle was only ever the SEARCH area: what lands is one
-                    // mark per word, so photos and graphics inside it stay visible.
-                    AnnotationCanvas.Children.Remove(mark);
-                    RunEditorAction(() => RedactTextInRegionAsync(area));
-                    return;
-                }
                 UpdateRedactionPreview(mark, area, force: true);
-                mark.Tag = AnnotationData.ForRedaction(area, _redactStyle, _redactStrength, _activeRedactSeed);
+                mark.Tag = CreateConcealMark(area);
                 PushAddElement(mark);
+                RefreshRedaction(mark);
                 return;
             }
             case EditorTool.Spotlight:

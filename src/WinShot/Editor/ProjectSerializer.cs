@@ -248,6 +248,12 @@ internal sealed class AnnotationData
     /// </summary>
     public bool? Locked { get; set; }
 
+    public string? Effect { get; set; }
+    public int? BlurRadius { get; set; }
+    public int? PixelateSize { get; set; }
+    public bool? TextOnly { get; set; }
+    public int[][]? TextRects { get; set; }
+
     public AnnotationData Clone() => (AnnotationData)MemberwiseClone();
 
     // ------------------------------ factory helpers used at commit time
@@ -465,6 +471,24 @@ internal static class ProjectSerializer
         WriteIndented = true,
     };
 
+    private static AnnotationData NormalizeConceal(AnnotationData annotation)
+    {
+        if (annotation.Type != AnnotationData.TypeRedact) return annotation;
+        var mark = annotation.Clone();
+        if (mark.BlurRadius is int radius) mark.BlurRadius = Math.Clamp(radius, 1, 64);
+        if (mark.PixelateSize is int size) mark.PixelateSize = Math.Clamp(size, 2, 64);
+        if (Redaction.Mode(mark) == RedactStyle.Erase || mark.TextOnly == true)
+            Redaction.SetMode(mark, Redaction.Mode(mark), mark.TextOnly == true);
+        if (mark.TextOnly == true && mark.TextRects is not null && mark.Rect is { Length: >= 4 } rect)
+        {
+            var local = new SD.Rectangle(0, 0, (int)Math.Clamp(Math.Round(rect[2]), 0, int.MaxValue),
+                (int)Math.Clamp(Math.Round(rect[3]), 0, int.MaxValue));
+            mark.TextRects = Redaction.Masks(mark, local)
+                .Select(r => new[] { r.X, r.Y, r.Width, r.Height }).ToArray();
+        }
+        return mark;
+    }
+
     /// <summary>Writes a project file, replacing any existing file at <paramref name="path"/>.</summary>
     public static void Save(string path, SD.Bitmap source, ProjectDocument doc, IReadOnlyList<BitmapSource> images)
     {
@@ -488,7 +512,11 @@ internal static class ProjectSerializer
         var jsonEntry = zip.CreateEntry("annotations.json", CompressionLevel.Optimal);
         using (var es = jsonEntry.Open())
         {
-            byte[] json = JsonSerializer.SerializeToUtf8Bytes(doc, JsonOptions);
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(new ProjectDocument
+            {
+                Version = doc.Version,
+                Annotations = doc.Annotations.Select(NormalizeConceal).ToList(),
+            }, JsonOptions);
             es.Write(json, 0, json.Length);
         }
 
@@ -531,6 +559,7 @@ internal static class ProjectSerializer
                     ?? throw new InvalidDataException("annotations.json is empty.");
             if (doc.Version != 1)
                 throw new InvalidDataException($"Unsupported project version {doc.Version}.");
+            doc.Annotations = doc.Annotations.Select(NormalizeConceal).ToList();
 
             int maxIndex = doc.Annotations
                 .Where(a => a.ImageIndex is not null)
@@ -571,7 +600,6 @@ internal static class ProjectSerializer
     {
         // Schema v1 wrote the dash as its own field; Survey's LineStyle is a superset of it.
         AnnotationData.MigrateLegacyDash(a);
-        int seed = a.Seed ?? 0;
         switch (a.Type)
         {
             case AnnotationData.TypeRedact:
@@ -579,8 +607,7 @@ internal static class ProjectSerializer
                 var bounds = RequireRect(a);
                 var redaction = new Shapes.Rectangle { Width = bounds.Width, Height = bounds.Height };
                 SetPos(redaction, bounds.TopLeft);
-                AnnotationFactory.PaintRedaction(redaction, source, bounds, Redaction.Parse(a.Style),
-                    a.Strength ?? Redaction.DefaultStrength, seed);
+                AnnotationFactory.PaintRedaction(redaction, source, bounds, a);
                 return redaction;
             }
             case AnnotationData.TypeMagnifier:

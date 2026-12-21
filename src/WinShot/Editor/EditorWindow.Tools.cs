@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -1504,7 +1504,7 @@ public partial class EditorWindow : Window
         var mark = new System.Windows.Shapes.Rectangle();
         Canvas.SetLeft(mark, bounds.X);
         Canvas.SetTop(mark, bounds.Y);
-        AnnotationFactory.PaintRedaction(mark, _source, bounds, _redactStyle, _redactStrength, _activeRedactSeed);
+        AnnotationFactory.PaintRedaction(mark, _source, bounds, CreateConcealMark(bounds));
         _redactPreviewClock.Restart();
         return mark;
     }
@@ -1558,7 +1558,7 @@ public partial class EditorWindow : Window
         mark.Height = Math.Max(1, bounds.Height);
         if (!force && !RedactPreviewDue()) return;
         PaintPixelBackedMark(() => AnnotationFactory.PaintRedaction(
-            mark, _source, bounds, _redactStyle, _redactStrength, _activeRedactSeed));
+            mark, _source, bounds, CreateConcealMark(bounds)));
     }
 
     /// <summary>
@@ -1653,9 +1653,11 @@ public partial class EditorWindow : Window
         switch (meta.Type)
         {
             case AnnotationData.TypeRedact:
-                PaintPixelBackedMark(() => AnnotationFactory.PaintRedaction(
-                    mark, _source, RedactionBounds(mark, meta),
-                    Redaction.Parse(meta.Style), meta.Strength ?? Redaction.DefaultStrength, meta.Seed ?? 0));
+                var bounds = RedactionBounds(mark, meta);
+                if (meta.TextOnly == true) QueueConcealOcr(mark, meta, AnnotationFactory.PixelBounds(bounds));
+                PaintPixelBackedMark(() => AnnotationFactory.PaintRedaction(mark, _source, bounds, meta,
+                    Redaction.Mode(meta) == RedactStyle.Erase ? CollectConcealMasks(RedactStyle.Erase) : null,
+                    CollectConcealMasks(RedactStyle.BlackOut)));
                 break;
             case AnnotationData.TypeMagnifier:
                 PaintPixelBackedMark(() => AnnotationFactory.PaintMagnifier(
@@ -1764,7 +1766,7 @@ public partial class EditorWindow : Window
 
         var before = meta.Clone();
         var after = meta.Clone();
-        if (style is RedactStyle s) after.Style = s.ToString();
+        if (style is RedactStyle s) Redaction.SetMode(after, s, meta.TextOnly == true);
         if (strength is int v) after.Strength = Redaction.ClampStrength(v);
         if (before.Style == after.Style && before.Strength == after.Strength)
             return true;

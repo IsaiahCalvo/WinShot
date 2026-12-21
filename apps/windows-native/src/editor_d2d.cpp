@@ -1,6 +1,7 @@
 #include <unknwn.h>
 #include <initguid.h>
 #include "chrome.hpp"
+#include "background_fill.hpp"
 #include "rust_core.hpp"
 #include "settings.hpp"
 #include "resource.h"
@@ -9,6 +10,9 @@
 #include <commdlg.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <atomic>
+#include <thread>
+#include <roapi.h>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -24,11 +28,11 @@ namespace ws {
 namespace {
 enum Tool { SelectTool, Pan, Pen, Highlighter, Rectangle, Ellipse, Line, Arrow, Cloud, Text,
     Callout, Step, Blur, Pixelate, Opaque, Crop, Polygon, Polyline, Eraser, PartialEraser,
-    Letter, Spotlight, Magnifier, ImageLayer };
+    Letter, Spotlight, Magnifier, ImageLayer, EraseRegion, BlurText, EraseText };
 constexpr const wchar_t* ToolNames[]{L"Select", L"Pan", L"Pen", L"Highlighter", L"Rectangle", L"Ellipse",
     L"Line", L"Bendable Arrow", L"Revision Cloud", L"Text", L"Callout", L"Numbered Steps",
-    L"Redact Blur", L"Redact Pixelate", L"Redact Blackout", L"Crop", L"Polygon", L"Polyline",
-    L"Eraser", L"Partial Eraser", L"Letter Counter", L"Spotlight", L"Magnifier", L"Image Layer..."};
+    L"Blur", L"Pixelate", L"Blackout", L"Crop", L"Polygon", L"Polyline",
+    L"Eraser", L"Partial Eraser", L"Letter Counter", L"Spotlight", L"Magnifier", L"Image Layer...", L"Erase", L"Blur Text", L"Erase Text"};
 constexpr float ToolbarHeight = 53, CanvasTop = ToolbarHeight + 6, RailWidth = 48, FooterHeight = 42;
 using ui::Icon;
 struct Chip { UINT id; Icon icon; D2D1_RECT_F box; bool selected{}, enabled{true}; };
@@ -42,13 +46,13 @@ constexpr Tool SelectTools[]{SelectTool};
 constexpr Tool DrawTools[]{Pen, Highlighter, Eraser, PartialEraser};
 constexpr Tool ShapeTools[]{Rectangle, Ellipse, Polygon, Cloud, Polyline, Line, Arrow, Step, Letter};
 constexpr Tool TextTools[]{Text, Callout};
-constexpr Tool EffectTools[]{Opaque, Blur, Pixelate, Spotlight, Magnifier};
+constexpr Tool EffectTools[]{Blur, BlurText, Pixelate, Opaque, EraseRegion, EraseText, Spotlight, Magnifier};
 constexpr Tool ImageTools[]{ImageLayer};
 constexpr std::span<const Tool> GroupTools[]{SelectTools, DrawTools, ShapeTools, TextTools, EffectTools, ImageTools};
 constexpr Icon ToolIcons[]{Icon::SelectBox, Icon::Pan, Icon::Pen, Icon::Highlighter, Icon::Rect, Icon::Ellipse,
     Icon::Line, Icon::Arrow, Icon::ShapeCloud, Icon::TextBox, Icon::Callout, Icon::Counter, Icon::Pixelate,
     Icon::Pixelate, Icon::Pixelate, Icon::Crop, Icon::Polygon, Icon::Polyline, Icon::Eraser, Icon::Eraser,
-    Icon::Counter, Icon::Spotlight, Icon::Magnifier, Icon::AddImage};
+    Icon::Counter, Icon::Spotlight, Icon::Magnifier, Icon::AddImage, Icon::Eraser, Icon::TextSelect, Icon::Eraser};
 int GroupFor(Tool tool) {
     for (int i = 0; i < int(std::size(GroupTools)); ++i)
         if (std::find(GroupTools[i].begin(), GroupTools[i].end(), tool) != GroupTools[i].end()) return i;
@@ -91,6 +95,16 @@ D2D1_RECT_F Box(D2D1_POINT_2F a, D2D1_POINT_2F b) {
 }
 D2D1_POINT_2F Center(D2D1_RECT_F r) { return {(r.left + r.right) / 2, (r.top + r.bottom) / 2}; }
 D2D1_POINT_2F Mid(D2D1_POINT_2F a, D2D1_POINT_2F b) { return {(a.x+b.x)/2, (a.y+b.y)/2}; }
+constexpr std::array ConcealDegrees{4, 8, 12, 16, 25, 32, 48, 64};
+constexpr UINT ConcealTimer = 4;
+constexpr UINT ConcealModeBase = 430, ConcealTextToggle = 460;
+struct WordRead {
+    const Image* source{};
+    RECT region{};
+    std::atomic<int> status{}; // 0 pending, 1 complete, -1 unavailable
+    std::vector<RECT> boxes;
+};
+
 struct Mark {
     Tool tool{};
     std::vector<D2D1_POINT_2F> points;
@@ -103,6 +117,9 @@ struct Mark {
     std::shared_ptr<Image> layer;
     bool locked{};
     unsigned group{};
+    bool textOnly{};
+    int strength{45}, seed{};
+    std::shared_ptr<WordRead> words;
     D2D1_RECT_F Bounds() const {
         auto bounds = Box(points.front(), points.back());
         for (auto point : points) {
@@ -130,7 +147,29 @@ struct Document {
     ComPtr<ID2D1Bitmap1> croppedBitmap;
 };
 
-bool IsRedaction(const Mark& mark) { return mark.tool == Opaque || mark.tool == Blur || mark.tool == Pixelate; }
+bool IsRedaction(Tool tool) {
+    return tool == Opaque || tool == Blur || tool == Pixelate || tool == EraseRegion || tool == BlurText || tool == EraseText;
+}
+bool IsRedaction(const Mark& mark) { return IsRedaction(mark.tool); }
+bool TextOnly(const Mark& mark) { return mark.textOnly || mark.tool == BlurText || mark.tool == EraseText; }
+bool Erases(Tool tool) { return tool == EraseRegion || tool == EraseText; }
+bool HasDegree(Tool tool) { return tool == Blur || tool == BlurText || tool == Pixelate; }
+bool SameRect(RECT a, RECT b) { return EqualRect(&a, &b) != FALSE; }
+RECT UnclippedBounds(const Mark& mark) {
+    const auto box = mark.Bounds();
+    const LONG x = std::lround(box.left), y = std::lround(box.top);
+    return {x, y, x + std::lround(box.right - box.left), y + std::lround(box.bottom - box.top)};
+}
+bool WordsMatch(const Mark& mark, const Image& source) {
+    return mark.words && mark.words->source == &source && SameRect(mark.words->region, UnclippedBounds(mark));
+}
+std::vector<RECT> ConcealMasks(const Mark& mark, const Image& source) {
+    const RECT region = UnclippedBounds(mark);
+    if (!TextOnly(mark) || !WordsMatch(mark, source) || mark.words->status.load() != 1) return {region};
+    auto boxes = mark.words->boxes;
+    for (auto& box : boxes) OffsetRect(&box, region.left, region.top);
+    return boxes;
+}
 bool IsPath(Tool tool) { return tool == Polygon || tool == Polyline; }
 bool IsInk(Tool tool) { return tool == Pen || tool == Highlighter; }
 bool Hit(D2D1_RECT_F r, D2D1_POINT_2F p, float margin) {
@@ -221,19 +260,12 @@ bool EraseAt(Document& doc, D2D1_POINT_2F point, float radius, bool partial) {
     return changed;
 }
 
-RECT PixelBounds(const Mark& mark, const Image& image, float x, float y) {
-    const auto box = mark.Bounds();
-    return {std::clamp(LONG(std::floor(box.left - x)), 0L, LONG(image.width)),
-        std::clamp(LONG(std::floor(box.top - y)), 0L, LONG(image.height)),
-        std::clamp(LONG(std::ceil(box.right - x)), 0L, LONG(image.width)),
-        std::clamp(LONG(std::ceil(box.bottom - y)), 0L, LONG(image.height))};
-}
-
 void Blackout(Image& image, RECT rect) {
     for (LONG y = rect.top; y < rect.bottom; ++y) {
         auto row = image.pixels.data() + (size_t(y) * image.width + rect.left) * 4;
         for (int x = 0; x < Width(rect); ++x) {
             row[x * 4] = row[x * 4 + 1] = row[x * 4 + 2] = 0;
+            row[x * 4 + 3] = 255;
         }
     }
 }
@@ -285,17 +317,71 @@ void FilterPixels(Image& image, RECT rect, Tool tool, int size) {
     blur(width, height, temp, pixel);
 }
 
-void FlattenRedactions(Image& image, const Document& doc, float x, float y, bool sanitize) {
-    for (const auto& mark : doc.marks)
-        if (mark.tool == Opaque) Blackout(image, PixelBounds(mark, image, x, y));
-    for (const auto& mark : doc.marks)
-        if (mark.tool == Blur || mark.tool == Pixelate) {
-            const auto box=PixelBounds(mark,image,x,y);
-            if (sanitize) Blackout(image,box);
-            else FilterPixels(image,box,mark.tool,mark.radius);
+std::vector<RECT> EraseMasks(const Document& doc, const Image& source) {
+    std::vector<RECT> masks;
+    for (const auto& mark : doc.marks) if (Erases(mark.tool)) {
+        const auto boxes = ConcealMasks(mark, source);
+        masks.insert(masks.end(), boxes.begin(), boxes.end());
+    }
+    return masks;
+}
+bool PendingText(const Mark& mark, const Image& source) {
+    return TextOnly(mark) && (!WordsMatch(mark, source) || mark.words->status.load() != 1);
+}
+std::vector<RECT> OpaqueMasks(const Document& doc, const Image& source) {
+    std::vector<RECT> masks;
+    for (const auto& mark : doc.marks) if (mark.tool == Opaque) {
+        const auto boxes = ConcealMasks(mark, source);
+        masks.insert(masks.end(), boxes.begin(), boxes.end());
+    }
+    return masks;
+}
+Image ConcealTile(const Image& source, RECT box, const Mark& mark, std::span<const RECT> eraseMasks,
+    std::span<const RECT> opaqueMasks) {
+    auto tile = CropPixels(source, box);
+    const RECT local{0, 0, Width(box), Height(box)};
+    if (mark.tool == Opaque || PendingText(mark, source)) Blackout(tile, local);
+    else if (Erases(mark.tool)) FillBackground(source, box, eraseMasks, tile);
+    else {
+        for (const auto mask : opaqueMasks) {
+            auto overlap = IntersectPixels(mask, box);
+            if (!IsRectEmpty(&overlap)) {
+                OffsetRect(&overlap, -box.left, -box.top);
+                Blackout(tile, overlap);
+            }
         }
-    for (const auto& mark : doc.marks)
-        if (mark.tool == Opaque) Blackout(image, PixelBounds(mark, image, x, y));
+        FilterPixels(tile, local, mark.tool, std::clamp(mark.radius, mark.tool == Pixelate ? 2 : 1, 64));
+    }
+    for (size_t p = 3; p < tile.pixels.size(); p += 4) tile.pixels[p] = 255;
+    return tile;
+}
+void FlattenRedactions(Image& image, const Image& source, const Document& doc, LONG x, LONG y, bool sanitize) {
+    const RECT view{x, y, x + LONG(image.width), y + LONG(image.height)};
+    const RECT sourceBounds{0, 0, LONG(source.width), LONG(source.height)};
+    const auto opaque = OpaqueMasks(doc, source);
+    auto exclusions = EraseMasks(doc, source);
+    exclusions.insert(exclusions.end(), opaque.begin(), opaque.end());
+    auto render = [&](const Mark& mark) {
+        for (const auto box : ConcealMasks(mark, source)) {
+            RECT dest = IntersectPixels(box, view);
+            if (IsRectEmpty(&dest)) continue;
+            OffsetRect(&dest, -x, -y);
+            if (sanitize || mark.tool == Opaque || PendingText(mark, source)) {
+                Blackout(image, dest);
+                continue;
+            }
+            const auto sample = IntersectPixels(box, sourceBounds);
+            const auto visible = IntersectPixels(sample, view);
+            if (IsRectEmpty(&visible)) continue;
+            const auto tile = ConcealTile(source, sample, mark, exclusions, opaque);
+            for (LONG row = visible.top; row < visible.bottom; ++row)
+                std::copy_n(tile.pixels.data() + (size_t(row - sample.top) * tile.width + visible.left - sample.left) * 4,
+                    size_t(Width(visible)) * 4,
+                    image.pixels.data() + (size_t(row - y) * image.width + visible.left - x) * 4);
+        }
+    };
+    for (const auto& mark : doc.marks) if (IsRedaction(mark) && mark.tool != Opaque) render(mark);
+    for (const auto& mark : doc.marks) if (mark.tool == Opaque) render(mark);
 }
 
 struct Editor {
@@ -331,7 +417,8 @@ struct Editor {
     float stroke{};
     Tool defaultRedaction{Opaque};
     bool sanitizedExport{};
-    int font{20}, radius{12}, head{1}, counter{1};
+    int font{20}, radius{12}, head{1}, counter{1}, concealDegree{12};
+    bool pixelateText{};
     ComPtr<IDWriteTextFormat> customAnnotation;
     int customSize{};
     D2D1_POINT_2F offset{10, 10}, previous{};
@@ -340,9 +427,39 @@ struct Editor {
     ~Editor() { if (actions) DestroyMenu(actions); }
     Document const& Current() const { return dragDocument ? *dragDocument : history[revision]; }
     Mark NewMark(Tool kind, std::vector<D2D1_POINT_2F> points, int step = 0) const {
-        return {kind, std::move(points), {}, step, {}, color, stroke, font, radius, head};
+        Mark mark{kind, std::move(points), {}, step, {}, color, stroke, font,
+            HasDegree(kind) ? concealDegree : radius, head};
+        mark.textOnly = kind == Pixelate && pixelateText;
+        return mark;
+    }
+    const Image& Source(const Document& doc) const { return doc.croppedSource ? *doc.croppedSource : image; }
+    void QueueWords(Document& next) {
+        const auto& pixels = Source(next);
+        for (auto& mark : next.marks) {
+            if (!TextOnly(mark) || WordsMatch(mark, pixels)) continue;
+            auto reading = std::make_shared<WordRead>();
+            reading->source = &pixels;
+            reading->region = UnclippedBounds(mark);
+            mark.words = reading;
+            const auto box = IntersectPixels(reading->region, {0, 0, LONG(pixels.width), LONG(pixels.height)});
+            if (IsRectEmpty(&box)) { reading->status = 1; continue; }
+            auto crop = CropPixels(pixels, box);
+            std::thread([reading, box, crop = std::move(crop)] {
+                const auto apartment = RoInitialize(RO_INIT_MULTITHREADED);
+                if (FAILED(apartment)) { reading->status = -1; return; }
+                try {
+                    reading->boxes = ConcealWordBoxes(crop);
+                    for (auto& word : reading->boxes)
+                        OffsetRect(&word, box.left - reading->region.left, box.top - reading->region.top);
+                    reading->status = 1;
+                } catch (...) { reading->status = -1; }
+                RoUninitialize();
+            }).detach();
+            if (window) SetTimer(window, ConcealTimer, 120, nullptr);
+        }
     }
     void Save(Document next) {
+        QueueWords(next);
         groupDraft.clear();
         history.erase(history.begin() + revision + 1, history.end());
         history.push_back(std::move(next));
@@ -353,6 +470,7 @@ struct Editor {
         if (!redo) { draft.reset(); editingText=SIZE_MAX; }
         const auto before=ViewTransform();
         if (redo) ++revision; else --revision;
+        if (window) SetTimer(window, ConcealTimer, 120, nullptr);
         picked=SIZE_MAX;
         groupDraft.clear();
         const auto after=ViewTransform();
@@ -540,39 +658,6 @@ struct Editor {
         Check(sink->Close());
         draw->DrawGeometry(path.Get(), graphics.brush.Get(), thickness);
     }
-    void Effect(D2D1_RECT_F rect, Tool effect, int size) {
-        auto draw = graphics.draw.Get();
-        const auto& doc=Current();
-        const auto& base=doc.croppedSource ? *doc.croppedSource : image;
-        const auto bitmap=doc.croppedBitmap ? doc.croppedBitmap.Get() : source.Get();
-        rect.left = std::max(0.0f, rect.left);
-        rect.top = std::max(0.0f, rect.top);
-        rect.right = std::min(float(base.width), rect.right);
-        rect.bottom = std::min(float(base.height), rect.bottom);
-        if (rect.right <= rect.left || rect.bottom <= rect.top) return;
-        if (effect == Pixelate) {
-            const float cell = float(size);
-            for (float y = rect.top; y < rect.bottom; y += cell) {
-                for (float x = rect.left; x < rect.right; x += cell) {
-                    const D2D1_RECT_F block{x, y, std::min(x + cell, rect.right), std::min(y + cell, rect.bottom)};
-                    const auto mid = Center(block);
-                    const auto pixel = D2D1::RectF(std::floor(mid.x), std::floor(mid.y),
-                        std::floor(mid.x) + 1, std::floor(mid.y) + 1);
-                    draw->DrawBitmap(bitmap, block, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &pixel);
-                }
-            }
-        } else {
-            ComPtr<ID2D1Effect> blur;
-            Check(draw->CreateEffect(CLSID_D2D1GaussianBlur, &blur));
-            blur->SetInput(0,bitmap);
-            Check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, size * 0.6f));
-            Check(blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD));
-            const D2D1_POINT_2F point{rect.left, rect.top};
-            draw->PushAxisAlignedClip(rect, D2D1_ANTIALIAS_MODE_ALIASED);
-            draw->DrawImage(blur.Get(), &point, &rect);
-            draw->PopAxisAlignedClip();
-        }
-    }
     void Shape(const Mark& mark) {
         const auto a = mark.points.front(), b = mark.points.back();
         const auto box = Box(a, b);
@@ -631,8 +716,6 @@ struct Editor {
             draw->DrawGeometry(path.Get(), brush, weight);
             break;
         }
-        case Opaque: graphics.Fill(box, D2D1::ColorF(0, 0, 0, 1)); break;
-        case Blur: case Pixelate: Effect(box, mark.tool, mark.radius); break;
         case Callout: {
             auto label = mark.Bounds();
             graphics.Fill(label, D2D1::ColorF(0.15f, 0.2f, 0.29f));
@@ -665,7 +748,26 @@ struct Editor {
     }
     void DrawMark(const Mark& mark, const Document& doc, D2D1_RECT_F content) {
         const auto box = mark.Bounds();
-        if (mark.tool == Spotlight) {
+        if (IsRedaction(mark)) {
+            const auto& pixels = Source(doc);
+            const auto opaque = OpaqueMasks(doc, pixels);
+            auto exclusions = Erases(mark.tool) ? EraseMasks(doc, pixels) : std::vector<RECT>{};
+            if (Erases(mark.tool)) {
+                exclusions.insert(exclusions.end(), opaque.begin(), opaque.end());
+                const auto extra = ConcealMasks(mark, pixels);
+                exclusions.insert(exclusions.end(), extra.begin(), extra.end());
+            }
+            for (auto mask : ConcealMasks(mark, pixels)) {
+                mask = IntersectPixels(mask, {0, 0, LONG(pixels.width), LONG(pixels.height)});
+                if (IsRectEmpty(&mask)) continue;
+                const D2D1_RECT_F dest{float(mask.left), float(mask.top), float(mask.right), float(mask.bottom)};
+                if (mark.tool == Opaque || PendingText(mark, pixels))
+                    graphics.Fill(dest, D2D1::ColorF(0, 0, 0, 1));
+                else
+                    graphics.draw->DrawBitmap(MakeBitmap(ConcealTile(pixels, mask, mark, exclusions, opaque)).Get(),
+                        dest, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            }
+        } else if (mark.tool == Spotlight) {
             const auto left = std::clamp(box.left, content.left, content.right);
             const auto right = std::clamp(box.right, content.left, content.right);
             const auto top = std::clamp(box.top, content.top, content.bottom);
@@ -686,9 +788,10 @@ struct Editor {
                 std::min(content.bottom, std::min(float(base.height), center.y + h))};
             const auto obscured = std::any_of(doc.marks.begin(), doc.marks.end(), [&](const Mark& other) {
                 if (!IsRedaction(other)) return false;
-                const auto r = other.Bounds();
-                return r.left < sample.right && r.right > sample.left &&
-                    r.top < sample.bottom && r.bottom > sample.top;
+                for (const auto r : ConcealMasks(other, base))
+                    if (r.left < sample.right && r.right > sample.left &&
+                        r.top < sample.bottom && r.bottom > sample.top) return true;
+                return false;
             });
             if (!obscured && sample.left < sample.right && sample.top < sample.bottom)
                 graphics.draw->DrawBitmap(bitmap, box, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &sample);
@@ -708,7 +811,7 @@ struct Editor {
             if ((!interactive || i != editingText) && (redactions || !IsRedaction(mark))) DrawMark(mark, doc, content);
         }
         if (redactions)
-            for (const auto& mark : doc.marks) if (mark.tool == Opaque) Shape(mark);
+            for (const auto& mark : doc.marks) if (mark.tool == Opaque) DrawMark(mark, doc, content);
         graphics.draw->PopAxisAlignedClip();
         if (interactive && draft) {
             DrawMark(*draft, doc, content);
@@ -884,7 +987,32 @@ struct Editor {
         g.Fill({0,ToolbarHeight,rail,ToolbarHeight+34},ui::Chrome);
         g.Fill({0,ToolbarHeight+33,rail,ToolbarHeight+34},ui::Hairline);
         const auto activeTool = picked < Current().marks.size() ? Current().marks[picked].tool : tool;
-        const bool colorable = activeTool != Crop && !IsRedaction(NewMark(activeTool,{}));
+        if (IsRedaction(activeTool)) {
+            const auto* selected = picked < Current().marks.size() ? &Current().marks[picked] : nullptr;
+            const bool text = selected ? TextOnly(*selected) : activeTool == BlurText || activeTool == EraseText ||
+                (activeTool == Pixelate && pixelateText);
+            const std::wstring name = activeTool == Pixelate && text ? L"Pixelate Text" : ToolNames[activeTool];
+            auto field = [&](float left, float right, std::wstring_view label) {
+                const D2D1_RECT_F box{left,ToolbarHeight+4,right,ToolbarHeight+31};
+                g.Round(box,6,ui::Field);
+                ui::Text(g,label,box,chromeCenter.Get());
+            };
+            field(14,154,name + L"  ?");
+            if (HasDegree(activeTool)) {
+                field(168,196,L"?");
+                field(198,264,std::to_wstring(selected ? selected->radius : concealDegree) + L" px");
+                field(266,294,L"+");
+            }
+            if (activeTool == Pixelate) field(308,408,text ? L"Text only ?" : L"Text only");
+            if (selected && text && selected->words && WordsMatch(*selected,Source(Current()))) {
+                const auto status = selected->words->status.load();
+                const auto notice = status == 0 ? L"Finding text?" : status == -1 ? L"OCR unavailable" :
+                    selected->words->boxes.empty() ? L"No text found" : L"";
+                ui::Text(g,notice,{424,ToolbarHeight+4,600,ToolbarHeight+31},chromeText.Get());
+            }
+            return;
+        }
+        const bool colorable = activeTool != Crop;
         if (colorable) {
             for (size_t i = 0; i < std::size(Palette); ++i) {
                 const float x = 14 + 26 * float(i);
@@ -985,7 +1113,7 @@ struct Editor {
             for (UINT col = 0; col < out.width; ++col) targetRow[col * 4 + 3] = 255;
         }
         gpu->Unmap(staging.Get(), 0);
-        FlattenRedactions(out,doc,x,y,sanitize);
+        FlattenRedactions(out,Source(doc),doc,LONG(x),LONG(y),sanitize);
         for (unsigned turn = 0; turn < doc.rotation; ++turn) {
             Image rotated{out.height,out.width,std::vector<BYTE>(out.pixels.size())};
             for (UINT y0 = 0; y0 < out.height; ++y0)
@@ -1064,7 +1192,7 @@ struct Project {
 };
 constexpr PCWSTR Kinds[]{L"",L"",L"freehand",L"highlighter",L"rectangle",L"ellipse",L"line",L"curvedArrow",
     L"rectangle",L"text",L"callout",L"counter",L"redact",L"redact",L"redact",L"",
-    L"polygon",L"polyline",L"",L"",L"counter",L"spotlight",L"magnifier",L"image"};
+    L"polygon",L"polyline",L"",L"",L"counter",L"spotlight",L"magnifier",L"image",L"redact",L"redact",L"redact"};
 JsonArray Numbers(std::initializer_list<double> values) {
     JsonArray out;
     for (double value : values) out.Append(JsonValue::CreateNumberValue(value));
@@ -1130,8 +1258,26 @@ std::vector<std::uint8_t> ProjectBytes(Editor& editor) {
         item.SetNamedValue(L"points",points);
         const auto r = Box(mark.points.front(),mark.points.back());
         item.SetNamedValue(L"rect",Numbers({r.left,r.top,r.right-r.left,r.bottom-r.top}));
-        if (IsRedaction(mark))
-            TextValue(item,L"style",mark.tool == Opaque ? L"BlackOut" : mark.tool == Blur ? L"Blur" : L"Pixelate");
+        if (IsRedaction(mark)) {
+            const auto effect = mark.tool == Opaque ? L"BlackOut" : mark.tool == Pixelate ? L"Pixelate" :
+                Erases(mark.tool) ? L"Erase" : L"Blur";
+            const bool textOnly = TextOnly(mark);
+            TextValue(item,L"style",textOnly || Erases(mark.tool) ? L"BlackOut" : mark.tool == Blur ? L"BlurSmooth" : effect);
+            TextValue(item,L"effect",effect);
+            Number(item,L"strength",mark.strength);
+            Number(item,L"seed",mark.seed);
+            if (HasDegree(mark.tool))
+                Number(item,mark.tool == Pixelate ? L"pixelateSize" : L"blurRadius",mark.radius);
+            if (textOnly) {
+                item.SetNamedValue(L"textOnly",JsonValue::CreateBooleanValue(true));
+                if (!PendingText(mark,editor.Source(doc))) {
+                    JsonArray boxes;
+                    for (const auto box : mark.words->boxes)
+                        boxes.Append(Numbers({double(box.left),double(box.top),double(Width(box)),double(Height(box))}));
+                    item.SetNamedValue(L"textRects",boxes);
+                }
+            }
+        }
         if (mark.layer) {
             auto layer = *mark.layer;
             Premultiply(layer,true);
@@ -1187,16 +1333,20 @@ void LoadProject(Editor& editor, Project& project) {
         const auto name = item.GetNamedString(L"type",L"");
         Tool kind{};
         if (item.HasKey(L"nativeTool"))
-            kind = Tool(int(number(item,L"nativeTool",0,2,ImageLayer)));
+            kind = Tool(int(number(item,L"nativeTool",0,2,EraseText)));
         else {
             const auto it = std::find_if(std::begin(Kinds),std::end(Kinds),[&](PCWSTR k){return *k && name == k;});
             if (it == std::end(Kinds)) Check(E_NOTIMPL);
             kind = Tool(it-std::begin(Kinds));
-            if (kind == Blur) {
-                const auto style = item.GetNamedString(L"style",L"BlackOut");
-                if (style == L"BlackOut") kind = Opaque;
-                else if (style == L"Pixelate" || style == L"Mosaic") kind = Pixelate;
-            }
+        }
+        const bool textOnly = item.GetNamedBoolean(L"textOnly",false);
+        if (name == L"redact" && (item.HasKey(L"effect") || !item.HasKey(L"nativeTool"))) {
+            const auto fallback = item.GetNamedString(L"style",L"BlackOut");
+            const auto mode = item.GetNamedString(L"effect",fallback);
+            if (mode == L"Pixelate" || mode == L"Mosaic") kind = Pixelate;
+            else if (mode == L"Erase") kind = textOnly ? EraseText : EraseRegion;
+            else if (mode == L"Blur" || mode == L"BlurSmooth" || mode == L"BlurSecure") kind = textOnly ? BlurText : Blur;
+            else kind = Opaque;
         }
         if (!*Kinds[kind]) Check(E_INVALIDARG);
         Mark mark{kind};
@@ -1212,9 +1362,35 @@ void LoadProject(Editor& editor, Project& project) {
             mark.points = {{x,y},{x+coord(r,2),y+coord(r,3)}};
         }
         if (mark.points.empty()) Check(E_INVALIDARG);
+        if (IsRedaction(kind)) {
+            const auto tx = float(number(item,L"tx",0,-65536,65536));
+            const auto ty = float(number(item,L"ty",0,-65536,65536));
+            for (auto& point : mark.points) { point.x += tx; point.y += ty; }
+        }
         mark.text = std::wstring(item.GetNamedString(L"text",L""));
         mark.stroke = float(number(item,L"nativeStroke",item.GetNamedNumber(L"thickness",0),0,100));
-        mark.radius = int(number(item,L"nativeRadius",12,1,64));
+        mark.strength = int(number(item,L"strength",45,1,100));
+        mark.seed = int(number(item,L"seed",0,INT_MIN,INT_MAX));
+        const int legacy = kind == Pixelate ? 2 + int(std::lround(mark.strength * .28)) :
+            1 + int(std::lround(mark.strength * .24));
+        mark.radius = int(number(item,L"nativeRadius",IsRedaction(kind) ? legacy : 12,1,64));
+        if (HasDegree(kind))
+            mark.radius = int(number(item,kind == Pixelate ? L"pixelateSize" : L"blurRadius",
+                std::max(mark.radius, kind == Pixelate ? 2 : 1),kind == Pixelate ? 2 : 1,64));
+        mark.textOnly = textOnly;
+        if (TextOnly(mark) && item.HasKey(L"textRects")) {
+            mark.words = std::make_shared<WordRead>();
+            mark.words->source = &editor.Source(next);
+            mark.words->region = UnclippedBounds(mark);
+            const RECT region{0,0,Width(mark.words->region),Height(mark.words->region)};
+            for (const auto& entryBox : item.GetNamedArray(L"textRects")) {
+                const auto array = entryBox.GetArray();
+                const LONG x = LONG(coord(array,0)), y = LONG(coord(array,1));
+                const RECT box = IntersectPixels({x,y,x+LONG(coord(array,2)),y+LONG(coord(array,3))},region);
+                if (!IsRectEmpty(&box)) mark.words->boxes.push_back(box);
+            }
+            mark.words->status = 1;
+        }
         mark.step = int(number(item,L"nativeStep",1,0,999999));
         mark.head = int(number(item,L"nativeHead",1,0,2));
         mark.font = int(number(item,L"fontSize",20,6,140));
@@ -1350,8 +1526,13 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else {
             if ((mark.tool == Text || mark.tool == Callout) && mark.text.empty()) return;
             if (IsPath(mark.tool) && mark.points.size() < (mark.tool == Polygon ? 3u : 2u)) return;
+            const auto pixels = UnclippedBounds(mark);
+            if (IsRedaction(mark) && IsRectEmpty(&pixels)) return;
             if (editing < doc.marks.size()) doc.marks[editing] = std::move(mark);
-            else doc.marks.push_back(std::move(mark));
+            else {
+                if (IsRedaction(mark)) e->picked = doc.marks.size();
+                doc.marks.push_back(std::move(mark));
+            }
         }
         e->Save(std::move(doc));
     };
@@ -1441,6 +1622,24 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 auto menu = GetSubMenu(e->actions, 0);
                 CheckMenuRadioItem(menu, ToolBase, ToolBase + static_cast<UINT>(std::size(ToolNames)) - 1,
                     ToolBase + e->tool, MF_BYCOMMAND);
+            } else if ((id >= ConcealModeBase && id < ConcealModeBase + std::size(ToolNames)) ||
+                id == ConcealTextToggle) {
+                if (id == ConcealTextToggle && e->picked == SIZE_MAX) e->pixelateText = !e->pixelateText;
+                else if (e->EditableSelection()) {
+                    auto doc = e->Current();
+                    auto& mark = doc.marks[e->picked];
+                    if (id == ConcealTextToggle) {
+                        mark.textOnly = !mark.textOnly;
+                        e->pixelateText = mark.textOnly;
+                    } else {
+                        mark.tool = Tool(id - ConcealModeBase);
+                        mark.textOnly = mark.tool == Pixelate && e->pixelateText;
+                        if (HasDegree(mark.tool)) mark.radius = std::clamp(mark.radius,mark.tool == Pixelate ? 2 : 1,64);
+                        e->defaultRedaction = mark.tool;
+                        if (IsRedaction(e->tool)) { e->tool = mark.tool; e->openGroup = EffectsGroup; }
+                    }
+                    e->Save(std::move(doc));
+                } else if (e->picked == SIZE_MAX && id != ConcealTextToggle) selectTool(Tool(id - ConcealModeBase));
             } else if (id >= GroupBase && id < GroupBase + std::size(GroupTools)) {
                 finish();
                 const int group = int(id-GroupBase);
@@ -1560,8 +1759,39 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (e->Context() && screen.y >= ToolbarHeight && screen.y < ToolbarHeight+34) {
                     const auto activeTool = e->picked < e->Current().marks.size() ?
                         e->Current().marks[e->picked].tool : e->tool;
+                    if (IsRedaction(activeTool)) {
+                        if (screen.x >= 14 && screen.x < 154) {
+                            popup({{ConcealModeBase+Blur,L"Blur"}, {ConcealModeBase+BlurText,L"Blur Text"},
+                                {ConcealModeBase+Pixelate,L"Pixelate"}, {ConcealModeBase+Opaque,L"Blackout"},
+                                {ConcealModeBase+EraseRegion,L"Erase"}, {ConcealModeBase+EraseText,L"Erase Text"}},
+                                {14,LONG(ToolbarHeight+31)});
+                        } else if (activeTool == Pixelate && screen.x >= 308 && screen.x < 408) {
+                            command(ConcealTextToggle);
+                        } else if (HasDegree(activeTool) && screen.x >= 168 && screen.x < 294 &&
+                            (e->picked == SIZE_MAX || e->EditableSelection())) {
+                            const int degree = e->EditableSelection() ? e->Current().marks[e->picked].radius : e->concealDegree;
+                            auto next = degree;
+                            if (screen.x < 196) {
+                                auto it = std::lower_bound(ConcealDegrees.begin(), ConcealDegrees.end(), degree);
+                                if (it != ConcealDegrees.begin()) next = *std::prev(it);
+                            } else if (screen.x >= 266) {
+                                auto it = std::upper_bound(ConcealDegrees.begin(), ConcealDegrees.end(), degree);
+                                if (it != ConcealDegrees.end()) next = *it;
+                            }
+                            if (next != degree) {
+                                e->concealDegree = next;
+                                if (e->EditableSelection()) {
+                                    auto doc = e->Current();
+                                    doc.marks[e->picked].radius = next;
+                                    e->Save(std::move(doc));
+                                }
+                            }
+                        }
+                        redraw();
+                        return 0;
+                    }
                     bool changed = false;
-                    if (activeTool != Crop && activeTool != Blur && activeTool != Pixelate && activeTool != Opaque &&
+                    if (activeTool != Crop &&
                         screen.x >= 14 && screen.x < 14+std::size(Palette)*26) {
                         e->color = Palette[size_t(screen.x-14)/26];
                         changed = true;
@@ -1868,6 +2098,16 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
+            if (wp == ConcealTimer) {
+                const auto& marks = e->Current().marks;
+                if (std::none_of(marks.begin(),marks.end(),[](const Mark& mark) {
+                    return TextOnly(mark) && mark.words && mark.words->status.load() == 0;
+                })) {
+                    KillTimer(hwnd, ConcealTimer);
+                    redraw();
+                }
+                return 0;
+            }
             if (e->passThrough && GetAsyncKeyState(VK_CONTROL) < 0) setThrough(false);
             return 0;
         case WM_NCHITTEST:
@@ -2281,6 +2521,119 @@ void TestOcr(ID3D11Device* device,PCWSTR base,unsigned control) {
             memcpy(rotated.pixels.data()+(size_t(x)*rotated.width+rotated.width-1-y)*4,
                 oriented.pixels.data()+(size_t(y)*oriented.width+x)*4,4);
         oriented = std::move(rotated);
+#endif
+    }
+}
+
+void TestConceal(ID3D11Device* device, std::array<ConcealMetrics, 2>& text, std::array<unsigned, 4>& region) {
+    const auto background = [](UINT width, UINT height, unsigned pattern) {
+        Image image{width,height,std::vector<BYTE>(size_t(width)*height*4,255)};
+        for (UINT y = 0; y < height; ++y) for (UINT x = 0; x < width; ++x) {
+            const unsigned v = pattern == 1 ? 123 + x/4 : pattern == 2 ? 50 + (y/4%10)*19 :
+                pattern == 3 ? 50 + (x/4%10)*19 : 210;
+            auto pixel = image.pixels.data() + (size_t(y)*width+x)*4;
+            pixel[0] = BYTE(v+7); pixel[1] = BYTE(v+3); pixel[2] = BYTE(v);
+        }
+        return image;
+    };
+    const auto diff = [](const Image& a, const Image& b, size_t pa, size_t pb) {
+        unsigned max{};
+        for (size_t c = 0; c < 3; ++c) max = std::max(max,unsigned(std::abs(a.pixels[pa+c]-b.pixels[pb+c])));
+        return max;
+    };
+    for (unsigned pattern = 0; pattern < region.size(); ++pattern) {
+        auto clean = background(100,100,pattern);
+        Editor editor(clean);
+        editor.Device(device);
+        const RECT box{28,26,68,66};
+        Blackout(editor.image,box);
+        editor.source = editor.MakeBitmap(editor.image);
+        Document doc;
+        doc.marks = {{EraseRegion, {{28,26},{68,66}}}};
+        editor.Save(std::move(doc));
+        const auto flat = editor.Flatten();
+        for (size_t i = 0; i < flat.pixels.size(); i += 4)
+            region[pattern] = std::max(region[pattern],diff(clean,flat,i,i));
+        if (region[pattern] > 1) Check(E_FAIL);
+    }
+    for (unsigned pattern = 0; pattern < text.size(); ++pattern) {
+        auto clean = background(400,140,pattern);
+        for (UINT y = 17; y <= 117; ++y) for (UINT x = 17; x <= 377; ++x)
+            if (x == 17 || x == 377 || y == 17 || y == 117) {
+                auto p = clean.pixels.data() + (size_t(y)*clean.width+x)*4;
+                p[0] = 100; p[1] = 15; p[2] = 15;
+            }
+        Editor fixture(clean);
+        fixture.Device(device);
+        Document ink;
+        ink.marks = {{Text, {{54,48},{355,98}}, L"PRIVATE NOTES", 0, {}, 0, 0, 28}};
+        fixture.Save(std::move(ink));
+        Editor editor(fixture.Flatten());
+        editor.Device(device);
+        Mark blur{BlurText,{{12,12},{384,124}}};
+        blur.radius = 4;
+        Document doc;
+        doc.marks.push_back(blur);
+        editor.Save(doc);
+        // Wait for the same asynchronous OCR the editor uses, with a bounded deadline.
+        const auto reading = editor.Current().marks.front().words;
+        const auto deadline = GetTickCount64() + 15000;
+        while (!reading->status.load() && GetTickCount64() < deadline) Sleep(10);
+        auto& metric = text[pattern];
+        if (reading->status.load() != 1) Check(E_FAIL);
+        metric.words = unsigned(reading->boxes.size());
+        if (metric.words != 2) Check(E_FAIL);
+        const auto light = editor.Flatten();
+        auto run = [&](Tool mode, int degree, bool textOnly = false) {
+            auto next = editor.Current();
+            next.marks.front().tool = mode;
+            next.marks.front().radius = degree;
+            next.marks.front().textOnly = textOnly;
+            editor.Save(std::move(next));
+            return editor.Flatten();
+        };
+        const auto strong = run(BlurText,64);
+        const auto mosaic = run(Pixelate,16,true);
+        const auto erased = run(EraseText,12);
+        const auto sanitized = editor.Flatten(true);
+        const auto boxes = ConcealMasks(editor.Current().marks.front(),editor.image);
+        for (UINT y = 0; y < clean.height; ++y) for (UINT x = 0; x < clean.width; ++x) {
+            const auto at = (size_t(y)*clean.width+x)*4;
+            const auto word = std::find_if(boxes.begin(),boxes.end(),
+                [&](const auto& box) { return PtInRect(&box, {LONG(x),LONG(y)}); });
+            if (word == boxes.end()) {
+                if (diff(editor.image,light,at,at) || diff(editor.image,strong,at,at) ||
+                    diff(editor.image,mosaic,at,at) || diff(editor.image,erased,at,at) ||
+                    diff(editor.image,sanitized,at,at) || diff(clean,editor.image,at,at)) Check(E_FAIL);
+                ++metric.unchanged;
+            } else {
+                metric.blurred += diff(editor.image,strong,at,at) > 0;
+                metric.pixelated += diff(editor.image,mosaic,at,at) > 0;
+                metric.eraseError = std::max(metric.eraseError,diff(clean,erased,at,at));
+                if (sanitized.pixels[at] || sanitized.pixels[at+1] ||
+                    sanitized.pixels[at+2] || sanitized.pixels[at+3] != 255) Check(E_FAIL);
+                if (LONG(x) > word->left) {
+                    metric.lightEdges += diff(light,light,at-4,at);
+                    metric.strongEdges += diff(strong,strong,at-4,at);
+                }
+            }
+        }
+        if (!metric.blurred || !metric.pixelated || metric.strongEdges >= metric.lightEdges || metric.eraseError > 1)
+            Check(E_FAIL);
+        editor.StepRevision(false,980,650);
+        if (editor.Flatten().pixels != mosaic.pixels) Check(E_FAIL);
+        editor.StepRevision(true,980,650);
+        if (editor.Flatten().pixels != erased.pixels) Check(E_FAIL);
+#ifdef WINSHOT_USE_RUST_CORE
+        const auto bytes = ProjectBytes(editor);
+        Project saved;
+        if (winshot_project_load(bytes.data(),bytes.size(),&saved.value) != WINSHOT_OK) Check(E_FAIL);
+        Editor reopened(ProjectImage(saved,-1));
+        reopened.Device(device);
+        LoadProject(reopened,saved);
+        const auto& mark = reopened.Current().marks.front();
+        if (mark.tool != EraseText || mark.words->boxes.size() != metric.words ||
+            reopened.Flatten().pixels != erased.pixels) Check(E_FAIL);
 #endif
     }
 }

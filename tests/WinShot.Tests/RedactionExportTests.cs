@@ -94,6 +94,7 @@ public class RedactionExportTests
                 using var clipboardB = CaptureService.CreateNativeImageClipboardPayloadForTest(second);
                 Assert.Equal(clipboardA.CopyDibBytesForTest(), clipboardB.CopyDibBytesForTest());
                 Assert.Equal(clipboardA.CopyPngBytesForTest(), clipboardB.CopyPngBytesForTest());
+                ShottrConcealEraseTests.VerifyEditorHistoryAndSanitizedExport(settings, history);
             }
             catch (Exception ex) { failure = ex; }
             finally { app.Shutdown(); }

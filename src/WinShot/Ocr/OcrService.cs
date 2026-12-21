@@ -205,6 +205,25 @@ public static partial class OcrService
         return words.Select(word => word.Box).ToArray();
     }
 
+    internal static Task<SD.Rectangle[]> ConcealWordBoxesAsync(SD.Bitmap bmp) => Task.Run(async () =>
+    {
+        var engine = GetEngine() ?? throw new OcrUnavailableException("No OCR language pack is installed.");
+        var bounds = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
+        double scale = Math.Min(1d, OcrEngine.MaxImageDimension / (double)Math.Max(bmp.Width, bmp.Height));
+        using var snapshot = SnapshotAtScale(bmp, scale);
+        var (lines, _) = await engine.RecognizeAsync(snapshot).ConfigureAwait(false);
+        double sx = bmp.Width / (double)snapshot.Width, sy = bmp.Height / (double)snapshot.Height;
+        return lines.SelectMany(line => line.Words).Select(word =>
+        {
+            var r = word.BoundingRect;
+            int pad = Math.Clamp((int)Math.Ceiling(.12 * r.Height * sy), 1, 4);
+            var box = SD.Rectangle.FromLTRB((int)Math.Floor(r.Left * sx) - pad,
+                (int)Math.Floor(r.Top * sy) - pad, (int)Math.Ceiling(r.Right * sx) + pad,
+                (int)Math.Ceiling(r.Bottom * sy) + pad);
+            return SD.Rectangle.Intersect(box, bounds);
+        }).Where(r => r.Width > 0 && r.Height > 0).ToArray();
+    });
+
     /// <summary>
     /// Every word the engine reads in <paramref name="bmp"/>, with its text, its box in the
     /// bitmap's OWN pixels and the line it sits on, in reading order. This is what the

@@ -183,6 +183,7 @@ public partial class EditorWindow : Window
         if (apply) action.Redo();
         PushUndo(action);
         DiscardRedoStack();
+        RefreshConcealNeighbors();
         // Survey re-derives counter numbers after EVERY mutation, not just creation
         // (PDFViewer.jsx:24220/24240, annotationEraseCommitPlan.js:173).
         RenumberCounters();
@@ -258,6 +259,7 @@ public partial class EditorWindow : Window
         }
         if (_closed) { action.Discard(); return; }
         RenumberCounters();
+        RefreshConcealNeighbors();
         _redoStack.Push(action);
         UpdateUndoRedoButtons();
     }
@@ -278,6 +280,7 @@ public partial class EditorWindow : Window
         }
         if (_closed) { action.Discard(); return; }
         RenumberCounters();
+        RefreshConcealNeighbors();
         PushUndo(action);
         UpdateUndoRedoButtons();
     }
@@ -659,7 +662,9 @@ public partial class EditorWindow : Window
     /// zoom/pan (applied on the EditorSurface ancestor) never affects the output,
     /// and the selection/crop chrome lives on InteractionCanvas outside CanvasHost.
     /// </summary>
-    internal SD.Bitmap Flatten()
+    internal SD.Bitmap Flatten() => FlattenForExport(sanitized: false);
+
+    internal SD.Bitmap FlattenForExport(bool sanitized)
     {
         CommitText();
         CommitPendingCurve();
@@ -671,15 +676,22 @@ public partial class EditorWindow : Window
         RefreshCanvasBounds();
         // The export owns a new raster containing only the composed pixels.
         // Save and clipboard must never encode the source bitmap or its metadata.
-        return RenderCanvas(_canvasBounds);
+        return RenderCanvas(_canvasBounds, sanitized);
     }
 
-    private SD.Bitmap RenderCanvas(Rect region)
+    private SD.Bitmap RenderCanvas(Rect region, bool sanitized = false)
     {
         Visibility padding = CanvasPadding.Visibility;
         bool expanded = !SourceBounds.Contains(region);
         bool paintMargin = expanded && CanvasFillColor(_canvasFillMode).A != 0;
         List<(Path Ink, Brush Preview)>? previews = null;
+        bool opaque = CollectConcealMasks(RedactStyle.BlackOut).Length > 0;
+        foreach (var element in AnnotationCanvas.Children.OfType<System.Windows.Shapes.Rectangle>())
+            if (element.Tag is AnnotationData { Type: AnnotationData.TypeRedact } mark &&
+                (opaque || Redaction.Mode(mark) == RedactStyle.Erase))
+                RepaintPixelBackedMark(element, mark);
+        var concealedSamples = SuppressConcealedMagnifierSamples();
+        var blackouts = ApplyExportBlackouts(sanitized);
         var tiles = BaseTiles.Children.OfType<Image>().Select(image => image.Source).OfType<BitmapSource>().ToArray();
         try
         {
@@ -717,6 +729,12 @@ public partial class EditorWindow : Window
         }
         finally
         {
+            foreach (var (mark, fill, zIndex) in blackouts)
+            {
+                mark.Fill = fill;
+                System.Windows.Controls.Panel.SetZIndex(mark, zIndex);
+            }
+            foreach (var (magnifier, fill) in concealedSamples) magnifier.Fill = fill;
             if (previews != null)
                 foreach (var (ink, preview) in previews) ink.Fill = preview;
             CanvasPadding.Visibility = padding;
@@ -946,7 +964,7 @@ public partial class EditorWindow : Window
                 return;
             }
 
-            var flat = Flatten();
+            var flat = FlattenForExport(sanitized: dialog.FilterIndex == 5);
             await Task.Run(() =>
             {
                 using (flat)
@@ -1000,6 +1018,7 @@ public partial class EditorWindow : Window
     {
         CommitText();
         CommitPendingCurve();
+        FlushRedactionRefresh();
 
         var doc = new ProjectDocument();
         var images = new List<BitmapSource>();
@@ -1019,6 +1038,17 @@ public partial class EditorWindow : Window
                 double l = Canvas.GetLeft(fe); if (double.IsNaN(l)) l = 0;
                 double t0 = Canvas.GetTop(fe); if (double.IsNaN(t0)) t0 = 0;
                 data.Rect = new[] { l, t0, Math.Max(1, fe.Width), Math.Max(1, fe.Height) };
+            }
+            if (data.Type == AnnotationData.TypeRedact)
+            {
+                var bounds = RedactionBounds(fe, data);
+                if (meta.TextOnly == true && fe is System.Windows.Shapes.Rectangle redact)
+                {
+                    QueueConcealOcr(redact, meta, AnnotationFactory.PixelBounds(bounds));
+                    data.TextRects = meta.TextRects;
+                }
+                data.Rect = new[] { bounds.X, bounds.Y, bounds.Width, bounds.Height };
+                data.Tx = data.Ty = 0;
             }
             if (data.Type == AnnotationData.TypeImage && el is Image img && img.Source is BitmapSource bs)
             {
@@ -1075,6 +1105,7 @@ public partial class EditorWindow : Window
                 if (data.Type == AnnotationData.TypeStep && data.Number is int n && n >= win._nextStep)
                     win._nextStep = n + 1;
             }
+            win.RefreshAllRedactions();
             win._projectPath = path;
             win.Title = $"WinShot Editor — {System.IO.Path.GetFileName(path)}";
             return win;
