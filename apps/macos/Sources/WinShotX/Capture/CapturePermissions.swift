@@ -52,27 +52,37 @@ enum CapturePermissions {
 
     // Keep single-window selection separate from all modes that need a display.
     @MainActor
-    final class ScreenAccess {
-        private var denied = false
-
-        func perform(_ command: Command, preflight: () -> Bool, capture: () async throws -> Void,
-                     pickWindow: () async throws -> Void, recover: () -> Void) async throws {
-            // Do not ask for broad access just to pick one window. For other modes,
-            // let ScreenCaptureKit decide on first use, even if preflight is stale.
-            if (command == .window || denied) && !preflight() {
-                if command == .window { try await pickWindow() }
-                else { recover() }
+    enum ScreenAccess {
+        static func perform(_ command: Command, preflight: () -> Bool, request: () -> Bool,
+                            capture: () async throws -> Void, pickWindow: () async throws -> Void,
+                            recover: () -> Void) async throws {
+            // The system picker grants access to just the selected window.
+            if command == .window && !preflight() {
+                try await pickWindow()
                 return
             }
+
+            // A live capture is the authority for display modes. It can work even
+            // if Core Graphics still reports the status from before a change.
             do {
                 try await capture()
-                denied = false
-            } catch let error as NSError where error.domain == SCStreamError.errorDomain
-                    && error.code == SCStreamError.Code.userDeclined.rawValue {
-                denied = true
-                if command == .window { try await pickWindow() }
-                else { recover() }
+                return
+            } catch where ScreenCapture.isPermissionDenial(error) {
+                if command == .window {
+                    try await pickWindow()
+                    return
+                }
             }
+
+            if !preflight() && request() {
+                do {
+                    try await capture()
+                    return
+                } catch where ScreenCapture.isPermissionDenial(error) {
+                    // macOS can require a relaunch before the grant takes effect.
+                }
+            }
+            recover()
         }
     }
 
@@ -81,7 +91,7 @@ enum CapturePermissions {
         return """
         In System Settings → Privacy & Security → Screen & System Audio Recording, allow WinShot X and reopen it.
 
-        If it’s already on, save your work and quit WinShot X. Remove the old WinShot X entry with −, then use + and press ⇧⌘G to add this copy. Reopen it after you allow access.
+        If it’s already on, try quitting and reopening WinShot X. If capture still fails, remove the old WinShot X entry with −, then use + and press ⇧⌘G to add this copy. Allow access and reopen the app.
 
         \(path)
         """
@@ -89,7 +99,7 @@ enum CapturePermissions {
 
     static func showScreenRecovery() {
         let card = NSAlert()
-        card.messageText = "macOS blocked screen capture"
+        card.messageText = "Allow Screen & System Audio Recording"
         card.informativeText = screenRecoveryMessage(appURL: Bundle.main.bundleURL)
         card.addButton(withTitle: "Open System Settings")
         card.addButton(withTitle: "Cancel")
@@ -103,7 +113,10 @@ enum CapturePermissions {
     }
 
     static func offer(_ kind: Kind) async {
-        guard kind != .screen else { showScreenRecovery(); return }
+        guard kind != .screen else {
+            if !CGRequestScreenCaptureAccess() { showScreenRecovery() }
+            return
+        }
         let card = NSAlert()
         card.messageText = "Allow \(kind.title)"
         card.informativeText = "\(kind.purpose) You can manage access in System Settings."

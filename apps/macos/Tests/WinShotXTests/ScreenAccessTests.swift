@@ -103,22 +103,22 @@ final class ScreenAccessTests: XCTestCase {
     }
 
     func testWindowWithoutAccessSkipsDiscoveryAndHonorsCancel() async throws {
-        let access = CapturePermissions.ScreenAccess()
         var picks = 0
         do {
-            try await access.perform(.window, preflight: { false }, capture: { XCTFail("No display access") },
-                                     pickWindow: { picks += 1; throw CancellationError() },
-                                     recover: { XCTFail("No Settings prompt") })
+            try await CapturePermissions.ScreenAccess.perform(.window, preflight: { false },
+                request: { XCTFail("The picker needs no broad grant"); return false },
+                capture: { XCTFail("No display access") }, pickWindow: { picks += 1; throw CancellationError() },
+                recover: { XCTFail("No Settings prompt") })
             XCTFail("Expected cancellation")
         } catch is CancellationError {}
         XCTAssertEqual(picks, 1)
     }
 
     func testWindowUsesNormalPathWhenGrantedAndPickerOnActualDenial() async throws {
-        let access = CapturePermissions.ScreenAccess()
         var events = [String]()
         for revoked in [false, true] {
-            try await access.perform(.window, preflight: { true }, capture: {
+            try await CapturePermissions.ScreenAccess.perform(.window, preflight: { true },
+                request: { XCTFail("Use the picker after revocation"); return false }, capture: {
                 events.append("normal")
                 if revoked { throw denial }
             }, pickWindow: { events.append("picker") }, recover: { XCTFail("No Settings prompt") })
@@ -127,41 +127,53 @@ final class ScreenAccessTests: XCTestCase {
     }
 
     func testStalePreflightDoesNotBlockWorkingDiscovery() async throws {
-        let access = CapturePermissions.ScreenAccess()
         var captured = false
-        try await access.perform(.region, preflight: { false }, capture: { captured = true },
-                                 pickWindow: { XCTFail() }, recover: { XCTFail("Access works") })
+        try await CapturePermissions.ScreenAccess.perform(.region, preflight: { false },
+            request: { XCTFail("Capture already works"); return false }, capture: { captured = true },
+            pickWindow: { XCTFail() }, recover: { XCTFail("Access works") })
         XCTAssertTrue(captured)
     }
 
-    func testDenialStopsSystemRequestsUntilAccessChangesAndSuccessClearsDenial() async throws {
-        let access = CapturePermissions.ScreenAccess()
-        var requests = 0
-        var recoveries = 0
-        for command in [Command.windowBackground, .fullscreen] {
-            try await access.perform(command, preflight: { false }, capture: {
-                requests += 1
-                throw denial
-            }, pickWindow: { XCTFail("These modes require the display") }, recover: { recoveries += 1 })
+    func testDenialRequestsPermissionAndNextCaptureRechecksEvenWithStalePreflight() async throws {
+        var events = [String]()
+        try await CapturePermissions.ScreenAccess.perform(.windowBackground, preflight: { false },
+            request: { events.append("request"); return false },
+            capture: { events.append("denial"); throw denial },
+            pickWindow: { XCTFail("Window background requires the display") }, recover: { events.append("settings") })
+        try await CapturePermissions.ScreenAccess.perform(.fullscreen, preflight: { false },
+            request: { XCTFail("Capture already works"); return false }, capture: { events.append("capture") },
+            pickWindow: { XCTFail() }, recover: { XCTFail("Permission restored") })
+        XCTAssertEqual(events, ["denial", "request", "settings", "capture"])
+    }
+
+    func testNewGrantRetriesOnlyOnceAndUsesLiveResult() async throws {
+        for failsAfterGrant in [false, true] {
+            var events = [String]()
+            try await CapturePermissions.ScreenAccess.perform(.fullscreen, preflight: { false },
+                request: { events.append("request"); return true }, capture: {
+                    events.append("capture")
+                    if events.count == 1 || failsAfterGrant { throw denial }
+                }, pickWindow: { XCTFail() }, recover: { events.append("settings") })
+            XCTAssertEqual(events, ["capture", "request", "capture"] + (failsAfterGrant ? ["settings"] : []))
         }
-        XCTAssertEqual(requests, 1)
-        XCTAssertEqual(recoveries, 2)
-        for granted in [true, false] {
-            try await access.perform(.region, preflight: { granted }, capture: { requests += 1 },
-                                     pickWindow: { XCTFail() }, recover: { XCTFail("Permission restored") })
-        }
-        XCTAssertEqual(requests, 3)
     }
 
     func testOtherErrorsAreUnchangedAndDoNotBlockRetry() async throws {
-        let access = CapturePermissions.ScreenAccess()
         for failure in [NSError(domain: "other", code: SCStreamError.Code.userDeclined.rawValue),
                         NSError(domain: SCStreamError.errorDomain, code: SCStreamError.Code.failedToStart.rawValue)] {
-            do {
-                try await access.perform(.window, preflight: { true }, capture: { throw failure },
-                                         pickWindow: { XCTFail() }, recover: { XCTFail("Unrelated failure") })
-                XCTFail("Expected discovery failure")
-            } catch { XCTAssertTrue(error as NSError === failure) }
+            for retry in [false, true] {
+                var attempts = 0
+                do {
+                    try await CapturePermissions.ScreenAccess.perform(.fullscreen, preflight: { false },
+                        request: { XCTAssertTrue(retry); return true }, capture: {
+                            attempts += 1
+                            if retry && attempts == 1 { throw denial }
+                            throw failure
+                        }, pickWindow: { XCTFail() }, recover: { XCTFail("Unrelated failure") })
+                    XCTFail("Expected capture failure")
+                } catch { XCTAssertTrue(error as NSError === failure) }
+                XCTAssertEqual(attempts, retry ? 2 : 1)
+            }
         }
     }
 

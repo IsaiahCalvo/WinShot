@@ -26,6 +26,9 @@ jobs:
         working-directory: apps/macos
         # Hosted macOS VMs do not guarantee access to a physical H.264 encoder.
         run: swift test --skip WinShotTests.testVideoToolboxHardware4K60
+      - name: Test signing checks
+        working-directory: apps/macos
+        run: scripts/test-signing-identity.sh
       - name: Configure tag signing
         if: startsWith(github.ref, 'refs/tags/macos-v')
         env:
@@ -40,7 +43,10 @@ jobs:
           version="${GITHUB_REF_NAME#macos-v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "WINSHOT_RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-          if [[ -z "$DEVELOPER_ID_APP" ]]; then exit 0; fi
+          if [[ -z "$DEVELOPER_ID_APP" ]]; then
+            echo "Tagged macOS releases require DEVELOPER_ID_APP." >&2
+            exit 1
+          fi
           umask 077
           keychain="$RUNNER_TEMP/winshot-signing.keychain-db"
           password="$(openssl rand -hex 24)"
@@ -63,6 +69,7 @@ jobs:
             echo "NOTARY_PROFILE=winshot-ci" >> "$GITHUB_ENV"
           fi
       - name: Build and verify disk image
+        if: startsWith(github.ref, 'refs/tags/macos-v')
         working-directory: apps/macos
         run: |
           scripts/build-dmg.sh
@@ -73,6 +80,7 @@ jobs:
             ruby -c dist/winshot-x.rb
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: startsWith(github.ref, 'refs/tags/macos-v')
         with:
           name: WinShot-X-macOS-arm64
           path: |
