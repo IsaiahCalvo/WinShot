@@ -100,8 +100,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let dialog = NSOpenPanel()
             dialog.allowedContentTypes = [.image]
             NSApp.activate(ignoringOtherApps: true)
-            if dialog.runModal() == .OK, let url = dialog.url, let bytes = try? Data(contentsOf: url),
-               let image = Images.decode(bytes) { self?.pin(image) }
+            guard dialog.runModal() == .OK, let url = dialog.url else { return }
+            do { try self?.pinFile(url) } catch { self?.report(error) }
         })
         add([
             (.pin, "Pin last screenshot"),
@@ -851,6 +851,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
             persist()
         }
         return saved
+    }
+
+    func pinFile(_ url: URL) throws {
+        guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
+            throw WinShotError.message("Could not read this image.")
+        }
+        pin(image)
     }
 
     @inline(never) private func pin(_ image: CGImage) {

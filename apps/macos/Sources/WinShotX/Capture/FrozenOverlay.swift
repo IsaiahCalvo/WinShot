@@ -98,6 +98,17 @@ final class SelectorView: NSView {
     private var moving: CGRect?
     let finish: (Selection) -> Void
     private var cursor: CGPoint?
+    private enum ColorPreview: CaseIterable {
+        case loupe, crosshair, swatch
+
+        func next(backward: Bool) -> Self {
+            let modes = Self.allCases
+            let index = modes.firstIndex(of: self) ?? 0
+            let step = backward ? modes.count - 1 : 1
+            return modes[(index + step) % modes.count]
+        }
+    }
+    private var colorPreview = ColorPreview.loupe
     private var anchor: CGPoint?
     private var selection: CGRect?
     private var tracking: NSTrackingArea?
@@ -349,6 +360,9 @@ final class SelectorView: NSView {
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 53: finish(.cancelled)
+        case 48 where color:
+            colorPreview = colorPreview.next(backward: event.modifierFlags.contains(.shift))
+            needsDisplay = true
         case 36, 76: confirm()
         case 123: nudge(.left, event.modifierFlags)
         case 124: nudge(.right, event.modifierFlags)
@@ -486,8 +500,8 @@ final class SelectorView: NSView {
         }
         guard let cursor else { return }
         let mode = preferences.crosshair ?? .modifier
-        let showsCrosshair = preferences.showCrosshair != false
-            && (mode == .always || (mode == .modifier && modifiers.contains(.control)))
+        let showsCrosshair = color ? colorPreview == .crosshair :
+            preferences.showCrosshair != false && (mode == .always || (mode == .modifier && modifiers.contains(.control)))
         if showsCrosshair {
             // Center odd-width strokes on a backing pixel so the white line stays bright at 1×.
             let scale = convertToBacking(CGSize(width: 1, height: 1)).width
@@ -513,8 +527,15 @@ final class SelectorView: NSView {
             path.lineWidth = 1
             path.stroke()
         }
-        guard preferences.showMagnifier ?? (modifiers.contains(.option) || showsCrosshair) else { return }
         let (x, y) = pixel(at: cursor)
+        let showsLoupe = color ? colorPreview == .loupe :
+            preferences.showMagnifier ?? (modifiers.contains(.option) || showsCrosshair)
+        if color, !showsLoupe, let value = ScreenColor.sample(image, x: x, y: y) {
+            let origin = CGPoint(x: min(cursor.x + 18, max(0, bounds.width - 146)),
+                                 y: min(cursor.y + 18, max(0, bounds.height - 42)))
+            label(value.hex, at: origin, swatch: value)
+        }
+        guard showsLoupe else { return }
         let sample = CGRect(x: x - 7, y: y - 7, width: 15, height: 15)
         let crop = sampleRect(x, y)
         guard let detail = image.cropping(to: crop) else { return }
@@ -547,17 +568,28 @@ final class SelectorView: NSView {
         frame.stroke()
         context.restoreGState()
         if let value = ScreenColor.sample(image, x: x, y: y) {
-            label("\(x), \(y)   \(value.hex)", at: CGPoint(x: lens.minX, y: lens.maxY + 5))
+            label("\(x), \(y)   \(value.hex)", at: CGPoint(x: lens.minX, y: lens.maxY + 5),
+                  swatch: color ? value : nil)
         }
     }
 
-    private func label(_ text: String, at point: CGPoint) {
+    private func label(_ text: String, at point: CGPoint, swatch: ScreenColor? = nil) {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                                                         .foregroundColor: NSColor.white]
         let size = (text as NSString).size(withAttributes: attributes)
         NSColor.black.withAlphaComponent(0.85).setFill()
-        NSBezierPath(roundedRect: CGRect(origin: point, size: CGSize(width: size.width + 32, height: size.height + 16)),
+        let textInset: CGFloat = swatch == nil ? 16 : 34
+        let width = size.width + textInset + 16
+        let height = size.height + 16
+        let origin = CGPoint(x: min(point.x, max(0, bounds.width - width)),
+                             y: min(point.y, max(0, bounds.height - height)))
+        NSBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)),
                      xRadius: 6, yRadius: 6).fill()
-        (text as NSString).draw(at: CGPoint(x: point.x + 16, y: point.y + 8), withAttributes: attributes)
+        if let swatch {
+            swatch.appKit.setFill()
+            NSBezierPath(roundedRect: CGRect(x: origin.x + 9, y: origin.y + (height - 15) / 2,
+                                            width: 15, height: 15), xRadius: 3, yRadius: 3).fill()
+        }
+        (text as NSString).draw(at: CGPoint(x: origin.x + textInset, y: origin.y + 8), withAttributes: attributes)
     }
 }
