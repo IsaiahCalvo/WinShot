@@ -109,19 +109,21 @@ enum Renderer {
             let colors = stops?.map { color($0) } ?? [color(backdrop["start"] as? String, fallback: .systemIndigo),
                                                      color(backdrop["end"] as? String, fallback: .systemBlue)]
             if colors.count >= 2 { NSGradient(colors: colors)?.draw(in: rect, angle: -30) }
-            if backdrop["shadow"] as? Bool == true {
-                cg.saveGState()
+            cg.saveGState()
+            let shadow = backdrop["shadow"] as? Bool == true
+            if shadow {
                 let softness = min(64, max(0, backdrop["shadowBlur"] as? Double ?? 24))
                 let opacity = min(1, max(0, backdrop["shadowOpacity"] as? Double ?? 0.6))
                 cg.setShadow(offset: CGSize(width: 0, height: 8), blur: softness,
                              color: NSColor.black.withAlphaComponent(opacity).cgColor)
-                NSColor.black.setFill()
-                sourceShape.fill()
-                cg.restoreGState()
+                // Cast the shadow from the clipped image alpha, including transparent source pixels.
+                cg.beginTransparencyLayer(auxiliaryInfo: nil)
             }
             cg.saveGState()
             if radius > 0 { sourceShape.addClip() }
             drawImage(project.source, in: project.sourceBounds)
+            cg.restoreGState()
+            if shadow { cg.endTransparencyLayer() }
             cg.restoreGState()
         } else {
             drawImage(project.source, in: project.sourceBounds)

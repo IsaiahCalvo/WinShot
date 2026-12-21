@@ -115,7 +115,6 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
         })
         card.menu = menu
         imageView.menu = menu
-        card.setHovered(!present)
         card.onHover = { [weak self, weak panel, weak imageView] hovered in
             imageView?.setFrosted(hovered)
             if present, let panel { self?.scheduleTimeout(panel, hovering: hovered) }
@@ -125,8 +124,9 @@ final class QuickAccess: NSObject, NSFilePromiseProviderDelegate {
                 if let panel { self?.dismiss(panel) }
             }
         }
-        imageView.setFrosted(!present)
+        card.setHovered(!present)
         panel.contentView = card
+        panel.invalidateShadow()
         let screens = NSScreen.screens
         let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         let screen = (preferences.followPointerDisplay == false ? screens.first : active) ?? NSScreen.main
@@ -217,15 +217,17 @@ private final class QuickAccessCard: NSView {
     init(frame: CGRect, light: Bool, showControls: Bool) {
         self.showControls = showControls
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = 11
-        layer?.masksToBounds = true
+        ShippedChrome.clipCorners(of: self, radius: 11)
         layer?.borderWidth = 1
         layer?.borderColor = ShippedChrome.color(light ? 0x26111820 : 0x2EFFFFFF).cgColor
         layer?.backgroundColor = ShippedChrome.color(light ? 0xFFEEF4FF : 0xFF1C1C1E).cgColor
     }
 
     required init?(coder: NSCoder) { nil }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 1)
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -277,6 +279,7 @@ private final class PromiseThumbnail: NSImageView, NSDraggingSource {
             let height = max(1, Int(CGFloat(source.height) * scale * 2))
             if let small = Images.context(max(1, width / 12), max(1, height / 12)),
                let large = Images.context(width, height) {
+                // Resample within the thumbnail extent so opaque edges stay opaque.
                 small.interpolationQuality = .medium
                 small.draw(source, in: CGRect(x: 0, y: 0, width: small.width, height: small.height))
                 if let reduced = small.makeImage() {
@@ -320,22 +323,22 @@ final class Pins {
         let available = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame
             ?? CGRect(x: 0, y: 0, width: 900, height: 600)
         let scale = min(1, available.width * 0.6 / CGFloat(image.width), available.height * 0.6 / CGFloat(image.height))
-        let size = CGSize(width: max(80, CGFloat(image.width) * scale), height: max(60, CGFloat(image.height) * scale))
+        let size = CGSize(width: max(80, (CGFloat(image.width) * scale).rounded()),
+                          height: max(60, (CGFloat(image.height) * scale).rounded()))
         let panel = RecordingPanel.floating(size: size, canActivate: false)
         panel.title = "Pinned Capture"
         panel.hasShadow = shadow
         panel.isMovableByWindowBackground = true
-        let pin = PinSurface(size: size, image: image)
-        pin.layer?.cornerRadius = rounded ? 7 : 0
+        let pin = PinSurface(size: size, image: image, rounded: rounded)
         pin.layer?.borderWidth = border ? 1 : 0
         pin.layer?.borderColor = ShippedChrome.line.cgColor
         pin.changeScale = { [weak panel] factor in
             guard let panel else { return }
             let scale = min(2500 / panel.frame.width, 2500 / panel.frame.height,
                             max(factor, 80 / panel.frame.width, 60 / panel.frame.height))
-            panel.setContentSize(CGSize(width: panel.frame.width * scale, height: panel.frame.height * scale))
+            panel.resizeSurface(to: CGSize(width: panel.frame.width * scale, height: panel.frame.height * scale))
         }
-        pin.reset = { [weak panel] in panel?.setContentSize(size); panel?.alphaValue = 1 }
+        pin.reset = { [weak panel] in panel?.resizeSurface(to: size); panel?.alphaValue = 1 }
         pin.edit = edit
         pin.copy = copy
         pin.save = save
@@ -345,11 +348,11 @@ final class Pins {
         }
         pin.close = { [weak pin, weak panel] in pin?.closed = true; panel?.close() }
         pin.installToolbar()
-        panel.contentView = pin
+        panel.installSurface(pin)
         panel.initialFirstResponder = pin
         let offset = CGFloat(panels.count % 8) * 18
-        panel.setFrameOrigin(CGPoint(x: available.midX - size.width / 2 + offset,
-                                     y: available.midY - size.height / 2 - offset))
+        panel.setFrameOrigin(CGPoint(x: (available.midX - size.width / 2 + offset).rounded(),
+                                     y: (available.midY - size.height / 2 - offset).rounded()))
         panel.orderFrontRegardless()
         panels.append(panel)
     }
@@ -386,10 +389,9 @@ private final class PinSurface: NSView {
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
 
-    init(size: CGSize, image: CGImage) {
+    init(size: CGSize, image: CGImage, rounded: Bool) {
         super.init(frame: CGRect(origin: .zero, size: size))
-        wantsLayer = true
-        layer?.masksToBounds = true
+        ShippedChrome.clipCorners(of: self, radius: rounded ? 7 : 0)
         let thumbnail = NSImageView(image: Images.appKit(image))
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.frame = bounds

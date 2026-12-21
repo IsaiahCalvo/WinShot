@@ -403,7 +403,6 @@ private final class HistoryCard: NSCollectionViewItem {
     override func loadView() {
         let root = ShippedChrome.surface(ShippedChrome.canvas, radius: 8, border: ShippedChrome.line)
         root.frame = CGRect(x: 0, y: 0, width: 260, height: 205)
-        root.layer?.masksToBounds = true
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.frame = CGRect(x: 0, y: 41, width: 260, height: 164)
         root.addSubview(thumbnail)

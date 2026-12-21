@@ -21,12 +21,19 @@ enum ShippedChrome {
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = fill.cgColor
-        view.layer?.cornerRadius = radius
+        if radius > 0 { clipCorners(of: view, radius: radius) }
         if let border {
             view.layer?.borderColor = border.cgColor
             view.layer?.borderWidth = 1
         }
         return view
+    }
+
+    static func clipCorners(of view: NSView, radius: CGFloat) {
+        view.wantsLayer = true
+        view.layer?.cornerRadius = radius
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
     }
 
     static func label(_ title: String, size: CGFloat = 13, color: NSColor = ink,

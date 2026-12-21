@@ -61,11 +61,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             view.alignment = .leading
             view.spacing = 7
             view.edgeInsets = NSEdgeInsets(top: 13, left: 16, bottom: 13, right: 16)
-            view.wantsLayer = true
+            ShippedChrome.clipCorners(of: view, radius: 14)
             view.layer?.backgroundColor = ShippedChrome.chrome.cgColor
             view.layer?.borderColor = ShippedChrome.line.cgColor
             view.layer?.borderWidth = 1
-            view.layer?.cornerRadius = 14
             (pair ?? page).addArrangedSubview(view)
             if let pair, pair.orientation == .vertical {
                 view.widthAnchor.constraint(equalTo: pair.widthAnchor).isActive = true
