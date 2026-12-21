@@ -17,6 +17,24 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     private var polygon: [CGPoint] = []
     private var gestureChanged = false
     private var textTask: Task<Void, Never>?
+    private var concealTask: Task<Void, Never>?
+    private struct TextRegion: Equatable {
+        let rect: CGRect
+        let transform: CGAffineTransform
+
+        init?(_ mark: Mark) {
+            guard mark.textOnly, mark.textRects == nil, let rect = mark.rect else { return nil }
+            self.rect = rect
+            transform = mark.transform
+        }
+    }
+    private var scanningRegions: [TextRegion] = []
+    private var scanningSource: CGImage?
+    private var strengthTracking = false
+    private var beforeStrengthChange: Project?
+    private(set) var concealMode: ConcealMode = .blur
+    private var blurRadius = 16
+    private var pixelateSize = 16
     private var textLines: [RecognizedLine] = []
     private var pickedText = IndexSet()
     private var spaceDown = false
@@ -81,12 +99,110 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var currentTool: EditorTool = .select {
         didSet {
             guard currentTool != oldValue else { return }
+            if currentTool == .redact, selectedConceal == nil { selected.removeAll() }
             polygon.removeAll()
             draft = nil
             toolChanged?(currentTool)
             if currentTool == .textSelect { recognizeLines() }
             else { textTask?.cancel() }
             needsDisplay = true
+        }
+    }
+
+    var selectedConceal: Mark? {
+        guard let first = selected.first, project.marks[first].kind == "redact" else { return nil }
+        return project.marks[first]
+    }
+
+    var concealStatus: String {
+        guard let mark = selectedConceal, mark.textOnly else { return "" }
+        guard let boxes = mark.textRects else { return concealTask == nil ? "Couldn’t read text" : "Finding text…" }
+        return boxes.isEmpty ? "No text found" : ""
+    }
+
+    func concealStrength(_ effect: ConcealEffect) -> Int {
+        selectedConceal?.concealStrength(effect) ?? (effect == .pixelate ? pixelateSize : blurRadius)
+    }
+
+    func setConcealMode(_ mode: ConcealMode) {
+        concealMode = mode
+        let editable = selected.filter { index in
+            let mark = project.marks[index]
+            return mark.kind == "redact" && mark.fields["macLocked"] as? Bool != true && ConcealMode(mark: mark) != mode
+        }
+        if !editable.isEmpty {
+            register(project, keepingSelection: true)
+            for index in editable { project.marks[index].setConceal(mode.effect, textOnly: mode.textOnly) }
+            refresh()
+        }
+        selectionChanged?()
+    }
+
+    func beginConcealStrengthChange() { strengthTracking = true }
+
+    func endConcealStrengthChange() {
+        strengthTracking = false
+        if let beforeStrengthChange { register(beforeStrengthChange, keepingSelection: true) }
+        beforeStrengthChange = nil
+    }
+
+    func setConcealStrength(_ value: Int, effect: ConcealEffect) {
+        if effect == .pixelate { pixelateSize = value } else { blurRadius = value }
+        let editable = selected.filter { index in
+            let mark = project.marks[index]
+            return mark.kind == "redact" && mark.concealEffect == effect && mark.concealStrength(effect) != value &&
+                mark.fields["macLocked"] as? Bool != true
+        }
+        guard !editable.isEmpty else { return }
+        if strengthTracking {
+            if beforeStrengthChange == nil { beforeStrengthChange = project }
+        } else { register(project, keepingSelection: true) }
+        for index in editable {
+            let textOnly = project.marks[index].textOnly
+            project.marks[index].setConceal(effect, textOnly: textOnly)
+            project.marks[index].fields[effect == .pixelate ? "pixelateSize" : "blurRadius"] = value
+        }
+        needsDisplay = true
+    }
+
+    private func scanConcealText() {
+        let regions = project.marks.compactMap(TextRegion.init)
+        let source = project.source
+        guard scanningSource !== source || scanningRegions != regions else { return }
+        concealTask?.cancel()
+        concealTask = nil
+        scanningRegions = regions
+        scanningSource = regions.isEmpty ? nil : source
+        guard !regions.isEmpty else { return }
+        concealTask = Task { [weak self] in
+            // A series of keyboard nudges should scan only the last position.
+            try? await Task.sleep(for: .milliseconds(60))
+            for region in regions {
+                guard !Task.isCancelled else { return }
+                let area = Mark.concealPixelBounds(region.rect.applying(region.transform))
+                let boxes = try? await TextRecognition.textRects(in: source, region: area)
+                guard !Task.isCancelled, let self, project.source === source else { return }
+                guard let boxes else { continue }
+                let inverse = region.transform.inverted()
+                let local = boxes.compactMap { box -> CGRect? in
+                    let world = box.offsetBy(dx: area.minX, dy: area.minY)
+                    let rect = world.applying(inverse).intersection(region.rect)
+                    return rect.isEmpty ? nil : rect.offsetBy(dx: -region.rect.minX, dy: -region.rect.minY)
+                }
+                for index in project.marks.indices where TextRegion(project.marks[index]) == region {
+                    project.marks[index].textRects = local
+                }
+                needsDisplay = true
+            }
+            self?.concealTask = nil
+            if self?.strengthTracking == false { self?.selectionChanged?() }
+        }
+    }
+
+    private func invalidateMovedText(from previous: Project) {
+        for index in selected where previous.marks.indices.contains(index) && project.marks[index].textOnly {
+            let mark = project.marks[index], old = previous.marks[index]
+            if mark.rect != old.rect || mark.transform != old.transform { project.marks[index].textRects = nil }
         }
     }
 
@@ -116,6 +232,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                                    y: scroll.y + (previous.minY - visibleBounds.minY) * zoom))
         }
         needsDisplay = true
+        scanConcealText()
     }
 
     override func draw(_ dirtyRect: CGRect) {
@@ -127,6 +244,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         cg.scaleBy(x: zoom, y: zoom)
         cg.translateBy(x: -visibleBounds.minX, y: -visibleBounds.minY)
         Renderer.draw(project, draft: draft)
+        if let draft, draft.textOnly { outline(draft.bounds) }
         if let firstDraw {
             self.firstDraw = nil
             firstDraw()
@@ -427,6 +545,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 }
             }
             gestureChanged = !selected.isEmpty
+            invalidateMovedText(from: oldProject)
         case .eraser:
             if let hit = project.marks.lastIndex(where: { $0.fields["macLocked"] as? Bool != true && $0.contains(p, tolerance: 3 / zoom) }) {
                 project.marks.remove(at: hit)
@@ -518,7 +637,11 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end),
                                        preview: false, constrain: event.modifierFlags.contains(.shift)) {
                     if mark.kind == "text" || mark.kind == "callout" { textToEdit = mark }
-                    else { project.marks.append(mark); gestureChanged = true }
+                    else {
+                        project.marks.append(mark)
+                        if mark.kind == "redact" { selected = IndexSet(integer: project.marks.count - 1) }
+                        gestureChanged = true
+                    }
                 }
             }
         }
@@ -611,7 +734,14 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 fields["points"] = [Mark.point(a)]
                 fields["zoom"] = 2.5
             }
-            if currentTool == .redact { fields["style"] = fields["style"] ?? "BlackOut" }
+            if currentTool == .redact {
+                let area = rect.integral.intersection(project.sourceBounds)
+                guard !area.isEmpty else { return nil }
+                var mark = Mark(fields: ["type": "redact", "rect": Mark.rectangle(area),
+                                         "blurRadius": blurRadius, "pixelateSize": pixelateSize])
+                mark.setConceal(concealMode.effect, textOnly: concealMode.textOnly)
+                return mark
+            }
         }
         return Mark(fields: fields)
     }
@@ -740,6 +870,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 let previous = project
                 register(previous)
                 scaleSelection(previous, anchor: bounds.origin, x: size.width / bounds.width, y: size.height / bounds.height)
+                invalidateMovedText(from: previous)
                 refresh()
                 return
             default:
@@ -747,24 +878,28 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 for index in selected { changed.marks[index].reorient(edit, transform: transform) }
             }
         }
-        register(project)
+        let previous = project
+        register(previous)
         project = changed
+        if !selected.isEmpty { invalidateMovedText(from: previous) }
         refresh()
     }
 
-    private func register(_ project: Project) {
+    private func register(_ project: Project, keepingSelection: Bool = false) {
+        let selection = keepingSelection ? selected : nil
         let needsGroup = !changes.isUndoing && !changes.isRedoing
         if needsGroup { changes.beginUndoGrouping() }
-        changes.registerUndo(withTarget: self) { owner in owner.restore(project) }
+        changes.registerUndo(withTarget: self) { owner in owner.restore(project, selection: selection) }
         if needsGroup { changes.endUndoGrouping() }
     }
 
-    private func restore(_ snapshot: Project) {
-        register(project)
+    private func restore(_ snapshot: Project, selection: IndexSet?) {
+        register(project, keepingSelection: selection != nil)
         project = snapshot
-        selected.removeAll()
+        selected = IndexSet((selection ?? []).filter { snapshot.marks.indices.contains($0) })
         if currentTool == .textSelect { recognizeLines() }
         refresh()
+        selectionChanged?()
     }
 
     func undoChange() { changes.undo() }
@@ -843,6 +978,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 let copies = selected.map { index in
                     var mark = project.marks[index]
                     mark.shift(12, 12)
+                    if mark.textOnly { mark.textRects = nil }
                     mark.fields.removeValue(forKey: "macGroup")
                     if mark.kind == "step", let id = mark.fields["seriesId"] as? String {
                         let series = CounterSeries.existing(in: project.marks).first { $0.id == id }
@@ -869,6 +1005,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             selected.removeAll()
             pickedText.removeAll()
             needsDisplay = true
+            selectionChanged?()
         } else if event.keyCode == 51 || event.keyCode == 117 {
             let unlocked = selected.filter { project.marks[$0].fields["macLocked"] as? Bool != true }
             if !unlocked.isEmpty {
@@ -880,17 +1017,27 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 refresh()
             }
         } else if (123...126).contains(event.keyCode), !selected.isEmpty {
-            register(project)
+            let previous = project
+            register(previous)
             let amount: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             let delta: [(CGFloat, CGFloat)] = [(-amount, 0), (amount, 0), (0, amount), (0, -amount)]
             for index in selected where project.marks[index].fields["macLocked"] as? Bool != true {
                 project.marks[index].shift(delta[Int(event.keyCode) - 123].0, delta[Int(event.keyCode) - 123].1)
             }
+            invalidateMovedText(from: previous)
             refresh()
         } else if key == "S", !event.modifierFlags.contains(.option) {
             snaps.toggle()
         } else if let tool = shortcuts.tool(for: (event.modifierFlags.contains(.option) ? "⌥" : "") + key) {
             currentTool = tool
+            if tool == .redact, key == "b" { setConcealMode(.blur) }
+        } else if ["b", "x"].contains(key.lowercased()), key != "b" || event.modifierFlags.contains(.option) {
+            currentTool = .redact
+            if key.lowercased() == "b" {
+                let erase = event.modifierFlags.contains(.option)
+                let text = event.modifierFlags.contains(.shift)
+                setConcealMode(erase ? (text ? .eraseText : .erase) : (text ? .blurText : .blur))
+            }
         } else { super.keyDown(with: event) }
     }
 }

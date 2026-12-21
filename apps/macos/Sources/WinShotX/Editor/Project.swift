@@ -2,6 +2,32 @@ import AppKit
 import WinShotCoreBridge
 import WinShotLegacyArchive
 
+enum ConcealEffect: String {
+    case blur = "Blur", pixelate = "Pixelate", blackOut = "BlackOut", erase = "Erase"
+
+    static let strengths = [4, 8, 12, 16, 25, 32, 48, 64]
+}
+
+enum ConcealMode: String, CaseIterable {
+    case blur = "Blur", blurText = "Blur Text", pixelate = "Pixelate", pixelateText = "Pixelate Text"
+    case blackOut = "Blackout", erase = "Erase", eraseText = "Erase Text"
+
+    var effect: ConcealEffect {
+        switch self {
+        case .blur, .blurText: return .blur
+        case .pixelate, .pixelateText: return .pixelate
+        case .blackOut: return .blackOut
+        case .erase, .eraseText: return .erase
+        }
+    }
+
+    var textOnly: Bool { self == .blurText || self == .pixelateText || self == .eraseText }
+
+    init(mark: Mark) {
+        self = Self.allCases.first { $0.effect == mark.concealEffect && $0.textOnly == mark.textOnly } ?? .blackOut
+    }
+}
+
 struct Mark {
     var fields: [String: Any]
 
@@ -52,6 +78,68 @@ struct Mark {
     }
     var text: String { fields["text"] as? String ?? "" }
 
+    var concealEffect: ConcealEffect {
+        if let value = fields["effect"] as? String, let effect = ConcealEffect(rawValue: value) { return effect }
+        let style = (fields["style"] as? String ?? "").lowercased()
+        if style.contains("blur") { return .blur }
+        if style.contains("pixel") { return .pixelate }
+        return .blackOut
+    }
+
+    var legacySecureBlur: Bool {
+        fields["effect"] == nil && (fields["style"] as? String ?? "").lowercased().contains("secure")
+    }
+
+    var textOnly: Bool { kind == "redact" && fields["textOnly"] as? Bool == true }
+
+    // Coordinates are pixels relative to the annotation's top-left corner.
+    // Missing boxes mean OCR is pending. An empty array is a completed scan.
+    var textRects: [CGRect]? {
+        get {
+            guard let entries = fields["textRects"] as? [[NSNumber]] else { return nil }
+            let boxes = entries.compactMap { Mark(fields: ["rect": $0]).rect }
+            return boxes.count == entries.count ? boxes : nil
+        }
+        set { fields["textRects"] = newValue?.map(Mark.rectangle) }
+    }
+
+    func concealStrength(_ effect: ConcealEffect) -> Int {
+        let strength = min(100, max(1, number("strength", default: 50)))
+        let legacy = number("macRedactionRadius")
+        let fallback = (1...64).contains(legacy) ? legacy :
+            (effect == .pixelate ? max(4, strength / 2) : max(3, strength / 3))
+        return Int(min(64, max(1, number(effect == .pixelate ? "pixelateSize" : "blurRadius", default: fallback))))
+    }
+
+    mutating func setConceal(_ effect: ConcealEffect, textOnly: Bool) {
+        let wasTextOnly = self.textOnly
+        fields["blurRadius"] = concealStrength(.blur)
+        fields["pixelateSize"] = concealStrength(.pixelate)
+        fields["effect"] = effect.rawValue
+        fields["textOnly"] = textOnly
+        fields["style"] = textOnly || effect == .erase ? "BlackOut" : (effect == .blur ? "BlurSmooth" : effect.rawValue)
+        if !textOnly { textRects = [] }
+        else if !wasTextOnly { textRects = nil }
+    }
+
+    func concealMasks(sanitized: Bool = false) -> [CGRect] {
+        guard kind == "redact", let rect, !rect.isEmpty else { return [] }
+        guard textOnly else { return [Self.concealPixelBounds(bounds)] }
+        guard let textRects else { return sanitized ? [Self.concealPixelBounds(bounds)] : [] }
+        return textRects.compactMap { box in
+            let local = box.offsetBy(dx: rect.minX, dy: rect.minY).intersection(rect)
+            return local.isEmpty ? nil : Self.concealPixelBounds(local.applying(transform))
+        }
+    }
+
+    static func concealPixelBounds(_ rect: CGRect) -> CGRect {
+        func snap(_ value: CGFloat) -> CGFloat {
+            abs(value - value.rounded()) < 0.000_001 ? value.rounded() : value
+        }
+        let left = floor(snap(rect.minX)), top = floor(snap(rect.minY))
+        return CGRect(x: left, y: top, width: ceil(snap(rect.maxX)) - left, height: ceil(snap(rect.maxY)) - top)
+    }
+
     func number(_ key: String, default fallback: CGFloat = 0) -> CGFloat {
         guard let value = fields[key] as? NSNumber else { return fallback }
         let number = CGFloat(value.doubleValue)
@@ -74,6 +162,7 @@ struct Project {
     var backdrop: [String: Any]?
     var documentFields: [String: Any] = [:]
     var sourceBounds: CGRect { CGRect(x: 0, y: 0, width: source.width, height: source.height) }
+    var hasPendingConcealText: Bool { marks.contains { $0.textOnly && $0.textRects == nil } }
 
     private static let badFile = WinShotError.message("The WinShot project is incomplete, invalid or too large.")
 
@@ -87,6 +176,10 @@ struct Project {
         var root = documentFields
         root["version"] = 1
         root["annotations"] = try marks.enumerated().map { index, mark -> [String: Any] in
+            var mark = mark
+            if mark.kind == "redact", mark.fields["effect"] != nil || mark.textOnly {
+                mark.setConceal(mark.concealEffect, textOnly: mark.textOnly)
+            }
             var fields = mark.fields
             fields["z"] = index
             if let id = fields["image"] as? Int {

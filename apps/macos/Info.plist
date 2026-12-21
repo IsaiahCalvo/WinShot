@@ -15,6 +15,7 @@
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSScreenCaptureUsageDescription</key><string>WinShot X captures the screens and windows you choose.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>WinShot X records system audio when enabled.</string>
   <key>NSMicrophoneUsageDescription</key><string>WinShot X records your microphone when enabled.</string>
   <key>NSCameraUsageDescription</key><string>WinShot X adds your camera to recordings when enabled.</string>
   <key>NSAccessibilityUsageDescription</key><string>WinShot X sends scroll events when you start automatic scrolling capture.</string>

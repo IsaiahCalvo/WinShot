@@ -15,7 +15,6 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private let startup: StartupContext
     private var menuNeedsItems = true
     private var active = false
-    private let screenAccess = CapturePermissions.ScreenAccess()
     private var quickAccess: QuickAccess?
     private var pins: Pins?
     private var colorPicker: ColorPickerPanel?
@@ -263,12 +262,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { await countdown(min(60, max(1, delay))) }
         let actions = request.actions ?? settings.after
-        try await screenAccess.perform(command, preflight: CGPreflightScreenCaptureAccess, capture: {
-            try await captureScreen(request, actions: actions, delay: delay)
-        }, pickWindow: {
-            let image = try await SingleWindowPicker().capture()
-            deliver(image, actions: actions)
-        }, recover: CapturePermissions.showScreenRecovery)
+        try await CapturePermissions.ScreenAccess.perform(
+            preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
+            capture: { try await captureScreen(request, actions: actions, delay: delay) },
+            recover: CapturePermissions.showScreenRecovery
+        )
     }
 
     private func captureScreen(_ request: CommandRequest, actions: Set<AfterCapture>, delay: Int?) async throws {

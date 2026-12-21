@@ -31,7 +31,7 @@ enum EditorTool: String, CaseIterable {
         case .step: return "c"
         case .crop: return "C"
         case .magnifier: return "M"
-        case .redact: return "x"
+        case .redact: return "b"
         default: return nil
         }
     }
@@ -181,7 +181,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         let pan = glyph("Pan", "Pan") { [weak self] in self?.chooseTool(.pan) }
         let select = glyph("Select", "Cursor") { [weak self] in self?.chooseTool(.select) }
-        let redact = glyph("Redact", "Pixelate") { [weak self] in self?.chooseTool(.redact) }
+        let redact = glyph("Blur, pixelate, blackout, and erase", "Pixelate") { [weak self] in self?.chooseTool(.redact) }
+        redact.toolTip = "Blur / Redact (B) • Erase (⌥B)"
         let textSelect = glyph("Text select", "TextSelect") { [weak self] in self?.chooseTool(.textSelect) }
         toolButtons[.pan] = pan
         toolButtons[.select] = select
@@ -407,7 +408,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         table.spacing = 24
         let controls = NSStackView(views: [choice, input])
         let info = NSTextField(labelWithString: "⌘/ Shortcuts   ⌘Z Undo   ⇧⌘Z Redo   Space Pan   ⇧S Snap")
-        let stack = NSStackView(views: [table, info, controls])
+        let conceal = NSTextField(labelWithString: "⇧B Blur Text   ⌥B Erase   ⌥⇧B Erase Text")
+        let stack = NSStackView(views: [table, info, conceal, controls])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.frame = CGRect(x: 0, y: 0, width: 460, height: stack.fittingSize.height)
@@ -482,14 +484,50 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             return
         }
         if kind == "redact" {
-            options("Redaction", key: "style", choices: [("Black Out", "BlackOut"), ("Blur", "BlurSmooth"), ("Mosaic", "Pixelate")])
-            let style = (fields["style"] as? String ?? "BlackOut").lowercased()
-            if style.contains("blur") || style.contains("pixel") {
-                let strength = min(100, max(1, (fields["strength"] as? NSNumber)?.intValue ?? 50))
-                let blur = style.contains("blur")
-                numbers(blur ? "Blur radius" : "Pixel size", key: "macRedactionRadius",
-                        default: blur ? max(3, strength / 3) : max(4, strength / 2), values: [4, 8, 12, 16, 25, 32, 48, 64], suffix: " px")
+            let mode = mark.map(ConcealMode.init(mark:)) ?? canvas.concealMode
+            menu(mode.rawValue, items: ConcealMode.allCases.map { ($0.rawValue, $0) },
+                 select: { $0 as? ConcealMode == mode }) { [weak self] value in
+                guard let self, let mode = value as? ConcealMode else { return }
+                canvas.setConcealMode(mode)
+                window?.makeFirstResponder(canvas)
             }
+            if mode.effect == .blur || mode.effect == .pixelate {
+                let value = canvas.concealStrength(mode.effect)
+                let stops = ConcealEffect.strengths
+                let index = stops.indices.min { abs(stops[$0] - value) < abs(stops[$1] - value) } ?? 0
+                let label = mode.effect == .blur ? "Blur Strength" : "Pixel Size"
+                let readout = NSTextField(labelWithString: "\(value) px")
+                readout.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+                readout.widthAnchor.constraint(equalToConstant: 44).isActive = true
+                let slider = ConcealStrengthSlider(value: Double(index), minValue: 0, maxValue: Double(stops.count - 1),
+                                                   target: nil, action: nil)
+                slider.numberOfTickMarks = stops.count
+                slider.allowsTickMarkValuesOnly = true
+                slider.isContinuous = true
+                slider.setAccessibilityLabel(label)
+                slider.setAccessibilityValue("\(value) px")
+                slider.widthAnchor.constraint(equalToConstant: 154).isActive = true
+                slider.onBegin = { [weak canvas] in canvas?.beginConcealStrengthChange() }
+                slider.onEnd = { [weak self] in
+                    self?.canvas.endConcealStrengthChange()
+                    if let self, !canvas.concealStatus.isEmpty { refreshProperties() }
+                }
+                slider.onChange = { [weak canvas, weak readout] slider in
+                    let value = stops[slider.integerValue]
+                    canvas?.setConcealStrength(value, effect: mode.effect)
+                    readout?.stringValue = "\(value) px"
+                    slider.setAccessibilityValue("\(value) px")
+                }
+                slider.target = slider
+                slider.action = #selector(ConcealStrengthSlider.changed(_:))
+                slider.isEnabled = mark?.fields["macLocked"] as? Bool != true
+                properties.addArrangedSubview(NSTextField(labelWithString: label))
+                properties.addArrangedSubview(slider)
+                properties.addArrangedSubview(readout)
+            }
+            let status = NSTextField(labelWithString: canvas.concealStatus)
+            status.textColor = .secondaryLabelColor
+            properties.addArrangedSubview(status)
             return
         }
         for (name, hex) in [("Red", "#FF453A"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"),
@@ -584,7 +622,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func exportSanitized() {
         let alert = NSAlert()
         alert.messageText = "Irreversible Sanitized Export"
-        alert.informativeText = "This image replaces all redactions with solid black, including blur and pixelate. It contains only flattened pixels."
+        alert.informativeText = "This image replaces concealed pixels with solid black. It contains only flattened pixels."
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -809,6 +847,20 @@ final class PropertyMenuItem: NSMenuItem {
 
     required init(coder: NSCoder) { fatalError("Property menu items are created in code.") }
     @objc private func choose() { run() }
+}
+
+private final class ConcealStrengthSlider: NSSlider {
+    var onBegin: (() -> Void)?
+    var onEnd: (() -> Void)?
+    var onChange: ((NSSlider) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        onBegin?()
+        defer { onEnd?() }
+        super.mouseDown(with: event)
+    }
+
+    @objc func changed(_ sender: NSSlider) { onChange?(sender) }
 }
 
 private final class EditorDragButton: ChromeButton, NSDraggingSource, NSFilePromiseProviderDelegate {

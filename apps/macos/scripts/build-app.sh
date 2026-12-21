@@ -36,6 +36,7 @@ for library in "$bundle/Contents/Frameworks/"*.dylib; do
 done
 codesign --force --sign "$identity" "${sign_flags[@]}" --entitlements Entitlements.plist "$bundle" >&2
 codesign --verify --deep --strict --verbose=2 "$bundle" >&2
+scripts/signing-identity.sh --check-app "$bundle" >&2
 # Do not silently replace a certificate-signed app with a different identity.
 if [[ -z "${DEVELOPER_ID_APP:-${WINSHOT_SIGN_IDENTITY:-}}" ]]; then
     for previous in "$HOME/Applications/WinShot X.app" "/Applications/WinShot X.app" "$app"; do

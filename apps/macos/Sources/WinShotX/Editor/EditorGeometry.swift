@@ -70,6 +70,9 @@ extension Mark {
         }
         let before = transform
         if let rect { fields["rect"] = Mark.rectangle(EditorGeometry.area(apply(rect.origin), apply(CGPoint(x: rect.maxX, y: rect.maxY)))) }
+        if textOnly, let textRects {
+            self.textRects = textRects.map { $0.applying(CGAffineTransform(scaleX: x, y: y)) }
+        }
         if let mid = controlPoint, kind != "curvedArrow" { fields["mid"] = Mark.point(apply(mid)) }
         if !points.isEmpty { fields["points"] = points.map { Mark.point(apply($0)) } }
         if kind == "text" || kind == "callout" || kind == "emoji" {

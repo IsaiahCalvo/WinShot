@@ -45,6 +45,12 @@ struct DesktopLayout {
 
 @MainActor
 enum ScreenCapture {
+    static func isPermissionDenial(_ error: Error) -> Bool {
+        let failure = error as NSError
+        return failure.domain == SCStreamError.errorDomain &&
+            failure.code == SCStreamError.Code.userDeclined.rawValue
+    }
+
     static func shareable() async throws -> SCShareableContent {
         try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     }
@@ -108,7 +114,8 @@ enum ScreenCapture {
     }
 
     static func directSnapshot(displayID: CGDirectDisplayID, pixels: CGRect? = nil) async -> CGImage? {
-        // The rectangle API skips window discovery but cannot exclude WinShot windows.
+        // Skip window discovery when preflight is positive. The regular capture
+        // path still runs if preflight is false or this fast path fails.
         guard #available(macOS 15.2, *), CGPreflightScreenCaptureAccess(),
               NSApp?.windows.contains(where: \.isVisible) != true,
               CGDisplayIsOnline(displayID) != 0,
