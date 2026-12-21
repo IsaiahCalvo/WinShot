@@ -49,6 +49,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var groupButtons: [ChromeButton] = []
     private var openGroup: Int?
     private lazy var properties = NSStackView()
+    private weak var favoritesDock: NSStackView?
+    private weak var rail: NSView?
+    private weak var footer: NSView?
+    private let preferences: UserDefaults
+    private let clipboard: NSPasteboard
     private var composer: NSPopover?
     private weak var composerAnchor: NSView?
     private var projectURL: URL?
@@ -73,7 +78,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         let window = EditorWindow(contentRect: content, styleMask: style, backing: .buffered, defer: !prepared)
         window.title = url?.lastPathComponent ?? "WinShot X — Annotate"
-        window.contentMinSize = CGSize(width: 980, height: 520)
+        window.contentMinSize = CGSize(width: 730, height: 520)
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = ShippedChrome.canvas
         window.titlebarAppearsTransparent = true
@@ -99,12 +104,15 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     init(project: Project, url: URL? = nil, window: EditorWindow, profile: EditorProfile? = nil,
-         inverseArrow: Bool = false, smoothPencil: Bool = true, saveFolder: URL? = nil,
+         inverseArrow: Bool = false, smoothPencil: Bool = true, saveFolder: URL? = nil, preferences: UserDefaults = .standard, clipboard: NSPasteboard = .general,
          pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
         canvas = EditorCanvas(project: project, inverseArrow: inverseArrow, smoothPencil: smoothPencil)
         projectURL = url
         self.saveFolder = saveFolder
+        self.preferences = preferences
+        self.clipboard = clipboard
+        canvas.clipboard = clipboard
         self.report = report
         super.init(window: window)
         self.pin = pin
@@ -135,7 +143,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     func installToolbar() {
         guard !hasToolbar, let root = window?.contentView else { return }
         hasToolbar = true
-        func place(_ views: [NSView], in parent: NSView, x: CGFloat, y: CGFloat,
+        @inline(never) func place(_ views: [NSView], in parent: NSView, x: CGFloat, y: CGFloat,
                    spacing: CGFloat = 3, mask: NSView.AutoresizingMask = []) -> NSStackView {
             let stack = NSStackView(views: views)
             stack.spacing = spacing
@@ -144,11 +152,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             parent.addSubview(stack)
             return stack
         }
-        func glyph(_ title: String, _ icon: String, height: CGFloat = 28,
+        @inline(never) func glyph(_ title: String, _ icon: String, height: CGFloat = 28,
                    _ run: @escaping () -> Void) -> ChromeButton {
-            ChromeButton(title, glyph: icon, width: 28, height: height, glyphOnly: true, run: run)
+            let button = ChromeButton(title, glyph: icon, width: 28, height: height, glyphOnly: true, run: run)
+            button.focusRingType = .default
+            return button
         }
-        func divider() -> NSView {
+        @inline(never) func divider() -> NSView {
             let rule = ShippedChrome.surface(ShippedChrome.line)
             rule.widthAnchor.constraint(equalToConstant: 1).isActive = true
             rule.heightAnchor.constraint(equalToConstant: 20).isActive = true
@@ -192,9 +202,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         toolButtons[.textSelect] = textSelect
         composerAnchor = groupButtons[4]
         let center = place([pan, select, divider(), groupButtons[0], groupButtons[1], redact, groupButtons[2],
-                            groupButtons[4], textSelect, groupButtons[3]], in: top, x: 0, y: 8,
-                           spacing: 5, mask: [.minXMargin, .maxXMargin])
-        center.frame.origin.x = (top.bounds.width - center.frame.width) / 2
+                            groupButtons[4], textSelect, groupButtons[3]], in: top, x: 160, y: 8, spacing: 5)
         groupStrip.spacing = 3
         groupStrip.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(groupStrip)
@@ -212,11 +220,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         canvas.saveImage = { [weak self] in self?.exportPNG() }
         canvas.copyImage = { [weak self] in self?.copyImage() }
 
-        properties.frame = CGRect(x: 14, y: top.frame.minY - 34, width: 700, height: 32)
-        properties.autoresizingMask = .minYMargin
+        properties.frame = CGRect(x: 56, y: top.frame.minY - 34, width: root.bounds.width - 112, height: 32)
+        properties.autoresizingMask = [.minYMargin, .width]
+        properties.setHuggingPriority(.defaultLow, for: .horizontal)
         root.addSubview(properties)
 
         let footer = ShippedChrome.surface(ShippedChrome.chrome)
+        self.footer = footer
         footer.frame = CGRect(x: 0, y: 0, width: root.bounds.width - Self.railWidth, height: Self.footerHeight)
         footer.autoresizingMask = .width
         root.addSubview(footer)
@@ -226,9 +236,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         footer.addSubview(footerLine)
         let done = ChromeButton("Done", width: 72, height: 30) { [weak self] in
             guard let self else { return }
-            do { try Images.copy(Renderer.flattened(canvas.project)); close() } catch { report(error) }
+            if copyFlattened() { close() }
         }
         done.makePrimary()
+        done.focusRingType = .default
         done.radius = 6
         done.font = ShippedChrome.font(13, weight: .semibold)
         _ = place([glyph("Save as", "Download") { [weak self] in self?.exportPNG() }, done],
@@ -237,7 +248,16 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             guard let self else { return nil }
             do { return try Renderer.flattened(canvas.project) } catch { report(error); return nil }
         })
-        let dragBar = place([drag], in: footer, x: 0, y: 8, mask: [.minXMargin, .maxXMargin])
+        let dimensions = ShippedChrome.label("", size: 11, color: ShippedChrome.muted, mono: true)
+        dimensions.setAccessibilityLabel("Canvas size in pixels")
+        dimensions.alignment = .center
+        dimensions.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        let readSize: (CGSize) -> Void = { [weak dimensions] size in
+            dimensions?.stringValue = "\(Int(size.width)) × \(Int(size.height)) px"
+        }
+        canvas.canvasSizeChanged = readSize
+        readSize(Renderer.canvasBounds(canvas.project).size)
+        let dragBar = place([dimensions, drag], in: footer, x: 0, y: 8, mask: [.minXMargin, .maxXMargin])
         dragBar.frame.origin.x = (footer.bounds.width - dragBar.frame.width) / 2
         let right = place([
             glyph("Pin to screen", "Pin") { [weak self] in self?.pinImage() },
@@ -247,6 +267,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         right.frame.origin.x = footer.bounds.width - right.frame.width - 12
 
         let rail = ShippedChrome.surface(ShippedChrome.chrome)
+        self.rail = rail
         rail.frame = CGRect(x: root.bounds.maxX - Self.railWidth, y: 0, width: Self.railWidth,
                             height: root.bounds.height - Self.toolbarHeight)
         rail.autoresizingMask = [.minXMargin, .height]
@@ -274,7 +295,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             for (index, title) in ["Fit page", "Fit width", "Fit height"].enumerated() {
                 menu.addItem(PropertyMenuItem(title: title) { [weak self] in self?.canvas.fitZoom(axis: index) })
             }
-            menu.popUp(positioning: nil, at: CGPoint(x: -112, y: 55), in: rail)
+            menu.popUp(positioning: nil, at: CGPoint(x: rail.bounds.midX, y: 55), in: rail)
         }
         let railRule = ShippedChrome.surface(ShippedChrome.line)
         railRule.widthAnchor.constraint(equalToConstant: 28).isActive = true
@@ -288,6 +309,18 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         railButtons.spacing = 4
         railButtons.frame = CGRect(origin: CGPoint(x: 2, y: 8), size: railButtons.fittingSize)
         rail.addSubview(railButtons)
+        let favorites = NSStackView()
+        favorites.orientation = .vertical
+        favorites.alignment = .centerX
+        favorites.spacing = 3
+        favorites.translatesAutoresizingMaskIntoConstraints = false
+        rail.addSubview(favorites)
+        favoritesDock = favorites
+        NSLayoutConstraint.activate([
+            favorites.centerXAnchor.constraint(equalTo: rail.centerXAnchor),
+            favorites.topAnchor.constraint(equalTo: rail.topAnchor, constant: 8)
+        ])
+        placeRail()
 
         canvas.toolChanged = { [weak self] tool in
             guard let self else { return }
@@ -299,6 +332,41 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         openGroup = toolGroup(for: canvas.currentTool)
         updateTools()
         refreshProperties()
+    }
+
+    private var favorites: [String] {
+        preferences.stringArray(forKey: "editorFavorites") ?? []
+    }
+
+    private func placeRail() {
+        guard let rail, let footer, let window = window as? EditorWindow else { return }
+        let left = preferences.bool(forKey: "editorDockLeft")
+        let x = left ? Self.railWidth : 0
+        let scroller = window.scroller
+        scroller.frame.origin.x = x
+        footer.frame.origin.x = x
+        rail.frame.origin.x = left ? 0 : footer.frame.width
+        rail.autoresizingMask = left ? [.maxXMargin, .height] : [.minXMargin, .height]
+    }
+
+    @inline(never) private func toolButton(_ tool: EditorTool, icon: String) -> ChromeButton {
+        let button = ChromeButton(tool.rawValue, glyph: icon, width: 28, height: 28, glyphOnly: true) { [weak self] in
+            self?.chooseTool(tool)
+        }
+        button.focusRingType = .default
+        button.selected = canvas.currentTool == tool
+        let menu = NSMenu()
+        let name = tool.rawValue
+        let pinned = favorites.contains(name)
+        menu.addItem(PropertyMenuItem(title: pinned ? "Remove from Favorites" : "Add to Favorites") { [weak self] in
+            guard let self else { return }
+            var next = favorites.filter { $0 != name }
+            if !pinned { next.insert(name, at: 0) }
+            preferences.set(Array(next.prefix(6)), forKey: "editorFavorites")
+            updateTools()
+        })
+        button.menu = menu
+        return button
     }
 
     private let groupedTools: [[(EditorTool, String)]] = [
@@ -315,7 +383,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         groupedTools.firstIndex { $0.contains { $0.0 == tool } }
     }
 
-    private func chooseTool(_ tool: EditorTool) {
+    @inline(never) private func chooseTool(_ tool: EditorTool) {
         if tool == canvas.currentTool, tool == .select {
             openGroup = openGroup == 5 ? nil : 5
             updateTools()
@@ -325,12 +393,16 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window?.makeFirstResponder(canvas)
     }
 
-    private func updateTools() {
+    @inline(never) private func updateTools() {
         for (tool, button) in toolButtons { button.selected = tool == canvas.currentTool }
         for (index, button) in groupButtons.enumerated() { button.selected = openGroup == index }
-        for view in groupStrip.arrangedSubviews {
-            groupStrip.removeArrangedSubview(view)
-            view.removeFromSuperview()
+        for strip in [groupStrip, favoritesDock].compactMap({ $0 }) {
+            for view in strip.arrangedSubviews { strip.removeArrangedSubview(view); view.removeFromSuperview() }
+        }
+        for name in favorites {
+            guard let tool = EditorTool(rawValue: name), let group = toolGroup(for: tool),
+                  let icon = groupedTools[group].first(where: { $0.0 == tool })?.1 else { continue }
+            favoritesDock?.addArrangedSubview(toolButton(tool, icon: icon))
         }
         guard let index = openGroup else { return }
         if index == 4 {
@@ -346,13 +418,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             }
         } else {
             for (tool, icon) in groupedTools[index] {
-                let button = ChromeButton(tool.rawValue, glyph: icon, width: 28, height: 28, glyphOnly: true) { [weak self] in
-                    guard let self else { return }
-                    canvas.currentTool = tool
-                    window?.makeFirstResponder(canvas)
-                }
-                button.selected = canvas.currentTool == tool
-                groupStrip.addArrangedSubview(button)
+                groupStrip.addArrangedSubview(toolButton(tool, icon: icon))
             }
         }
     }
@@ -367,7 +433,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func selectText() { chooseTool(.textSelect) }
 
     @objc private func addClipboardImage() {
-        guard let data = NSPasteboard.general.data(forType: .png) ?? NSPasteboard.general.data(forType: .tiff),
+        guard let data = clipboard.data(forType: .png) ?? clipboard.data(forType: .tiff),
               let image = Images.decode(data) else {
             addImage()
             return
@@ -386,6 +452,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             item.submenu = swatches
             commands.addItem(item)
         }
+        commands.addItem(PropertyMenuItem(title: "Move Tool Dock to Other Side") { [weak self] in
+            guard let self else { return }
+            preferences.set(!preferences.bool(forKey: "editorDockLeft"), forKey: "editorDockLeft")
+            placeRail()
+        })
         commands.addItem(withTitle: "Paste Image", action: #selector(addClipboardImage), keyEquivalent: "").target = self
         if captureRegion != nil { commands.addItem(withTitle: "Add Capture…", action: #selector(addCapture), keyEquivalent: "").target = self }
         if applyToCard != nil { commands.addItem(withTitle: "Apply to Quick Access", action: #selector(applyEdit), keyEquivalent: "").target = self }
@@ -458,14 +529,15 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         if !canvas.selected.isEmpty { canvas.setStyle(["color": Renderer.hex(color)]) }
     }
 
-    private func refreshProperties() {
+    @inline(never) private func refreshProperties() {
         for view in properties.arrangedSubviews { properties.removeArrangedSubview(view); view.removeFromSuperview() }
         properties.spacing = 5
         properties.alignment = .centerY
         let mark = canvas.selected.first.map { canvas.project.marks[$0] }
         let fields = mark?.fields ?? canvas.styleFields
-        let kind = mark?.kind ?? canvas.currentTool.rawValue.lowercased()
-        func menu(_ label: String, items: [(String, Any)], select: (Any) -> Bool, change: @escaping (Any) -> Void) {
+        let mixed = canvas.selected.contains { canvas.project.marks[$0].kind != mark?.kind }
+        let kind = mixed ? "" : mark?.kind ?? canvas.currentTool.rawValue.lowercased()
+        @inline(never) func menu(_ label: String, items: [(String, Any)], select: (Any) -> Bool, change: @escaping (Any) -> Void) {
             let popup = NSPopUpButton(frame: .zero, pullsDown: true)
             popup.addItem(withTitle: label)
             popup.setAccessibilityLabel(label)
@@ -476,7 +548,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             }
             properties.addArrangedSubview(popup)
         }
-        func numbers(_ label: String, key: String, default fallback: Int, values: [Int], suffix: String = "") {
+        @inline(never) func numbers(_ label: String, key: String, default fallback: Int, values: [Int], suffix: String = "") {
             let current = (fields[key] as? NSNumber)?.intValue ?? fallback
             menu("\(label) \(current)\(suffix)", items: values.map { ("\($0)\(suffix)", $0) },
                  select: { ($0 as? Int) == current }) { [weak self] value in
@@ -484,7 +556,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 self?.refreshProperties()
             }
         }
-        func options(_ label: String, key: String, choices: [(String, String)]) {
+        @inline(never) func options(_ label: String, key: String, choices: [(String, String)]) {
             let current = fields[key] as? String ?? choices.first?.1
             menu(label, items: choices.map { ($0.0, $0.1) }, select: { ($0 as? String) == current }) { [weak self] in
                 self?.canvas.setStyle([key: $0])
@@ -545,25 +617,31 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             properties.addArrangedSubview(status)
             return
         }
-        for (name, hex) in [("Red", "#FF453A"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"),
-                            ("Green", "#34C759"), ("Blue", "#0A84FF"), ("Purple", "#AF52DE"),
-                            ("Black", "#000000"), ("White", "#FFFFFF")] {
-            let color = Renderer.color(hex)
-            let button = ActionButton("") { [weak self] in self?.applyColor(color) }
-            button.image = NSImage(size: CGSize(width: 13, height: 13), flipped: false) { rect in
-                color.setFill()
-                NSBezierPath(ovalIn: rect).fill()
-                NSColor.separatorColor.setStroke()
-                NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
-                return true
+        let canStroke = ["rectangle", "ellipse", "line", "arrow", "curvedArrow", "cloud", "revision cloud",
+                         "pen", "freehand", "highlighter", "polygon", "polyline"].contains(kind)
+        let hasText = ["text", "callout", "emoji"].contains(kind)
+        let counter = ["step", "step counter", "counter"].contains(kind)
+        if canStroke || hasText || counter {
+            for (name, hex) in [("Red", "#FF453A"), ("Orange", "#FF9500"), ("Yellow", "#FFCC00"),
+                                ("Green", "#34C759"), ("Blue", "#0A84FF"), ("Purple", "#AF52DE"),
+                                ("Black", "#000000"), ("White", "#FFFFFF")] {
+                let color = Renderer.color(hex)
+                let button = ActionButton("") { [weak self] in self?.applyColor(color) }
+                button.image = NSImage(size: CGSize(width: 13, height: 13), flipped: false) { rect in
+                    color.setFill()
+                    NSBezierPath(ovalIn: rect).fill()
+                    NSColor.separatorColor.setStroke()
+                    NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5)).stroke()
+                    return true
+                }
+                button.setAccessibilityLabel(name)
+                button.toolTip = name
+                properties.addArrangedSubview(button)
             }
-            button.setAccessibilityLabel(name)
-            button.toolTip = name
-            properties.addArrangedSubview(button)
         }
-        if ["text", "callout"].contains(kind) {
+        if hasText {
             numbers("Font", key: "fontSize", default: 24, values: [12, 16, 20, 24, 32, 48, 64])
-        } else {
+        } else if canStroke {
             numbers("Stroke", key: "thickness", default: kind == "highlighter" ? 20 : 4, values: [1, 2, 4, 8, 12, 20, 32])
         }
         let opacity = Int(((fields["macOpacity"] as? NSNumber)?.doubleValue ?? 1) * 100)
@@ -573,13 +651,20 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.canvas.setStyle(["macOpacity": Double(percent) / 100])
             self?.refreshProperties()
         }
+        if kind == "polyline" {
+            menu("Path", items: [("Straight", false), ("Curved", true)],
+                 select: { $0 as? Bool == (fields["polylineCurved"] as? Bool ?? false) }) { [weak self] value in
+                self?.canvas.setStyle(["polylineCurved": value])
+                self?.refreshProperties()
+            }
+        }
         if ["arrow", "curvedArrow"].contains(kind) {
             options("Line style", key: "lineStyle", choices: [("Solid", "solid"), ("Dash", "dashed"), ("Dot", "dotted"),
                                                                 ("Long dash", "longDash"), ("Dash-dot", "dashDot")])
             options("Arrowhead", key: "head", choices: [("Solid Triangle", "solidTriangle"), ("Open V", "vShape"),
                     ("Open Triangle", "openTriangle"), ("Circle", "openCircle"), ("Bar", "horizontalLine"), ("None", "none")])
         }
-        if ["step", "step counter", "counter"].contains(kind) {
+        if counter {
             properties.addArrangedSubview(ChromeButton("Series…", width: 72) { [weak self] in self?.counterSeries() })
             menu("Counter", items: CounterFormat.allCases.map { ($0.rawValue, $0) },
                  select: { ($0 as? CounterFormat) == self.canvas.counterSeries.format }) { [weak self] value in
@@ -634,8 +719,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let popover = NSPopover()
         popover.behavior = .semitransient
         popover.appearance = NSAppearance(named: .darkAqua)
-        popover.contentViewController = BackgroundComposer(project: canvas.project, apply: { [weak self] fields in
-            self?.canvas.setBackdrop(fields)
+        popover.contentViewController = BackgroundComposer(project: canvas.project, apply: { [weak self] project in
+            self?.canvas.applyBackdrop(from: project)
         }, close: { [weak popover] in popover?.performClose(nil) })
         composer = popover
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
@@ -756,74 +841,62 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let values = canvas.selected.first.map { canvas.project.marks[$0].fields } ?? canvas.styleFields
         let alert = NSAlert()
         alert.messageText = "Annotation Style"
-        let thickness = NSTextField(string: String(describing: values["thickness"] ?? 4))
-        let opacity = NSTextField(string: String(Int((values["macOpacity"] as? Double ?? 1) * 100)))
-        let size = NSTextField(string: String(describing: values["fontSize"] ?? 24))
-        let cloudIntensity = NSTextField(string: String(describing: values["cloudIntensity"] ?? 2))
+        var rows: [[NSView]] = []
+        var read: [(String, () -> Any)] = []
+        func append(_ label: String, key: String, view: NSView, value: @escaping () -> Any) {
+            rows.append([NSTextField(labelWithString: label), view])
+            read.append((key, value))
+        }
+        for (label, key, base, minValue, maxValue, scale) in [
+            ("Stroke width", "thickness", 4.0, 0.5, 256.0, 1.0),
+            ("Opacity (%)", "macOpacity", 1, 0.01, 1, 100),
+            ("Cloud bump size", "cloudIntensity", 2, 1, 5, 1),
+            ("Font size", "fontSize", 24, 4, 512, 1)
+        ] {
+            let field = NSTextField()
+            field.doubleValue = ((values[key] as? NSNumber)?.doubleValue ?? base) * scale
+            append(label, key: key, view: field) { min(maxValue, max(minValue, field.doubleValue / scale)) }
+        }
+        for (label, key, titles, codes) in [
+            ("Line style", "lineStyle", ["Solid", "Dashed", "Dotted", "Long Dash", "Dash Dot", "Cloud"],
+             ["solid", "dashed", "dotted", "longDash", "dashDot", "cloud"]),
+            ("Arrowhead", "head", ["Solid Triangle", "Open V", "Open Triangle", "Circle", "Bar", "None"],
+             ["solidTriangle", "vShape", "openTriangle", "openCircle", "horizontalLine", "none"]),
+            ("Shape fill", "fill", ["None", "Quarter", "Solid", "Hatch"], ["None", "Quarter", "Solid", "Hatch"]),
+            ("Horizontal", "align", ["Left", "Center", "Right"], ["left", "center", "right"]),
+            ("Vertical", "verticalAlign", ["Top", "Middle", "Bottom"], ["top", "middle", "bottom"])
+        ] {
+            let popup = NSPopUpButton()
+            popup.addItems(withTitles: titles)
+            popup.selectItem(at: codes.firstIndex(of: values[key] as? String ?? "") ?? 0)
+            append(label, key: key, view: popup) { codes[max(0, popup.indexOfSelectedItem)] }
+        }
         let text = NSTextField(string: values["text"] as? String ?? "")
-        let borders = ["solid", "dashed", "dotted", "longDash", "dashDot", "cloud"]
-        let border = NSPopUpButton()
-        border.addItems(withTitles: ["Solid", "Dashed", "Dotted", "Long Dash", "Dash Dot", "Cloud"])
-        border.selectItem(at: borders.firstIndex(of: values["lineStyle"] as? String ?? "") ?? 0)
-        let heads = ["solidTriangle", "vShape", "openTriangle", "openCircle", "horizontalLine", "none"]
-        let head = NSPopUpButton()
-        head.addItems(withTitles: ["Solid Triangle", "Open V", "Open Triangle", "Circle", "Bar", "None"])
-        head.selectItem(at: heads.firstIndex(of: values["head"] as? String ?? "") ?? 0)
-        let fills = ["None", "Quarter", "Solid", "Hatch"]
-        let fill = NSPopUpButton()
-        fill.addItems(withTitles: fills)
-        fill.selectItem(at: fills.firstIndex(of: values["fill"] as? String ?? "") ?? 0)
+        rows.append([NSTextField(labelWithString: "Text or caption"), text])
         let family = NSTextField(string: values["fontFamily"] as? String ?? "")
         family.placeholderString = "System font"
-        let fontColor = NSColorWell()
-        fontColor.color = Renderer.color(values["fontColor"] as? String ?? values["color"] as? String)
-        let horizontal = NSPopUpButton()
-        let vertical = NSPopUpButton()
-        horizontal.addItems(withTitles: ["Left", "Center", "Right"])
-        vertical.addItems(withTitles: ["Top", "Middle", "Bottom"])
-        horizontal.selectItem(withTitle: (values["align"] as? String ?? "left").capitalized)
-        vertical.selectItem(withTitle: (values["verticalAlign"] as? String ?? "top").capitalized)
-        let traits = [("Bold", "bold"), ("Italic", "italic"), ("Underline", "underline"), ("Strike", "strike")]
-        let traitButtons = traits.map { title, key in
+        append("Font family", key: "fontFamily", view: family) { family.stringValue }
+        let color = NSColorWell()
+        color.color = Renderer.color(values["fontColor"] as? String ?? values["color"] as? String)
+        append("Font color", key: "fontColor", view: color) { Renderer.hex(color.color) }
+        let traits = NSStackView()
+        for (title, key) in [("Bold", "bold"), ("Italic", "italic"), ("Underline", "underline"), ("Strike", "strike"),
+                             ("Curve polyline segments", "polylineCurved")] {
             let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
             button.state = values[key] as? Bool == true ? .on : .off
-            return button
+            read.append((key, { button.state == .on }))
+            if key == "polylineCurved" { rows.append([NSView(), button]) }
+            else { traits.addArrangedSubview(button) }
         }
-        let smooth = NSButton(checkboxWithTitle: "Curve polyline segments", target: nil, action: nil)
-        smooth.state = values["polylineCurved"] as? Bool == true ? .on : .off
-        let stack = NSGridView(views: [
-            [NSTextField(labelWithString: "Stroke width"), thickness],
-            [NSTextField(labelWithString: "Opacity (%)"), opacity],
-            [NSTextField(labelWithString: "Line style"), border],
-            [NSTextField(labelWithString: "Cloud bump size"), cloudIntensity],
-            [NSTextField(labelWithString: "Arrowhead"), head],
-            [NSTextField(labelWithString: "Shape fill"), fill],
-            [NSTextField(labelWithString: "Font size"), size],
-            [NSTextField(labelWithString: "Text or caption"), text],
-            [NSTextField(labelWithString: "Font family"), family],
-            [NSTextField(labelWithString: "Font color"), fontColor],
-            [NSTextField(labelWithString: "Horizontal"), horizontal],
-            [NSTextField(labelWithString: "Vertical"), vertical],
-            [NSView(), NSStackView(views: traitButtons)],
-            [NSView(), smooth]
-        ])
+        rows.append([NSView(), traits])
+        let stack = NSGridView(views: rows)
         stack.frame = CGRect(x: 0, y: 0, width: 404, height: 410)
         alert.accessoryView = stack
         alert.addButton(withTitle: "Apply")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        var fields: [String: Any] = [
-            "thickness": min(256, max(0.5, thickness.doubleValue)),
-            "macOpacity": min(1, max(0.01, opacity.doubleValue / 100)),
-            "cloudIntensity": min(5, max(1, cloudIntensity.doubleValue)),
-            "lineStyle": borders[border.indexOfSelectedItem], "head": heads[head.indexOfSelectedItem],
-            "fill": fills[fill.indexOfSelectedItem], "fontSize": min(512, max(4, size.doubleValue)),
-            "polylineCurved": smooth.state == .on,
-            "fontFamily": family.stringValue, "fontColor": Renderer.hex(fontColor.color),
-            "align": horizontal.titleOfSelectedItem?.lowercased() ?? "left",
-            "verticalAlign": vertical.titleOfSelectedItem?.lowercased() ?? "top"
-        ]
-        for ((_, key), button) in zip(traits, traitButtons) { fields[key] = button.state == .on }
+        var fields: [String: Any] = [:]
+        for (key, value) in read { fields[key] = value() }
         canvas.setStyle(fields, text: text.stringValue)
     }
     @objc private func group() { canvas.groupSelection() }
@@ -836,7 +909,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc private func flipHorizontal() { transform(.flip(horizontal: true)) }
     @objc private func flipVertical() { transform(.flip(horizontal: false)) }
 
-    private func transform(_ edit: CanvasTransform) {
+    @inline(never) private func transform(_ edit: CanvasTransform) {
         do { try canvas.transformSelection(edit) }
         catch { report(error) }
     }
@@ -875,8 +948,16 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window?.makeFirstResponder(canvas)
     }
 
-    @objc private func copyImage() {
-        do { try Images.copy(Renderer.flattened(canvas.project)) } catch { report(error) }
+    @objc private func copyImage() { _ = copyFlattened() }
+
+    private func copyFlattened() -> Bool {
+        do {
+            try Images.copyPNG(Images.png(Renderer.flattened(canvas.project)), to: clipboard)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
     }
 
     @objc private func pinImage() {
@@ -934,7 +1015,7 @@ private final class ConcealStrengthSlider: NSSlider {
     @objc func changed(_ sender: NSSlider) { onChange?(sender) }
 }
 
-private final class EditorDragButton: ChromeButton, NSDraggingSource, NSFilePromiseProviderDelegate {
+final class EditorDragButton: ChromeButton, NSDraggingSource {
     private let render: () -> CGImage?
 
     init(image: @escaping () -> CGImage?) {
@@ -946,6 +1027,8 @@ private final class EditorDragButton: ChromeButton, NSDraggingSource, NSFileProm
 
     required init?(coder: NSCoder) { nil }
 
+    func filePromise() -> NSFilePromiseProvider? { render().map(ImageFilePromise.make) }
+
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         let origin = event.locationInWindow
@@ -953,28 +1036,13 @@ private final class EditorDragButton: ChromeButton, NSDraggingSource, NSFileProm
             guard next.type == .leftMouseDragged else { return }
             let p = next.locationInWindow
             guard hypot(p.x - origin.x, p.y - origin.y) >= 4 else { continue }
-            guard let image = render() else { return }
-            let promise = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
-            promise.userInfo = PromiseImage(image)
+            guard let promise = filePromise() else { return }
             let item = NSDraggingItem(pasteboardWriter: promise)
-            item.setDraggingFrame(bounds, contents: Images.appKit(image))
+            item.setDraggingFrame(bounds, contents: ImageFilePromise.preview(promise))
             beginDraggingSession(with: [item], event: next, source: self)
             return
         }
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-
-    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-        "WinShot Capture.png"
-    }
-
-    nonisolated func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
-                                        completionHandler: @escaping (Error?) -> Void) {
-        do {
-            guard let payload = provider.userInfo as? PromiseImage else { throw WinShotError.message("The capture is unavailable.") }
-            try Images.png(payload.image).write(to: url, options: .atomic)
-            completionHandler(nil)
-        } catch { completionHandler(error) }
-    }
 }

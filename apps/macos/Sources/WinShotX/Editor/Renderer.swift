@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum Renderer {
-    static func contentBounds(_ project: Project) -> CGRect {
+    @inline(never) static func contentBounds(_ project: Project) -> CGRect {
         let source = project.sourceBounds
         let art = project.marks.reduce(CGRect.null) { $0.union($1.bounds) }
         guard !art.isNull else { return source }
@@ -16,11 +16,12 @@ enum Renderer {
         return CGRect(x: left, y: top, width: right - left, height: bottom - top).integral
     }
 
-    static func canvasBounds(_ project: Project) -> CGRect {
+    @inline(never) static func canvasBounds(_ project: Project) -> CGRect {
         let content = contentBounds(project)
         guard let backdrop = project.backdrop else { return content }
         let padding = CGFloat(min(512, max(0, backdrop["padding"] as? Int ?? 0)))
-        var rect = content.insetBy(dx: -padding, dy: -padding)
+        let inset = padding + frameWidth(backdrop)
+        var rect = content.insetBy(dx: -inset, dy: -inset)
         if let ratio = backdrop["ratio"] as? Double, ratio.isFinite, ratio > 0.05, ratio < 20 {
             if rect.width / rect.height < ratio {
                 rect = rect.insetBy(dx: -(rect.height * ratio - rect.width) / 2, dy: 0)
@@ -29,6 +30,10 @@ enum Renderer {
             }
         }
         return rect.integral
+    }
+
+    private static func frameWidth(_ backdrop: [String: Any]) -> CGFloat {
+        CGFloat(min(64, max(0, backdrop["frameWidth"] as? Int ?? 0)))
     }
 
     static func beforeAfterGIF(_ project: Project) throws -> Data {
@@ -113,10 +118,19 @@ enum Renderer {
                              max(0, (backdrop["radius"] as? NSNumber)?.doubleValue ?? 0))
             let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
             let rect = canvasBounds(project)
-            let stops = backdrop["stops"] as? [String]
-            let colors = stops?.map { color($0) } ?? [color(backdrop["start"] as? String, fallback: .systemIndigo),
-                                                     color(backdrop["end"] as? String, fallback: .systemBlue)]
-            if colors.count >= 2 { NSGradient(colors: colors)?.draw(in: rect, angle: -30) }
+            if let index = backdrop["wallpaper"] as? Int, let wallpaper = project.images[index] {
+                cg.saveGState()
+                cg.addRect(rect)
+                cg.clip()
+                drawImage(wallpaper, in: WindowCaptureAppearance.cover(wallpaper, in: rect))
+                cg.restoreGState()
+            } else {
+                let stops = backdrop["stops"] as? [String] ?? BackgroundComposer.colors(backdrop)
+                if stops.count >= 2 {
+                    if stops.first == stops.last, stops.count == 2 { color(stops[0]).setFill(); rect.fill() }
+                    else { NSGradient(colors: stops.map { color($0) })?.draw(in: rect, angle: -30) }
+                }
+            }
             cg.saveGState()
             let shadow = backdrop["shadow"] as? Bool == true
             if shadow {
@@ -128,6 +142,12 @@ enum Renderer {
                 cg.beginTransparencyLayer(auxiliaryInfo: nil)
             }
             cg.saveGState()
+            let frame = frameWidth(backdrop)
+            if frame > 0 {
+                NSColor.white.setFill()
+                NSBezierPath(roundedRect: project.sourceBounds.insetBy(dx: -frame, dy: -frame),
+                             xRadius: radius + frame, yRadius: radius + frame).fill()
+            }
             if radius > 0 { sourceShape.addClip() }
             drawImage(project.source, in: project.sourceBounds)
             cg.restoreGState()
@@ -135,8 +155,8 @@ enum Renderer {
             cg.restoreGState()
         } else {
             let source = project.sourceBounds
-            let content = contentBounds(project)
-            if content != source, project.documentFields["macPaddedCanvas"] as? Bool == true {
+            if project.documentFields["macPaddedCanvas"] as? Bool == true {
+                let content = contentBounds(project)
                 cg.saveGState()
                 cg.addRect(content)
                 cg.addRect(source)
@@ -162,7 +182,7 @@ enum Renderer {
         try data.write(to: url, options: .atomic)
     }
 
-    private static func drawImage(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1) {
+    @inline(never) private static func drawImage(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
         cg.translateBy(x: rect.minX, y: rect.maxY)
@@ -173,13 +193,13 @@ enum Renderer {
         cg.restoreGState()
     }
 
-    static func color(_ raw: String?, fallback: NSColor = .systemRed) -> NSColor {
+    @inline(never) static func color(_ raw: String?, fallback: NSColor = .systemRed) -> NSColor {
         guard let raw, let rgba = RustCore.parseColor(raw) else { return fallback }
         return NSColor(srgbRed: Double(rgba.r) / 255, green: Double(rgba.g) / 255,
                        blue: Double(rgba.b) / 255, alpha: Double(rgba.a) / 255)
     }
 
-    static func hex(_ color: NSColor) -> String {
+    @inline(never) static func hex(_ color: NSColor) -> String {
         let rgb = color.usingColorSpace(.sRGB) ?? .systemRed
         return String(format: "#%02X%02X%02X%02X", Int(rgb.alphaComponent * 255), Int(rgb.redComponent * 255),
                       Int(rgb.greenComponent * 255), Int(rgb.blueComponent * 255))
@@ -310,17 +330,9 @@ enum Renderer {
                 path.line(to: previous)
             } else if let control = mark.controlPoint, let last = points.last {
                 path.curve(to: last, controlPoint1: control, controlPoint2: control)
-            } else if mark.kind == "polyline", mark.fields["polylineCurved"] as? Bool == true, points.count > 2 {
-                let custom = mark.fields["polylineCurveControls"] as? [[String: CGFloat]]
-                for index in 1..<points.count {
-                    let a = points[index - 1], b = points[index]
-                    let previous = points[max(0, index - 2)], next = points[min(index + 1, points.count - 1)]
-                    let outgoing = CGPoint(x: a.x + (b.x - previous.x) / 6, y: a.y + (b.y - previous.y) / 6)
-                    let incoming = CGPoint(x: b.x - (next.x - a.x) / 6, y: b.y - (next.y - a.y) / 6)
-                    let control = custom.flatMap { $0.indices.contains(index - 1) ? $0[index - 1] : nil }
-                    path.curve(to: b,
-                               controlPoint1: CGPoint(x: control?["outX"] ?? outgoing.x, y: control?["outY"] ?? outgoing.y),
-                               controlPoint2: CGPoint(x: control?["inX"] ?? incoming.x, y: control?["inY"] ?? incoming.y))
+            } else if mark.fields["polylineCurved"] as? Bool == true, mark.kind == "polyline" {
+                for segment in mark.curve {
+                    path.curve(to: segment.b, controlPoint1: segment.out, controlPoint2: segment.incoming)
                 }
             } else {
                 for point in points.dropFirst() { path.line(to: point) }

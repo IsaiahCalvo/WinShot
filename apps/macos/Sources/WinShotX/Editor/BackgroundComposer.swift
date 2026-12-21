@@ -2,28 +2,40 @@ import AppKit
 
 @MainActor
 final class BackgroundComposer: NSViewController {
-    static let gradients: [(String, [String])] = [
-        ("Azure", ["#0A84FF", "#6DD5ED"]), ("Deep Ocean", ["#0F2027", "#203A43", "#2C5364"]),
-        ("Purple Haze", ["#CC2B5E", "#753A88"]), ("Lavender", ["#9796F0", "#FBC7D4"]),
-        ("Sunset", ["#FF512F", "#F09819"]), ("Dusk", ["#355C7D", "#6C5B7B", "#C06C84"]),
-        ("Emerald", ["#11998E", "#38EF7D"]), ("Aurora", ["#43CEA2", "#185A9D"]),
-        ("Graphite", ["#232526", "#414345"]), ("Peach", ["#FFD3A5", "#FD6585"]),
-        ("Mint", ["#A8FF78", "#78FFD6"]), ("Cobalt", ["#141E30", "#243B55"]),
-        ("Blush", ["#F6D5F7", "#FBE9D7"]), ("Ember", ["#870000", "#190A05"]),
-        ("Citrus", ["#FDC830", "#F37335"]), ("Slate", ["#3E5151", "#DECBA4"]),
-        ("Ultraviolet", ["#654EA3", "#EAAFC8"]), ("Ice", ["#E0EAFC", "#CFDEF3"])
-    ]
-    static let solids = ["#FFFFFF", "#F2F2F7", "#D1D1D6", "#8E8E93", "#3A3A3C", "#1E1E1E",
-                         "#000000", "#0A84FF", "#5AC8FA", "#34C759", "#30D158", "#FFD60A",
-                         "#FF9F0A", "#FF453A", "#FF375F", "#AF52DE", "#5E5CE6", "#64D2FF"]
+    static let gradients: [(String, [String])] = """
+        Azure|#0A84FF,#6DD5ED
+        Deep Ocean|#0F2027,#203A43,#2C5364
+        Purple Haze|#CC2B5E,#753A88
+        Lavender|#9796F0,#FBC7D4
+        Sunset|#FF512F,#F09819
+        Dusk|#355C7D,#6C5B7B,#C06C84
+        Emerald|#11998E,#38EF7D
+        Aurora|#43CEA2,#185A9D
+        Graphite|#232526,#414345
+        Peach|#FFD3A5,#FD6585
+        Mint|#A8FF78,#78FFD6
+        Cobalt|#141E30,#243B55
+        Blush|#F6D5F7,#FBE9D7
+        Ember|#870000,#190A05
+        Citrus|#FDC830,#F37335
+        Slate|#3E5151,#DECBA4
+        Ultraviolet|#654EA3,#EAAFC8
+        Ice|#E0EAFC,#CFDEF3
+        """.split(separator: "\n").map { row in
+            let parts = row.split(separator: "|")
+            return (String(parts[0]), parts[1].split(separator: ",").map(String.init))
+        }
+    static let solids = "#FFFFFF,#F2F2F7,#D1D1D6,#8E8E93,#3A3A3C,#1E1E1E,#000000,#0A84FF,#5AC8FA,#34C759,#30D158,#FFD60A,#FF9F0A,#FF453A,#FF375F,#AF52DE,#5E5CE6,#64D2FF".split(separator: ",").map(String.init)
 
     private let preview: BackgroundPreview
-    private let apply: ([String: Any]?) -> Void
+    private let apply: (Project) -> Void
     private let close: () -> Void
     private let preset = NSPopUpButton()
     private let ratio = NSPopUpButton()
     private let padding = NSTextField()
     private let radius = NSTextField()
+    private let frameWidth = NSTextField()
+    private var wallpaper: CGImage?
     private let shadow = NSButton(checkboxWithTitle: "Drop shadow", target: nil, action: nil)
     private let softness = NSSlider(value: 24, minValue: 0, maxValue: 64, target: nil, action: nil)
     private let intensity = NSSlider(value: 60, minValue: 0, maxValue: 100, target: nil, action: nil)
@@ -32,13 +44,15 @@ final class BackgroundComposer: NSViewController {
     private let size = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
     private var colors: [String]
 
-    init(project: Project, apply: @escaping ([String: Any]?) -> Void, close: @escaping () -> Void) {
+    init(project: Project, apply: @escaping (Project) -> Void, close: @escaping () -> Void) {
         preview = BackgroundPreview(project)
         self.apply = apply
         self.close = close
         colors = Self.colors(project.backdrop ?? [:])
         super.init(nibName: nil, bundle: nil)
         let current = project.backdrop
+        wallpaper = (current?["wallpaper"] as? Int).flatMap { project.images[$0] }
+        frameWidth.integerValue = current?["frameWidth"] as? Int ?? 0
         start.color = Renderer.color(colors.first)
         end.color = Renderer.color(colors.last)
         padding.integerValue = current?["padding"] as? Int ?? 48
@@ -53,7 +67,7 @@ final class BackgroundComposer: NSViewController {
 
     required init?(coder: NSCoder) { nil }
 
-    static func colors(_ backdrop: [String: Any]) -> [String] {
+    nonisolated static func colors(_ backdrop: [String: Any]) -> [String] {
         if let stops = backdrop["stops"] as? [String], stops.count >= 2 { return stops }
         return [backdrop["start"] as? String ?? "#0A84FF", backdrop["end"] as? String ?? "#6DD5ED"]
     }
@@ -88,6 +102,7 @@ final class BackgroundComposer: NSViewController {
         }
 
         preset.addItem(withTitle: "Custom")
+        preset.menu?.addItem(PropertyMenuItem(title: "Desktop Wallpaper") { [weak self] in self?.useWallpaper() })
         for (name, stops) in Self.gradients {
             preset.menu?.addItem(PropertyMenuItem(title: name) { [weak self] in self?.choose(stops) })
         }
@@ -103,7 +118,8 @@ final class BackgroundComposer: NSViewController {
         }
         if let gradient = Self.gradients.first(where: { $0.1 == colors }) { preset.selectItem(withTitle: gradient.0) }
         if colors.first == colors.last { preset.selectItem(withTitle: colors[0]) }
-        for field in [padding, radius] {
+        if wallpaper != nil { preset.selectItem(at: 1) }
+        for field in [padding, radius, frameWidth] {
             field.widthAnchor.constraint(equalToConstant: 60).isActive = true
             field.delegate = self
         }
@@ -122,15 +138,16 @@ final class BackgroundComposer: NSViewController {
         row("Colors", [start, end])
         row("Padding", [padding])
         row("Corners", [radius])
+        row("White frame", [frameWidth])
         row("Aspect ratio", [ratio])
         stack.addArrangedSubview(shadow)
         row("Shadow softness", [softness])
         row("Shadow opacity", [intensity])
-        let remove = ChromeButton("Remove", width: 70) { [weak self] in self?.finish(nil) }
+        let remove = ChromeButton("Remove", width: 70) { [weak self] in self?.finish(false) }
         let cancel = ChromeButton("Cancel", width: 68) { [weak self] in self?.close() }
         let done = ChromeButton("Apply", width: 70) { [weak self] in
             guard let self else { return }
-            finish(fields)
+            finish(true)
         }
         done.makePrimary()
         cancel.keyEquivalent = "\u{1b}"
@@ -140,14 +157,19 @@ final class BackgroundComposer: NSViewController {
         preferredContentSize = stack.fittingSize
     }
 
-    private var fields: [String: Any] {
-        let aspect = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
-        return Self.fields(colors: colors, padding: padding.integerValue, radius: radius.integerValue,
-                           ratio: aspect, shadow: shadow.state == .on, softness: softness.doubleValue,
-                           intensity: intensity.doubleValue)
+    private func useWallpaper() {
+        guard let screen = view.window?.screen ?? NSScreen.main,
+              let url = NSWorkspace.shared.desktopImageURL(for: screen),
+              let image = WindowCaptureAppearance.load(url, pixels: 4096) else {
+            NSSound.beep()
+            return
+        }
+        wallpaper = image
+        refresh()
     }
 
     private func choose(_ stops: [String]) {
+        wallpaper = nil
         colors = stops
         start.color = Renderer.color(stops.first)
         end.color = Renderer.color(stops.last)
@@ -155,13 +177,19 @@ final class BackgroundComposer: NSViewController {
     }
 
     @objc private func changeColor() {
+        wallpaper = nil
         preset.selectItem(at: 0)
         colors = [Renderer.hex(start.color), Renderer.hex(end.color)]
         refresh()
     }
 
     @objc private func refresh() {
-        preview.project.backdrop = fields
+        let aspect = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
+        var fields = Self.fields(colors: colors, padding: padding.integerValue, radius: radius.integerValue,
+                                 ratio: aspect, shadow: shadow.state == .on, softness: softness.doubleValue,
+                                 intensity: intensity.doubleValue)
+        fields["frameWidth"] = max(0, min(64, frameWidth.integerValue))
+        preview.project.applyBackdrop(fields, wallpaper: wallpaper)
         let bounds = Renderer.canvasBounds(preview.project)
         size.stringValue = "\(Int(bounds.width)) × \(Int(bounds.height)) px"
         softness.isEnabled = shadow.state == .on
@@ -169,7 +197,11 @@ final class BackgroundComposer: NSViewController {
         preview.needsDisplay = true
     }
 
-    private func finish(_ fields: [String: Any]?) { apply(fields); close() }
+    private func finish(_ keep: Bool) {
+        if keep { refresh() } else { preview.project.applyBackdrop(nil, wallpaper: nil) }
+        apply(preview.project)
+        close()
+    }
 }
 
 extension BackgroundComposer: NSTextFieldDelegate {

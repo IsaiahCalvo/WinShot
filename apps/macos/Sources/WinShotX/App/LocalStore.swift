@@ -57,6 +57,40 @@ struct Settings: Codable {
     var showRecordingControls: Bool?
     var showRecordingTimer: Bool?
 
+    // Keep the persisted names in one table instead of generating an enum
+    // string switch for every field in the release binary.
+    fileprivate enum CodingKeys: Int, CodingKey {
+        case shortcuts, after, timer, keepHistory, historyLimit, saveFolder
+        case recentColors, previousRegion, quickAccess, filenameTemplate, filenameCounter, downscaleHiDPI
+        case askForFilename, screenshotBackground, screenshotBackgroundColor, screenshotBackgroundShadow, screenshotCursor, windowWallpaper
+        case windowPadding, rememberRecordingSelection, previousRecordingRegion, recording, recordingAfter, checkForUpdates
+        case playSounds, shutterSound, showMenuBar, hideDesktopIcons, editorAlwaysOnTop, inverseArrow
+        case pinRoundedCorners, pinShadow, pinBorder, ocrJoinLines, ocrDetectLinks, showCopiedText
+        case historyRetentionDays, imageExportFormat, selector, ocrLanguage, smoothPencil, expandForAddedCapture
+        case gifFPS, gifWidth, gifPaletteSize, optimizeGIFs, recordingCountdown, showRecordingControls
+        case showRecordingTimer
+
+        static let names = [
+            "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
+            "recentColors", "previousRegion", "quickAccess", "filenameTemplate", "filenameCounter", "downscaleHiDPI",
+            "askForFilename", "screenshotBackground", "screenshotBackgroundColor", "screenshotBackgroundShadow", "screenshotCursor", "windowWallpaper",
+            "windowPadding", "rememberRecordingSelection", "previousRecordingRegion", "recording", "recordingAfter", "checkForUpdates",
+            "playSounds", "shutterSound", "showMenuBar", "hideDesktopIcons", "editorAlwaysOnTop", "inverseArrow",
+            "pinRoundedCorners", "pinShadow", "pinBorder", "ocrJoinLines", "ocrDetectLinks", "showCopiedText",
+            "historyRetentionDays", "imageExportFormat", "selector", "ocrLanguage", "smoothPencil", "expandForAddedCapture",
+            "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
+            "showRecordingTimer",
+        ]
+
+        var stringValue: String { Self.names[rawValue] }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { return nil }
+        init?(stringValue: String) {
+            guard let index = Self.names.firstIndex(of: stringValue) else { return nil }
+            self.init(rawValue: index)
+        }
+    }
+
     static let defaultRecordingActions: Set<AfterCapture> = [.edit]
 
     func filenameStem(date: Date, id: UUID, kind: String, foreground: CaptureForeground = .desktop,
@@ -237,10 +271,22 @@ struct LocalStore {
 
     func write<T: Encodable>(_ value: T, as name: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(value).write(to: directory.appendingPathComponent(name), options: .atomic)
+        let url = directory.appendingPathComponent(name)
+        let data = try JSONEncoder().encode(value)
+        if value is Settings,
+           let previous = try? Data(contentsOf: url),
+           var unknown = (try? JSONSerialization.jsonObject(with: previous)) as? [String: Any] {
+            for key in Settings.CodingKeys.names { unknown.removeValue(forKey: key) }
+            if !unknown.isEmpty, let current = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                unknown.merge(current) { _, new in new }
+                try JSONSerialization.data(withJSONObject: unknown).write(to: url, options: .atomic)
+                return
+            }
+        }
+        try data.write(to: url, options: .atomic)
     }
 
-    func url(for record: HistoryItem) -> URL {
+    @inline(never) func url(for record: HistoryItem) -> URL {
         historyFolder.appendingPathComponent(record.id.uuidString).appendingPathExtension(record.ext)
     }
 
@@ -322,11 +368,11 @@ enum WinShotError: LocalizedError {
 }
 
 enum Images {
-    static func png(_ image: CGImage) throws -> Data {
+    @inline(never) static func png(_ image: CGImage) throws -> Data {
         try RustCore.encodePNG(image)
     }
 
-    static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
+    @inline(never) static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {
         if data.prefix(4).elementsEqual("RIFF".utf8),
            data.dropFirst(8).prefix(4).elementsEqual("WEBP".utf8),
            let image = try? RustCore.decodeWebP(data) { return image }
@@ -350,7 +396,7 @@ enum Images {
         ] as CFDictionary)
     }
 
-    static func appKit(_ image: CGImage) -> NSImage {
+    @inline(never) static func appKit(_ image: CGImage) -> NSImage {
         NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 
@@ -358,19 +404,19 @@ enum Images {
         copyPNG(try png(image))
     }
 
-    static func copyPNG(_ data: Data, to clipboard: NSPasteboard = .general) {
+    @inline(never) static func copyPNG(_ data: Data, to clipboard: NSPasteboard = .general) {
         clipboard.clearContents()
         clipboard.setData(data, forType: .png)
     }
 
-    static func clipboard(from clipboard: NSPasteboard = .general) -> CGImage? {
+    @inline(never) static func clipboard(from clipboard: NSPasteboard = .general) -> CGImage? {
         for type in [NSPasteboard.PasteboardType.png, .tiff] {
             if let data = clipboard.data(forType: type), let image = decode(data) { return image }
         }
         return nil
     }
 
-    static func context(_ width: Int, _ height: Int) -> CGContext? {
+    @inline(never) static func context(_ width: Int, _ height: Int) -> CGContext? {
         guard width > 0, height > 0, width <= 32_768, height <= 32_768,
               width * height <= 134_217_728 else { return nil }
         return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

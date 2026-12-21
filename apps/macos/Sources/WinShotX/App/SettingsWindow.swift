@@ -37,7 +37,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
         tabs.tabViewType = .noTabsNoBorder
-        func tab(_ name: String) -> NSStackView {
+        @inline(never) func tab(_ name: String) -> NSStackView {
             let item = NSTabViewItem(identifier: name)
             item.label = name
             let contents = NSStackView()
@@ -51,12 +51,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             return contents
         }
 
-        func heading(_ title: String) -> NSTextField {
+        @inline(never) func heading(_ title: String) -> NSTextField {
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 13, weight: .semibold)
             return label
         }
-        func card(_ title: String, in page: NSStackView, pair: NSStackView? = nil) -> NSStackView {
+        @inline(never) func card(_ title: String, in page: NSStackView, pair: NSStackView? = nil) -> NSStackView {
             let view = NSStackView(views: [heading(title)])
             view.orientation = .vertical
             view.alignment = .leading
@@ -74,7 +74,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             }
             return view
         }
-        func row(_ label: String, _ control: NSView, in group: NSStackView) {
+        @inline(never) func row(_ label: String, _ control: NSView, in group: NSStackView) {
             let line = NSStackView(views: [ShippedChrome.label(label, size: 13), NSView(), control])
             line.spacing = 10
             line.alignment = .centerY
@@ -82,7 +82,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             line.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -32).isActive = true
             line.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         }
-        func switchRow(_ control: ToggleButton, in group: NSStackView) {
+        @inline(never) func switchRow(_ control: ToggleButton, in group: NSStackView) {
             group.addArrangedSubview(control)
             control.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -32).isActive = true
         }
@@ -115,13 +115,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
             } catch { NSApp.presentError(error) }
         }
-        func toggle(_ title: String, _ key: WritableKeyPath<Settings, Bool?>, fallback: Bool = false) -> ToggleButton {
+        @inline(never) func toggle(_ title: String, _ key: WritableKeyPath<Settings, Bool?>, fallback: Bool = false) -> ToggleButton {
             ToggleButton(title, isOn: settings[keyPath: key] ?? fallback) { [weak self] enabled in
                 self?.value[keyPath: key] = enabled
                 self?.apply()
             }
         }
-        func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
+        @inline(never) func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
                                   in card: NSStackView, update: @escaping (T) -> Void) {
             let popup = NSPopUpButton()
             popup.setAccessibilityLabel(label)
@@ -131,7 +131,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             }
             row(label, popup, in: card)
         }
-        func rule(in card: NSStackView) {
+        @inline(never) func rule(in card: NSStackView) {
             let line = ShippedChrome.surface(ShippedChrome.line)
             card.addArrangedSubview(line)
             line.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -32).isActive = true
@@ -586,6 +586,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 self?.changeTab(index)
             }
             chip.iconAbove = true
+            chip.focusRingType = .default
             chip.glyphSize = 17
             chip.font = ShippedChrome.font(11, weight: .semibold)
             chip.selectedFace = ShippedChrome.color(0xFF25384F)
