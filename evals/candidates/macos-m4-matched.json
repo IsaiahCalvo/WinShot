@@ -1175,7 +1175,7 @@
           "accepted_ms": 0.617
         }
       },
-      "rust_baseline_decision": "Retained Round 6 values. Seven medians were above the accepted values. The standalone 1080p project save reuses cached source PNG bytes."
+      "rust_baseline_decision": "Retained Round 6 values. Eight medians were above the accepted values, three were below, and one tied. The standalone 1080p project save reuses cached source PNG bytes."
     }
   }
 }
