@@ -46,8 +46,44 @@ enum ShippedChrome {
     }
 
     static func font(_ size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        let name = weight == .semibold || weight == .medium ? "SegoeUI-Semibold" : "SegoeUI"
+        let name: String
+        switch weight {
+        case .bold: name = "SegoeUI-Bold"
+        case .semibold, .medium: name = "SegoeUI-Semibold"
+        default: name = "SegoeUI"
+        }
         return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: weight)
+    }
+}
+
+/// Retains AppKit keyboard, menu, and accessibility behavior with WinShot's field face.
+final class ChromePopup: NSPopUpButton {
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        (isHighlighted ? ShippedChrome.raised : ShippedChrome.field).setFill()
+        shape.fill()
+        let focused = window?.isKeyWindow == true && window?.firstResponder === self
+        (focused ? ShippedChrome.accent : ShippedChrome.line).setStroke()
+        shape.stroke()
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font ?? ShippedChrome.font(12),
+            .foregroundColor: isEnabled ? ShippedChrome.ink : ShippedChrome.muted
+        ]
+        let value = (titleOfSelectedItem ?? "") as NSString
+        let height = value.size(withAttributes: attributes).height
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        var label = attributes
+        label[.paragraphStyle] = paragraph
+        value.draw(in: CGRect(x: 8, y: bounds.midY - height / 2, width: max(0, bounds.width - 27), height: height),
+                   withAttributes: label)
+        let arrow = NSBezierPath()
+        arrow.move(to: CGPoint(x: bounds.maxX - 15, y: bounds.midY + (isFlipped ? -2 : 2)))
+        arrow.line(to: CGPoint(x: bounds.maxX - 11, y: bounds.midY + (isFlipped ? 2 : -2)))
+        arrow.line(to: CGPoint(x: bounds.maxX - 7, y: bounds.midY + (isFlipped ? -2 : 2)))
+        ShippedChrome.muted.setStroke()
+        arrow.stroke()
     }
 }
 
@@ -334,6 +370,24 @@ class ChromeButton: NSButton {
 }
 
 @MainActor
+final class ChromeCheckbox: ChromeButton {
+    init(_ title: String) {
+        let font = ShippedChrome.font(12)
+        let labelWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        super.init(title, width: labelWidth + 28, height: 26, run: {})
+        self.font = font
+        setButtonType(.switch)
+        isBordered = false
+        checkbox = true
+        hoverFace = .clear
+        pressFace = .clear
+        setAccessibilityRole(.checkBox)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+@MainActor
 final class ChromeMenuButton: ChromeButton {
     private var choices: [String]
     private let changed: (Int) -> Void
@@ -364,9 +418,7 @@ final class ChromeMenuButton: ChromeButton {
         needsDisplay = true
     }
 
-    @objc private func showChoices() {
-        isMenuOpen = true
-        defer { isMenuOpen = false }
+    func choiceMenu() -> NSMenu {
         let menu = NSMenu()
         for (index, label) in choices.enumerated() {
             let item = PropertyMenuItem(title: label) { [weak self] in
@@ -376,7 +428,13 @@ final class ChromeMenuButton: ChromeButton {
             item.state = index == indexOfSelectedItem ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: -3), in: self)
+        return menu
+    }
+
+    @objc private func showChoices() {
+        isMenuOpen = true
+        defer { isMenuOpen = false }
+        choiceMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -3), in: self)
     }
 }
 

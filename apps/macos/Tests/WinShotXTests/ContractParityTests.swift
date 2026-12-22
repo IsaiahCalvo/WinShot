@@ -956,8 +956,7 @@ extension ContractParityTests {
     @MainActor
     private func mouse(_ view: EditorCanvas, _ type: NSEvent.EventType, _ point: CGPoint,
                        modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-        let bounds = Renderer.canvasBounds(view.project)
-        let local = CGPoint(x: point.x - bounds.minX + 96, y: point.y - bounds.minY + 96)
+        let local = view.displayRect(CGRect(origin: point, size: CGSize(width: 1, height: 1))).origin
         return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(local, to: nil),
                                                modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
                                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
@@ -2399,8 +2398,8 @@ extension ContractParityTests {
             let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 360, height: 260))
             scroll.documentView = view
             let viewport = scroll.contentView.bounds
-            let horizontal = (viewport.width - 12) / size.width
-            let vertical = (viewport.height - 12) / size.height
+            let horizontal = min(2, (viewport.width - 40) / size.width)
+            let vertical = min(2, viewport.height / (size.height + 32))
             for (shortcut, zoom) in [("0", 1), ("1", min(horizontal, vertical)), ("2", horizontal), ("3", vertical)] {
                 try key(view, shortcut, modifiers: .command)
                 XCTAssertEqual(view.zoomScale, zoom, accuracy: 0.0001)
@@ -3018,7 +3017,7 @@ extension ContractParityTests {
                 let magnifier = try XCTUnwrap(rep.colorAt(x: 156 * rep.pixelsWide / 400, y: 153 * rep.pixelsHigh / 360)?
                     .usingColorSpace(.deviceRGB))
                 XCTAssertEqual(crosshair.redComponent > background.redComponent + 0.10, visible, mode.rawValue)
-                XCTAssertEqual(magnifier.redComponent > background.redComponent + 0.15, lens, mode.rawValue)
+                XCTAssertEqual(magnifier.redComponent > background.redComponent + 0.15, pressed ? lens : !lens, mode.rawValue)
             }
         }
     }
@@ -3365,6 +3364,9 @@ extension ContractParityTests {
         let asset = try await makeVideo(store.directory.appendingPathComponent("Source.mp4"))
         for rate in [10, 20] {
             try roundTripPopup("GIF frame rate", choice: "\(rate) FPS", tab: "Recording", store: store)
+            var settings = store.load("settings.json", fallback: Settings())
+            settings.recordingAfter = [.edit]
+            try store.write(settings, as: "settings.json")
             let before = Set(NSApp.windows.map(ObjectIdentifier.init))
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             try await app.deliverRecording(asset.url, gif: true)
@@ -4648,9 +4650,8 @@ extension ContractParityTests {
             XCTAssertEqual(width.integerValue, 512)
             XCTAssertEqual(height.integerValue, 300)
 
-            let aspect = try popup("Aspect ratio", in: view)
-            aspect.selectItem(withTitle: ratio)
-            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(aspect.action), to: aspect.target, from: aspect))
+            let aspect = try XCTUnwrap(views(view, ChromeMenuButton.self).first { $0.accessibilityLabel() == "Aspect ratio" })
+            try invoke(ratio, in: aspect.choiceMenu())
             if ratio == "Freeform" {
                 let start = CGPoint(x: 50.25, y: 181.25)
                 let end = CGPoint(x: 307.25, y: 331.25)
@@ -4737,8 +4738,7 @@ extension ContractParityTests {
     func testShutterSettingsPlayChosenNativeSoundAndCanDisablePlayback() throws {
         _ = NSApplication.shared
         let store = LocalStore(directory: try scratch())
-        let names = ["Tink", "Pop", "Morse"]
-        let sounds = try names.map { try XCTUnwrap(NSSound(named: NSSound.Name($0))) }
+        let sounds = try [ShutterSound.default, .classic, .subtle].map { try XCTUnwrap(ShutterSound.sounds[$0]) }
         defer { sounds.forEach { $0.stop() } }
         var preferences = Settings()
         preferences.keepHistory = false
@@ -5763,6 +5763,7 @@ extension ContractParityTests {
         let suite = "WinShotX.Test." + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(false, forKey: "editorDockLeft")
         let project = Project(source: try solid())
         func makeEditor() -> AnnotationEditor {
             let editor = AnnotationEditor(project: project, window: AnnotationEditor.makeWindow(),

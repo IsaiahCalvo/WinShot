@@ -204,6 +204,14 @@ if arguments.count == 2, let url = CommandRequest.commandLineURL(arguments[1]),
     _ = execv(open, &pointers)
     perror(open)
     exit(1)
+} else if arguments.dropFirst().first == "--import-windows-settings" {
+    guard arguments.count == 3 else {
+        FileHandle.standardError.write(Data("Usage: WinShotX --import-windows-settings <path>\n".utf8))
+        exit(2)
+    }
+    guard let symbol = FeatureLibrary.symbol("winshot_import_windows_settings") else { exit(1) }
+    let importSettings = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>) -> Int32).self)
+    exit(arguments[2].withCString { importSettings($0) })
 } else if arguments.count == 3, arguments[1] == "--visual-proof" {
     guard let symbol = FeatureLibrary.symbol("winshot_write_visual_proof") else { exit(1) }
     let write = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>) -> Int32).self)

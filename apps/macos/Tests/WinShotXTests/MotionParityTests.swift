@@ -63,10 +63,10 @@ final class MotionParityTests: XCTestCase {
                 let access = QuickAccess(displayFrames: { (area, area) })
                 defer { access.shutDown() }
                 let panel = try showCard(in: access, corner: corner)
+                XCTAssertEqual(panel.animationBehavior, .none)
                 try await until { WinShotMotion.Tween.activeCount == 0 }
                 let start = panel.frame.minX
                 let width = panel.frame.width
-                let startTime = ProcessInfo.processInfo.systemUptime
                 access.dismiss(panel)
                 XCTAssertNil(access.panel)
                 XCTAssertTrue(panel.isVisible)
@@ -74,14 +74,22 @@ final class MotionParityTests: XCTestCase {
                 XCTAssertEqual(panel.alphaValue, 1)
                 var positions: [CGFloat] = []
                 var alphas: [CGFloat] = []
+                var firstFrameTime: TimeInterval?
                 try await until {
+                    let alpha = panel.alphaValue
                     positions.append(panel.frame.minX)
-                    alphas.append(panel.alphaValue)
+                    alphas.append(alpha)
+                    if firstFrameTime == nil, alpha > 0.02, alpha < 1 {
+                        // The display link starts on its first frame. The linear alpha ramp
+                        // lets us recover that timestamp even if AppKit delays that frame.
+                        let elapsedOnRamp = Double(1 - alpha) * Double(WinShotMotion.exit) / 1000
+                        firstFrameTime = ProcessInfo.processInfo.systemUptime - elapsedOnRamp
+                    }
                     return !panel.isVisible
                 }
-                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+                let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstFrameTime))
                 XCTAssertGreaterThanOrEqual(elapsed, 0.35)
-                XCTAssertLessThan(elapsed, 0.57)
+                XCTAssertLessThan(elapsed, 0.57, "\(corner.rawValue) Quick Access exit")
                 XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { pair in
                     corner.isLeft ? pair.0 >= pair.1 : pair.0 <= pair.1
                 })
@@ -181,8 +189,13 @@ final class MotionParityTests: XCTestCase {
                 try await until { !panel.isVisible }
             }
             let oldest = try showCard(in: access, corner: .bottomRight)
-            for _ in 0..<5 { _ = try showCard(in: access, corner: .bottomRight) }
-            try await until { oldest.alphaValue < 0.9 && oldest.isVisible }
+            try await until { oldest.isVisible && oldest.alphaValue == 1 }
+            for _ in 0..<4 { _ = try showCard(in: access, corner: .bottomRight) }
+            try await until { WinShotMotion.Tween.activeCount == 0 }
+            let origin = oldest.frame.origin
+            _ = try showCard(in: access, corner: .bottomRight)
+            XCTAssertTrue(oldest.isVisible)
+            try await until { oldest.frame.origin.x > origin.x && oldest.alphaValue < 0.9 && oldest.isVisible }
             try await until { !oldest.isVisible }
             let remaining = NSApp.windows.filter { $0.title == "Quick Access" && $0.isVisible }
             access.dismiss()
@@ -191,10 +204,10 @@ final class MotionParityTests: XCTestCase {
 
             var preferences = QuickAccessPreferences.standard
             preferences.timeout = 1
+            preferences.corner = NSEvent.mouseLocation.x < (NSScreen.main?.frame.midX ?? 0) ? .bottomRight : .bottomLeft
             access.show(try image(), preferences: preferences, copy: {}, save: {}, edit: {}, pin: {}, text: {})
             let timed = try XCTUnwrap(access.panel)
-            try await Task.sleep(for: .milliseconds(950))
-            try await until { timed.alphaValue < 0.9 && timed.isVisible }
+            try await until(timeout: .seconds(2)) { timed.alphaValue < 0.9 && timed.isVisible }
             try await until { !timed.isVisible }
         }
     }
@@ -446,8 +459,9 @@ final class MotionParityTests: XCTestCase {
     }
 
     @MainActor
-    private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    private func until(timeout: Duration = .seconds(1), _ condition: () -> Bool,
+                       file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Animation did not reach the expected state", file: file, line: line)

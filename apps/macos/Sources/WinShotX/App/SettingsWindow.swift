@@ -127,7 +127,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         @inline(never) func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
                                   in card: NSStackView, update: @escaping (T) -> Void) {
-            let popup = NSPopUpButton()
+            let popup = ChromePopup()
             popup.setAccessibilityLabel(label)
             for (title, value) in entries {
                 popup.menu?.addItem(PropertyMenuItem(title: title) { update(value) })
@@ -146,7 +146,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             switchRow(control, in: behavior)
         }
         rule(in: behavior)
-        let shutter = NSPopUpButton()
+        let shutter = ChromePopup()
         for sound in ShutterSound.allCases {
             shutter.menu?.addItem(PropertyMenuItem(title: sound.rawValue) { [weak self, weak sounds] in
                 self?.value.shutterSound = sound
@@ -310,7 +310,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             quickPreference { $0.promptOnSave = enabled }
         }, in: quickBehavior)
         choices("When Quick Access times out", QuickAccessTimeoutAction.allCases.map { ($0.rawValue, $0) },
-                selected: quick.timeoutAction ?? .close, in: quickBehavior) { action in
+                selected: quick.timeoutAction ?? .save, in: quickBehavior) { action in
             quickPreference { $0.timeoutAction = action }
         }
 
@@ -323,8 +323,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.selector = preferences
             apply()
         }
-        choices("Crosshair mode", CrosshairMode.allCases.map { ($0.rawValue, $0) },
-                selected: selector.crosshair ?? .modifier, in: selection) { mode in
+        choices("Crosshair mode", CrosshairMode.allCases.map { ($0 == .command ? "With Command" : $0.rawValue, $0) },
+                selected: selector.crosshair ?? .command, in: selection) { mode in
             selectorPreference { $0.crosshair = mode }
         }
         choices("Measure tolerance", [("Low", 15), ("Medium", 30), ("High", 60)],
@@ -333,9 +333,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             self?.apply()
         }
         let selectorSwitches: [(String, WritableKeyPath<SelectorPreferences, Bool?>, Bool)] = [
-            ("Show crosshair", \.showCrosshair, true), ("Keep magnifier visible", \.showMagnifier, false),
+            ("Show crosshair", \.showCrosshair, true), ("Keep magnifier visible", \.showMagnifier, true),
             ("Adjust the region before capture", \.adjustSelection, false),
-            ("Remember the last All-in-One selection", \.rememberAllInOne, false),
+            ("Remember the last All-in-One selection", \.rememberAllInOne, true),
             ("Freeze the screen while selecting a region", \.freezeScreen, true)
         ]
         for (title, key, initialOn) in selectorSwitches {
@@ -364,7 +364,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         template.widthAnchor.constraint(equalToConstant: 300).isActive = true
         template.setAccessibilityLabel("File name template")
         let preview = ShippedChrome.label("Example · " + Self.preview(settings), size: 12, color: ShippedChrome.muted)
-        let format = NSPopUpButton()
+        let format = ChromePopup()
         format.setAccessibilityLabel("Screenshot file format")
         let updatePreview: (Settings) -> Void = { [weak preview] settings in
             preview?.stringValue = "Example · " + Self.preview(settings)
@@ -467,7 +467,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         recording.addArrangedSubview(cameraPicker)
         recording.addArrangedSubview(videoSummary)
-        let quality = NSPopUpButton()
+        let quality = ChromePopup()
         quality.setAccessibilityLabel("Recording quality")
         for option in RecordingQuality.allCases {
             quality.menu?.addItem(PropertyMenuItem(title: option.rawValue) { [weak self] in
@@ -476,7 +476,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         quality.selectItem(withTitle: (initial.quality ?? .full).rawValue)
         row("Resolution limit", quality, in: recording)
-        let fps = NSPopUpButton()
+        let fps = ChromePopup()
         fps.setAccessibilityLabel("Recording frame rate")
         for rate: Int32 in [30, 60] {
             fps.menu?.addItem(PropertyMenuItem(title: "\(rate) FPS") { [weak self] in
@@ -489,7 +489,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             self?.changeRecording { $0.scaleHiDPI = enabled }
         }, in: recording)
         switchRow(toggle("Remember the last recording region", \.rememberRecordingSelection), in: recordingOverlay)
-        choices("GIF frame rate", [10, 15, 20, 24, 30].map { ("\($0) FPS", Int32($0)) },
+        choices("GIF frame rate", [10, 12, 15, 20, 24, 30].map { ("\($0) FPS", Int32($0)) },
                 selected: settings.gifFPS ?? 20, in: recording) { [weak self] fps in
             self?.value.gifFPS = fps
             self?.apply()
@@ -560,6 +560,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             self?.changeRecording { $0.keystrokePosition = position }
         }
         switchRow(toggle("Keep editors above other windows", \.editorAlwaysOnTop), in: annotate)
+        switchRow(toggle("Snap annotations to edges", \.editorSnapping, fallback: true), in: annotate)
+        switchRow(toggle("Put the tool dock on the left", \.editorDockLeft,
+                         fallback: UserDefaults.standard.object(forKey: "editorDockLeft") as? Bool ?? true), in: annotate)
         switchRow(toggle("Draw arrows toward the start of the drag", \.inverseArrow), in: annotate)
         switchRow(toggle("Smooth pencil strokes", \.smoothPencil, fallback: true), in: annotate)
         switchRow(toggle("Add captures to the base image", \.expandForAddedCapture), in: annotate)
@@ -856,6 +859,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.measureTolerance = nil
         case "Annotate":
             value.editorAlwaysOnTop = nil
+            value.editorSnapping = nil
+            value.editorDockLeft = nil
             value.inverseArrow = nil
             value.smoothPencil = nil
             value.expandForAddedCapture = nil
@@ -934,10 +939,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let flags = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")].compactMap {
             shortcut.modifiers & UInt32($0.0) != 0 ? $0.1 : nil
         }
-        let keys: [UInt32: String] = [0:"A", 1:"S", 2:"D", 3:"F", 4:"H", 5:"G", 6:"Z", 7:"X", 8:"C", 9:"V", 11:"B",
-            12:"Q", 13:"W", 14:"E", 15:"R", 16:"Y", 17:"T", 18:"1", 19:"2", 20:"3", 21:"4", 22:"6", 23:"5",
-            25:"9", 26:"7", 28:"8", 29:"0", 31:"O", 32:"U", 34:"I", 35:"P", 37:"L", 38:"J", 40:"K", 45:"N", 46:"M"]
-        return (flags + [keys[shortcut.key] ?? "Key \(shortcut.key)"]).joined(separator: " ")
+        return (flags + [shortcut.keyLabel]).joined(separator: " ")
     }
 }
 

@@ -248,7 +248,7 @@ final class RecordingChoice {
         rule.frame = CGRect(x: 135, y: 14, width: 1, height: 28)
         bar.addSubview(rule)
 
-        let aspect = NSPopUpButton(frame: CGRect(x: 142, y: 14, width: 82, height: 28))
+        let aspect = ChromePopup(frame: CGRect(x: 142, y: 14, width: 82, height: 28))
         aspect.isBordered = false
         aspect.font = ShippedChrome.font(12)
         let menu = NSMenu()

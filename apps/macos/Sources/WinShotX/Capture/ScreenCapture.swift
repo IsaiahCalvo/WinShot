@@ -25,6 +25,7 @@ struct CaptureWindow {
     let id: CGWindowID
     let frame: CGRect
     var owner: pid_t? = nil
+    var appName = ""
 
     func elementFrame(at point: CGPoint) -> CGRect? {
         guard let owner else { return nil }
@@ -252,7 +253,8 @@ enum ScreenCapture {
             guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, allowed.contains(id),
                   let values = info[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
-            return CaptureWindow(id: id, frame: frame, owner: (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value)
+            return CaptureWindow(id: id, frame: frame, owner: (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                                 appName: info[kCGWindowOwnerName as String] as? String ?? "")
         }
     }
 

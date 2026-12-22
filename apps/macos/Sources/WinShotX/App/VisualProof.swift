@@ -35,6 +35,13 @@ enum VisualProof {
         let editorWindow = AnnotationEditor.makeWindow()
         let editor = AnnotationEditor(project: project, window: editorWindow, pin: { _ in }, report: { _ in })
         let canvas = editorWindow.scroller.documentView as? EditorCanvas
+        let frameZeroWindow = AnnotationEditor.makeWindow()
+        let frameZeroEditor = AnnotationEditor(project: Project(source: try fixture(width: 3840, height: 2160)),
+                                               window: frameZeroWindow, pin: { _ in }, report: { _ in })
+        if let content = frameZeroWindow.contentView {
+            try bitmap(content.superview ?? content).write(to: folder.appendingPathComponent("EditorFrame0-4K.png"), options: .atomic)
+        }
+        withExtendedLifetime(frameZeroEditor) {}
         let quick = QuickAccess()
         quick.show(source, present: false, light: appearance == .aqua, copy: {}, save: {}, edit: {}, pin: {}, text: {})
         let colors = [
@@ -65,24 +72,22 @@ enum VisualProof {
         let choice = RecordingChoice(pixels: CGSize(width: 1280, height: 720), defaults: recording, preferGIF: false)
         let hud = WinShotApp.makeRecordingHUD(timer: NSTextField(labelWithString: "00:24"), togglePause: {},
                                               stop: {}, restart: {}, discard: {})
+        let scrollHUD = ScrollingCapture.makeHUD(status: NSTextField(labelWithString: "Scroll to capture more"),
+            buttons: [ChromeButton("Start Auto-scroll", width: 128, height: 26) {},
+                      ChromeButton("Cancel", width: 62, height: 26) {},
+                      ChromeButton("Done", width: 62, height: 26) {}])
         let demo = scratch.appendingPathComponent("Preview.mp4")
         let gif = MediaEditor(url: demo, gif: true, proofImage: source, settingsStore: historyStore, report: { _ in })
         let video = MediaEditor(url: demo, gif: false, proofImage: source, settingsStore: historyStore, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
                        ("Settings", settings.window), ("RecordingHUD", choice.panel), ("RecordingActive", hud), ("History", history.window),
-                       ("GifEditor", gif.window), ("VideoTrimmer", video.window)]
+                       ("GifEditor", gif.window), ("VideoTrimmer", video.window), ("ScrollingHUD", scrollHUD)]
         for (name, candidate) in windows {
             guard let window = candidate, let content = window.contentView else {
                 throw WinShotError.message("Could not build the \(name) window.")
             }
             let view = content.superview ?? content
             view.layoutSubtreeIfNeeded()
-            if name == "Editor" {
-                // The editor adds its controls after the first canvas draw.
-                _ = try bitmap(view)
-                editor.installToolbar()
-                view.layoutSubtreeIfNeeded()
-            }
             try bitmap(view).write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
         }
         if let card = quick.panel?.contentView as? QuickAccessCard, let menu = card.menu {
@@ -171,10 +176,34 @@ enum VisualProof {
         try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)
         if let screen = NSScreen.main {
             let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
-            let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 840, height: 442), display: display,
+            let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 960, height: 502), display: display,
                                        color: false, measure: false, windows: [], windowOnly: false, allInOne: true) { _ in }
             overlay.showProofSelection()
             try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
+            let size = CGRect(x: 0, y: 0, width: 840, height: 502)
+            let region = SelectorView(frame: size, display: display, color: false, measure: false, windows: [], windowOnly: false) { _ in }
+            region.showProofSelection()
+            try bitmap(region).write(to: folder.appendingPathComponent("RegionSelection.png"), options: .atomic)
+            var preferences = SelectorPreferences.standard
+            preferences.adjustSelection = true
+            let adjust = SelectorView(frame: size, display: display, color: false, measure: false, windows: [],
+                                      windowOnly: false, preferences: preferences) { _ in }
+            adjust.showProofSelection()
+            try bitmap(adjust).write(to: folder.appendingPathComponent("AdjustableSelection.png"), options: .atomic)
+            let hover = SelectorView(frame: size, display: display, color: false, measure: false, windows: [], windowOnly: true) { _ in }
+            let screenTop = (NSScreen.screens.first?.frame.maxY ?? 0) - screen.frame.maxY
+            hover.showProofWindow(CaptureWindow(id: 1, frame: CGRect(x: screen.frame.minX + 240, y: screenTop + 90,
+                                                                     width: 360, height: 280), appName: "Preview"))
+            try bitmap(hover).write(to: folder.appendingPathComponent("WindowHover.png"), options: .atomic)
+            let picks = RegionPicks()
+            let combined = SelectorView(frame: size, display: display, color: false, measure: false, windows: [],
+                                        windowOnly: false, picks: picks) { _ in }
+            picks.toggle(RegionPick(region: CaptureRegion(displayID: display.id, pixels: CGRect(x: 90, y: 86, width: 85, height: 68)),
+                                    image: source))
+            combined.showProofWindow(CaptureWindow(id: 2, frame: CGRect(x: screen.frame.minX + 335, y: screenTop + 125,
+                                                                        width: 280, height: 190)))
+            combined.updateCombinedBar(count: picks.items.count)
+            try bitmap(combined).write(to: folder.appendingPathComponent("CombinedRegions.png"), options: .atomic)
             let picker = SelectorView(frame: CGRect(x: 0, y: 0, width: 420, height: 221), display: display,
                                        color: true, measure: false, windows: [], windowOnly: false) { _ in }
             let host = NSWindow(contentRect: picker.frame, styleMask: .borderless, backing: .buffered, defer: true)
@@ -248,12 +277,12 @@ enum VisualProof {
         return data
     }
 
-    private static func fixture() throws -> CGImage {
-        guard let cg = Images.context(620, 326) else { throw WinShotError.message("Could not create the fixture.") }
+    private static func fixture(width: Int = 620, height: Int = 326) throws -> CGImage {
+        guard let cg = Images.context(width, height) else { throw WinShotError.message("Could not create the fixture.") }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        cg.translateBy(x: 0, y: 326)
-        cg.scaleBy(x: 1, y: -1)
+        cg.translateBy(x: 0, y: CGFloat(height))
+        cg.scaleBy(x: CGFloat(width) / 620, y: -CGFloat(height) / 326)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
         NSColor(srgbRed: 0.95, green: 0.96, blue: 0.98, alpha: 1).setFill()
         CGRect(x: 0, y: 0, width: 620, height: 326).fill()

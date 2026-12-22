@@ -157,6 +157,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
         let panel = QuickAccessPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Quick Access"
+        panel.animationBehavior = .none
         panel.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
         panel.delegate = self
         panel.isFloatingPanel = true
@@ -378,7 +379,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let screens = displayFrames()
         let frame = preferences.followPointerDisplay == false ? screens.fixed : screens.active
         let onTimeout: () -> Void
-        switch preferences.timeoutAction ?? .close {
+        switch preferences.timeoutAction ?? .save {
         case .close: onTimeout = {}
         case .save: onTimeout = saveImage
         case .copy: onTimeout = copyImage

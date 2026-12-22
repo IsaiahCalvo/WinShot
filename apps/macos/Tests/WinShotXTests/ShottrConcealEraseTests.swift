@@ -165,11 +165,12 @@ final class ShottrConcealEraseTests: XCTestCase {
         _ = NSApplication.shared
         let source = try screenshot(text: true)
         let window = AnnotationEditor.makeWindow(prepared: true)
-        let editor = AnnotationEditor(project: Project(source: source), window: window, pin: { _ in },
+        let editor = AnnotationEditor(project: Project(source: source), window: window, snaps: false, pin: { _ in },
                                       report: { XCTFail("Unexpected editor error: \($0)") })
         defer { window.close() }
         editor.installToolbar()
         let canvas = try XCTUnwrap(window.scroller.documentView as? EditorCanvas)
+        canvas.setZoomPercent(100)
         canvas.currentTool = .redact
         canvas.setConcealStrength(8, effect: .blur)
         canvas.setConcealMode(.blurText)
@@ -336,7 +337,8 @@ final class ShottrConcealEraseTests: XCTestCase {
     @MainActor
     private func drag(_ canvas: EditorCanvas, from: CGPoint, to: CGPoint) throws {
         for (type, point) in [(NSEvent.EventType.leftMouseDown, from), (.leftMouseDragged, to), (.leftMouseUp, to)] {
-            let location = canvas.convert(CGPoint(x: point.x + 96, y: point.y + 96), to: nil)
+            let local = canvas.displayRect(CGRect(origin: point, size: CGSize(width: 1, height: 1))).origin
+            let location = canvas.convert(local, to: nil)
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                                                        timestamp: 0, windowNumber: canvas.window?.windowNumber ?? 0,
                                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

@@ -30,7 +30,7 @@ build_flags=(-c release -Xswiftc -Osize -Xswiftc -Xfrontend -Xswiftc -disable-re
 swift build "${build_flags[@]}" >&2
 bin="$(swift build "${build_flags[@]}" --show-bin-path)"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources"
-install -m 644 Resources/AppIcon.icns "$bundle/Contents/Resources/AppIcon.icns"
+install -m 644 Resources/AppIcon.icns Resources/shutter-*.wav "$bundle/Contents/Resources/"
 install -m 755 "$bin/WinShotX" "$bundle/Contents/MacOS/WinShotX"
 install -m 755 "$bin/libWinShotFeatures.dylib" "$bundle/Contents/Frameworks/libWinShotFeatures.dylib"
 install -m 755 "$bin/libWinShotStartup.dylib" "$bundle/Contents/Frameworks/libWinShotStartup.dylib"

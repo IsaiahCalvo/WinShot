@@ -92,6 +92,11 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     private var dragVertex: Int?
     private var dragTangent: Int?
     private(set) var styleFields: [String: Any] = [:]
+    enum ZoomMode: String, Codable {
+        case fit, fitWidth, fitHeight, manual
+    }
+
+    private(set) var zoomMode: ZoomMode = .fit
     private var zoom: CGFloat = 1
     private let margin: CGFloat = 96
     private var visibleBounds: CGRect = .zero
@@ -1255,23 +1260,31 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     func setZoomPercent(_ percent: Double) { setZoom(percent / 100, at: viewportCenter) }
 
     func fitZoom(axis: Int = 0) {
-        let viewport = enclosingScrollView?.contentView.bounds ?? bounds
+        fitZoom(mode: axis == 1 ? .fitWidth : axis == 2 ? .fitHeight : .fit)
+    }
+
+    func fitZoom(mode: ZoomMode) {
+        guard mode != .manual, let scroller = enclosingScrollView else { return }
+        let clip = scroller.contentView
+        let viewport = clip.bounds.size
+        guard viewport.width >= 1, viewport.height >= 1 else { return }
         let fit = Renderer.canvasBounds(project)
-        let width = max(1, viewport.width - 12) / fit.width
-        let height = max(1, viewport.height - 12) / fit.height
-        setZoom(axis == 1 ? width : axis == 2 ? height : min(width, height), at: viewportCenter)
-        if let scroller = enclosingScrollView {
-            let clip = scroller.contentView
-            clip.scroll(to: CGPoint(x: (fit.midX - visibleBounds.minX) * zoom - viewport.width / 2,
-                                    y: (fit.midY - visibleBounds.minY) * zoom - viewport.height / 2))
-            scroller.reflectScrolledClipView(clip)
-        }
+        let width = max(1, viewport.width - 40) / fit.width
+        let height = viewport.height / (fit.height + 32)
+        zoomMode = mode
+        zoom = min(2, mode == .fitWidth ? width : mode == .fitHeight ? height : min(width, height))
+        refresh()
+        clip.scroll(to: CGPoint(x: (fit.midX - visibleBounds.minX) * zoom - viewport.width / 2,
+                                y: (fit.midY - visibleBounds.minY) * zoom - viewport.height / 2))
+        scroller.reflectScrolledClipView(clip)
+        zoomChanged?(zoom)
     }
 
     func setZoom(_ newZoom: CGFloat, at local: CGPoint) {
         let point = CGPoint(x: local.x / zoom + visibleBounds.minX, y: local.y / zoom + visibleBounds.minY)
         let clip = enclosingScrollView?.contentView
         let offset = CGPoint(x: local.x - (clip?.bounds.minX ?? 0), y: local.y - (clip?.bounds.minY ?? 0))
+        zoomMode = .manual
         zoom = min(8, max(0.05, newZoom))
         zoomChanged?(zoom)
         refresh()

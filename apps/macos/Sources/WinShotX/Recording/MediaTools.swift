@@ -278,15 +278,15 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     private let width = NSTextField(string: "1280")
     private let speed = NSTextField(string: "1")
     private let loops = NSTextField(string: "0")
-    private let ping = NSButton(checkboxWithTitle: "Ping-pong", target: nil, action: nil)
-    private let mono = NSButton(checkboxWithTitle: "Mono", target: nil, action: nil)
-    private let loopPolicy = NSPopUpButton()
+    private let ping = ChromeCheckbox("Ping-pong")
+    private let mono = ChromeCheckbox("Mono")
+    private let loopPolicy = ChromePopup()
     private var saveFolder: URL?
-    private let mute = NSButton(checkboxWithTitle: "Mute", target: nil, action: nil)
-    private let quality = NSPopUpButton()
-    private let gifPalette = NSPopUpButton()
-    private let volume = NSSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
-    private let ratio = NSPopUpButton()
+    private let mute = ChromeCheckbox("Mute")
+    private let quality = ChromePopup()
+    private let gifPalette = ChromePopup()
+    private let volume = ChromeSlider(value: 1, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let ratio = ChromePopup()
     private let report: (Error) -> Void
 
     private let timeline = MediaTimeline()

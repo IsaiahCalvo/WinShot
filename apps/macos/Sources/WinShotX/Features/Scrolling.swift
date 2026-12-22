@@ -104,7 +104,7 @@ final class ScrollingCapture: NSObject {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.title = "Scrolling Capture"
-        status.textColor = .labelColor
+        status.textColor = ShippedChrome.ink
         status.font = ShippedChrome.font(12)
         status.maximumNumberOfLines = 2
         status.lineBreakMode = .byWordWrapping
@@ -112,9 +112,9 @@ final class ScrollingCapture: NSObject {
         status.preferredMaxLayoutWidth = 344
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for case let button as ChromeButton in buttons {
-            button.ink = .labelColor
-            button.hoverFace = .quaternaryLabelColor
-            button.pressFace = .tertiaryLabelColor
+            button.ink = ShippedChrome.ink
+            button.hoverFace = ShippedChrome.line
+            button.pressFace = ShippedChrome.color(0x33FFFFFF)
         }
         let stack = NSStackView(views: [status, NSStackView(views: buttons)])
         stack.orientation = .vertical
@@ -126,7 +126,7 @@ final class ScrollingCapture: NSObject {
         background.borderWidth = 0
         background.titlePosition = .noTitle
         background.contentViewMargins = .zero
-        background.fillColor = .windowBackgroundColor
+        background.fillColor = ShippedChrome.canvas
         background.contentView = stack
         panel.contentView = background
         NSLayoutConstraint.activate([
