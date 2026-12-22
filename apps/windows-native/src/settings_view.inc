@@ -31,6 +31,23 @@ struct Dialog {
     std::vector<std::wstring> languages;
     std::vector<Hit> hits;
     unsigned page{};
+    struct ToggleMotion { unsigned page; float x,y; motion::Tween amount; };
+    std::vector<ToggleMotion> toggles;
+    motion::Tween tab;
+    motion::FrameTimer timer;
+
+    double ToggleAmount(float x,float y,bool on) {
+        if (!window) return on;
+        auto found=std::find_if(toggles.begin(),toggles.end(),[&](const ToggleMotion& entry) {
+            return entry.page==page && entry.x==x && entry.y==y;
+        });
+        if (found==toggles.end()) {
+            toggles.push_back({page,x,y,motion::Tween(double(on))});
+            return on;
+        }
+        found->amount.Start(double(on),motion::Quick,motion::EaseOutCubic,motion::Time(),motion::Enabled());
+        return found->amount.value;
+    }
     int focus{-1}, editing{NoEdit};
     bool accept{}, dragging{}, hardware{};
     HWND window{}, field{};
@@ -76,6 +93,8 @@ void EditField(Dialog& d, int id, D2D1_RECT_F box, bool selectAll=true) {
     SendMessageW(d.field,EM_SETSEL,selectAll ? 0 : value.size(),-1);
 }
 void Navigate(Dialog& d, unsigned page) {
+    if (d.page!=page)
+        d.tab.Start(double(page),motion::Quick,motion::EaseOutCubic,motion::Time(),d.window && motion::Enabled());
     EndEdit(d);
     d.page=page;
     d.focus=int(page);
@@ -123,9 +142,10 @@ Image SettingsPixels(Dialog& d) {
         auto line=[&](float y){g.Fill({252,y,884,y+1},ui::Hairline);};
         auto toggle=[&](float x,float y,bool on,std::function<void()> action,D2D1_RECT_F hit={}) {
             const auto box=rect(x,y-11,40,22);
-            g.Round(box,11,on ? ui::Accent : ui::Field);
+            const auto amount=d.ToggleAmount(x,y,on);
+            g.Round(box,11,motion::MixColor(ui::Field,ui::Accent,amount));
             ui::Outline(g,box,11);
-            g.Round(rect(x+(on ? 21.f : 3.f),y-8,16,16),8,ui::Ink);
+            g.Round(rect(x+3+float(amount)*18,y-8,16,16),8,ui::Ink);
             click(hit.right ? hit : box,std::move(action));
         };
         auto row=[&](PCWSTR title,float y,bool on,std::function<void()> action,PCWSTR hint=L"") {
@@ -148,12 +168,14 @@ Image SettingsPixels(Dialog& d) {
 
         g.draw->Clear(ui::Canvas);
         g.Fill({0,67,SettingsWidth,68},ui::Hairline);
+        const auto tabPosition=d.window ? d.tab.value : double(d.page);
+        const float tabLeft=24+float(tabPosition)*(TabWidth+3);
+        g.Round({tabLeft,10,tabLeft+TabWidth,59},9,ui::Color(0x25384F));
         for (unsigned i=0;i<std::size(Tabs);++i) {
             const auto item=TabBox(i);
-            const auto active=d.page==i;
-            if (active) g.Round(item,9,ui::Color(0x25384F));
-            ui::Glyph(g,Tabs[i].icon,{item.left,15,item.right,39},17,active ? ui::Ink : ui::Muted);
-            text(Tabs[i].name,{item.left,36,item.right,55},tabLabel.Get(),active ? ui::Ink : ui::Muted);
+            const double active=1-std::min(1.,std::abs(tabPosition-i));
+            ui::Glyph(g,Tabs[i].icon,{item.left,15,item.right,39},17,motion::MixColor(ui::Muted,ui::Ink,active));
+            text(Tabs[i].name,{item.left,36,item.right,55},tabLabel.Get(),motion::MixColor(ui::Muted,ui::Ink,active));
             click(item,[&d,i]{Navigate(d,i);});
         }
         inPage=true;
@@ -513,7 +535,11 @@ Image SettingsPixels(Dialog& d) {
 
 void Refresh(Dialog& d) {
     d.surface=SettingsPixels(d);
-    if (d.window) InvalidateRect(d.window,nullptr,FALSE);
+    if (d.window) {
+        d.timer.Sync(d.window,d.tab.active || std::any_of(d.toggles.begin(),d.toggles.end(),
+            [](const auto& entry){ return entry.amount.active; }));
+        InvalidateRect(d.window,nullptr,FALSE);
+    }
 }
 bool Activate(Dialog& d,D2D1_POINT_2F point) {
     for (size_t i=0;i<d.hits.size();++i) if (ui::Contains(d.hits[i].box,point)) {
@@ -535,6 +561,17 @@ LRESULT CALLBACK SettingsProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     };
     try {
         switch (message) {
+        case WM_TIMER:
+            if (wp==motion::TimerId) {
+                const auto now=motion::Time();
+                d->tab.Tick(now);
+                for (auto& entry : d->toggles) entry.amount.Tick(now);
+                Refresh(*d);
+            }
+            return 0;
+        case WM_NCDESTROY:
+            d->timer.Sync(nullptr,false);
+            break;
         case WM_PAINT: {
             PAINTSTRUCT paint{};
             const auto dc=BeginPaint(window,&paint);

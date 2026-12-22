@@ -24,7 +24,7 @@ Image Surface(UINT width, UINT height) {
 }
 size_t Offset(const Image& image, int x, int y) { return (size_t(y)*image.width+x)*4; }
 
-void PresentImage(HWND window, const Image& image, const POINT* position) {
+void PresentImage(HWND window, const Image& image, const POINT* position, BYTE opacity) {
     struct Dib {
         HDC dc=CreateCompatibleDC(nullptr);
         HBITMAP bitmap{};
@@ -46,7 +46,7 @@ void PresentImage(HWND window, const Image& image, const POINT* position) {
     std::memcpy(pixels,image.pixels.data(),image.pixels.size());
     SIZE size{LONG(image.width),LONG(image.height)};
     POINT origin=position ? *position : POINT{}, source{};
-    BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    BLENDFUNCTION blend{AC_SRC_OVER,0,opacity,AC_SRC_ALPHA};
     if (!UpdateLayeredWindow(window,nullptr,position ? &origin : nullptr,&size,dib.dc,&source,0,&blend,ULW_ALPHA))
         Check(HRESULT_FROM_WIN32(GetLastError()));
 }
@@ -124,12 +124,12 @@ Image PanelShadow(const RoundedPanel& panel, int margin) {
 
 LayeredWindow::~LayeredWindow() { if (shadow_) DestroyWindow(shadow_); }
 
-void LayeredWindow::Present(HWND window, const RoundedFrame& frame, const POINT* position) {
-    PresentImage(window,frame.face,position);
-    PresentShadow(window,frame.shadow,0);
+void LayeredWindow::Present(HWND window, const RoundedFrame& frame, const POINT* position, BYTE opacity) {
+    PresentImage(window,frame.face,position,opacity);
+    PresentShadow(window,frame.shadow,0,true,opacity);
 }
 
-void LayeredWindow::PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture) {
+void LayeredWindow::PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture, BYTE opacity) {
     // A separate, mouse-transparent window lets shadow pixels pass clicks to other processes.
     if (!shadow_) {
         shadow_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
@@ -141,7 +141,7 @@ void LayeredWindow::PresentShadow(HWND window, const Image& shadow, int margin, 
     RECT bounds{};
     GetWindowRect(window,&bounds);
     const POINT origin{bounds.left-margin_,bounds.top-margin_};
-    PresentImage(shadow_,shadow,&origin);
+    PresentImage(shadow_,shadow,&origin,opacity);
     Follow(window);
 }
 

@@ -1,3 +1,4 @@
+#include "motion.hpp"
 #include "rust_core.hpp"
 #include "chrome.hpp"
 #include "layered_ui.hpp"
@@ -436,6 +437,92 @@ struct Card {
     int scale{100};
     int margin{};
     SIZE size{};
+    ui::RoundedFrame restingFrame, hoveringFrame;
+    motion::Tween hoverAmount, opacity{1}, travel{1};
+    motion::FrameTimer timer;
+    POINT origin{}, destination{};
+    RECT stackBounds{};
+    bool leaving{};
+
+    void Sync(HWND window) { timer.Sync(window,hoverAmount.active || opacity.active || travel.active); }
+    void Move(HWND window,POINT at) {
+        SetWindowPos(window,nullptr,at.x,at.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+    }
+    BYTE Alpha() const { return BYTE(motion::Round(255*opacity.value)); }
+    void PaintMotion(HWND window,bool composite) {
+        if (!size.cx) return;
+        if (composite) {
+            if (hoverAmount.value<=0) frame=restingFrame;
+            else if (hoverAmount.value>=1) frame=hoveringFrame;
+            else {
+                frame=restingFrame;
+                const auto factor=unsigned(motion::Round(256*hoverAmount.value));
+                for (size_t i=0;i<frame.face.pixels.size();++i)
+                    frame.face.pixels[i]=BYTE((restingFrame.face.pixels[i]*(256-factor)+
+                        hoveringFrame.face.pixels[i]*factor+128)/256);
+            }
+        }
+        layer.Present(window,frame,nullptr,Alpha());
+    }
+    void Tick(HWND window) {
+        const double now=motion::Time();
+        const bool moved=travel.active, faded=opacity.active, blended=hoverAmount.active;
+        travel.Tick(now);
+        opacity.Tick(now);
+        hoverAmount.Tick(now);
+        Sync(window);
+        if (moved) Move(window,motion::Interpolate(origin,destination,travel.value));
+        if (leaving) opacity.value=motion::CardExitOpacity(travel.value);
+        if (leaving && !travel.active) { DestroyWindow(window); return; }
+        if (hidden && !opacity.active) { ShowWindow(window,SW_HIDE); return; }
+        if (blended || faded || (leaving && moved)) PaintMotion(window,blended);
+    }
+    void SetAside(HWND window,bool hide) {
+        if (leaving || hidden==hide) return;
+        hidden=hide;
+        if (hide) {
+            KillTimer(window,DismissCardTimer);
+            travel.Snap(1);
+            ResetHover();
+            if (size.cx) Refresh(window);
+        }
+        else if (Settings().quickDismiss)
+            SetTimer(window,DismissCardTimer,Settings().quickDismissSeconds*1000,nullptr);
+        opacity.Start(hide ? .02 : 1,motion::Quick,hide ? motion::EaseInCubic : motion::EaseOutCubic,
+            motion::Time(),motion::Enabled() && size.cx!=0);
+        if (hide && !opacity.active) ShowWindow(window,SW_HIDE);
+        Sync(window);
+    }
+    void StartTravel(HWND window,POINT from,POINT to,int duration,motion::Ease curve,bool first=false) {
+        origin=from;
+        destination=to;
+        travel.Snap(0);
+        travel.Start(1,duration,curve,motion::Time(),true,first);
+        Sync(window);
+    }
+    void Dismiss(HWND window) {
+        if (leaving) return;
+        MONITORINFO info{sizeof(info)};
+        if (color || !size.cx || !IsWindowVisible(window) || !GetMonitorInfoW(monitor,&info)) {
+            DestroyWindow(window);
+            return;
+        }
+        leaving=true;
+        KillTimer(window,DismissCardTimer);
+        SetWindowLongPtrW(window,GWL_EXSTYLE,GetWindowLongPtrW(window,GWL_EXSTYLE)|WS_EX_TRANSPARENT);
+        hoverAmount.Snap(hoverAmount.value);
+        opacity.Snap(1);
+        RECT box{};
+        GetWindowRect(window,&box);
+        OffsetRect(&box,margin,margin);
+        box.right=box.left+size.cx;
+        box.bottom=box.top+size.cy;
+        auto to=motion::CardExitTarget(info.rcWork,box,(Settings().quickCorner&1)!=0);
+        to.x-=margin;
+        to.y-=margin;
+        StartTravel(window,{box.left-margin,box.top-margin},to,motion::CardExit,motion::EaseInOutSine,true);
+        ArrangeCaptures(monitor);
+    }
     ~Card() { try { if (shareToken.value) shareManager.DataRequested(shareToken); } catch (...) {} }
 
     const std::wstring& ShellFile() {
@@ -447,9 +534,31 @@ struct Card {
     void Refresh(HWND window, const POINT* position=nullptr) {
         if (!size.cx) return;
         const auto panel=CardPanel(size,color);
-        frame=ui::RoundFrame(PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),
-            active,hover,!recording.empty(),size,fitPreview,stackCount),std::span(&panel,1),margin);
-        layer.Present(window,frame,position);
+        const auto render=[&](bool hovered) {
+            return ui::RoundFrame(PaintCardPixels(graphics,device.Get(),image,color,RecentColors(),active,
+                hovered,!recording.empty(),size,fitPreview,stackCount),std::span(&panel,1),margin);
+        };
+        restingFrame=render(false);
+        if (!color && (hover || hoverAmount.value>0)) hoveringFrame=render(true);
+        if (color) frame=restingFrame;
+        if (position) {
+            frame=hoverAmount.value>=1 ? hoveringFrame : restingFrame;
+            layer.Present(window,frame,position,Alpha());
+        } else PaintMotion(window,!color);
+    }
+    void ResetHover() {
+        hover=false;
+        active=0;
+        hoverAmount.Snap(0);
+    }
+    void SetHover(HWND window,bool inside,int button) {
+        const bool changed=inside!=hover || button!=active;
+        hover=inside;
+        active=button;
+        if (!changed) return;
+        if (!color) hoverAmount.Start(inside ? 1 : 0,motion::Quick,motion::EaseOutCubic,motion::Time(),motion::Enabled());
+        Refresh(window);
+        Sync(window);
     }
     void AutoDismiss(HWND window);
     void Invoke(HWND window, int id,LPOFNHOOKPROC saveHook=nullptr) {
@@ -468,9 +577,9 @@ struct Card {
         else if (id==P3Id) { ImportP3(window,image); Refresh(window); }
 #endif
         else if (id == CloseId) {
-            if (!color) closedCapture=ClosedCapture{std::move(image),std::move(recording),
-                std::move(savedFile),std::move(shellFile)};
-            DestroyWindow(window);
+            if (leaving) return;
+            if (!color) closedCapture=ClosedCapture{image,recording,savedFile,shellFile};
+            Dismiss(window);
         }
         else if (id==CloseAllId) {
             const auto windows=OpenCaptures();
@@ -480,8 +589,7 @@ struct Card {
         else if (id==HideAllId) {
             for (auto capture : OpenCaptures()) {
                 const auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(capture,GWLP_USERDATA));
-                state->hidden=true;
-                ShowWindow(capture,SW_HIDE);
+                state->SetAside(capture,true);
             }
         }
         else if (id==OpenId || id==OpenWithId || id==ShowInFolderId) {
@@ -530,7 +638,12 @@ struct Card {
             if (!systemDialog) systemDialog=std::make_shared<std::atomic_bool>(false);
             RunCardDialog(window,systemDialog,[window,pixels=image] { PrintCapture(window,pixels); });
         }
-        else if (id==FitPreviewId) { fitPreview=!fitPreview; hover=false; Refresh(window); }
+        else if (id==FitPreviewId) {
+            fitPreview=!fitPreview;
+            ResetHover();
+            Sync(window);
+            Refresh(window);
+        }
         else if (id==SaveAllId) {
             const auto folder=PickFolder(window,L"Choose a folder for the Quick Access stack",Settings().folder.c_str());
             if (!folder.empty()) SaveCaptureStack(folder);
@@ -561,13 +674,19 @@ struct Card {
                 if (!alive.lock()) return;
                 image=std::move(applied);
                 savedFile.clear(); shellFile.clear();
-                hover=false;
+                ResetHover();
+                Sync(window);
                 imageEditor=nullptr;
                 Refresh(window);
             });
         }
         else if (id == CopyId) { CopyImage(window, image); DestroyWindow(window); }
-        else if (id == PinId) { Pin(image); DestroyWindow(window); }
+        else if (id == PinId) {
+            // Finish creating the pin before closing the card, then publish the pin.
+            const auto pin=PinScreenshot(image,true,false);
+            DestroyWindow(window);
+            ShowWindow(pin,SW_SHOWNOACTIVATE);
+        }
         else if (id == SaveId || id==SaveAsId) {
             auto path=id==SaveId ? SaveCardImage(window,image) : SaveImageDialog(window,image,false,saveHook);
             if (!path.empty()) {
@@ -627,14 +746,14 @@ void ArrangeCaptures(HMONITOR monitor) {
     const bool bottom=(corner&2)!=0;
     const auto belongs=[&](HWND window) {
         const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-        return card && !card->hidden && card->monitor==monitor;
+        return card && !card->hidden && !card->leaving && card->monitor==monitor;
     };
     const auto count=unsigned(std::count_if(windows.begin(),windows.end(),belongs));
     int index=0, edge=bottom ? info.rcWork.bottom : info.rcWork.top;
     for (auto it=windows.rbegin(); it!=windows.rend(); ++it) {
         const auto window=*it;
         const auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA));
-        if (!card || card->hidden || card->monitor!=monitor) continue;
+        if (!card || card->hidden || card->leaving || card->monitor!=monitor) continue;
         const auto dpi=GetDpiForWindow(window);
         const int margin=MulDiv(16,dpi,96);
         if (index==0) edge+=bottom ? -margin : margin;
@@ -645,7 +764,30 @@ void ArrangeCaptures(HMONITOR monitor) {
             card->stackCount=index==0 ? count : 0;
             const bool sameSize=card->size.cx==Width(bounds) && card->size.cy==Height(bounds) &&
                 card->margin==ui::ShadowMargin(dpi);
-            PlaceCaptureCard(window,*card,bounds,dpi);
+            const bool entering=!card->size.cx;
+            const bool changed=!EqualRect(&card->stackBounds,&bounds);
+            card->stackBounds=bounds;
+            const int pad=ui::ShadowMargin(dpi);
+            const POINT target{bounds.left-pad,bounds.top-pad};
+            if (entering || !sameSize) PlaceCaptureCard(window,*card,bounds,dpi);
+            if (changed && motion::Enabled()) {
+                RECT current{};
+                GetWindowRect(window,&current);
+                auto from=POINT{current.left,current.top};
+                if (entering) {
+                    from=motion::CardEnterOrigin(info.rcWork,bounds,MulDiv(motion::StackGutter,dpi,96));
+                    from.x-=pad;
+                    from.y-=pad;
+                    card->Move(window,from);
+                }
+                if (from.x!=target.x || from.y!=target.y)
+                    card->StartTravel(window,from,target,entering ? motion::CardEnter : motion::Restack,
+                        entering ? motion::EaseOutBack : motion::EaseOutCubic);
+            } else if (changed) {
+                card->travel.Snap(1);
+                card->Move(window,target);
+                card->Sync(window);
+            }
             if (sameSize && previous!=card->stackCount) card->Refresh(window);
             ShowWindow(window,SW_SHOWNOACTIVATE);
         }
@@ -801,6 +943,8 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     auto card = reinterpret_cast<Card*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (!card) return DefWindowProcW(window, message, wp, lp);
     try {
+        if ((card->leaving || card->hidden) && ((message>=WM_MOUSEFIRST && message<=WM_MOUSELAST) ||
+            message==WM_CONTEXTMENU || message==WM_KEYDOWN || message==WM_MOUSELEAVE)) return 0;
         switch (message) {
         case CardDragComplete:
             if (card->pendingDrag==wp) {
@@ -869,7 +1013,8 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->pendingDrag && !card->interacting &&
+            if (wp==motion::TimerId) { card->Tick(window); return 0; }
+            if (wp==DismissCardTimer && !card->leaving && !card->hidden && !card->hover && !card->dragReady && !card->pendingDrag && !card->interacting &&
                 (!card->systemDialog || !*card->systemDialog) &&
                 (!card->imageEditor || !IsWindow(card->imageEditor))) {
                 KillTimer(window,DismissCardTimer);
@@ -880,7 +1025,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             PAINTSTRUCT paint{};
             BeginPaint(window, &paint);
             EndPaint(window, &paint);
-            if (card->size.cx) card->layer.Present(window,card->frame);
+            if (card->size.cx) card->layer.Present(window,card->frame,nullptr,card->Alpha());
             return 0;
         }
         case WM_LBUTTONUP: {
@@ -913,7 +1058,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_MOUSELEAVE:
-            if (card->hover) { card->hover=false; card->active=0; card->Refresh(window); }
+            card->SetHover(window,false,0);
             return 0;
         case WM_RBUTTONUP:
         case WM_CONTEXTMENU:
@@ -922,7 +1067,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         case WM_MOUSEMOVE: {
             const auto id=CardHit(CardClient(*card,lp),card->color,RecentColors().size());
             if (!card->hover || card->active!=id) {
-                card->hover=true; card->active=id; card->Refresh(window);
+                card->SetHover(window,true,id);
                 TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,window,0};
                 TrackMouseEvent(&tracking);
             }
@@ -983,8 +1128,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 const bool reverse = wp == VK_LEFT || (wp == VK_TAB && GetKeyState(VK_SHIFT) < 0);
                 const int index = it == ids.end() ? (reverse ? int(ids.size())-1 : 0) :
                     (int(it-ids.begin()) + int(ids.size()) + (reverse ? -1 : 1)) % int(ids.size());
-                card->hover=true; card->active = ids[index];
-                card->Refresh(window);
+                card->SetHover(window,true,ids[index]);
             }
             return 0;
         }
@@ -1068,7 +1212,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
         else {
             for (const auto capture : OpenCaptures()) {
                 auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(capture,GWLP_USERDATA));
-                if (state && state->hidden) { state->hidden=false; ArrangeCaptures(state->monitor); }
+                if (state && state->hidden) { state->SetAside(capture,false); ArrangeCaptures(state->monitor); }
             }
             ArrangeCaptures(display);
         }
@@ -1243,7 +1387,7 @@ void Card::AutoDismiss(HWND window) {
         GetLocalTime(&time);
         RememberLocalFile(ExportScreenshot(settings,image,time));
     }
-    DestroyWindow(window);
+    Dismiss(window);
 }
 std::wstring SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook) {
     const auto& settings=Settings();
@@ -1293,9 +1437,21 @@ void TestCardRestore() {
     auto second=OpenCaptures().back();
     if (card(first)->hidden) Check(E_FAIL);
     card(second)->Invoke(second,CloseId);
+    const auto started=Now();
+    while (IsWindow(second) && Milliseconds(started)<1000) {
+        MSG message{};
+        if (PeekMessageW(&message,second,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&message);
+        else Sleep(1);
+    }
     if (!IsWindow(first) || IsWindow(second) || !CanRestoreCapture()) Check(E_FAIL);
     OpenCard(expected);
     card(first)->Invoke(first,CloseAllId);
+    const auto closing=Now();
+    while (IsWindow(first) && Milliseconds(closing)<1000) {
+        MSG message{};
+        if (PeekMessageW(&message,first,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&message);
+        else Sleep(1);
+    }
     if (!OpenCaptures().empty() || !CanRestoreCapture()) Check(E_FAIL);
     RestoreCapture(nullptr);
     if (OpenCaptures().size()!=1 || CanRestoreCapture()) Check(E_FAIL);

@@ -1,3 +1,4 @@
+#include "motion.hpp"
 #include "native.hpp"
 #include "rust_core.hpp"
 #include "graphics.hpp"
@@ -453,13 +454,117 @@ void TestCoreBridge() {
 }
 #endif
 }
+static void TestMotionParity() {
+    using namespace motion;
+    const auto close=[](double actual,double expected,double tolerance=1e-9) {
+        if (std::abs(actual-expected)>tolerance) Check(E_FAIL);
+    };
+    close(Linear(-1),0);
+    close(Linear(2),1);
+    close(EaseInOutSine(.25),.1464466094067262);
+    close(EaseOutCubic(.5),.875);
+    close(EaseInCubic(.5),.125);
+    close(EaseOutBack(.5),1.0876975);
+    close(EaseOutBack(1),1);
+    close(RectangleTween::EaseProgress(.5),.5625);
+    close(RowOutBezier(.5),.1277982760034788);
+    close(RowInBezier(.5),.8722017239965212);
+
+    const RECT work{-1440,-100,0,800}, box{-240,644,-48,764};
+    const auto right=CardExitTarget(work,box,true), left=CardExitTarget(work,box,false);
+    if (right.x!=32 || left.x!=-1664 || right.y!=644 || left.y!=644) Check(E_FAIL);
+    Tween fly;
+    fly.Start(1,CardExit,EaseInOutSine,100,true,true);
+    fly.Tick(500);
+    close(fly.value,0);
+    fly.Tick(680);
+    close(CardExitOpacity(fly.value),.5);
+    const POINT from{box.left,box.top};
+    if (Interpolate(from,right,fly.value).x!=-104 || Interpolate(from,left,fly.value).x!=-952) Check(E_FAIL);
+    fly.Tick(860);
+    close(CardExitOpacity(fly.value),0);
+    if (fly.active) Check(E_FAIL);
+
+    const auto enter=CardEnterOrigin(work,box,StackGutter);
+    if (enter.x!=box.left || enter.y!=656) Check(E_FAIL);
+    Tween arrive, stack, freeze;
+    arrive.Start(1,CardEnter,EaseOutBack,10);
+    arrive.Tick(60);
+    if (Interpolate(enter,from,arrive.value).y!=643) Check(E_FAIL);
+    arrive.Tick(110);
+    if (arrive.active || Interpolate(enter,from,arrive.value).y!=644) Check(E_FAIL);
+    stack.Start(1,Restack,EaseOutCubic,10);
+    stack.Tick(150);
+    close(stack.value,.875);
+    stack.Tick(290);
+    if (stack.active) Check(E_FAIL);
+    freeze.Start(1,Freeze,EaseInOutSine,10,true,true);
+    freeze.Tick(20);
+    freeze.Tick(65);
+    close(freeze.value,.5);
+    freeze.Tick(110);
+    if (freeze.active || freeze.value!=1) Check(E_FAIL);
+
+    RectangleTween glide;
+    const RECT first{-20,0,28,20}, second{20,0,76,20}, third{90,10,140,40};
+    glide.Retarget(first,second,100);
+    glide.Tick(200);
+    const RECT midpoint{2,0,55,20};
+    if (!EqualRect(&glide.current,&midpoint)) Check(E_FAIL);
+    glide.Retarget(first,third,200);
+    if (!EqualRect(&glide.current,&midpoint)) Check(E_FAIL);
+    glide.Tick(400);
+    if (!EqualRect(&glide.current,&third) || glide.amount.active) Check(E_FAIL);
+
+    Tween pinChrome, pinDim{1}, pinVisibility{1};
+    pinChrome.Start(1,Quick,EaseOutCubic,0);
+    pinDim.Start(.85,Quick,EaseOutCubic,0);
+    pinVisibility.Start(0,Quick,EaseInCubic,0);
+    pinChrome.Tick(70);
+    pinDim.Tick(70);
+    pinVisibility.Tick(70);
+    close(pinChrome.value,.875);
+    close(pinDim.value,.86875);
+    close(pinVisibility.value,.875);
+    pinVisibility.Start(1,Quick,EaseOutCubic,70);
+    pinVisibility.Tick(70);
+    close(pinVisibility.value,.875);
+    pinVisibility.Tick(210);
+    if (pinVisibility.active || Round(pinVisibility.value*178)!=178) Check(E_FAIL);
+    if (SwapRow(0,1,true) || SwapRow(1,1,true) || SwapRow(1,2,false) ||
+        !SwapRow(1,2,true) || !SwapRow(1,0,true)) Check(E_FAIL);
+    close(RowLeaving(RowOut).y,7);
+    close(RowLeaving(RowOut).opacity,0);
+    close(RowArriving(RowDelay).y,-6);
+    close(RowArriving(RowDelay).opacity,0);
+    close(RowArriving(RowDelay+RowIn).opacity,1);
+
+    const auto window=CreateWindowExW(0,L"STATIC",L"",0,0,0,1,1,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) Check(E_FAIL);
+    struct Window { HWND handle; ~Window() { DestroyWindow(handle); } } cleanup{window};
+    if (FrameTimer::ActiveCount()!=0) Check(E_FAIL);
+    {
+        FrameTimer timer;
+        timer.Sync(window,true);
+        timer.Sync(window,true);
+        if (FrameTimer::ActiveCount()!=1) Check(E_FAIL);
+        timer.Sync(window,false);
+        if (FrameTimer::ActiveCount()!=0) Check(E_FAIL);
+        timer.Sync(window,true);
+    }
+    Sleep(25);
+    MSG event{};
+    if (FrameTimer::ActiveCount()!=0 || PeekMessageW(&event,window,WM_TIMER,WM_TIMER,PM_REMOVE)) Check(E_FAIL);
+}
+
 int SelfTest(const wchar_t* report, const wchar_t* video) {
     FILE* out{};
     if (_wfopen_s(&out, report, L"wb")) return 10;
     Desktop desktop;
     ComPtr<ID3D11Device> gpu;
     ComPtr<ID3D11DeviceContext> context;
-    Result conceal;
+    Result conceal, motionParity;
+    motionParity.Run(TestMotionParity);
     std::array<ConcealMetrics, 2> concealText{};
     std::array<unsigned, 4> concealRegion{};
     Result nativeDevice, duplication, overlay, crop, rotation, editor, ocr, recording, color, redactions, wgc, aspects;
@@ -875,7 +980,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
             m.words,m.unchanged,m.blurred,m.pixelated,m.lightEdges,m.strongEdges,m.eraseError);
     }
     fprintf(out, "],\n  \"checks\": {\n    ");
-    nativeDevice.Print(out, "hardware_d3d11");
+    motionParity.Print(out, "shipped_motion_parity_and_idle_timer_release");
+    fprintf(out, ",\n    "); nativeDevice.Print(out, "hardware_d3d11");
     fprintf(out, ",\n    "); crop.Print(out, "negative_origin_crop_hex_and_png");
     fprintf(out, ",\n    "); rotation.Print(out, "synthetic_gpu_portrait_rotation");
     fprintf(out, ",\n    "); duplication.Print(out, "dxgi_20_frames_with_reopen");
@@ -972,7 +1078,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     for (const auto& item : windowChecks) if (FAILED(item.result.error)) return 11;
     for (const auto& item : cardChecks) if (FAILED(item.result.error)) return 11;
     for (const auto& item : clipboardChecks) if (FAILED(item.result.error)) return 11;
-    return FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
+    return FAILED(motionParity.error) || FAILED(nativeDevice.error) || FAILED(duplication.error) || FAILED(overlay.error) || FAILED(crop.error) ||
         FAILED(rotation.error) ||
         FAILED(editor.error) || FAILED(ocr.error) || FAILED(recording.error) ||
         FAILED(color.error) || FAILED(conceal.error) || FAILED(redactions.error) || FAILED(wgc.error) || FAILED(aspects.error) ||

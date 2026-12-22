@@ -25,7 +25,7 @@ $rustFlags = if ($RustLibrary) {
 } else { '' }
 $rustLink = if ($RustLibrary) { """$RustLibrary"" bcrypt.lib userenv.lib ntdll.lib" } else { '' }
 $delayedDlls = @(
-    'd3d11.dll', 'dxgi.dll', 'dcomp.dll', 'd2d1.dll', 'DWrite.dll', 'dwmapi.dll',
+    'msimg32.dll', 'd3d11.dll', 'dxgi.dll', 'dcomp.dll', 'd2d1.dll', 'DWrite.dll', 'dwmapi.dll',
     'MFPlat.dll', 'MFReadWrite.dll', 'mf.dll',
     'ole32.dll', 'OLEAUT32.dll', 'COMDLG32.dll', 'SHELL32.dll',
     'api-ms-win-core-winrt-l1-1-0.dll', 'api-ms-win-core-winrt-error-l1-1-1.dll',
@@ -43,7 +43,7 @@ rc /nologo /fo "$out\winshot.res" winshot.rc
 if errorlevel 1 exit /b 1
 popd
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++20 /permissive- /W4 /EHsc /utf-8 $opt /GL /Gy /Gw /$Runtime /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX $rustFlags /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" $($sources -join ' ') winshot.res /link /OUT:WinShotX.Native.exe /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /LTCG /OPT:REF /OPT:ICF /DEBUG:NONE $delayFlags delayimp.lib user32.lib shell32.lib gdi32.lib advapi32.lib dwmapi.lib ole32.lib oleaut32.lib uuid.lib runtimeobject.lib d3d11.lib dxgi.lib dcomp.lib d2d1.lib dwrite.lib windowscodecs.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib shlwapi.lib shcore.lib comdlg32.lib $rustLink
+cl /nologo /std:c++20 /permissive- /W4 /EHsc /utf-8 $opt /GL /Gy /Gw /$Runtime /DNDEBUG /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX $rustFlags /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" $($sources -join ' ') winshot.res /link /OUT:WinShotX.Native.exe /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /LTCG /OPT:REF /OPT:ICF /DEBUG:NONE $delayFlags delayimp.lib user32.lib shell32.lib gdi32.lib msimg32.lib advapi32.lib dwmapi.lib ole32.lib oleaut32.lib uuid.lib runtimeobject.lib d3d11.lib dxgi.lib dcomp.lib d2d1.lib dwrite.lib windowscodecs.lib mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib shlwapi.lib shcore.lib comdlg32.lib $rustLink
 exit /b %errorlevel%
 "@
 $compile = Join-Path $out 'compile.cmd'

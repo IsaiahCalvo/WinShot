@@ -1,3 +1,4 @@
+#include "motion.hpp"
 #include "settings.hpp"
 #include "chrome.hpp"
 #include "resource.h"

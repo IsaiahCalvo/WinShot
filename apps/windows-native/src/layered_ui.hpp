@@ -23,8 +23,8 @@ public:
     ~LayeredWindow();
     LayeredWindow(const LayeredWindow&) = delete;
     LayeredWindow& operator=(const LayeredWindow&) = delete;
-    void Present(HWND window, const RoundedFrame& frame, const POINT* position = nullptr);
-    void PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture=true);
+    void Present(HWND window, const RoundedFrame& frame, const POINT* position = nullptr, BYTE opacity = 255);
+    void PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture=true, BYTE opacity=255);
     void Follow(HWND window) const;
 private:
     HWND shadow_{};

@@ -1,3 +1,4 @@
+#include "motion.hpp"
 #include "settings.hpp"
 #include "chrome.hpp"
 #include <dcomp.h>
@@ -18,6 +19,7 @@ struct Pane {
     ComPtr<IDCompositionDevice> compositor;
     ComPtr<IDCompositionTarget> target;
     ComPtr<IDCompositionVisual> visual;
+    ComPtr<IDCompositionEffectGroup> fade;
     ComPtr<ID2D1Bitmap1> frozen;
     ComPtr<ID3D11Texture2D> frozenTexture;
     ComPtr<ID2D1Bitmap1> backing;
@@ -149,8 +151,75 @@ struct Selector {
     HRESULT failure{S_OK};
     std::vector<RECT> windows;
     std::vector<Pane*> panes;
+    motion::FrameTimer timer;
+    motion::RectangleTween hoverRect, modeChip;
+    motion::Tween frozen{1}, instruction{1}, hoverWash, edgeGlow;
+    int glowingEdge{};
+    std::array<motion::Tween,std::size(Actions)> fills;
+    RECT hoverTarget{};
+    bool liveMotion{};
+
+    void SyncMotion() {
+        if (!panes.empty()) timer.Sync(panes.front()->window,frozen.active || instruction.active ||
+            hoverWash.active || hoverRect.amount.active || modeChip.amount.active || edgeGlow.active ||
+            std::any_of(fills.begin(),fills.end(),[](const auto& fill){ return fill.active; }));
+    }
+    void StepMotion() {
+        const auto now=motion::Time();
+        frozen.Tick(now);
+        instruction.Tick(now);
+        hoverWash.Tick(now);
+        edgeGlow.Tick(now);
+        hoverRect.Tick(now);
+        modeChip.Tick(now);
+        for (auto& fill : fills) fill.Tick(now);
+        SyncMotion();
+        for (auto pane : panes) Paint(*pane);
+    }
+    void StartMotion() {
+        liveMotion=true;
+        const auto now=motion::Time();
+        const bool enabled=motion::Enabled();
+        frozen.Snap(0);
+        frozen.Start(1,motion::Freeze,motion::EaseInOutSine,now,enabled,true);
+        instruction.Snap(0);
+        Move(point);
+    }
+    void RetargetMotion() {
+        const auto now=motion::Time();
+        const bool enabled=motion::Enabled();
+        const bool hovering=!dragging && !placed && mode!=Action::Color && mode!=Action::Measure;
+        const RECT target=hovering ? selected : RECT{};
+        if (!EqualRect(&hoverTarget,&target)) {
+            const bool hasTarget=HasArea(target);
+            if (hasTarget) {
+                const auto from=HasArea(hoverTarget) ? hoverTarget : target;
+                hoverRect.Retarget(from,target,now,enabled || HasArea(hoverTarget));
+            }
+            hoverTarget=target;
+            hoverWash.Start(hasTarget ? 1 : 0,motion::Quick,hasTarget ? motion::EaseOutCubic : motion::EaseInCubic,now,enabled);
+        }
+        const bool showHint=mode==Action::Color || mode==Action::Measure || (!dragging && !placed);
+        instruction.Start(showHint ? 1 : 0,motion::Quick,showHint ? motion::EaseOutCubic : motion::EaseInCubic,now,enabled);
+        const int side=placed && !dragging ? DragTarget(selected,point) : 0;
+        const bool showEdge=side==Left || side==Right || side==Top || side==Bottom;
+        if (showEdge) glowingEdge=side;
+        edgeGlow.Start(showEdge ? 1 : 0,motion::Quick,motion::EaseOutCubic,now,enabled);
+        const int hovered=ToolbarHit(bar,point);
+        for (int i=0;i<int(fills.size());++i) fills[i].Start(i==hovered ? 1 : 0,
+            motion::Quick,motion::EaseOutCubic,now,enabled);
+        if (mode==Action::All && hovered>=0) {
+            const int width=Width(bar)/int(fills.size());
+            const RECT chip{bar.left+hovered*width,bar.top,bar.left+(hovered+1)*width,bar.bottom};
+            if (!EqualRect(&chip,&modeChip.to))
+                modeChip.Retarget(HasArea(modeChip.current) ? modeChip.current : chip,chip,now,enabled,
+                    motion::Swap,motion::EaseOutCubic);
+        }
+        SyncMotion();
+    }
 
     ~Selector() {
+        timer.Sync(nullptr,false);
         for (auto pane : panes) {
             SetWindowLongPtrW(pane->window, GWLP_USERDATA, 0);
             if (IsWindowVisible(pane->window)) ShowWindow(pane->window, SW_HIDE);
@@ -171,18 +240,32 @@ struct Selector {
         const auto full = D2D1::RectF(0, 0, w, h);
         g.draw->DrawBitmap(pane.frozen.Get(), full, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
         const D2D1::ColorF shade(0,0,0,mode==Action::Color ? 0.0f : 115.f/255);
+        const bool preview=liveMotion && !dragging && !placed && mode!=Action::Color && mode!=Action::Measure;
+        const RECT highlight=preview ? hoverRect.current : selected;
+        const float wash=preview ? float(hoverWash.value) : 1;
         RECT cut{};
-        if (IntersectRect(&cut, &selected, &pane.bounds)) {
+        if (wash>0 && IntersectRect(&cut,&highlight,&pane.bounds)) {
             const auto rect = D2D1::RectF(float(cut.left - pane.bounds.left), float(cut.top - pane.bounds.top),
                 float(cut.right - pane.bounds.left), float(cut.bottom - pane.bounds.top));
             g.Fill(D2D1::RectF(0, 0, w, rect.top), shade);
             g.Fill(D2D1::RectF(0, rect.bottom, w, h), shade);
             g.Fill(D2D1::RectF(0, rect.top, rect.left, rect.bottom), shade);
             g.Fill(D2D1::RectF(rect.right, rect.top, w, rect.bottom), shade);
-            g.brush->SetColor(Accent);
-            g.draw->DrawRectangle(D2D1::RectF(float(selected.left - pane.bounds.left) + 0.5f,
-                float(selected.top - pane.bounds.top) + 0.5f, float(selected.right - pane.bounds.left) - 0.5f,
-                float(selected.bottom - pane.bounds.top) - 0.5f), g.brush.Get());
+            if (wash<1) g.Fill(rect,D2D1::ColorF(0,shade.a*(1-wash)));
+            if (preview) g.Fill(rect,D2D1::ColorF(Accent.r,Accent.g,Accent.b,wash*40.f/255));
+            const D2D1_RECT_F border{float(highlight.left-pane.bounds.left)+.5f,
+                float(highlight.top-pane.bounds.top)+.5f,float(highlight.right-pane.bounds.left)-.5f,
+                float(highlight.bottom-pane.bounds.top)-.5f};
+            ui::Outline(g,border,0,D2D1::ColorF(Accent.r,Accent.g,Accent.b,wash));
+            if (liveMotion && placed && !dragging && edgeGlow.value>.01) {
+                const float thickness=float(1+motion::Round(2*edgeGlow.value));
+                auto strip=border;
+                if (glowingEdge==Left) strip.right=std::min(strip.right,strip.left+thickness);
+                if (glowingEdge==Right) strip.left=std::max(strip.left,strip.right-thickness);
+                if (glowingEdge==Top) strip.bottom=std::min(strip.bottom,strip.top+thickness);
+                if (glowingEdge==Bottom) strip.top=std::max(strip.top,strip.bottom-thickness);
+                g.Fill(strip,Accent);
+            }
         } else {
             g.Fill(full, shade);
         }
@@ -239,15 +322,17 @@ struct Selector {
             ui::Outline(g,loupe,8,Border);
             g.Label(color[0],{left+10,top+120,left+117,top+146});
         }
-        if (PtInRect(&pane.bounds, point) && h > 50) {
+        if (PtInRect(&pane.bounds, point) && h>50 && instruction.value>0) {
             const auto label = D2D1::RectF(12, 12, std::min(w - 12, 490.0f), 44);
-            g.Round(label, 7, Panel);
+            const auto bannerAlpha=float(instruction.value);
+            g.Round(label,7,D2D1::ColorF(Panel.r,Panel.g,Panel.b,bannerAlpha));
             wchar_t dimensions[96]{};
             swprintf_s(dimensions, L"   %ld × %ld px    X %ld   Y %ld", Width(selected), Height(selected),
                 selected.left, selected.top);
-            g.Label(mode == Action::Color ? L"   Click to sample   ·   Esc to cancel" :
+            ui::Text(g,mode == Action::Color ? L"   Click to sample   ·   Esc to cancel" :
                 mode == Action::Measure ? L"   Drag from foreground to background to measure" :
-                HasArea(selected) ? dimensions : L"   Drag a region   ·   Click a window   ·   Esc to cancel", label);
+                HasArea(selected) ? dimensions : L"   Drag a region   ·   Click a window   ·   Esc to cancel",label,
+                ui::Format(g,13).Get(),D2D1::ColorF(ui::Ink.r,ui::Ink.g,ui::Ink.b,bannerAlpha));
         }
         RECT visibleBar{};
         if (IntersectRect(&visibleBar, &bar, &pane.bounds)) {
@@ -259,8 +344,17 @@ struct Selector {
             for (int i = 0; i < int(std::size(Actions)); ++i) {
                 const float x0=bx+i*buttonWidth;
                 const D2D1_RECT_F r{x0+4*scale,by+4*scale,x0+buttonWidth-4*scale,by+32*scale};
-                g.Round(r,6,hovered == i ? ui::Accent : ui::Field);
-                g.Label(Labels[i], {r.left+8, r.top, r.right+3, r.bottom});
+                const auto fill=liveMotion ? fills[i].value : double(hovered==i);
+                g.Round(r,6,motion::MixColor(ui::Field,ui::Accent,mode==Action::All && liveMotion ? fill*.3 : fill));
+            }
+            if (mode==Action::All && liveMotion && hovered>=0 && HasArea(modeChip.current)) {
+                const auto chip=modeChip.current;
+                g.Round({float(chip.left-pane.bounds.left)+4*scale,by+4*scale,
+                    float(chip.right-pane.bounds.left)-4*scale,by+32*scale},6,ui::Accent);
+            }
+            for (int i=0;i<int(std::size(Actions));++i) {
+                const float x0=bx+i*buttonWidth;
+                g.Label(Labels[i],{x0+12*scale,by+4*scale,x0+buttonWidth,by+32*scale});
             }
         }
     }
@@ -274,6 +368,7 @@ struct Selector {
         draw->SetTarget(nullptr);
         Check(drawn);
         Check(pane.swap->Present(0, 0));
+        Check(pane.fade->SetOpacity(float(frozen.value)));
         Check(pane.compositor->Commit());
     }
 
@@ -316,6 +411,7 @@ struct Selector {
             }
             samplePoint = point;
         }
+        if (liveMotion) RetargetMotion();
         for (auto& pane : panes) Paint(*pane);
     }
 
@@ -405,6 +501,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             else state->Move(position);
             return 0;
         }
+        case WM_TIMER:
+            if (wp==motion::TimerId) state->StepMotion();
+            return 0;
         case WM_SYSKEYDOWN:
             if (wp==VK_MENU && !state->altHeld) {
                 state->altHeld=true;
@@ -465,6 +564,8 @@ std::unique_ptr<Pane> CreatePane(Selector& state, Display& display) {
     Check(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&pane.compositor)));
     Check(pane.compositor->CreateTargetForHwnd(pane.window, TRUE, &pane.target));
     Check(pane.compositor->CreateVisual(&pane.visual));
+    Check(pane.compositor->CreateEffectGroup(&pane.fade));
+    Check(pane.visual->SetEffect(pane.fade.Get()));
     Check(pane.visual->SetContent(pane.swap.Get()));
     Check(pane.target->SetRoot(pane.visual.Get()));
     pane.graphics.Open(display.device.Get());
@@ -535,6 +636,7 @@ Selection Select(Desktop& desktop, Action mode,RECT initial) {
     selector.desktop = &desktop;
     selector.controlHeld = GetKeyState(VK_CONTROL) < 0;
     Open(selector, desktop);
+    selector.StartMotion();
     HWND active{};
     for (auto& pane : selector.panes) {
         ShowWindow(pane->window, SW_SHOWNA);

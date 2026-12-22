@@ -1,3 +1,4 @@
+#include "motion.hpp"
 #include <unknwn.h>
 #include <initguid.h>
 #include "chrome.hpp"
@@ -698,7 +699,61 @@ struct Editor {
     std::vector<size_t> groupDraft;
     size_t editingText{SIZE_MAX};
     bool dragging{}, dragOut{}, pinned{}, erased{}, changed{}, locked{};
-    bool pinHover{}, pinPressed{}, pinMoved{}, pinBodyClick{};
+    bool pinHover{}, pinPressed{}, pinMoved{}, pinBodyClick{}, pinHidden{};
+    motion::Tween pinChrome, pinImage{1}, pinVisibility{1};
+    motion::FrameTimer animationTimer;
+    ComPtr<ID2D1Bitmap1> rowImage, rowGhost;
+    unsigned rowSignature{};
+    double ghostSince{}, rowSince{};
+    bool rowEntering{};
+    float rowWidth{}, rowScale{};
+    std::optional<UINT> rowMenu;
+
+    void SyncMotion() {
+        animationTimer.Sync(window,pinChrome.active || pinImage.active || pinVisibility.active || rowGhost || rowEntering);
+    }
+    void SetPinHover(bool inside) {
+        pinHover=inside;
+        const bool enabled=motion::Enabled();
+        const auto now=motion::Time();
+        pinChrome.Start(inside ? 1 : 0,motion::Quick,inside ? motion::EaseOutCubic : motion::EaseInCubic,now,enabled);
+        const bool dim=inside && locked;
+        pinImage.Start(dim ? .85 : 1,motion::Quick,dim ? motion::EaseOutCubic : motion::EaseInCubic,now,enabled);
+        SyncMotion();
+        InvalidateRect(window,nullptr,FALSE);
+    }
+    void ApplyPinVisibility() {
+        if (pinVisibility.value<1 || pinOpacity<255 || locked ||
+            (GetWindowLongPtrW(window,GWL_EXSTYLE)&WS_EX_LAYERED)) {
+            SetWindowLongPtrW(window,GWL_EXSTYLE,GetWindowLongPtrW(window,GWL_EXSTYLE)|WS_EX_LAYERED);
+            SetLayeredWindowAttributes(window,0,BYTE(motion::Round(pinOpacity*pinVisibility.value)),LWA_ALPHA);
+        }
+        if (pinHidden && !pinVisibility.active) ShowWindow(window,SW_HIDE);
+    }
+    void SetPinVisible(bool show) {
+        pinHidden=!show;
+        pinVisibility.Start(show ? 1 : 0,motion::Quick,show ? motion::EaseOutCubic : motion::EaseInCubic,
+            motion::Time(),motion::Enabled());
+        ApplyPinVisibility();
+        if (show) ShowWindow(window,SW_SHOWNOACTIVATE);
+        SyncMotion();
+    }
+    void TickMotion() {
+        const auto now=motion::Time();
+        if (pinned) {
+            pinChrome.Tick(now);
+            pinImage.Tick(now);
+            if (pinVisibility.active) {
+                pinVisibility.Tick(now);
+                ApplyPinVisibility();
+            }
+        } else {
+            if (rowGhost && now-ghostSince>=motion::RowOut) rowGhost.Reset();
+            if (rowEntering && now-rowSince>=motion::RowDelay+motion::RowIn) rowEntering=false;
+        }
+        SyncMotion();
+        InvalidateRect(window,nullptr,FALSE);
+    }
     UINT pinButton{};
     POINT pinStart{}, pinOrigin{};
     int handle{-1}, pinOpacity{255};
@@ -1794,6 +1849,7 @@ struct Editor {
                 {128,base+6,rail/2-58,height-6},chromeText.Get());
         for (const auto& chip : Chips(width,height)) {
             const auto box = chip.box;
+            if (chip.id==ContextStyleId) continue;
             if (chip.id == DoneId) {
                 g.Round(box, 7, hover==chip.id ? ui::Accent : ui::Primary);
                 ui::Text(g,L"Done",box,chromeBold.Get());
@@ -1811,7 +1867,83 @@ struct Editor {
             }
             if (keyboardChip==chip.id) ui::Outline(g,box,6,ui::Accent);
         }
+        if (!window) PaintContextRow(rail);
+        else DrawRowMotion(rail);
+    }
+    unsigned RowSignature(float rail) const {
+        if (!Context()) return 0;
+        const auto active=ActiveTool();
+        unsigned bits=1;
+        if (!ContextCommands().empty()) bits|=2;
+        if (IsRedaction(active))
+            return bits|4|(HasDegree(active) ? 8 : 0)|(active==Pixelate ? 16 : 0);
+        if (active!=Crop) bits|=32;
+        if (active==Arrow) bits|=64;
+        const float propertiesOffset=active==Arrow ? ArrowPropertiesOffset(rail) : 0;
+        for (size_t i=0;i<5;++i) {
+            const float x=propertiesOffset+(active==Arrow ? (i==0 ? ArrowStrokeX : ArrowHeadX) : 178+90*float(i));
+            if (PropertyVisible(active,i) && x+86<=rail-43) bits|=128u<<i;
+        }
+        return bits;
+    }
+    void PrepareRowMotion(float rail) {
+        const auto signature=RowSignature(rail);
+        const bool resized=rail!=rowWidth || uiScale!=rowScale;
+        const auto now=motion::Time();
+        if (motion::SwapRow(rowSignature,signature,!resized && !rowMenu && motion::Enabled())) {
+            rowGhost=std::move(rowImage);
+            ghostSince=rowSince=now;
+            rowEntering=signature!=0;
+        } else if (resized || rowMenu) {
+            rowGhost.Reset();
+            rowEntering=false;
+        }
+        rowSignature=signature;
+        rowWidth=rail;
+        rowScale=uiScale;
+        if (signature && rail>0) {
+            auto draw=graphics.draw.Get();
+            const auto size=D2D1::SizeU(UINT(std::ceil(rail*uiScale)),UINT(std::ceil(34*uiScale)));
+            if (!rowImage || rowImage->GetPixelSize().width!=size.width || rowImage->GetPixelSize().height!=size.height) {
+                const auto properties=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),uiScale*96,uiScale*96);
+                rowImage.Reset();
+                Check(draw->CreateBitmap(size,nullptr,0,&properties,&rowImage));
+            }
+            draw->SetTarget(rowImage.Get());
+            draw->SetDpi(uiScale*96,uiScale*96);
+            draw->BeginDraw();
+            draw->Clear(D2D1::ColorF(0,0,0,0));
+            draw->SetTransform(D2D1::Matrix3x2F::Translation(0,-ToolbarHeight));
+            PaintContextRow(rail);
+            draw->SetTransform(D2D1::Matrix3x2F::Identity());
+            const auto result=draw->EndDraw();
+            draw->SetTarget(nullptr);
+            Check(result);
+        } else rowImage.Reset();
+        SyncMotion();
+    }
+    void DrawRowMotion(float rail) {
+        auto draw=graphics.draw.Get();
+        const auto now=motion::Time();
+        const auto paint=[&](ID2D1Bitmap1* bitmap,motion::RowFrame frame) {
+            if (!bitmap || frame.opacity<=0) return;
+            const float y=ToolbarHeight+float(frame.y);
+            draw->DrawBitmap(bitmap,{0,y,rail,y+34},float(frame.opacity),D2D1_INTERPOLATION_MODE_LINEAR);
+        };
+        draw->PushAxisAlignedClip({0,ToolbarHeight,rail,ToolbarHeight+34},D2D1_ANTIALIAS_MODE_ALIASED);
+        paint(rowImage.Get(),rowEntering ? motion::RowArriving(now-rowSince) : motion::RowFrame{0,1});
+        paint(rowGhost.Get(),motion::RowLeaving(now-ghostSince));
+        draw->PopAxisAlignedClip();
+    }
+    void PaintContextRow(float rail) {
         if (!Context()) return;
+        auto& g=graphics;
+        if (const auto box=ContextButton(rail+RailWidth)) {
+            if (hover==ContextStyleId) g.Round(*box,6,ui::Hairline);
+            ui::Glyph(g,Icon::More,*box,16,ui::Ink);
+            if (keyboardChip==ContextStyleId) ui::Outline(g,*box,6,ui::Accent);
+        }
         const auto activeTool=ActiveTool();
         if (IsRedaction(activeTool)) {
             const auto* selected = picked < Current().marks.size() ? &Current().marks[picked] : nullptr;
@@ -1910,10 +2042,11 @@ struct Editor {
         Check(swap->GetBuffer(0, IID_PPV_ARGS(&surface)));
         auto draw = graphics.draw.Get();
         auto target = graphics.Bitmap(surface.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
+        const auto size = target->GetSize();
+        if (window) PrepareRowMotion(size.width/uiScale-RailWidth);
         draw->SetTarget(target.Get());
         draw->SetDpi(uiScale*96,uiScale*96);
         draw->BeginDraw();
-        const auto size = target->GetSize();
         try { View(size.width/uiScale,size.height/uiScale); }
         catch (...) {
             draw->EndDraw();
@@ -2889,6 +3022,23 @@ void PaintPinToolbar(HWND hwnd,HDC dc,LONG width,bool locked) {
     DeleteObject(font);
 }
 
+void BlendPin(HDC dc,int width,int height,double alpha,const auto& paint) {
+    if (width<=0 || height<=0) return;
+    const auto layer=CreateCompatibleDC(dc);
+    if (!layer) return;
+    const auto bitmap=CreateCompatibleBitmap(dc,width,height);
+    if (bitmap) {
+        const auto previous=SelectObject(layer,bitmap);
+        BitBlt(layer,0,0,width,height,dc,0,0,SRCCOPY);
+        paint(layer,RECT{0,0,width,height});
+        AlphaBlend(dc,0,0,width,height,layer,0,0,width,height,
+            {AC_SRC_OVER,0,BYTE(motion::Round(alpha*255)),0});
+        SelectObject(layer,previous);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(layer);
+}
+
 LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto e = reinterpret_cast<Editor*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!e) return DefWindowProcW(hwnd, msg, wp, lp);
@@ -2911,9 +3061,10 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         else style&=~WS_EX_TRANSPARENT;
         if (style!=before) {
             SetWindowLongPtrW(hwnd,GWL_EXSTYLE,style);
-            if (style&WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
+            if (style&WS_EX_LAYERED) e->ApplyPinVisibility();
         }
-        if (e->pinHover!=inside) { e->pinHover=inside; redraw(); }
+        if (e->pinHover!=inside || e->pinImage.to!=(inside && e->locked ? .85 : 1))
+            e->SetPinHover(inside);
     };
     const auto popup = [&](std::initializer_list<std::pair<UINT,PCWSTR>> items, POINT position) {
         const auto menu = CreatePopupMenu();
@@ -2943,7 +3094,15 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         POINT at{physical(chip.box.left),physical(chip.box.bottom)};
         ClientToScreen(hwnd,&at);
+        if (chip.id==ContextStyleId) e->rowMenu=chip.id;
         const auto id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_WORKAREA,at.x,at.y,0,hwnd,nullptr);
+        if (e->rowMenu) {
+            e->rowGhost.Reset();
+            e->rowEntering=false;
+            e->rowMenu.reset();
+            e->rowSignature=0;
+            e->SyncMotion();
+        }
         DestroyMenu(menu);
         if (id) SendMessageW(hwnd,WM_COMMAND,id,0);
     };
@@ -3544,11 +3703,15 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_CTLCOLOREDIT: return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),true));
-        case WM_MOUSELEAVE: e->hover=0; if (!e->locked) e->pinHover=false; redraw(); return 0;
+        case WM_MOUSELEAVE:
+            e->hover=0;
+            if (e->pinned && !e->locked) e->SetPinHover(false);
+            redraw();
+            return 0;
         case WM_MOUSEMOVE:
             if (e->pinned) {
                 if (!e->pinHover) {
-                    e->pinHover=true;
+                    e->SetPinHover(true);
                     TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
                     TrackMouseEvent(&tracking);
                     redraw();
@@ -3815,7 +3978,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const int step=GET_WHEEL_DELTA_WPARAM(wp)>0 ? 26 : -26;
                 e->pinOpacity=std::clamp(e->pinOpacity+step,77,255);
                 SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_LAYERED);
-                SetLayeredWindowAttributes(hwnd,0,BYTE(e->pinOpacity),LWA_ALPHA);
+                e->ApplyPinVisibility();
                 return 0;
             }
             if (e->locked || (!e->pinned && !(GET_KEYSTATE_WPARAM(wp)&MK_CONTROL))) return 0;
@@ -3846,6 +4009,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
+            if (wp==motion::TimerId) { e->TickMotion(); return 0; }
             if (wp==PinLockTimer && e->pinned) { updatePinInput(); return 0; }
             if (wp == ConcealTimer) {
                 const auto& marks = e->Current().marks;
@@ -3906,7 +4070,17 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     if (brush) DeleteObject(brush);
                     if (region) DeleteObject(region);
                 }
-                if (e->pinHover) PaintPinToolbar(hwnd,dc,client.right,e->locked);
+                if (e->pinImage.value<1)
+                    BlendPin(dc,client.right,client.bottom,1-e->pinImage.value,[](HDC layer,RECT box) {
+                        FillRect(layer,&box,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                    });
+                if (e->pinChrome.value>=1) PaintPinToolbar(hwnd,dc,client.right,e->locked);
+                else if (e->pinChrome.value>0) {
+                    const int toolbarHeight=std::min(client.bottom,PinButtonBox(hwnd,client.right,0).bottom);
+                    BlendPin(dc,client.right,toolbarHeight,e->pinChrome.value,[&](HDC layer,RECT) {
+                        PaintPinToolbar(hwnd,layer,client.right,e->locked);
+                    });
+                }
             }
             EndPaint(hwnd, &paint);
             if (!e->pinned) e->Paint();
@@ -4147,8 +4321,11 @@ static std::vector<HWND> PinWindows() {
 }
 void TogglePins() {
     const auto windows=PinWindows();
-    const bool visible=std::any_of(windows.begin(),windows.end(),[](HWND window) { return IsWindowVisible(window); });
-    for (const auto window : windows) ShowWindow(window,visible ? SW_HIDE : SW_SHOWNOACTIVATE);
+    const auto state=[](HWND window) { return reinterpret_cast<Editor*>(GetWindowLongPtrW(window,GWLP_USERDATA)); };
+    const bool visible=std::any_of(windows.begin(),windows.end(),[&](HWND window) {
+        return IsWindowVisible(window) && !state(window)->pinHidden;
+    });
+    for (const auto window : windows) state(window)->SetPinVisible(!visible);
 }
 void ClosePins() {
     for (const auto window : PinWindows()) DestroyWindow(window);
@@ -4169,6 +4346,12 @@ void TestPinVisibility() {
     const auto b=OpenEditor(image,true,true)->window;
     if (!IsWindowVisible(a) || !IsWindowVisible(b)) Check(HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     TogglePins();
+    const auto wait=Now();
+    while ((IsWindowVisible(a) || IsWindowVisible(b)) && Milliseconds(wait)<1000) {
+        MSG message{};
+        if (PeekMessageW(&message,nullptr,WM_TIMER,WM_TIMER,PM_REMOVE)) DispatchMessageW(&message);
+        else Sleep(1);
+    }
     if (IsWindowVisible(a) || IsWindowVisible(b) || !IsWindow(a) || !IsWindow(b))
         Check(HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE));
     TogglePins();
