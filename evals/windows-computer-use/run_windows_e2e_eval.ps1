@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 [CmdletBinding()]
 param(
     [string]$Executable = 'apps/windows-native/out/round14/verified/MT-Size-Rust/WinShotX.Native.exe',
@@ -241,6 +241,38 @@ function Choose-CardAction([IntPtr]$Window,[string]$Label,[int]$OwnerProcess=$ho
     }
     [WindowsInput]::ChooseMenuRow($popup,$index)
 }
+function Choose-MenuLabel([IntPtr]$Menu,[string]$Label) {
+    $index=[Array]::IndexOf([WindowsInput]::MenuRows($Menu),$Label)
+    if ($index -lt 0) { throw "The native menu has no $Label row. Rows: $([WindowsInput]::MenuRows($Menu) -join ' | ')" }
+    [WindowsInput]::ChooseMenuRow($Menu,$index)
+}
+function Choose-HistoryAction([IntPtr]$Window,[string]$Label,[int]$Y=144) {
+    $bounds=[WindowsInput]::Bounds($Window,$true)
+    [WindowsInput]::Click(($bounds.X+112),($bounds.Y+$Y),$true)
+    $popup=Menu $hostProcess.Id
+    Choose-MenuLabel $popup $Label
+    Wait-Live { ![WindowsInput]::IsPresented($popup) } "the $Label context menu to close" | Out-Null
+}
+function Wait-HistoryEmpty([IntPtr]$Window,[int]$PreviewWidth=0) {
+    $client=[WindowsInput]::Bounds($Window,$true)
+    $area=[Drawing.Rectangle]::new(($client.X+[int](($client.Width-$PreviewWidth)/2)-25),($client.Y+148),50,58)
+    Wait-Live { ![WindowsInput]::FindColor($area,0xBABABB).IsEmpty } 'the History empty-state artwork to paint' | Out-Null
+}
+function Set-HistoryFixture([string[]]$Paths) {
+    $index=Join-Path $workLocal 'NativeHistory.txt'
+    $backup=Join-Path $work 'history-original.txt'
+    if ([IO.File]::Exists($index)) { [IO.File]::Copy($index,$backup,$true) }
+    else { [IO.File]::Delete($backup) }
+    [IO.File]::WriteAllText($index,($Paths -join "`n"),[Text.Encoding]::Unicode)
+}
+function Restore-HistoryFixture {
+    $index=Join-Path $workLocal 'NativeHistory.txt'
+    $backup=Join-Path $work 'history-original.txt'
+    if ([IO.File]::Exists($backup)) {
+        [IO.File]::Copy($backup,$index,$true)
+        [IO.File]::Delete($backup)
+    } else { [IO.File]::Delete($index) }
+}
 function New-CardFile([IntPtr]$Window) {
     $before=@(Get-ChildItem -LiteralPath $exports -Filter '*.png' | Select-Object -ExpandProperty FullName)
     Choose-CardAction $Window "Save`tCtrl+S"
@@ -279,25 +311,32 @@ function Has-AutomationName([IntPtr]$Window,[string[]]$Names) {
         return $false
     }
 }
-function New-ShellSurface([IntPtr[]]$Before,[scriptblock]$MatchSurface,[string]$Description) {
+function Find-ShareSurface([IntPtr[]]$Before,[string[]]$FileNames,[IntPtr]$Owner) {
     $seen=[System.Collections.Generic.HashSet[string]]::new()
     try { Wait-Live {
-        foreach ($window in [WindowsInput]::Windows(0,$null,$null) | Where-Object { $_ -notin $Before }) {
+        foreach ($window in [WindowsInput]::Windows(0,$null,$null)) {
             if (![WindowsInput]::IsPresented($window)) { continue }
             $process=Get-Process -Id ([WindowsInput]::ProcessId($window)) -ErrorAction SilentlyContinue
             $class=[WindowsInput]::Class($window)
-            [void]$seen.Add("$($process.Name) [$class] '$([WindowsInput]::Title($window))'")
-            if ($process.Name -ne 'OpenWith' -and
-                $process.Name -notmatch '^(ShellExperienceHost|ApplicationFrameHost|ShellHost|ShareHost|Windows\.Share|explorer|WinShotX\.Native)$') { continue }
+            $existing=$window -in $Before
+            if ($existing -and $process.Name -eq 'explorer') { continue }
+            if (!$existing) { [void]$seen.Add("$($process.Name) [$class] '$([WindowsInput]::Title($window))'") }
+            if ($window -ne $Owner -and
+                $process.Name -notmatch '^(ShellExperienceHost|ApplicationFrameHost|ShellHost|ShareHost|(?:Microsoft\.)?Windows\.Share|explorer)$') { continue }
             if ([WindowsInput]::Bounds($window,$false).Width -lt 100) { continue }
-            try { if (& $MatchSurface $window) { return $window } }
+            try {
+                if ((Has-AutomationName $window @('Share')) -and
+                    (!$existing -or (Has-AutomationName $window $FileNames))) {
+                    return @{ window=$window; hosted=$existing }
+                }
+            }
             catch {
                 $cause=$_.Exception.GetBaseException()
                 if ($cause -isnot [Windows.Automation.ElementNotAvailableException] -and
                     $cause -isnot [TimeoutException] -and $cause.HResult -ne -2146233083) { throw }
             }
         }
-    } $Description 12000 }
+    } 'the Windows Share window' 12000 }
     catch {
         $surfaces=if ($seen.Count) { $seen -join '; ' } else { 'none' }
         throw "$($_.Exception.Message) Newly visible windows: $surfaces."
@@ -354,7 +393,7 @@ function Draw-Mark([IntPtr]$Window,[int]$Index) {
 }
 
 try {
-    Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing,UIAutomationClient,UIAutomationTypes
     Add-Type -Path (Join-Path $PSScriptRoot 'WindowsInput.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms
     [void][WindowsInput]::SetProcessDpiAwarenessContext([IntPtr](-4))
     $baselineForeground=[WindowsInput]::GetForegroundWindow()
@@ -1089,12 +1128,15 @@ try {
         $dpi=[WindowsInput]::GetDpiForWindow($colorCard)
         $scale=$dpi/96
         $margin=($outer.Width-440*$scale)/2
-        foreach ($y in @(72,113,154,195)) {
-            [WindowsInput]::Click(($outer.X+[int]($margin+250*$scale)),($outer.Y+[int]($margin+$y*$scale)),$false)
-            Start-Sleep -Milliseconds 100
-            $values += [Windows.Forms.Clipboard]::GetText()
-        }
-        Owned-Close $colorCard
+        try {
+            foreach ($y in @(72,113,154,195)) {
+                $sequence=[WindowsInput]::GetClipboardSequenceNumber()
+                [WindowsInput]::Click(($outer.X+[int]($margin+250*$scale)),($outer.Y+[int]($margin+$y*$scale)),$false)
+                $values += Wait-Live {
+                    if ([WindowsInput]::GetClipboardSequenceNumber() -ne $sequence) { Clipboard-Text }
+                } "the clipboard update for color row $y"
+            }
+        } finally { Owned-Close $colorCard }
         $expectedColors=@('#4682B4','rgb(70, 130, 180)','hsl(207, 44%, 49%)','cmyk(61%, 28%, 0%, 29%)')
         Check (($values -join '|') -ceq ($expectedColors -join '|')) ('Color formats: '+($values -join ' | '))
         @{ screenshot=$file; clipboardRows=$values }
@@ -1123,12 +1165,19 @@ try {
             $bounds=[WindowsInput]::Bounds($colorWindow,$true)
             $scale=$dpi/96
             $inset=($bounds.Width-440*$scale)/2
+            Wait-Live {
+                $pt=[Drawing.Rectangle]::new(($bounds.X+[int]($inset+104*$scale)),($bounds.Y+[int]($inset+18*$scale)),8,8)
+                ![WindowsInput]::FindColor($pt,0x1E847F).IsEmpty
+            } 'the first recent-color swatch to finish drawing' | Out-Null
             $history=@(foreach ($index in 0..7) {
-                [Windows.Forms.Clipboard]::SetText('recent color sentinel')
+                Start-Sleep -Milliseconds ([WindowsInput]::GetDoubleClickTime()+40)
+                $sequence=[WindowsInput]::GetClipboardSequenceNumber()
                 [WindowsInput]::Click(($bounds.X+[int]($inset+(107+29*$index)*$scale)),($bounds.Y+[int]($inset+21*$scale)),$false)
                 Wait-Live {
-                    $value=Clipboard-Text
-                    if ($value -match '#[0-9A-F]{6}') { $Matches[0].Substring(1).ToUpperInvariant() }
+                    if ([WindowsInput]::GetClipboardSequenceNumber() -ne $sequence) {
+                        $value=Clipboard-Text
+                        if ($value -match '#[0-9A-F]{6}') { $Matches[0].Substring(1).ToUpperInvariant() }
+                    }
                 } "the recent color in slot $($index+1)"
             })
             $expected=@(3,8,7,6,5,4,2,1) | ForEach-Object { $palette[$_] }
@@ -1213,12 +1262,12 @@ try {
         try {
             $bounds=[WindowsInput]::Bounds($window,$true)
             $baseline=Capture 'history-filter-all' $window
-            $x=[int](($bounds.Width-394)/2+52+106+88+38)
+            $x=[int]([Math]::Min(($bounds.Width-394)/2,$bounds.Width-676)+52+106+88+38)
             [WindowsInput]::Click(($bounds.X+$x),($bounds.Y+27),$false)
             Start-Sleep -Milliseconds 180
             $filtered=Capture 'history-filter-video' $window
             Different $baseline $filtered 'Video history filter'
-            [WindowsInput]::Click(($bounds.X+[int](($bounds.Width-394)/2+25)),($bounds.Y+27),$false)
+            [WindowsInput]::Click(($bounds.X+[int]([Math]::Min(($bounds.Width-394)/2,$bounds.Width-676)+25)),($bounds.Y+27),$false)
             [WindowsInput]::Click(($bounds.X+64),($bounds.Y+79),$false)
             [WindowsInput]::Press([uint16[]]@(0x11,0x41))
             Start-Sleep -Milliseconds 180
@@ -1228,6 +1277,353 @@ try {
             @{ filter=$filtered; bulk=$bulk; clipboardFiles=@($paths) }
         } finally { Owned-Close $window }
     } 'quick-access-keyboard-save'
+    Case 'history-large-library-layout-preview-and-selection' {
+        $folder=(New-Item -ItemType Directory -Force (Join-Path $work 'history-large')).FullName
+        $paths=@(foreach ($i in 0..95) {
+            $path=Join-Path $folder ('Library {0:D3}.png' -f $i)
+            $bitmap=[Drawing.Bitmap]::new(180,90)
+            try {
+                $image=[Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $image.Clear($(if ($i%2) { [Drawing.Color]::Magenta } else { [Drawing.Color]::Lime }))
+                    $image.FillRectangle([Drawing.Brushes]::Navy,0,0,27,41)
+                } finally { $image.Dispose() }
+                $bitmap.Save($path,[Drawing.Imaging.ImageFormat]::Png)
+            } finally { $bitmap.Dispose() }
+            $path
+        })
+        Set-HistoryFixture $paths
+        $window=$null
+        try {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            Focus-Surface $window
+            $bounds=[WindowsInput]::Bounds($window,$true)
+            [WindowsInput]::Click(($bounds.Right-278),($bounds.Bottom-25),$false)
+            [WindowsInput]::Click(($bounds.Right-185),($bounds.Bottom-25),$false)
+            $controlMs=$clock.ElapsedMilliseconds
+            Check ($controlMs -lt 3500) "The large library took ${controlMs}ms to open and respond to controls."
+            $list=Capture 'history-library-list' $window
+            [WindowsInput]::Click(($bounds.X+110),($bounds.Y+135),$false)
+            $preview=[Drawing.Rectangle]::new(($bounds.Right-274),($bounds.Top+123),248,217)
+            Wait-Live { ![WindowsInput]::FindColor($preview,0x00FF00).IsEmpty } 'the selected first image in the preview pane' | Out-Null
+            $first=Capture 'history-preview-first' $window
+            [WindowsInput]::Press([uint16[]]@(0x28))
+            Wait-Live { ![WindowsInput]::FindColor($preview,0xFF00FF).IsEmpty } 'the keyboard-selected second image in the preview pane' | Out-Null
+            $second=Capture 'history-preview-next' $window
+            Different $first $second 'History keyboard focus and preview'
+            Start-Sleep -Milliseconds ([WindowsInput]::GetDoubleClickTime())
+            [WindowsInput]::Click(($bounds.X+110),($bounds.Y+135),$false)
+            [WindowsInput]::HoldModifierAndPress(0xA0,0x28)
+            Start-Sleep -Milliseconds 150
+            $range=Capture 'history-range-selection' $window
+            [WindowsInput]::ModifiedClick(($bounds.X+112),($bounds.Y+320),0x11)
+            Start-Sleep -Milliseconds 150
+            $selection=Capture 'history-range-and-additive' $window
+            [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+            $copied=@(Wait-Live {
+                $files=@([Windows.Forms.Clipboard]::GetFileDropList() | Where-Object {
+                    $_.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase)
+                })
+                if ($files.Count) { $files }
+            } 'the selected History files on the clipboard')
+            Check ((@($copied | Sort-Object) -join '|') -eq (@($paths[0,1,3]) -join '|')) "Range and additive selection chose the wrong records: $($copied -join ', '). Range: $range. Additive: $selection."
+            [WindowsInput]::Press([uint16[]]@(0x2E))
+            $confirm=Surface '#32770' 'Delete captures'
+            Click-Point ([WindowsInput]::GetDlgItem($confirm,6)) .5 .5
+            Wait-Live {
+                $saved=@(Get-Content -LiteralPath (Join-Path $workLocal 'NativeHistory.txt'))
+                $saved.Count -eq 93
+            } 'the History index to contain the 93 unaffected captures' | Out-Null
+            foreach ($path in $paths) {
+                Check ((Test-Path -LiteralPath $path) -eq ($path -notin $copied)) "Unexpected delete result for $path"
+            }
+            [WindowsInput]::Press([uint16[]]@(0x11,0x46))
+            [WindowsInput]::Type('Library 095')
+            [WindowsInput]::Click(($bounds.X+111),($bounds.Y+135),$false)
+            Wait-Live { ![WindowsInput]::FindColor($preview,0xFF00FF).IsEmpty } 'the record from beyond the old cap' | Out-Null
+            $last=Capture 'history-last-of-96' $window
+            [WindowsInput]::Press([uint16[]]@(0x11,0x46))
+            [WindowsInput]::Press([uint16[]]@(0x11,0x41))
+            [WindowsInput]::Type('no fixture fits this search')
+            Wait-HistoryEmpty $window 286
+            $empty=Capture 'history-no-search-results' $window
+            Different $empty $last 'History no search results'
+            [WindowsInput]::Press([uint16[]]@(0x24))
+            [WindowsInput]::Press([uint16[]]@(0x10,0x23))
+            [WindowsInput]::Press([uint16[]]@(0x2E))
+            [WindowsInput]::Click(($bounds.Right-278),($bounds.Bottom-25),$false)
+            [WindowsInput]::Click(($bounds.Right-185),($bounds.Bottom-25),$false)
+            $third=[Drawing.Rectangle]::new(($bounds.Left+595),($bounds.Top+130),180,130)
+            Wait-Live { ![WindowsInput]::FindColor($third,0xFF00FF).IsEmpty } 'the third thumbnail in the wide grid' | Out-Null
+            $wide=Capture 'history-library-grid-wide' $window
+            $outer=[WindowsInput]::Bounds($window,$false)
+            Check ([WindowsInput]::Resize($window,780,$outer.Height)) 'Could not resize the live History window.'
+            Wait-Live { [WindowsInput]::Bounds($window,$false).Width -eq 780 } 'resized History layout' | Out-Null
+            Wait-Live { [WindowsInput]::FindColor($third,0xFF00FF).IsEmpty } 'the third thumbnail to move off the first row' | Out-Null
+            $narrow=Capture 'history-library-grid-narrow' $window
+            [void][WindowsInput]::Resize($window,$outer.Width,$outer.Height)
+            @{ initialCount=96; remainingCount=93; controlsReadyMs=$controlMs; first=$first; second=$second
+               selection=$selection; last=$last; noMatches=$empty; list=$list; wideGrid=$wide; narrowGrid=$narrow
+               deleted=@($copied | Sort-Object) }
+        } finally {
+            if ($window) { Owned-Close $window }
+            Restore-HistoryFixture
+            $shell=New-Object -ComObject Shell.Application
+            foreach ($item in $shell.NameSpace(10).Items()) {
+                if ($item.ExtendedProperty('System.Recycle.DeletedFrom') -eq $folder) {
+                    $item.InvokeVerb('undelete')
+                }
+            }
+        }
+    } 'isolated-app'
+    Case 'history-item-actions-and-recent-tray' {
+        $folder=(New-Item -ItemType Directory -Force (Join-Path $work 'history-actions')).FullName
+        $source=Join-Path $folder 'Action capture.png'
+        $collision=Join-Path $folder 'Renamed.png'
+        $renamed=Join-Path $folder 'Renamed (2).png'
+        $missing=Join-Path $folder 'Missing fixture.png'
+        $img=[Drawing.Bitmap]::new(184,96)
+        try {
+            $g=[Drawing.Graphics]::FromImage($img)
+            try { $g.Clear([Drawing.Color]::White); $g.FillRectangle([Drawing.Brushes]::Red,0,0,25,20) }
+            finally { $g.Dispose() }
+            $img.Save($source,[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $img.Dispose() }
+        [IO.File]::Copy($source,$collision)
+        Set-HistoryFixture @($source,$missing,$collision)
+        $window=$null
+        try {
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            Focus-Surface $window
+            Start-Sleep -Milliseconds 350
+            Choose-HistoryAction $window 'Rotate right'
+            Wait-Live {
+                try {
+                    $image=[Drawing.Bitmap]::new($source)
+                    try { $image.Width -eq 96 -and $image.Height -eq 184 -and $image.GetPixel(95,0).R -eq 255 }
+                    finally { $image.Dispose() }
+                } catch { $false }
+            } 'the selected PNG rotated on disk' | Out-Null
+            Choose-HistoryAction $window ('Rename'+[char]0x2026)
+            $dialog=Surface '#32770' 'Rename capture'
+            $edit=[WindowsInput]::GetDlgItem($dialog,1017)
+            Click-Point $edit .5 .5
+            [WindowsInput]::Press([uint16[]]@(0x24))
+            [WindowsInput]::Press([uint16[]]@(0x10,0x23))
+            [WindowsInput]::Type('Renamed')
+            Click-Point ([WindowsInput]::GetDlgItem($dialog,1)) .5 .5
+            Wait-Live { (Test-Path -LiteralPath $renamed) -and !(Test-Path -LiteralPath $source) } 'the collision-safe rename' | Out-Null
+            Check ([IO.File]::Exists($collision)) 'The rename overwrote the existing target.'
+            Check ((Get-Content -LiteralPath (Join-Path $workLocal 'NativeHistory.txt') -TotalCount 1) -eq $renamed) 'History did not update the original index entry.'
+            Choose-HistoryAction $window 'Copy'
+            $pixels=Wait-Live {
+                $clipboardImage=[Windows.Forms.Clipboard]::GetImage()
+                if (!$clipboardImage) { return }
+                try { if ($clipboardImage.Width -eq 96 -and $clipboardImage.Height -eq 184) { '96x184' } }
+                finally { $clipboardImage.Dispose() }
+            } 'the renamed capture as clipboard pixels'
+            $oldCards=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access'))
+            Choose-HistoryAction $window 'Restore to Quick Access'
+            $restored=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+                    Where-Object { $_ -notin $oldCards } | Select-Object -First 1
+            } 'the newly restored capture'
+            $restoredPath=Capture 'history-restore-quick-access' $restored
+            Owned-Close $restored
+            Choose-HistoryAction $window 'Pin to screen'
+            $pinned=Surface ($prefix+'Editor') 'Pinned capture'
+            $pinScreenshot=Capture 'history-pin-selected-file' $pinned
+            Owned-Close $pinned
+            Choose-HistoryAction $window 'Edit'
+            $editor=Surface ($prefix+'Editor') 'WinShot X Editor'
+            $editScreenshot=Capture 'history-edit-selected-file' $editor
+            Owned-Close $editor
+            Choose-HistoryAction $window ('Open with'+[char]0x2026)
+            $chooser=Surface '#32770' 'Open with'
+            $chooserShot=Capture 'history-open-with' $chooser
+            Click-Point ([WindowsInput]::GetDlgItem($chooser,2)) .5 .5
+            Owned-Close $window
+            $window=$null
+            Check ([WindowsInput]::PostTrayContextCallback([WindowsInput]::NativeHost())) 'The eval host did not receive the tray callback.'
+            $trayMenu=Menu $hostProcess.Id
+            $recentIndex=[Array]::IndexOf([WindowsInput]::MenuRows($trayMenu),'Recent Captures')
+            Check ($recentIndex -ge 0) 'The tray has no Recent Captures submenu.'
+            [WindowsInput]::HoverMenuRow($trayMenu,$recentIndex)
+            $recent=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,'#32768',$null) | Where-Object {
+                    $_ -ne $trayMenu -and [WindowsInput]::MenuRows($_) -contains 'Renamed (2).png'
+                } | Select-Object -First 1
+            } 'the recent library submenu'
+            $labels=[WindowsInput]::MenuRows($recent)
+            $missingIndex=[Array]::IndexOf($labels,'Missing fixture.png (missing)')
+            Check ($missingIndex -ge 0 -and ![WindowsInput]::MenuRowEnabled($recent,$missingIndex)) 'The missing capture lacks a disabled menu label.'
+            Start-Sleep -Milliseconds 220
+            $recentShot=Capture 'history-recent-tray' $recent
+            [WindowsInput]::HoverMenuRow($recent,[Array]::IndexOf($labels,'Renamed (2).png'))
+            $actions=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,'#32768',$null) | Where-Object {
+                    $_ -notin @($trayMenu,$recent) -and [WindowsInput]::MenuRows($_) -contains 'Restore to Quick Access'
+                } | Select-Object -First 1
+            } 'the selected recent capture actions'
+            Choose-MenuLabel $actions 'Restore to Quick Access'
+            $recentCard=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+                    Where-Object { $_ -notin $oldCards } | Select-Object -First 1
+            } 'the recent capture restored to Quick Access'
+            Owned-Close $recentCard
+            @{ rotated=$pixels; renamed=$renamed; existingTargetPreserved=$true; restored=$restoredPath
+               pinned=$pinScreenshot; edited=$editScreenshot; chooser=$chooserShot; recent=$recentShot; missing=$labels[1] }
+        } finally {
+            if ($window) { Owned-Close $window }
+            [WindowsInput]::Press([uint16[]]@(0x1B))
+            Restore-HistoryFixture
+        }
+    } 'isolated-app'
+    Case 'history-media-preview-and-action-validity' {
+        $gif=Join-Path $work 'History animation.gif'
+        $still=Join-Path $work 'History still.png'
+        $video=Join-Path $work 'History video.mp4'
+        $fixtureVideo=if ($VideoFixture) { $VideoFixture } else {
+            Join-Path (Split-Path $Executable) 'synthetic-4k60.mp4'
+        }
+        if (!(Test-Path -LiteralPath $fixtureVideo)) { Block 'Supply the synthetic 4K fixture for History video preview.' }
+        [IO.File]::Copy((Resolve-Path -LiteralPath $fixtureVideo).Path,$video)
+        $image=[Drawing.Bitmap]::new(216,108)
+        try {
+            $graphics=[Drawing.Graphics]::FromImage($image)
+            try {
+                $graphics.Clear([Drawing.Color]::Yellow)
+                $image.Save($gif,[Drawing.Imaging.ImageFormat]::Gif)
+                $graphics.Clear([Drawing.Color]::Cyan)
+                $image.Save($still,[Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose() }
+        } finally { $image.Dispose() }
+        Set-HistoryFixture @($gif,$still,$video)
+        $window=$null
+        try {
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            Focus-Surface $window
+            $bounds=[WindowsInput]::Bounds($window,$true)
+            [WindowsInput]::Click(($bounds.Right-185),($bounds.Bottom-25),$false)
+            [WindowsInput]::Click(($bounds.X+110),($bounds.Y+143),$false)
+            $sample=[Drawing.Rectangle]::new(($bounds.Right-274),($bounds.Top+123),248,217)
+            Wait-Live { ![WindowsInput]::FindColor($sample,0xFFFF00).IsEmpty } 'the GIF frame in History' | Out-Null
+            $animation=Capture 'history-gif-preview' $window
+            [WindowsInput]::Click(($bounds.X+110),($bounds.Y+143),$true)
+            $menu=Menu $hostProcess.Id
+            try {
+                $rows=[WindowsInput]::MenuRows($menu)
+                foreach ($label in @('Pin to screen','Rotate right',('Print'+[char]0x2026))) {
+                    $index=[Array]::IndexOf($rows,$label)
+                    Check ($index -ge 0 -and ![WindowsInput]::MenuRowEnabled($menu,$index)) "GIF action $label is enabled."
+                }
+            } finally { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+            [WindowsInput]::Press([uint16[]]@(0x27))
+            Wait-Live { ![WindowsInput]::FindColor($sample,0x00FFFF).IsEmpty } 'the selected still after the GIF frame' | Out-Null
+            $static=Capture 'history-still-preview-after-gif' $window
+            [WindowsInput]::Press([uint16[]]@(0x27))
+            $marker=[Drawing.Rectangle]::new(($bounds.Right-258),($bounds.Top+175),4,4)
+            Wait-Live {
+                $pixels=[WindowsInput]::Screenshot($marker)
+                try {
+                    $pixel=$pixels.GetPixel(1,1)
+                    $pixel.R -gt 45 -and $pixel.R -lt 105 -and $pixel.G -gt 155 -and $pixel.B -gt 200
+                } finally { $pixels.Dispose() }
+            } 'the source marker in the video preview frame' 20000 | Out-Null
+            $movie=Capture 'history-video-preview' $window
+            @{ gif=$animation; still=$static; video=$movie; gifPinRotateAndPrintDisabled=$true }
+        } finally {
+            if ($window) { Owned-Close $window }
+            Restore-HistoryFixture
+        }
+    } 'isolated-app'
+    Case 'history-system-open-reveal-and-print' {
+        $folder=(New-Item -ItemType Directory -Force (Join-Path $work 'history-shell')).FullName
+        $path=Join-Path $folder 'History Round 16 Shell.png'
+        [IO.File]::Copy($sourceImage,$path)
+        $shell=New-Object -ComObject Shell.Application
+        Set-HistoryFixture @($path)
+        $window=$null
+        try {
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            Choose-HistoryAction $window ('Print'+[char]0x2026)
+            $print=Card-Dialog $window 'Print' 20000
+            try { $printShot=Capture 'history-system-print' $print }
+            finally {
+                Click-Point ([WindowsInput]::GetDlgItem($print,2)) .5 .5
+                Wait-Live { ![WindowsInput]::IsWindow($print) } 'the History Print dialog to cancel' | Out-Null
+            }
+
+            $prior=@($shell.Windows() | ForEach-Object { $_.HWND })
+            Choose-HistoryAction $window 'Show in folder'
+            $explorer=Wait-Live {
+                foreach ($candidate in $shell.Windows()) {
+                    try {
+                        if ($candidate.HWND -notin $prior -and
+                            @($candidate.Document.SelectedItems() | ForEach-Object { $_.Path }) -contains $path) { return $candidate }
+                    } catch [Runtime.InteropServices.COMException] {}
+                }
+            } 'Explorer selecting the exact History record'
+            try { $reveal=Capture 'history-system-reveal' ([IntPtr][long]$explorer.HWND) }
+            finally { $explorer.Quit() }
+
+            $prior=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
+            Choose-HistoryAction $window 'Open'
+            $title=[IO.Path]::GetFileNameWithoutExtension($path)
+            $viewer=Wait-Live {
+                foreach ($candidate in [WindowsInput]::Windows(0,$null,$null)) {
+                    if ($candidate -notin $prior -and [WindowsInput]::IsPresented($candidate) -and (
+                        [WindowsInput]::Title($candidate).Contains($title) -or
+                        (Has-AutomationName $candidate @($title,[IO.Path]::GetFileName($path))))) { return $candidate }
+                }
+            } 'the default viewer showing the exact History capture' 11000
+            try { $open=Capture 'history-system-default-open' $viewer }
+            finally { Owned-Close $viewer }
+            @{ print=$printShot; reveal=$reveal; defaultOpen=$open }
+        } finally {
+            if ($window) { Owned-Close $window }
+            Restore-HistoryFixture
+        }
+    } 'isolated-app'
+    Case 'history-empty-state-and-placement' {
+        $placement=Join-Path $workLocal 'NativeHistoryWindow.bin'
+        $hadPlacement=[IO.File]::Exists($placement)
+        if ($hadPlacement) { $oldPlacement=[IO.File]::ReadAllBytes($placement) }
+        Set-HistoryFixture @()
+        $window=$null
+        try {
+            $offscreen=[IO.MemoryStream]::new()
+            $writer=[IO.BinaryWriter]::new($offscreen)
+            try {
+                foreach ($value in @(-9000,-4000,-7800,-3240,0)) { $writer.Write([int]$value) }
+                [IO.File]::WriteAllBytes($placement,$offscreen.ToArray())
+            } finally { $writer.Dispose(); $offscreen.Dispose() }
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            $area=[Windows.Forms.Screen]::FromHandle($window).WorkingArea
+            $bounds=[WindowsInput]::Bounds($window,$false)
+            Check ($area.Contains($bounds)) 'History did not recover saved bounds from a disconnected display.'
+            Wait-HistoryEmpty $window
+            $empty=Capture 'history-no-captures' $window
+            Owned-Close $window
+            $window=$null
+            Invoke-Action 'history'
+            $window=Surface ($prefix+'History')
+            $restored=[WindowsInput]::Bounds($window,$false)
+            Check ($restored -eq $bounds) 'History did not reopen at the recovered placement.'
+            @{ empty=$empty; disconnectedSave='-9000,-4000'; restoredBounds=$restored.ToString(); workArea=$area.ToString() }
+        } finally {
+            if ($window) { Owned-Close $window }
+            if ($hadPlacement) { [IO.File]::WriteAllBytes($placement,$oldPlacement) }
+            else { [IO.File]::Delete($placement) }
+            Restore-HistoryFixture
+        }
+    } 'isolated-app'
     Case 'settings-eight-tabs' {
         Invoke-Action 'settings'
         $settings=Surface ($prefix+'Settings')
@@ -1364,7 +1760,7 @@ try {
         }
         try {
             $labels=[WindowsInput]::MenuRows($popup)
-            Check ($labels.Count -eq 23 -and $labels -contains 'Restore recently closed capture') 'The live notification menu is missing the expected entries.'
+            Check ($labels.Count -eq 26 -and $labels -contains 'Restore recently closed capture' -and $labels -contains 'Recent Captures') 'The live notification menu is missing the expected entries.'
             @{ screenshot=(Capture 'tray-context-menu' $popup); itemCount=$labels.Count; iconBounds=$tray.ToString() }
         } finally { [WindowsInput]::Press([uint16[]]@(0x1B)) }
     } 'isolated-app'
@@ -1381,6 +1777,71 @@ try {
                 @{ input='Win32 notification callback message'; itemCount=$count; screenshot=(Capture 'tray-context-menu-callback' $popup) }
             } finally { [WindowsInput]::Press([uint16[]]@(0x1B)) }
         }
+    } 'isolated-app'
+    Case 'pin-overlay-editor-last-and-file' {
+        $files=Join-Path $work 'pin-file-fixture.png'
+        $image=[Drawing.Bitmap]::new(193,87)
+        try {
+            $graphics=[Drawing.Graphics]::FromImage($image)
+            try { $graphics.Clear([Drawing.Color]::Magenta) }
+            finally { $graphics.Dispose() }
+            $image.Save($files,[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $image.Dispose() }
+        $proof=[ordered]@{}
+        $checkPin={
+            param($Name,$Width,$Height,$Color)
+            $window=Surface ($prefix+'Editor') 'Pinned capture'
+            try {
+                Check ([WindowsInput]::IsTopmost($window)) "The $Name pin is not above ordinary windows."
+                Focus-Surface $fixture.Handle
+                $bounds=[WindowsInput]::Bounds($window,$true)
+                Wait-Live { ![WindowsInput]::FindColor($bounds,$Color).IsEmpty } "the $Name pin pixels above the foreground fixture" | Out-Null
+                $shot=Capture ('pin-'+$Name) $window
+                Click-Point $window .55 .62
+                [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+                Wait-Live {
+                    $clipboardImage=[Windows.Forms.Clipboard]::GetImage()
+                    if (!$clipboardImage) { return }
+                    try { $clipboardImage.Width -eq $Width -and $clipboardImage.Height -eq $Height }
+                    finally { $clipboardImage.Dispose() }
+                } "the $Name pin source dimensions" | Out-Null
+                $proof[$Name]=$shot
+            } finally { Owned-Close $window }
+        }
+        $priorPins=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'Editor','Pinned capture'))
+        Check (!$priorPins.Count) 'The isolated app already has an open pin.'
+        Open-Selector 'winshot://region?then=pin'
+        [WindowsInput]::Drag($sample.Left,$sample.Top,($sample.Right-1),($sample.Bottom-1))
+        & $checkPin 'overlay' $sample.Width $sample.Height 0xE4EAF1
+
+        Check ([WindowsInput]::PostTrayContextCallback([WindowsInput]::NativeHost())) 'Could not open the tray menu for Pin last capture.'
+        Choose-MenuLabel (Menu $hostProcess.Id) 'Pin last capture'
+        & $checkPin 'last-capture' $sample.Width $sample.Height 0xE4EAF1
+
+        Check ([WindowsInput]::PostTrayContextCallback([WindowsInput]::NativeHost())) 'Could not open the tray menu for Pin image file.'
+        Choose-MenuLabel (Menu $hostProcess.Id) ('Pin image file'+[char]0x2026)
+        $dialog=Surface '#32770'
+        try {
+            Focus-Surface $dialog
+            [WindowsInput]::Press([uint16[]]@(0x12,0x4E))
+            [WindowsInput]::Type($files)
+            [WindowsInput]::Press([uint16[]]@(0x0D))
+            Wait-Live { ![WindowsInput]::IsWindow($dialog) } 'opening the exact fixture file for pinning' | Out-Null
+        } finally { Owned-Close $dialog }
+        & $checkPin 'file' 193 87 0xFF00FF
+
+        $sourceCard=New-Card
+        try {
+            Choose-CardAction $sourceCard "Open Annotate tool`tCtrl+E"
+            $editor=Surface ($prefix+'Editor') 'WinShot X Editor'
+            try {
+                $bounds=[WindowsInput]::Bounds($editor,$true)
+                $scale=[WindowsInput]::GetDpiForWindow($editor)/96
+                [WindowsInput]::Click(($bounds.Right-[int](136*$scale)),($bounds.Bottom-[int](21*$scale)),$false)
+                & $checkPin 'editor' ($sample.Width+1) ($sample.Height+1) 0xE4EAF1
+            } finally { Owned-Close $editor }
+        } finally { Owned-Close $sourceCard }
+        $proof
     } 'isolated-app'
     Case 'quick-access-print-dialog' {
         $temporary=New-Card
@@ -1580,16 +2041,21 @@ try {
                 $caseFiles.Add($file.FullName)
                 $before=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
                 Choose-CardAction $send "Share$ellipsis"
-                $share=New-ShellSurface $before {
-                    param($window)
-                    Has-AutomationName $window @('Share')
-                } 'the Windows Share window'
+                $names=@($file.Name,$file.BaseName)
+                $share=Find-ShareSurface $before $names $send
                 $shareError=$null
                 try {
-                    Wait-Live { Has-AutomationName $share @($file.Name,$file.BaseName) } 'the selected capture in Windows Share' 12000 | Out-Null
-                    $shareProof=Capture 'quick-access-windows-share' $share
+                    Wait-Live { Has-AutomationName $share.window $names } 'the selected capture in Windows Share' 12000 | Out-Null
+                    $shareProof=Capture 'quick-access-windows-share' $share.window
                 } catch { $shareError=$_.Exception.Message }
-                try { Dismiss-ShellSurface $share -Share }
+                try {
+                    if ($share.hosted) {
+                        [WindowsInput]::Press([uint16[]]@(0x1B))
+                        Wait-Live {
+                            [WindowsInput]::IsWindow($share.window) -and !(Has-AutomationName $share.window $names)
+                        } 'hosted Windows Share to dismiss' | Out-Null
+                    } else { Dismiss-ShellSurface $share.window -Share }
+                }
                 catch {
                     if ($shareError) { throw "$shareError $($_.Exception.Message)" }
                     throw
@@ -1724,6 +2190,7 @@ try {
         counts=$counts
         features=$results
         comparisonFiles=$comparisons
+        referenceComparisonsRequested=(!$NoComparisons)
         visualReview=@(
             'Native Settings uses eight top tabs. Some controls and their save behavior still differ from the Settings v2 contract.'
             'The native Background Composer has a live preview, gradients, solid colors, wallpaper selection and layout controls. The shipped view also has a preset picker and blurred backgrounds.'

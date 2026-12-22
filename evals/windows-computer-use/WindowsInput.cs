@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -48,6 +48,7 @@ public static class WindowsInput
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
+    [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32", SetLastError=true)] static extern uint SendInput(uint count, Input[] input, int size);
     [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp,uint flags,uint ms,out IntPtr result);
     [DllImport("user32", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW", ExactSpelling=true)]
@@ -183,6 +184,13 @@ public static class WindowsInput
         throw new InvalidOperationException("Window no longer has a screen rectangle.");
     }
     static Rectangle ToRectangle(Rect r) { return Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom); }
+    [DllImport("user32",EntryPoint="GetWindowLongPtrW")]
+    static extern IntPtr WindowStyle(IntPtr hwnd,int field);
+    public static bool IsTopmost(IntPtr window) { return (WindowStyle(window,-20).ToInt64()&8)!=0; }
+    public static bool MenuRowEnabled(IntPtr popup,uint index) {
+        return (GetMenuState(Menu(popup),index,0x400)&3)==0;
+    }
+
     static IntPtr Menu(IntPtr hwnd) {
         IntPtr menu;
         SendMessageTimeout(hwnd,0x1E1,IntPtr.Zero,IntPtr.Zero,2,500,out menu); // MN_GETHMENU
@@ -214,6 +222,8 @@ public static class WindowsInput
         return new Input { payload=new Payload { mouse=new Mouse { x=x,y=y,flags=flags,data=data } } };
     }
     static Input KeyInput(ushort vk,uint flags,ushort scan=0) {
+        // Navigation keys use the extended scan code so Shift does not turn them into numpad digits.
+        if (vk>=0x21 && vk<=0x28 || vk==0x2D || vk==0x2E) flags|=1;
         return new Input { type=1,payload=new Payload { key=new Key { vk=vk,flags=flags,scan=scan } } };
     }
     public static void Move(int x,int y) {
@@ -224,6 +234,27 @@ public static class WindowsInput
     public static void Click(int x,int y,bool right) {
         Move(x,y); Thread.Sleep(40);
         Send(MouseInput(right ? 8 : 2),MouseInput(right ? 16 : 4));
+    }
+    public static void HoldModifierAndPress(ushort modifier,ushort key) {
+        Send(KeyInput(modifier,0));
+        try { Thread.Sleep(60); Press(key); Thread.Sleep(70); }
+        finally { Send(KeyInput(modifier,2)); }
+    }
+    [DllImport("user32",SetLastError=true)]
+    static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
+    public static bool Resize(IntPtr hwnd,int width,int height) {
+        return SetWindowPos(hwnd,IntPtr.Zero,0,0,width,height,0x16);
+    }
+    public static void ModifiedClick(int x,int y,ushort modifier) {
+        Send(KeyInput(modifier,0));
+        try { Click(x,y,false); }
+        finally { Send(KeyInput(modifier,2)); }
+    }
+    public static void HoverMenuRow(IntPtr popup,uint index) {
+        Rect item;
+        if (!GetMenuItemRect(popup,Menu(popup),index,out item))
+            throw new InvalidOperationException("No screen rectangle for menu row.");
+        Move((item.left+item.right)/2,(item.top+item.bottom)/2);
     }
     public static void DoubleClick(int x,int y) { Click(x,y,false); Thread.Sleep(90); Click(x,y,false); }
     public static void Drag(int x,int y,int endX,int endY) {

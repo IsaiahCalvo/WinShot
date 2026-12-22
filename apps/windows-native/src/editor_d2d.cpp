@@ -2984,10 +2984,19 @@ void LayoutPin(Editor& pin) {
     }
 }
 RECT PinBounds(RECT proposed, RECT work) {
-    const int w=Width(proposed), h=Height(proposed);
-    const int x=std::clamp(int(proposed.left),int(work.left),int(work.right)-std::min(w,int(Width(work))));
-    const int y=std::clamp(int(proposed.top),int(work.top),int(work.bottom)-std::min(h,int(Height(work))));
+    const auto scale=std::min({1.,double(Width(work))/Width(proposed),double(Height(work))/Height(proposed)});
+    const int w=std::max(1,int(std::lround(Width(proposed)*scale)));
+    const int h=std::max(1,int(std::lround(Height(proposed)*scale)));
+    const int x=std::clamp(int(proposed.left),int(work.left),int(work.right)-w);
+    const int y=std::clamp(int(proposed.top),int(work.top),int(work.bottom)-h);
     return {x,y,x+w,y+h};
+}
+void CheckPinWorkArea() {
+    const RECT smaller{1200,40,1700,340};
+    const auto fitted=PinBounds({1350,60,2350,560},smaller);
+    if (fitted.left!=1200 || fitted.top!=60 || Width(fitted)!=500 || Height(fitted)!=250) Check(E_FAIL);
+    const auto moved=PinBounds({1500,320,1700,420},smaller);
+    if (moved.left!=1500 || moved.top!=240 || Width(moved)!=200 || Height(moved)!=100) Check(E_FAIL);
 }
 constexpr wchar_t PinGlyphs[]{L'\uE70F',L'\uE8C8',L'\uE74E',L'\uE72E',L'\uE711'};
 constexpr UINT_PTR PinLockTimer=20;
@@ -3727,8 +3736,10 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         MONITORINFO monitor{sizeof(monitor)};
                         if (GetMonitorInfoW(MonitorFromPoint(cursor,MONITOR_DEFAULTTONEAREST),&monitor))
                             target=PinBounds(target,monitor.rcWork);
-                        SetWindowPos(hwnd,nullptr,target.left,target.top,0,0,
-                            SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+                        if (Width(target)!=Width(client) || Height(target)!=Height(client))
+                            e->zoom=std::min(float(Width(target))/e->image.width,float(Height(target))/e->image.height);
+                        SetWindowPos(hwnd,nullptr,target.left,target.top,Width(target),Height(target),
+                            SWP_NOZORDER|SWP_NOACTIVATE);
                     }
                 }
                 return 0;
@@ -4307,6 +4318,7 @@ void TestApplyCardEditor(HWND window,QuickEdit mode) {
     } else Check(E_INVALIDARG);
     SendMessageW(window,WM_COMMAND,DoneId,0);
 }
+void TestPinWorkArea() { CheckPinWorkArea(); }
 void Pin(Image image) { OpenEditor(std::move(image), true); }
 static std::vector<HWND> PinWindows() {
     std::vector<HWND> windows;

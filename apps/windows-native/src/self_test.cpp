@@ -838,6 +838,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"QAC-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSaveAs(report); },true); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
         {"QAC-013",[](ID3D11Device*,PCWSTR report){ TestCardOpenWith(report); }},
+        {"history_large_library_selection_rotate_rename_and_bounds",[](ID3D11Device*,PCWSTR report){ TestHistoryRound16(report); }},
+        {"pin_smaller_work_area",[](ID3D11Device*,PCWSTR){ TestPinWorkArea(); }},
         {"windows_share_storage_payload",[](ID3D11Device*,PCWSTR report){ TestSharePayload(report); }},
         {"SET-003",TestSettingsCompatibility},
         {"QAC-016",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardRestore); }},
@@ -999,7 +1001,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     fprintf(out, ",\n    "); magnifierPrivacy.Print(out, "d2d_magnifier_does_not_duplicate_redacted_pixels");
     fprintf(out, ",\n    "); imageFiles.Print(out, "wic_image_import_round_trip");
     fprintf(out, ",\n    "); uri.Print(out, "local_edit_and_history_url_routes");
-    fprintf(out, ",\n    "); history.Print(out, "local_history_order_deduplication_and_limit");
+    fprintf(out, ",\n    "); history.Print(out, "local_history_order_and_deduplication");
     fprintf(out, ",\n    "); historyPersistence.Print(out, "HIS-001");
     fprintf(out, ",\n    "); gif.Print(out, "gif_ping_pong_loop_cumulative_delay_and_decode");
     fprintf(out, ",\n    "); videoEdit.Print(out, "video_preview_trim_resolution_fps_and_audio");

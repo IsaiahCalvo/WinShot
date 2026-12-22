@@ -1,6 +1,7 @@
 #include "chrome.hpp"
 #include "settings.hpp"
 #include "resource.h"
+#include "media_files.hpp"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -12,6 +13,11 @@
 #include <wincodec.h>
 #include <algorithm>
 #include <cwchar>
+#include <condition_variable>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace ws {
 namespace {
@@ -102,22 +108,106 @@ void TestOpenWithFile(PCWSTR path) {
         !DragQueryFileW(drop,0,actual,DWORD(std::size(actual))) || _wcsicmp(path,actual)) Check(E_FAIL);
 }
 
+void RevealLocalFile(PCWSTR path) {
+    PIDLIST_ABSOLUTE item{};
+    Check(SHParseDisplayName(path,nullptr,&item,0,nullptr));
+    const auto result=SHOpenFolderAndSelectItems(item,0,nullptr,0);
+    CoTaskMemFree(item);
+    Check(result);
+}
+
 namespace {
-constexpr size_t HistoryLimit=20;
+constexpr UINT ThumbnailReady=WM_APP+1;
+struct ThumbJob { size_t index; std::wstring path; };
+struct ThumbResult { size_t index; Image pixels; };
+Image DecodeThumbnail(PCWSTR path,int kind,UINT width,UINT height);
+int FileKind(std::wstring_view path);
+
+class ThumbnailLoader {
+    HWND window;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::vector<ThumbJob> pending;
+    std::vector<ThumbResult> completed;
+    size_t active=SIZE_MAX, generation{};
+    bool stopping{};
+    std::thread worker;
+
+    void Run() {
+        if (FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return;
+        struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+        std::unique_lock lock(mutex);
+        for (;;) {
+            ready.wait(lock,[&] { return stopping || !pending.empty(); });
+            if (stopping) return;
+            auto job=std::move(pending.back());
+            pending.pop_back();
+            active=job.index;
+            const auto revision=generation;
+            lock.unlock();
+            Image pixels;
+            try { pixels=DecodeThumbnail(job.path.c_str(),FileKind(job.path),520,328); }
+            catch (...) {}
+            lock.lock();
+            if (revision==generation && !stopping) {
+                completed.push_back({job.index,std::move(pixels)});
+                PostMessageW(window,ThumbnailReady,0,0);
+            }
+            active=SIZE_MAX;
+            ready.notify_all();
+        }
+    }
+public:
+    explicit ThumbnailLoader(HWND owner): window(owner),worker([this] { Run(); }) {}
+    ~ThumbnailLoader() {
+        { std::lock_guard lock(mutex); stopping=true; }
+        ready.notify_one();
+        worker.join();
+    }
+    void Queue(std::vector<ThumbJob> jobs) {
+        std::lock_guard lock(mutex);
+        std::erase_if(jobs,[&](const auto& job) {
+            return job.index==active || std::any_of(completed.begin(),completed.end(),
+                [&](const auto& result) { return job.index==result.index; });
+        });
+        pending=std::move(jobs);
+        ready.notify_one();
+    }
+    std::vector<ThumbResult> Take() {
+        std::lock_guard lock(mutex);
+        return std::exchange(completed,{});
+    }
+    void FinishCurrent() {
+        std::unique_lock lock(mutex);
+        pending.clear();
+        ready.wait(lock,[&] { return active==SIZE_MAX; });
+    }
+    void Reset() {
+        std::lock_guard lock(mutex);
+        ++generation;
+        active=SIZE_MAX;
+        pending.clear();
+        completed.clear();
+    }
+};
+
 constexpr UINT HistorySearch=101;
 constexpr float Top=116, CardWidth=262, CardHeight=218, Gap=14, Footer=52;
 enum HistorySort : unsigned { Added, Name, Size };
 constexpr PCWSTR SortLabels[]{L"Date",L"Name",L"Size"};
 struct HistoryPanel {
     std::vector<std::wstring> paths;
-    std::vector<ComPtr<ID2D1Bitmap1>> thumbs;
-    std::vector<size_t> shown, bulk;
+    std::unordered_map<size_t,ComPtr<ID2D1Bitmap1>> thumbs;
+    std::vector<size_t> shown;
+    std::unordered_set<size_t> bulk;
+    std::unique_ptr<ThumbnailLoader> loader;
+    std::shared_ptr<FileShare> share;
     HWND search{};
     INT_PTR choice{-1};
-    size_t focused{SIZE_MAX};
+    size_t focused{SIZE_MAX}, anchor{SIZE_MAX};
     int filter{}, scroll{};
     HistorySort sort=Added;
-    bool reverse{}, selecting{};
+    bool reverse{}, selecting{}, list{}, preview{};
     Graphics graphics;
     ComPtr<ID3D11Device> device;
 };
@@ -166,14 +256,30 @@ void FilterHistory(HistoryPanel& panel) {
         });
     }
     panel.scroll=0;
-    panel.focused=SIZE_MAX;
+    panel.focused=panel.anchor=SIZE_MAX;
 }
 bool Selected(const HistoryPanel& panel,size_t index) {
-    return std::find(panel.bulk.begin(),panel.bulk.end(),index)!=panel.bulk.end();
+    return panel.bulk.contains(index);
 }
 void Toggle(HistoryPanel& panel,size_t index) {
-    if (Selected(panel,index)) std::erase(panel.bulk,index);
-    else panel.bulk.push_back(index);
+    if (!panel.bulk.erase(index)) panel.bulk.insert(index);
+}
+void SelectPosition(HistoryPanel& panel,size_t pos,bool extend,bool additive,bool toggle) {
+    if (extend && panel.anchor<panel.shown.size()) {
+        if (!additive) panel.bulk.clear();
+        const auto [first,last]=std::minmax(pos,panel.anchor);
+        for (auto i=first;i<=last;++i) panel.bulk.insert(panel.shown[i]);
+        panel.selecting=true;
+    } else {
+        panel.anchor=pos;
+        if (toggle) Toggle(panel,panel.shown[pos]);
+        else if (!additive) {
+            panel.bulk.clear();
+            if (panel.selecting) panel.bulk.insert(panel.shown[pos]);
+        }
+        if (toggle) panel.selecting=true;
+    }
+    panel.focused=pos;
 }
 bool AllSelected(const HistoryPanel& panel) {
     return !panel.shown.empty() && std::all_of(panel.shown.begin(),panel.shown.end(),
@@ -183,18 +289,32 @@ void ToggleAll(HistoryPanel& panel) {
     const auto clear=AllSelected(panel);
     for (const auto index : panel.shown) if (Selected(panel,index)==clear) Toggle(panel,index);
 }
-int Columns(float width) { return std::max(1,int((width-36+Gap)/(CardWidth+Gap))); }
+float ContentWidth(const HistoryPanel& panel,float width) { return panel.preview ? width-286 : width; }
+float RowHeight(const HistoryPanel& panel) { return panel.list ? 62.f : CardHeight+Gap; }
+int Columns(const HistoryPanel& panel,float w) {
+    return panel.list ? 1 : std::max(1,int((ContentWidth(panel,w)-36+Gap)/(CardWidth+Gap)));
+}
 int MaxScroll(const HistoryPanel& panel,float w,float h) {
-    const auto cols=Columns(w), rows=(int(panel.shown.size())+cols-1)/cols;
-    return std::max(0,int(rows*(CardHeight+Gap)+Top+Footer+12-h));
+    const auto cols=Columns(panel,w), rows=(int(panel.shown.size())+cols-1)/cols;
+    return std::max(0,int(rows*RowHeight(panel)+Top+Footer+12-h));
 }
-D2D1_RECT_F CardBox(float width,int scroll,size_t index) {
-    const auto cols=size_t(Columns(width));
-    const float x=21+float(index%cols)*(CardWidth+Gap), y=Top+float(index/cols)*(CardHeight+Gap)-scroll;
-    return {x,y,x+CardWidth,y+CardHeight};
+D2D1_RECT_F CardBox(const HistoryPanel& panel,float width,size_t index) {
+    const auto cols=size_t(Columns(panel,width));
+    const float x=21+float(index%cols)*(CardWidth+Gap);
+    const float y=Top+float(index/cols)*RowHeight(panel)-panel.scroll;
+    return {x,y,panel.list ? ContentWidth(panel,width)-30 : x+CardWidth,y+RowHeight(panel)-Gap};
 }
+std::pair<size_t,size_t> VisibleRows(const HistoryPanel& panel,float w,float h) {
+    const auto columns=size_t(Columns(panel,w));
+    const auto first=size_t(panel.scroll/RowHeight(panel))*columns;
+    const auto rows=size_t(std::max(0.f,h-Footer-Top)/RowHeight(panel))+3;
+    return {std::min(first,panel.shown.size()),std::min(first+rows*columns,panel.shown.size())};
+}
+int SearchWidth(int width) { return std::clamp(width-435,86,196); }
+D2D1_RECT_F ListBox(float width,float height) { return {width-316,height-40,width-238,height-10}; }
+D2D1_RECT_F PreviewBox(float width,float height) { return {width-230,height-40,width-139,height-10}; }
 D2D1_RECT_F FilterBox(float width,int i) {
-    float x=(width-394)/2;
+    float x=std::max(12.f,std::min((width-394)/2,width-676));
     for (int j=0;j<i;++j) x+=FilterWidths[j];
     return {x,12,x+FilterWidths[i]-5,46};
 }
@@ -204,34 +324,36 @@ D2D1_RECT_F BulkBox(float width,int i) {
     for (int j=0;j<i;++j) x+=(Commands[j].width+8)*scale;
     return {x,65,x+Commands[i].width*scale,95};
 }
-void LoadThumbnails(HistoryPanel& panel) {
-    panel.thumbs.clear();
-    panel.bulk.clear();
-    for (const auto& path : panel.paths) {
-        ComPtr<ID2D1Bitmap1> thumb;
-        if (FileKind(path)!=3) try {
-            ComPtr<IWICImagingFactory> factory;
-            ComPtr<IWICBitmapDecoder> decoder;
-            ComPtr<IWICBitmapFrameDecode> frame;
-            ComPtr<IWICBitmapScaler> scale;
-            ComPtr<IWICFormatConverter> convert;
-            Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-            Check(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
-            Check(decoder->GetFrame(0,&frame));
-            UINT w{},h{};
-            Check(frame->GetSize(&w,&h));
-            if (!w || !h) Check(E_INVALIDARG);
-            Check(factory->CreateBitmapScaler(&scale));
-            const auto ratio=std::min(260.0/w,164.0/h);
-            Check(scale->Initialize(frame.Get(),std::max(1u,UINT(w*ratio)),std::max(1u,UINT(h*ratio)),WICBitmapInterpolationModeFant));
-            Check(factory->CreateFormatConverter(&convert));
-            Check(convert->Initialize(scale.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,
-                nullptr,0,WICBitmapPaletteTypeCustom));
-            Check(panel.graphics.draw->CreateBitmapFromWicBitmap(convert.Get(),nullptr,&thumb));
-        } catch (...) {}
-        panel.thumbs.push_back(std::move(thumb));
-    }
-    FilterHistory(panel);
+void QueueThumbnails(HistoryPanel& panel,float w,float h) {
+    if (!panel.loader) return;
+    const auto [first,last]=VisibleRows(panel,w,h);
+    std::unordered_set<size_t> wanted;
+    std::vector<ThumbJob> jobs;
+    const auto add=[&](size_t pos) {
+        const auto index=panel.shown[pos];
+        if (wanted.insert(index).second && !panel.thumbs.contains(index))
+            jobs.push_back({index,panel.paths[index]});
+    };
+    if (panel.preview && panel.focused<panel.shown.size()) add(panel.focused);
+    for (auto pos=first;pos<last;++pos) add(pos);
+    std::erase_if(panel.thumbs,[&](const auto& thumb) { return !wanted.contains(thumb.first); });
+    std::reverse(jobs.begin(),jobs.end());
+    panel.loader->Queue(std::move(jobs));
+}
+
+void DrawThumb(HistoryPanel& panel,size_t index,D2D1_RECT_F box) {
+    auto& g=panel.graphics;
+    const auto kind=FileKind(panel.paths[index]);
+    const auto icon=kind==3 ? ui::Icon::Video : kind==4 ? ui::Icon::Gif :
+        kind==2 ? ui::Icon::TaskView : ui::Icon::Photo;
+    g.Round(box,7,ui::Field);
+    const auto bitmap=panel.thumbs.find(index);
+    if (bitmap!=panel.thumbs.end() && bitmap->second) {
+        const auto size=bitmap->second->GetSize();
+        const auto scale=std::min((box.right-box.left)/size.width,(box.bottom-box.top)/size.height);
+        const auto x=(box.left+box.right-size.width*scale)/2, y=(box.top+box.bottom-size.height*scale)/2;
+        g.draw->DrawBitmap(bitmap->second.Get(),{x,y,x+size.width*scale,y+size.height*scale});
+    } else ui::Glyph(g,icon,box,24,ui::Muted);
 }
 Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false) {
     auto& g=panel.graphics;
@@ -247,9 +369,10 @@ Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false)
             if (panel.filter==i) g.Round(box,8,ui::Accent);
             ui::Text(g,Filters[i],box,center.Get());
         }
-        g.Round({w-271,13,w-30,44},10,ui::Field);
-        ui::Glyph(g,ui::Icon::Search,{w-268,13,w-238,44},14,ui::Muted);
-        if (proof) ui::Text(g,L"Search",{w-237,13,w-36,44},caption.Get(),ui::Muted);
+        const auto searchLeft=w-75-SearchWidth(int(w));
+        g.Round({searchLeft,13,w-30,44},10,ui::Field);
+        ui::Glyph(g,ui::Icon::Search,{searchLeft+3,13,searchLeft+33,44},14,ui::Muted);
+        if (proof) ui::Text(g,L"Search",{searchLeft+34,13,w-36,44},caption.Get(),ui::Muted);
         g.Round(SelectBox,7,ui::Primary);
         if (panel.selecting) {
             ui::Glyph(g,ui::Icon::Check,{32,67,55,93},14);
@@ -282,27 +405,36 @@ Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false)
             if (panel.reverse) ui::Text(g,L"\u2191",{w-80,65,w-34,95},center.Get());
             else ui::Glyph(g,ui::Icon::SortDescending,{w-80,65,w-34,95});
         }
-        g.draw->PushAxisAlignedClip({0,107,w,bottom-3},D2D1_ANTIALIAS_MODE_ALIASED);
-        for (size_t pos=0;pos<panel.shown.size();++pos) {
+        const auto content=ContentWidth(panel,w);
+        g.draw->PushAxisAlignedClip({0,107,content,bottom-3},D2D1_ANTIALIAS_MODE_ALIASED);
+        if (panel.shown.empty()) {
+            ui::Glyph(g,ui::Icon::Photo,{0,148,content,206},34,ui::Muted);
+            ui::Text(g,panel.paths.empty() ? L"No captures yet" : L"No matching captures",
+                {0,210,content,247},center.Get(),ui::Muted);
+        }
+        const auto [first,last]=VisibleRows(panel,w,h);
+        for (size_t pos=first;pos<last;++pos) {
             const auto i=panel.shown[pos];
-            const auto box=CardBox(w,panel.scroll,pos);
-            if (box.bottom<107 || box.top>bottom) continue;
-            const D2D1_RECT_F image{box.left+1,box.top+1,box.right-1,box.top+165};
-            g.Round(image,7,ui::Field);
-            if (panel.thumbs[i]) {
-                const auto pixel=panel.thumbs[i]->GetSize();
-                const auto x=box.left+(CardWidth-pixel.width)/2, y=box.top+(166-pixel.height)/2;
-                g.draw->DrawBitmap(panel.thumbs[i].Get(),{x,y,x+pixel.width,y+pixel.height});
-            } else ui::Glyph(g,FileKind(panel.paths[i])==3 ? ui::Icon::Play : ui::Icon::Photo,image,46,ui::Muted);
-            if (FileKind(panel.paths[i])==2) {
+            const auto box=CardBox(panel,w,pos);
+            const auto kind=FileKind(panel.paths[i]);
+            const D2D1_RECT_F image=panel.list ?
+                D2D1_RECT_F{box.left+1,box.top+1,box.left+74,box.bottom-1} :
+                D2D1_RECT_F{box.left+1,box.top+1,box.right-1,box.top+165};
+            DrawThumb(panel,i,image);
+            if (kind==2 && !panel.list) {
                 const D2D1_RECT_F badge{box.right-76,box.top+8,box.right-7,box.top+28};
                 g.Round(badge,4,D2D1::ColorF(0x000000,.72f));
                 ui::Text(g,L"SCROLLING",badge,center.Get());
             }
+            const auto textX=box.left+(panel.list ? 91.f : 9.f);
+            const auto textY=box.top+(panel.list ? 0.f : 169.f);
             ui::Text(g,proof ? L"Just now" : Filename(panel.paths[i]),
-                {box.left+9,box.top+169,box.right-9,box.top+192},label.Get());
-            ui::Text(g,proof ? (FileKind(panel.paths[i])==3 ? L"23 B \u00b7 MP4" : L"4.9 KB \u00b7 PNG") : Filters[FileKind(panel.paths[i])],
-                {box.left+9,box.top+189,box.right-9,box.bottom-6},caption.Get(),ui::Muted);
+                {textX,textY,box.right-30,textY+23},label.Get());
+            ui::Text(g,proof ? (kind==3 ? L"23 B \u00b7 MP4" : L"4.9 KB \u00b7 PNG") : Filters[kind],
+                {textX,textY+20,box.right-30,box.bottom-3},caption.Get(),ui::Muted);
+            const auto icon=kind==3 ? ui::Icon::Video : kind==4 ? ui::Icon::Gif :
+                kind==2 ? ui::Icon::TaskView : ui::Icon::Photo;
+            if (!proof) ui::Glyph(g,icon,{box.right-29,textY,box.right-4,textY+24},15,ui::Muted);
             const auto checked=Selected(panel,i);
             if (panel.selecting) {
                 const D2D1_RECT_F mark{box.left+11,box.top+10,box.left+35,box.top+34};
@@ -318,15 +450,33 @@ Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false)
         const auto max=MaxScroll(panel,w,h);
         if (max) {
             const auto span=bottom-116, thumb=span*span/(span+max), y=109+(span-thumb)*panel.scroll/max;
-            g.Round({w-19,y,w-15,y+thumb},2,ui::Hairline);
+            g.Round({content-19,y,content-15,y+thumb},2,ui::Hairline);
         }
         g.draw->PopAxisAlignedClip();
+        if (panel.preview) {
+            g.Fill({content,107,w,bottom},chrome);
+            if (panel.focused<panel.shown.size()) {
+                const auto index=panel.shown[panel.focused];
+                const auto imageBottom=std::max(121.f,std::min(bottom-65,348.f));
+                DrawThumb(panel,index,{content+10,120,w-10,imageBottom});
+                ui::Text(g,Filename(panel.paths[index]),{content+10,imageBottom+4,w-10,imageBottom+28},center.Get());
+                ui::Text(g,FileKind(panel.paths[index])>=3 ? L"Enter to open media" : L"Enter to edit image",
+                    {content+10,imageBottom+28,w-10,imageBottom+52},center.Get(),ui::Muted);
+            } else ui::Text(g,L"Select a capture",{content,126,w,164},center.Get(),ui::Muted);
+        }
         g.Fill({0,bottom,w,h},chrome);
         ui::Text(g,std::to_wstring(panel.shown.size())+L" items",{16,bottom,80,h},caption.Get());
         if (panel.selecting && !panel.bulk.empty()) {
             g.Fill({77,bottom+17,78,h-17},ui::Hairline);
             ui::Text(g,std::to_wstring(panel.bulk.size())+L" selected",{93,bottom,190,h},caption.Get(),ui::Muted);
             if (proof) ui::Text(g,L"14.6 KB",{161,bottom,220,h},caption.Get(),ui::Muted);
+        }
+        if (!proof) {
+            const auto list=ListBox(w,h), preview=PreviewBox(w,h);
+            g.Round(list,8,ui::Raised);
+            g.Round(preview,8,panel.preview ? ui::Accent : ui::Raised);
+            ui::Text(g,panel.list ? L"Grid view" : L"List view",list,center.Get());
+            ui::Text(g,L"Preview",preview,center.Get());
         }
         g.Round({w-131,h-40,w-34,h-10},8,ui::Raised);
         ui::Outline(g,{w-131,h-40,w-34,h-10},8);
@@ -337,7 +487,6 @@ Image HistoryPixels(HistoryPanel& panel,UINT width,UINT height,bool proof=false)
 void AddRecent(std::vector<std::wstring>& paths, std::wstring path) {
     std::erase_if(paths, [&](const auto& old) { return _wcsicmp(old.c_str(), path.c_str()) == 0; });
     paths.insert(paths.begin(), std::move(path));
-    if (paths.size() > HistoryLimit) paths.pop_back();
 }
 std::wstring HistoryDirectory() {
     wchar_t local[32768]{};
@@ -352,14 +501,14 @@ std::vector<std::wstring> ReadHistory(const std::wstring& directory) {
         OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
     if (!file) return {};
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file.value,&size) || size.QuadPart < 2 || size.QuadPart > 2*1024*1024 ||
+    if (!GetFileSizeEx(file.value,&size) || size.QuadPart < 2 || size.QuadPart > MAXDWORD ||
         size.QuadPart % sizeof(wchar_t)) return {};
     std::wstring text(size_t(size.QuadPart)/sizeof(wchar_t),L'\0');
     DWORD read{};
     if (!ReadFile(file.value,text.data(),DWORD(size.QuadPart),&read,nullptr) || read != size.QuadPart ||
         text.front() != L'\uFEFF') return {};
     std::vector<std::wstring> paths;
-    for (size_t offset = 1; offset < text.size() && paths.size() < HistoryLimit;) {
+    for (size_t offset = 1; offset < text.size();) {
         const auto end = text.find(L'\n',offset);
         auto row = text.substr(offset,end == std::wstring::npos ? end : end-offset);
         if (!row.empty() && row.find(L'\0') == std::wstring::npos) paths.push_back(std::move(row));
@@ -392,15 +541,29 @@ void PruneHistory(std::vector<std::wstring>& paths,unsigned age,ULONGLONG now) {
         return modified<now-span;
     });
 }
+struct HistoryLock {
+    Handle lock{CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History")};
+    HistoryLock() {
+        if (!lock) Check(E_FAIL);
+        const auto waited=WaitForSingleObject(lock.value,2000);
+        if (waited!=WAIT_OBJECT_0 && waited!=WAIT_ABANDONED) Check(E_FAIL);
+    }
+    ~HistoryLock() { ReleaseMutex(lock.value); }
+};
+void WriteHistory(const std::wstring& directory,const std::vector<std::wstring>& paths) {
+    std::wstring text=L"\uFEFF";
+    for (const auto& entry : paths) { text+=entry; text+=L'\n'; }
+    if (!CreateDirectoryW(directory.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+        Check(HRESULT_FROM_WIN32(GetLastError()));
+    WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
+        reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
+}
 void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>& removed,std::wstring added={},
     unsigned age=0,ULONGLONG now=0) {
     if (directory.empty()) return;
-    Handle lock(CreateMutexW(nullptr,FALSE,L"Local\\WinShotX.Native.History"));
-    if (!lock) Check(E_FAIL);
-    const auto waited=WaitForSingleObject(lock.value,2000);
-    if (waited!=WAIT_OBJECT_0 && waited!=WAIT_ABANDONED) Check(E_FAIL);
-    struct Unlock { HANDLE value; ~Unlock(){ ReleaseMutex(value); } } unlock{lock.value};
+    const HistoryLock lock;
     auto current=ReadHistory(directory);
+    const auto previous=current;
     std::erase_if(current,[&](const auto& entry) {
         return std::any_of(removed.begin(),removed.end(),[&](const auto& path) {
             return !_wcsicmp(entry.c_str(),path.c_str());
@@ -408,17 +571,144 @@ void StoreHistory(const std::wstring& directory,const std::vector<std::wstring>&
     });
     if (!added.empty()) AddRecent(current,std::move(added));
     PruneHistory(current,age,now);
-    std::wstring text=L"\uFEFF";
-    for (const auto& entry : current) { text+=entry; text+=L'\n'; }
-    if (!CreateDirectoryW(directory.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
-        Check(HRESULT_FROM_WIN32(GetLastError()));
-    WriteLocalFile((directory+L"\\NativeHistory.txt").c_str(),
-        reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
+    if (current!=previous) WriteHistory(directory,current);
 }
+
+std::wstring RenameCapture(const std::wstring& directory,const std::wstring& source,std::wstring stem) {
+    while (!stem.empty() && (stem.back()==L'.' || stem.back()==L' ')) stem.pop_back();
+    if (stem.empty() || stem.find_first_of(L"<>:\"/\\|?*")!=std::wstring::npos ||
+        std::any_of(stem.begin(),stem.end(),[](wchar_t c) { return c<32; })) Check(E_INVALIDARG);
+    const auto filename=Filename(source);
+    const auto prefix=source.substr(0,source.size()-filename.size());
+    const std::wstring extension=PathFindExtensionW(filename.data());
+    const HistoryLock lock;
+    auto records=ReadHistory(directory);
+    const auto entry=std::find_if(records.begin(),records.end(),[&](const auto& path) {
+        return !_wcsicmp(path.c_str(),source.c_str());
+    });
+    if (entry==records.end()) Check(E_FAIL);
+    for (unsigned suffix=1;suffix<=10000;++suffix) {
+        const auto target=prefix+stem+(suffix==1 ? L"" : L" ("+std::to_wstring(suffix)+L")")+extension;
+        if (target==source) return source;
+        if (!MoveFileExW(source.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)) {
+            const auto error=GetLastError();
+            if (error==ERROR_ALREADY_EXISTS || error==ERROR_FILE_EXISTS) continue;
+            Check(HRESULT_FROM_WIN32(error));
+        }
+        try {
+            *entry=target;
+            const auto renamedPosition=size_t(entry-records.begin());
+            size_t position{};
+            std::erase_if(records,[&](const auto& path) {
+                return position++!=renamedPosition && !_wcsicmp(path.c_str(),target.c_str());
+            });
+            WriteHistory(directory,records);
+        } catch (...) {
+            MoveFileExW(target.c_str(),source.c_str(),MOVEFILE_WRITE_THROUGH);
+            throw;
+        }
+        return target;
+    }
+    Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+    return {};
+}
+bool CanRotateCapture(PCWSTR path) {
+    const auto ext=PathFindExtensionW(path);
+    return !_wcsicmp(ext,L".png") || !_wcsicmp(ext,L".jpg") || !_wcsicmp(ext,L".jpeg") ||
+        !_wcsicmp(ext,L".bmp") || !_wcsicmp(ext,L".webp");
+}
+void RotateCapture(PCWSTR path) {
+    const auto source=DecodeLocalImage(path);
+    Image rotated{source.height,source.width,std::vector<std::uint8_t>(source.pixels.size())};
+    for (UINT y=0;y<source.height;++y) for (UINT x=0;x<source.width;++x)
+        std::copy_n(&source.pixels[(size_t(y)*source.width+x)*4],4,
+            &rotated.pixels[(size_t(x)*rotated.width+source.height-1-y)*4]);
+    const auto bytes=EncodeLocalImageLike(path,rotated);
+    WriteLocalFile(path,bytes.data(),bytes.size());
+}
+INT_PTR CALLBACK RenameCaptureProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
+    auto name=reinterpret_cast<std::wstring*>(GetWindowLongPtrW(window,DWLP_USER));
+    if (message==WM_INITDIALOG) {
+        name=reinterpret_cast<std::wstring*>(lp);
+        SetWindowLongPtrW(window,DWLP_USER,lp);
+        SetDlgItemTextW(window,IDC_HISTORY_NAME,name->c_str());
+        SendDlgItemMessageW(window,IDC_HISTORY_NAME,EM_SETLIMITTEXT,220,0);
+        SendDlgItemMessageW(window,IDC_HISTORY_NAME,EM_SETSEL,0,-1);
+        return TRUE;
+    }
+    if (message==WM_COMMAND && LOWORD(wp)==IDOK && name) {
+        wchar_t input[256]{};
+        GetDlgItemTextW(window,IDC_HISTORY_NAME,input,int(std::size(input)));
+        *name=input;
+        EndDialog(window,IDOK);
+        return TRUE;
+    }
+    if (message==WM_COMMAND && LOWORD(wp)==IDCANCEL) {
+        EndDialog(window,IDCANCEL);
+        return TRUE;
+    }
+    return FALSE;
+}
+enum ItemCommand : UINT { RestoreItem=1, CopyItem, EditItem, PinItem, RotateItem, RenameItem,
+    PrintItem, ShareItem, OpenItem, OpenWithItem, RevealItem };
+bool FilePresent(PCWSTR path) {
+    const auto attrs=GetFileAttributesW(path);
+    return attrs!=INVALID_FILE_ATTRIBUTES && !(attrs&FILE_ATTRIBUTE_DIRECTORY);
+}
+bool CanRunItem(ItemCommand command,PCWSTR path) {
+    if (!FilePresent(path)) return false;
+    if (command==PinItem || command==PrintItem) return FileKind(path)<3;
+    if (command==RotateItem) return CanRotateCapture(path);
+    return true;
+}
+void EditCapture(PCWSTR path) {
+    if (!EditMediaFile(path,false)) OpenImageFile(path);
+}
+bool RunItem(HWND window,ItemCommand command,const std::wstring& path,std::shared_ptr<FileShare>& share) {
+    if (!CanRunItem(command,path.c_str())) {
+        MessageBoxW(window,L"This action is unavailable for the capture.",L"Capture History",MB_ICONINFORMATION);
+        return false;
+    }
+    const auto file=path.c_str();
+    switch (command) {
+    case RestoreItem: RestoreLocalCapture(window,file); break;
+    case CopyItem:
+        if (FileKind(file)>=3) CopyFileList(window,{path});
+        else CopyImage(window,DecodeLocalImage(file));
+        break;
+    case EditItem: EditCapture(file); break;
+    case PinItem: Pin(DecodeLocalImage(file)); break;
+    case RotateItem: RotateCapture(file); return true;
+    case RenameItem: {
+        std::wstring stem(Filename(path));
+        stem.resize(size_t(PathFindExtensionW(stem.c_str())-stem.c_str()));
+        if (DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_HISTORY_RENAME),window,
+            RenameCaptureProc,reinterpret_cast<LPARAM>(&stem))==IDOK) {
+            RenameCapture(HistoryDirectory(),path,std::move(stem));
+            return true;
+        }
+        break;
+    }
+    case PrintItem: PrintLocalImage(window,DecodeLocalImage(file)); break;
+    case ShareItem: ShareLocalFile(window,path,share); break;
+    case OpenItem:
+        if (INT_PTR(ShellExecuteW(window,L"open",file,nullptr,nullptr,SW_SHOWNORMAL))<=32) Check(E_FAIL);
+        break;
+    case OpenWithItem: OpenWithRegisteredApp(window,file); break;
+    case RevealItem: RevealLocalFile(file); break;
+    }
+    return false;
+}
+constexpr PCWSTR ItemLabels[]{L"Restore to Quick Access",L"Copy",L"Edit",L"Pin to screen",
+    L"Rotate right",L"Rename\u2026",L"Print\u2026",L"Share\u2026",L"Open",L"Open with\u2026",L"Show in folder"};
+
 void Reload(HistoryPanel& panel, const std::wstring& path, unsigned age) {
     if (age) StoreHistory(path,{},L"",age,HistoryNow());
     panel.paths=ReadHistory(path);
-    LoadThumbnails(panel);
+    if (panel.loader) panel.loader->Reset();
+    panel.thumbs.clear();
+    panel.bulk.clear();
+    FilterHistory(panel);
 }
 void Reload(HistoryPanel& panel) { Reload(panel,HistoryDirectory(),Settings().historyAge); }
 void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
@@ -450,10 +740,11 @@ void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
             if (failed) MessageBoxW(window,L"Some files could not be exported. Existing files are kept.",
                 L"Export captures",MB_ICONWARNING);
         } else if (action==PinFiles) {
-            for (const auto& path : paths) if (FileKind(path)!=3) Pin(DecodeLocalImage(path.c_str()));
+            for (const auto& path : paths) if (CanRunItem(PinItem,path.c_str())) Pin(DecodeLocalImage(path.c_str()));
         } else if (action==DeleteFiles) {
             if (MessageBoxW(window,L"Move the selected captures to the Recycle Bin?",L"Delete captures",
                 MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return;
+            if (panel.loader) panel.loader->FinishCurrent();
             std::wstring files;
             for (const auto& path : paths) { files+=path; files+=L'\0'; }
             SHFILEOPSTRUCTW operation{};
@@ -476,60 +767,160 @@ void RunBulkAction(HWND window,HistoryPanel& panel,BulkAction action) {
         MessageBoxW(window,L"WinShot could not complete the selected action.",L"Capture History",MB_ICONWARNING);
     }
 }
+RECT FitHistoryWindow(RECT bounds,RECT work) {
+    const auto width=std::clamp(Width(bounds),std::min(720,Width(work)),Width(work));
+    const auto height=std::clamp(Height(bounds),std::min(480,Height(work)),Height(work));
+    const auto x=std::clamp(bounds.left,work.left,work.right-width);
+    const auto y=std::clamp(bounds.top,work.top,work.bottom-height);
+    return {x,y,x+width,y+height};
+}
+RECT PlaceHistoryWindow(RECT bounds) {
+    MONITORINFO monitor{sizeof(monitor)};
+    return GetMonitorInfoW(MonitorFromRect(&bounds,MONITOR_DEFAULTTONEAREST),&monitor) ?
+        FitHistoryWindow(bounds,monitor.rcWork) : bounds;
+}
+struct HistoryPlacement { RECT bounds; DWORD list; };
+void SaveHistoryWindow(HWND window,bool list) {
+    HistoryPlacement placement{{},DWORD(list)};
+    if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window,&placement.bounds)) return;
+    try {
+        const auto directory=HistoryDirectory();
+        if (directory.empty()) return;
+        CreateDirectoryW(directory.c_str(),nullptr);
+        WriteLocalFile((directory+L"\\NativeHistoryWindow.bin").c_str(),
+            reinterpret_cast<const BYTE*>(&placement),sizeof(placement));
+    } catch (...) {}
+}
 LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     const auto panel=reinterpret_cast<HistoryPanel*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if (!panel) return DefWindowProcW(window,message,wp,lp);
     RECT client{};
     GetClientRect(window,&client);
     const float w=float(client.right), h=float(client.bottom);
-    const auto redraw=[&] { InvalidateRect(window,nullptr,FALSE); };
-    const auto open=[&] {
-        if (!panel->selecting && panel->focused<panel->shown.size()) {
-            panel->choice=INT_PTR(panel->shown[panel->focused]);
-            DestroyWindow(window);
+    const auto redraw=[&] {
+        panel->scroll=std::clamp(panel->scroll,0,MaxScroll(*panel,w,h));
+        QueueThumbnails(*panel,w,h);
+        InvalidateRect(window,nullptr,FALSE);
+    };
+    const auto run=[&](ItemCommand command) {
+        if (panel->focused>=panel->shown.size()) return;
+        const auto position=panel->focused;
+        try {
+            if (command==RotateItem || command==RenameItem) panel->loader->FinishCurrent();
+            if (RunItem(window,command,panel->paths[panel->shown[position]],panel->share)) {
+                Reload(*panel);
+                if (position<panel->shown.size()) panel->focused=panel->anchor=position;
+            }
+        } catch (...) {
+            MessageBoxW(window,L"WinShot could not complete this action.",L"Capture History",MB_ICONWARNING);
         }
     };
+    const auto hit=[&](POINT point) {
+        if (point.y<107 || point.y>=h-Footer || point.x>=ContentWidth(*panel,w)) return SIZE_MAX;
+        const auto [first,last]=VisibleRows(*panel,w,h);
+        for (auto i=first;i<last;++i)
+            if (ui::Contains(CardBox(*panel,w,i),{float(point.x),float(point.y)})) return i;
+        return SIZE_MAX;
+    };
+    try {
     switch (message) {
+    case ThumbnailReady:
+        for (auto& result : panel->loader->Take()) {
+            ComPtr<ID2D1Bitmap1> bitmap;
+            if (!result.pixels.pixels.empty()) bitmap=ImageBitmap(panel->graphics,result.pixels);
+            panel->thumbs.insert_or_assign(result.index,std::move(bitmap));
+        }
+        redraw(); return 0;
     case WM_CTLCOLOREDIT: return reinterpret_cast<LRESULT>(ui::DarkBrush(reinterpret_cast<HDC>(wp),true));
     case WM_SIZE:
-        MoveWindow(panel->search,client.right-236,19,196,19,TRUE);
-        panel->scroll=std::min(panel->scroll,MaxScroll(*panel,w,h));
+        MoveWindow(panel->search,client.right-40-SearchWidth(client.right),19,SearchWidth(client.right),19,TRUE);
         redraw(); return 0;
-    case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={720,480}; return 0;
+    case WM_DISPLAYCHANGE: {
+        RECT bounds{};
+        if (!IsZoomed(window) && !IsIconic(window) && GetWindowRect(window,&bounds)) {
+            bounds=PlaceHistoryWindow(bounds);
+            SetWindowPos(window,nullptr,bounds.left,bounds.top,Width(bounds),Height(bounds),SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        return 0;
+    }
+    case WM_EXITSIZEMOVE: SaveHistoryWindow(window,panel->list); return 0;
+    case WM_DESTROY: SaveHistoryWindow(window,panel->list); return 0;
+    case WM_GETMINMAXINFO: {
+        MONITORINFO monitor{sizeof(monitor)};
+        if (GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor))
+            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={std::min(720,Width(monitor.rcWork)),
+                std::min(480,Height(monitor.rcWork))};
+        return 0;
+    }
     case WM_COMMAND:
         if (LOWORD(wp)==HistorySearch && HIWORD(wp)==EN_CHANGE) { FilterHistory(*panel); redraw(); }
-        if (LOWORD(wp)==IDOK) open();
-        if (LOWORD(wp)==IDCANCEL) DestroyWindow(window);
+        if (LOWORD(wp)==IDOK) run(EditItem);
+        if (LOWORD(wp)==IDCANCEL) SendMessageW(window,WM_KEYDOWN,VK_ESCAPE,0);
         return 0;
     case WM_MOUSEWHEEL:
-        panel->scroll=std::clamp(panel->scroll-GET_WHEEL_DELTA_WPARAM(wp),0,MaxScroll(*panel,w,h));
+        panel->scroll-=GET_WHEEL_DELTA_WPARAM(wp);
         redraw(); return 0;
-    case WM_KEYDOWN:
+    case WM_KEYDOWN: {
+        const bool control=GetKeyState(VK_CONTROL)<0, shift=GetKeyState(VK_SHIFT)<0 ||
+            GetKeyState(VK_LSHIFT)<0 || GetKeyState(VK_RSHIFT)<0;
         if (wp==VK_ESCAPE && panel->selecting) { panel->selecting=false; panel->bulk.clear(); }
         else if (wp==VK_ESCAPE) { DestroyWindow(window); return 0; }
-        else if (wp==VK_RETURN) { open(); return 0; }
-        else if (wp=='F' && GetKeyState(VK_CONTROL)<0) SetFocus(panel->search);
-        else if (wp=='C' && GetKeyState(VK_CONTROL)<0) {
+        else if (wp==VK_RETURN) run(EditItem);
+        else if (wp==VK_F2) run(RenameItem);
+        else if (wp=='F' && control) SetFocus(panel->search);
+        else if (wp=='C' && control) {
             if (panel->selecting) RunBulkAction(window,*panel,CopyFilesAction);
-            else if (panel->focused<panel->shown.size()) try {
-                CopyImage(window,DecodeLocalImage(panel->paths[panel->shown[panel->focused]].c_str()));
-            } catch (...) {}
-        } else if (panel->selecting && wp=='A' && GetKeyState(VK_CONTROL)<0) ToggleAll(*panel);
-        else if (panel->selecting && wp==VK_DELETE) RunBulkAction(window,*panel,DeleteFiles);
-        else if (panel->selecting && wp==VK_SPACE && panel->focused<panel->shown.size())
-            Toggle(*panel,panel->shown[panel->focused]);
-        else if (wp>=VK_LEFT && wp<=VK_DOWN && !panel->shown.empty()) {
-            const int steps[]{-1,-Columns(w),1,Columns(w)};
+            else run(CopyItem);
+        } else if (wp=='A' && control) { panel->selecting=true; ToggleAll(*panel); }
+        else if (wp==VK_DELETE && panel->selecting) RunBulkAction(window,*panel,DeleteFiles);
+        else if (wp==VK_SPACE && panel->focused<panel->shown.size()) {
+            if (panel->selecting || control) SelectPosition(*panel,panel->focused,false,true,true);
+            else panel->preview=!panel->preview;
+        } else if (wp>=VK_LEFT && wp<=VK_DOWN && !panel->shown.empty()) {
+            const int columns=Columns(*panel,w);
+            const int steps[]{-1,-columns,1,columns};
             const int next=panel->focused==SIZE_MAX ? 0 : int(panel->focused)+steps[wp-VK_LEFT];
-            panel->focused=size_t(std::clamp(next,0,int(panel->shown.size()-1)));
-            const auto box=CardBox(w,panel->scroll,panel->focused);
+            const auto selected=size_t(std::clamp(next,0,int(panel->shown.size()-1)));
+            SelectPosition(*panel,selected,shift,control,false);
+            const auto box=CardBox(*panel,w,selected);
             if (box.top<Top) panel->scroll-=int(Top-box.top);
             if (box.bottom>h-Footer) panel->scroll+=int(box.bottom-h+Footer);
         }
         redraw(); return 0;
-    case WM_LBUTTONDBLCLK: open(); return 0;
+    }
+    case WM_LBUTTONDBLCLK:
+        if (!panel->selecting && hit({GET_X_LPARAM(lp),GET_Y_LPARAM(lp)})==panel->focused &&
+            panel->focused<panel->shown.size()) run(EditItem);
+        return 0;
+    case WM_CONTEXTMENU: {
+        POINT screen{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        if (screen.x==-1 && screen.y==-1) {
+            if (panel->focused>=panel->shown.size()) return 0;
+            const auto box=CardBox(*panel,w,panel->focused);
+            screen={LONG(box.left),LONG(box.top)};
+            ClientToScreen(window,&screen);
+        } else {
+            auto pt=screen;
+            ScreenToClient(window,&pt);
+            const auto pos=hit(pt);
+            if (pos==SIZE_MAX) return 0;
+            if (!Selected(*panel,panel->shown[pos])) SelectPosition(*panel,pos,false,false,false);
+            else panel->focused=pos;
+        }
+        redraw();
+        const auto menu=CreatePopupMenu();
+        if (!menu) return 0;
+        const auto& path=panel->paths[panel->shown[panel->focused]];
+        for (UINT i=0;i<std::size(ItemLabels);++i)
+            AppendMenuW(menu,MF_STRING|(CanRunItem(ItemCommand(i+1),path.c_str()) ? 0 : MF_GRAYED),i+1,ItemLabels[i]);
+        const auto chosen=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,screen.x,screen.y,0,window,nullptr);
+        DestroyMenu(menu);
+        if (chosen) run(ItemCommand(chosen));
+        redraw(); return 0;
+    }
     case WM_LBUTTONUP: {
-        const D2D1_POINT_2F point{float(GET_X_LPARAM(lp)),float(GET_Y_LPARAM(lp))};
+        const POINT click{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        const D2D1_POINT_2F point{float(click.x),float(click.y)};
         SetFocus(window);
         for (int i=0;i<int(std::size(Filters));++i) if (ui::Contains(FilterBox(w,i),point)) {
             panel->filter=i; FilterHistory(*panel); redraw(); return 0;
@@ -549,17 +940,15 @@ LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
             }
         } else if ((!panel->selecting || w>=990) && ui::Contains({w-80,65,w-34,95},point)) {
             panel->reverse=!panel->reverse; FilterHistory(*panel);
-        } else if (ui::Contains({w-131,h-40,w-34,h-10},point)) Reload(*panel);
+        } else if (ui::Contains(ListBox(w,h),point)) { panel->list=!panel->list; panel->scroll=0; }
+        else if (ui::Contains(PreviewBox(w,h),point)) { panel->preview=!panel->preview; panel->scroll=0; }
+        else if (ui::Contains({w-131,h-40,w-34,h-10},point)) Reload(*panel);
         else if (panel->selecting && point.y>=65 && point.y<95) {
             for (int i=0;i<int(std::size(Commands));++i)
                 if (ui::Contains(BulkBox(w,i),point)) RunBulkAction(window,*panel,BulkAction(i));
-        } else if (point.y>=107 && point.y<h-Footer) {
-            for (size_t i=0;i<panel->shown.size();++i) if (ui::Contains(CardBox(w,panel->scroll,i),point)) {
-                panel->focused=i;
-                if (panel->selecting) Toggle(*panel,panel->shown[i]);
-                else { open(); return 0; }
-                break;
-            }
+        } else if (const auto pos=hit(click); pos!=SIZE_MAX) {
+            const bool extend=(wp&MK_SHIFT)!=0, control=(wp&MK_CONTROL)!=0;
+            SelectPosition(*panel,pos,extend,control,control || (panel->selecting && !extend));
         }
         redraw(); return 0;
     }
@@ -572,11 +961,42 @@ LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
         return 0;
     }
     }
+    } catch (...) {}
     return DefWindowProcW(window,message,wp,lp);
 }
 }
 
 namespace {
+Image DecodeBitmap(IWICImagingFactory* factory,IWICBitmapSource* frame);
+Image DecodeThumbnail(PCWSTR path,int kind,UINT width,UINT height) {
+    ComPtr<IWICImagingFactory> factory;
+    Check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+    ComPtr<IWICBitmapSource> source;
+    Image video;
+    if (kind==3) {
+        video=VideoFrame(path,0);
+        if (video.pixels.empty() || video.pixels.size()>MAXDWORD) Check(E_FAIL);
+        ComPtr<IWICBitmap> bitmap;
+        Check(factory->CreateBitmapFromMemory(video.width,video.height,GUID_WICPixelFormat32bppBGRA,
+            video.width*4,DWORD(video.pixels.size()),video.pixels.data(),&bitmap));
+        source=bitmap.Get();
+    } else {
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        Check(factory->CreateDecoderFromFilename(path,nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+        Check(decoder->GetFrame(0,&frame));
+        source=frame.Get();
+    }
+    UINT w{},h{};
+    Check(source->GetSize(&w,&h));
+    if (!w || !h) Check(E_INVALIDARG);
+    const auto ratio=std::min({1.,double(width)/w,double(height)/h});
+    const auto tw=std::max(1u,UINT(w*ratio)), th=std::max(1u,UINT(h*ratio));
+    ComPtr<IWICBitmapScaler> scale;
+    Check(factory->CreateBitmapScaler(&scale));
+    Check(scale->Initialize(source.Get(),tw,th,WICBitmapInterpolationModeFant));
+    return DecodeBitmap(factory.Get(),scale.Get());
+}
 Image DecodeBitmap(IWICImagingFactory* factory,IWICBitmapSource* frame) {
     ComPtr<IWICFormatConverter> converter;
     Image result;
@@ -756,6 +1176,40 @@ void TestHistorySettings(PCWSTR base,unsigned control) {
             GetFileAttributesW(expired.c_str())==INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
     }
 }
+std::vector<std::wstring> RecentCaptureFiles(size_t limit) {
+    auto paths=ReadHistory(HistoryDirectory());
+    if (paths.size()>limit) paths.resize(limit);
+    return paths;
+}
+bool RecentCapturePresent(PCWSTR path) { return FilePresent(path); }
+bool RecentCaptureCanPin(PCWSTR path) { return CanRunItem(PinItem,path); }
+HBITMAP RecentCaptureThumbnail(PCWSTR path) {
+    try {
+        if (!FilePresent(path)) return nullptr;
+        ComPtr<IShellItemImageFactory> item;
+        Check(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(&item)));
+        HBITMAP result{};
+        if (SUCCEEDED(item->GetImage({22,22},SIIGBF_INCACHEONLY|SIIGBF_THUMBNAILONLY,&result))) return result;
+        const auto kind=FileKind(path);
+        if (kind==3) {
+            item->GetImage({22,22},SIIGBF_ICONONLY,&result);
+            return result;
+        }
+        const auto pixels=DecodeThumbnail(path,kind,22,22);
+        BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),LONG(pixels.width),-LONG(pixels.height),1,32,BI_RGB,0,0,0,0,0};
+        void* destination{};
+        result=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&destination,nullptr,0);
+        if (result) std::copy(pixels.pixels.begin(),pixels.pixels.end(),static_cast<BYTE*>(destination));
+        return result;
+    } catch (...) { return nullptr; }
+}
+void OpenRecentCapture(HWND owner,PCWSTR path,unsigned action) {
+    std::shared_ptr<FileShare> share;
+    constexpr ItemCommand map[]{RestoreItem,EditItem,CopyItem,PinItem,RevealItem};
+    if (action<std::size(map)) RunItem(owner,map[action],path,share);
+}
+
 void ShowHistory(HWND owner) {
     HistoryPanel panel{};
     panel.device=ui::SurfaceDevice(panel.graphics);
@@ -763,8 +1217,23 @@ void ShowHistory(HWND owner) {
     constexpr auto className=L"WinShotX.Native.History";
     const WNDCLASSW cls{CS_DBLCLKS,HistoryProc,0,0,instance,nullptr,LoadCursorW(nullptr,IDC_ARROW),nullptr,nullptr,className};
     if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
+    MONITORINFO monitor{sizeof(monitor)};
+    GetMonitorInfoW(MonitorFromWindow(owner,MONITOR_DEFAULTTOPRIMARY),&monitor);
+    RECT bounds{monitor.rcWork.left+50,monitor.rcWork.top+50,monitor.rcWork.left+1250,monitor.rcWork.top+810};
+    const auto placement=HistoryDirectory()+L"\\NativeHistoryWindow.bin";
+    Handle saved(CreateFileW(placement.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
+        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+    HistoryPlacement previous{};
+    DWORD read{};
+    if (saved && ReadFile(saved.value,&previous,sizeof(previous),&read,nullptr) &&
+        (read==sizeof(previous) || read==sizeof(previous.bounds)) &&
+        previous.bounds.right>previous.bounds.left && previous.bounds.bottom>previous.bounds.top) {
+        bounds=previous.bounds;
+        panel.list=previous.list!=0;
+    }
+    bounds=PlaceHistoryWindow(bounds);
     const auto window=CreateWindowExW(WS_EX_CONTROLPARENT,className,L"WinShot X History",
-        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1200,760,owner,nullptr,instance,nullptr);
+        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,bounds.left,bounds.top,Width(bounds),Height(bounds),owner,nullptr,instance,nullptr);
     if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(window);
     struct Dialog {
@@ -776,10 +1245,12 @@ void ShowHistory(HWND owner) {
     RECT client{};
     GetClientRect(window,&client);
     panel.search=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
-        client.right-236,19,196,19,window,reinterpret_cast<HMENU>(UINT_PTR(HistorySearch)),instance,nullptr);
+        client.right-40-SearchWidth(client.right),19,SearchWidth(client.right),19,window,reinterpret_cast<HMENU>(UINT_PTR(HistorySearch)),instance,nullptr);
     if (!panel.search) Check(HRESULT_FROM_WIN32(GetLastError()));
     SendMessageW(panel.search,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
     Reload(panel);
+    panel.loader=std::make_unique<ThumbnailLoader>(window);
+    QueueThumbnails(panel,float(client.right),float(client.bottom));
     SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&panel));
     if (dialog.restore) EnableWindow(owner,FALSE);
     ShowWindow(window,SW_SHOW);
@@ -788,15 +1259,24 @@ void ShowHistory(HWND owner) {
     while (IsWindow(window)) {
         const auto result=GetMessageW(&message,nullptr,0,0);
         if (result<=0) { if (!result) PostQuitMessage(int(message.wParam)); break; }
-        if (!IsDialogMessageW(window,&message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+        if (message.hwnd==panel.search && message.message==WM_KEYDOWN) {
+            if (message.wParam==VK_TAB) { SetFocus(window); continue; }
+            if (message.wParam=='A' && GetKeyState(VK_CONTROL)<0) {
+                SendMessageW(panel.search,EM_SETSEL,0,-1);
+                continue;
+            }
+        }
+        const auto historyKey=message.hwnd==window && message.message==WM_KEYDOWN && message.wParam!=VK_TAB;
+        if (historyKey || !IsDialogMessageW(window,&message)) { TranslateMessage(&message); DispatchMessageW(&message); }
     }
     if (dialog.restore) { EnableWindow(owner,TRUE); dialog.restore=false; }
+    panel.loader.reset();
     if (panel.choice<0) return;
     auto path=size_t(panel.choice)==panel.paths.size() ?
         PickLocalFile(owner,L"Images, projects and video\0*.winshot;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp;*.mp4;*.mov;*.m4v\0\0") :
         panel.paths.at(panel.choice);
     if (!path.empty()) {
-        if (!EditMediaFile(path.c_str(),false)) OpenImageFile(path.c_str());
+        EditCapture(path.c_str());
         RememberLocalFile(std::move(path));
     }
 }
@@ -819,7 +1299,7 @@ Image HistoryVisual(ID3D11Device* device) {
                 g.draw->DrawLine({51,118},{205,45},g.brush.Get(),7);
             }
         });
-        panel.thumbs.push_back(ImageBitmap(g,pixels));
+        panel.thumbs.emplace(size_t(i),ImageBitmap(g,pixels));
     }
     FilterHistory(panel);
     panel.selecting=true;
@@ -837,7 +1317,7 @@ void TestHistoryBulkSelection() {
     ToggleAll(panel);
     if (!AllSelected(panel) || panel.bulk.size()!=3) Check(E_FAIL);
     ToggleAll(panel);
-    if (AllSelected(panel) || panel.bulk!=std::vector<size_t>{1}) Check(E_FAIL);
+    if (AllSelected(panel) || panel.bulk!=std::unordered_set<size_t>{1}) Check(E_FAIL);
 }
 
 void TestImageFiles(const wchar_t* base) {
@@ -898,10 +1378,52 @@ void TestHistorySort(PCWSTR base) {
 }
 void TestHistoryModel() {
     std::vector<std::wstring> paths;
-    for (size_t i = 0; i <= HistoryLimit; ++i) AddRecent(paths, L"Capture " + std::to_wstring(i));
+    for (size_t i = 0; i < 300; ++i) AddRecent(paths, L"Capture " + std::to_wstring(i));
     AddRecent(paths, L"CAPTURE 2");
-    if (paths.size() != HistoryLimit || paths.front() != L"CAPTURE 2" || paths.back() != L"Capture 1" ||
+    if (paths.size() != 300 || paths.front() != L"CAPTURE 2" || paths.back() != L"Capture 0" ||
         std::count(paths.begin(), paths.end(), L"Capture 2")) Check(E_FAIL);
+}
+void TestHistoryRound16(PCWSTR base) {
+    HistoryPanel panel;
+    for (int i=0;i<240;++i) panel.paths.push_back(L"Capture "+std::to_wstring(i)+L".png");
+    FilterHistory(panel);
+    if (panel.shown.size()!=240 || Columns(panel,1200)<=Columns(panel,720)) Check(E_FAIL);
+    SelectPosition(panel,1,false,false,false);
+    SelectPosition(panel,4,true,false,false);
+    SelectPosition(panel,7,false,true,true);
+    if (panel.bulk!=std::unordered_set<size_t>{1,2,3,4,7}) Check(E_FAIL);
+    panel.list=true;
+    if (Columns(panel,1200)!=1 || CardBox(panel,720,1).top<=CardBox(panel,720,0).bottom) Check(E_FAIL);
+    const auto bounds=FitHistoryWindow({-2000,-500,-800,400},{0,40,640,440});
+    if (bounds.left!=0 || bounds.top!=40 || bounds.right!=640 || bounds.bottom!=440) Check(E_FAIL);
+
+    const auto directory=std::wstring(base)+L".history-actions";
+    const auto source=directory+L"\\source.png", existing=directory+L"\\new.png",
+        renamed=directory+L"\\new (2).png", index=directory+L"\\NativeHistory.txt";
+    if (!CreateDirectoryW(directory.c_str(),nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    struct Cleanup {
+        const std::wstring& directory;
+        const std::wstring& source;
+        const std::wstring& existing;
+        const std::wstring& renamed;
+        const std::wstring& index;
+        ~Cleanup() { for (const auto* file : {&source,&existing,&renamed,&index}) DeleteFileW(file->c_str());
+            RemoveDirectoryW(directory.c_str()); }
+    } cleanup{directory,source,existing,renamed,index};
+    const Image original{2,1,{11,25,32,255,18,46,20,255}};
+    const auto png=EncodePng(original);
+    for (const auto* file : {&source,&existing}) WriteLocalFile(file->c_str(),png.data(),png.size());
+    std::vector<std::wstring> entries{source,existing};
+    for (int i=0;i<240;++i) entries.push_back(directory+L"\\"+panel.paths[i]);
+    WriteHistory(directory,entries);
+    if (ReadHistory(directory)!=entries || RenameCapture(directory,source,L"new")!=renamed || FilePresent(source.c_str()))
+        Check(E_FAIL);
+    entries.front()=renamed;
+    if (ReadHistory(directory)!=entries || DecodeLocalImage(existing.c_str()).pixels!=original.pixels) Check(E_FAIL);
+    RotateCapture(renamed.c_str());
+    const auto rotated=DecodeLocalImage(renamed.c_str());
+    if (rotated.width!=1 || rotated.height!=2 || rotated.pixels!=original.pixels || CanRotateCapture(L"sample.gif"))
+        Check(E_FAIL);
 }
 void TestHistoryPersistence(ID3D11Device* device, PCWSTR base, PCWSTR video) {
     if (GetFileAttributesW(video)==INVALID_FILE_ATTRIBUTES || FileKind(video)!=3) Check(E_FAIL);
@@ -925,7 +1447,7 @@ void TestHistoryPersistence(ID3D11Device* device, PCWSTR base, PCWSTR video) {
     Reload(reopened,directory,settings.historyAge);
     FilterHistory(reopened);
     if (reopened.paths!=std::vector{std::wstring(video),still} || reopened.shown!=std::vector<size_t>{0,1} ||
-        reopened.thumbs.size()!=2 || reopened.thumbs[0] || !reopened.thumbs[1]) Check(E_FAIL);
+        !reopened.thumbs.empty() || DecodeThumbnail(still.c_str(),1,260,164).pixels.empty()) Check(E_FAIL);
     reopened.filter=3;
     FilterHistory(reopened);
     if (reopened.shown!=std::vector<size_t>{0}) Check(E_FAIL);

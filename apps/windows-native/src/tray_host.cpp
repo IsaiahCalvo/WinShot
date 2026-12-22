@@ -61,7 +61,8 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}};
 
 constexpr UINT MenuTitle=40;
-constexpr UINT MenuRestoreCapture=41;
+constexpr UINT MenuRestoreCapture=41,MenuPinLast=42,MenuPinFile=43,MenuRecentFirst=1000;
+constexpr PCWSTR RecentCommands[]{L"Restore to Quick Access",L"Edit",L"Copy",L"Pin to screen",L"Show in folder"};
 constexpr UINT MenuOrder[]{1,8,2,7,5,10,16,0,3,4,6,0,9,17,11,14,15,12,0,13};
 constexpr UINT CommandFromShortcut(UINT index) { return index<11 ? index : index+2; }
 struct UserAcl {
@@ -195,7 +196,68 @@ struct Tray {
                 InsertMenuItemW(menu,GetMenuItemCount(menu),TRUE,&restore);
             }
         }
+        InsertMenuW(menu,GetMenuItemCount(menu)-1,MF_BYPOSITION|MF_STRING,MenuPinLast,L"Pin last capture");
+        InsertMenuW(menu,GetMenuItemCount(menu)-1,MF_BYPOSITION|MF_STRING,MenuPinFile,L"Pin image file\u2026");
         return menu;
+    }
+    UINT TrackMenu(POINT point) {
+        const auto root=Menu();
+        if (!root) return 0;
+        EnableMenuItem(root,MenuPinLast,MF_BYCOMMAND|(CanPinLastCapture() ? MF_ENABLED : MF_GRAYED));
+        const auto recentMenu=CreatePopupMenu();
+        if (!recentMenu) return 0;
+        struct RecentMenu {
+            HMENU root,menu;
+            std::vector<HBITMAP> thumbnails;
+            ~RecentMenu() {
+                if (const auto count=GetMenuItemCount(root); count>=2 && GetSubMenu(root,count-2)==menu)
+                    RemoveMenu(root,count-2,MF_BYPOSITION);
+                DestroyMenu(menu);
+                for (const auto bitmap : thumbnails) DeleteObject(bitmap);
+            }
+        } cleanup{root,recentMenu,{}};
+        const auto captures=RecentCaptureFiles(6);
+        if (!captures.empty() && !apartment) {
+            Check(RoInitialize(RO_INIT_MULTITHREADED));
+            apartment=true;
+        }
+        for (size_t i=0;i<captures.size();++i) {
+            const auto& capture=captures[i];
+            const auto file=capture.c_str();
+            const auto name=capture.substr(capture.find_last_of(L"\\/")+1);
+            if (!RecentCapturePresent(file)) {
+                AppendMenuW(recentMenu,MF_STRING|MF_GRAYED,0,(name+L" (missing)").c_str());
+                continue;
+            }
+            const auto actions=CreatePopupMenu();
+            if (!actions) continue;
+            for (UINT command=0;command<std::size(RecentCommands);++command) {
+                const auto state=command==3 && !RecentCaptureCanPin(file) ? MF_GRAYED : MF_ENABLED;
+                AppendMenuW(actions,MF_STRING|state,MenuRecentFirst+UINT(i)*UINT(std::size(RecentCommands))+command,
+                    RecentCommands[command]);
+            }
+            const auto position=GetMenuItemCount(recentMenu);
+            if (!AppendMenuW(recentMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(actions),name.c_str())) {
+                DestroyMenu(actions);
+                continue;
+            }
+            if (const auto bitmap=RecentCaptureThumbnail(file)) {
+                cleanup.thumbnails.push_back(bitmap);
+                MENUITEMINFOW info{sizeof(info),MIIM_BITMAP};
+                info.hbmpItem=bitmap;
+                SetMenuItemInfoW(recentMenu,position,TRUE,&info);
+            }
+        }
+        if (captures.empty()) AppendMenuW(recentMenu,MF_STRING|MF_GRAYED,0,L"No recent captures");
+        InsertMenuW(root,GetMenuItemCount(root)-1,MF_BYPOSITION|MF_POPUP,
+            reinterpret_cast<UINT_PTR>(recentMenu),L"Recent Captures");
+        const auto chosen=TrackPopupMenu(root,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
+        if (chosen>=MenuRecentFirst) {
+            const auto offset=chosen-MenuRecentFirst;
+            const auto index=offset/std::size(RecentCommands);
+            if (index<captures.size()) OpenRecentCapture(window,captures[index].c_str(),unsigned(offset%std::size(RecentCommands)));
+        }
+        return chosen;
     }
     unsigned RegisterShortcuts(const NativeSettings& proposed) {
         unsigned failed{};
@@ -457,10 +519,24 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             POINT point{};
             GetCursorPos(&point);
             SetForegroundWindow(hwnd);
-            const auto chosen = TrackPopupMenu(tray->Menu(), TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                point.x, point.y, 0, hwnd, nullptr);
+            UINT chosen{};
+            try { chosen=tray->TrackMenu(point); }
+            catch (...) { tray->Error(L"Could not open the selected recent capture."); }
             PostMessageW(hwnd, WM_NULL, 0, 0);
             if (chosen > 0 && chosen <= std::size(Commands)) tray->Dispatch(Commands[chosen - 1].action);
+            else if (chosen==MenuPinLast || chosen==MenuPinFile) {
+                try {
+                    if (!tray->apartment) {
+                        Check(RoInitialize(RO_INIT_MULTITHREADED));
+                        tray->apartment=true;
+                    }
+                    if (chosen==MenuPinLast) PinLastCapture();
+                    else {
+                        const auto path=PickLocalFile(hwnd,L"Still images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff\0\0");
+                        if (!path.empty()) Pin(DecodeLocalImage(path.c_str()));
+                    }
+                } catch (...) { tray->Error(L"Could not pin the capture."); }
+            }
             else if (chosen==MenuRestoreCapture) {
                 try { RestoreCapture(hwnd); }
                 catch (...) { tray->Error(L"Could not restore the recently closed capture."); }

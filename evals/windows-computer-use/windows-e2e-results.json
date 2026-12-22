@@ -1,17 +1,17 @@
 ﻿{
-    "generatedUtc":  "2026-12-22T01:26:28.3816338Z",
+    "generatedUtc":  "2026-12-22T08:47:36.4179011Z",
     "processInput":  "Win32 SendInput on the interactive desktop",
     "screenshots":  "CopyFromScreen of eval-owned windows",
-    "executable":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\round14\\verified\\MT-Size-Rust\\WinShotX.Native.exe",
-    "exeBytes":  1993728,
-    "work":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a",
+    "executable":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\round16\\verified\\MT-Size-Rust\\WinShotX.Native.exe",
+    "exeBytes":  2070528,
+    "work":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89",
     "idle":  {
-                 "workingSetBytes":  20267008,
-                 "privateBytes":  6602752,
+                 "workingSetBytes":  21966848,
+                 "privateBytes":  6606848,
                  "settleSeconds":  10
              },
     "counts":  {
-                   "PASS":  50,
+                   "PASS":  61,
                    "FAIL":  1,
                    "BLOCKED":  0
                },
@@ -19,15 +19,15 @@
                      "isolated-app":  {
                                           "status":  "PASS",
                                           "evidence":  {
-                                                           "processId":  50960,
+                                                           "processId":  47496,
                                                            "fixture":  "{X=90,Y=90,Width=640,Height=360}",
                                                            "idle":  {
-                                                                        "workingSetBytes":  20267008,
-                                                                        "privateBytes":  6602752,
+                                                                        "workingSetBytes":  21966848,
+                                                                        "privateBytes":  6606848,
                                                                         "settleSeconds":  10
                                                                     },
-                                                           "isolatedSettings":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\roaming\\WinShot\\Native.ini",
-                                                           "executable":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\round14\\verified\\MT-Size-Rust\\WinShotX.Native.exe"
+                                                           "isolatedSettings":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\roaming\\WinShot\\Native.ini",
+                                                           "executable":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\round16\\verified\\MT-Size-Rust\\WinShotX.Native.exe"
                                                        }
                                       },
                      "global-hotkey-and-region":  {
@@ -35,32 +35,42 @@
                                                       "evidence":  {
                                                                        "input":  "SendInput keyboard and region drag",
                                                                        "shortcut":  "Ctrl+Alt+Shift+F8",
-                                                                       "handle":  2753638,
-                                                                       "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\hotkey-first-region.png"
+                                                                       "handle":  12649284,
+                                                                       "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\hotkey-first-region.png"
                                                                    }
                                                   },
+                     "region-frozen-exact-pixels":  {
+                                                        "status":  "PASS",
+                                                        "evidence":  {
+                                                                         "output":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E.png",
+                                                                         "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\region-source-pixels.png",
+                                                                         "physicalHeight":  360,
+                                                                         "physicalWidth":  640,
+                                                                         "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\region-changed-desktop.png"
+                                                                     }
+                                                    },
                      "quick-access-fixture-card":  {
                                                        "status":  "PASS",
-                                                       "evidence":  2753638
+                                                       "evidence":  12649284
                                                    },
                      "quick-access-hover":  {
                                                 "status":  "PASS",
                                                 "evidence":  [
-                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-idle.png",
-                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-hover.png"
+                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-idle.png",
+                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-hover.png"
                                                              ]
                                             },
                      "quick-access-menu":  {
                                                "status":  "PASS",
                                                "evidence":  {
-                                                                "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\card-before-rotate.png",
+                                                                "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\card-before-rotate.png",
                                                                 "menu":  "{X=1400,Y=604,Width=252,Height=516}",
                                                                 "rotatedDimensions":  "{Width=361, Height=641}",
                                                                 "command":  "Rotate left then rotate right",
-                                                                "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\card-after-rotate.png",
+                                                                "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\card-after-rotate.png",
                                                                 "card":  "{X=1645,Y=955,Width=270,Height=180}",
-                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-menu.png",
-                                                                "rotatedExport":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E.png",
+                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-menu.png",
+                                                                "rotatedExport":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 2.png",
                                                                 "labels":  [
                                                                                "Open Annotate tool\tCtrl+E",
                                                                                "Pin to the screen\tP",
@@ -92,150 +102,150 @@
                                            },
                      "quick-access-double-click":  {
                                                        "status":  "PASS",
-                                                       "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor.png"
+                                                       "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor.png"
                                                    },
                      "editor-arrow-and-properties":  {
                                                          "status":  "PASS",
                                                          "evidence":  [
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-arrow-properties.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-arrow.png"
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-arrow-properties.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-arrow.png"
                                                                       ]
                                                      },
                      "editor-pen":  {
                                         "status":  "PASS",
                                         "evidence":  [
-                                                         "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-pen-before.png",
-                                                         "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-pen-after.png"
+                                                         "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-pen-before.png",
+                                                         "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-pen-after.png"
                                                      ]
                                     },
                      "editor-highlighter":  {
                                                 "status":  "PASS",
                                                 "evidence":  [
-                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-highlighter-before.png",
-                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-highlighter-after.png"
+                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-highlighter-before.png",
+                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-highlighter-after.png"
                                                              ]
                                             },
                      "editor-rectangle":  {
                                               "status":  "PASS",
                                               "evidence":  [
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-rectangle-before.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-rectangle-after.png"
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-rectangle-before.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-rectangle-after.png"
                                                            ]
                                           },
                      "editor-ellipse":  {
                                             "status":  "PASS",
                                             "evidence":  [
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-ellipse-before.png",
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-ellipse-after.png"
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-ellipse-before.png",
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-ellipse-after.png"
                                                          ]
                                         },
                      "editor-polygon":  {
                                             "status":  "PASS",
                                             "evidence":  [
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-polygon-before.png",
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-polygon-after.png"
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-polygon-before.png",
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-polygon-after.png"
                                                          ]
                                         },
                      "editor-text":  {
                                          "status":  "PASS",
                                          "evidence":  [
-                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-text-before.png",
-                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-text-after.png"
+                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-text-before.png",
+                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-text-after.png"
                                                       ]
                                      },
                      "editor-callout":  {
                                             "status":  "PASS",
                                             "evidence":  [
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-callout-before.png",
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-callout-after.png"
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-callout-before.png",
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-callout-after.png"
                                                          ]
                                         },
                      "editor-counter":  {
                                             "status":  "PASS",
                                             "evidence":  [
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-counter-before.png",
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-counter-after.png"
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-counter-before.png",
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-counter-after.png"
                                                          ]
                                         },
                      "editor-magnifier":  {
                                               "status":  "PASS",
                                               "evidence":  [
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-magnifier-before.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-magnifier-after.png"
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-magnifier-before.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-magnifier-after.png"
                                                            ]
                                           },
                      "editor-redaction":  {
                                               "status":  "PASS",
                                               "evidence":  [
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-redaction-before.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-redaction-after.png"
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-redaction-before.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-redaction-after.png"
                                                            ]
                                           },
                      "editor-cloud":  {
                                           "status":  "PASS",
                                           "evidence":  [
-                                                           "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-cloud-tool.png",
-                                                           "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-cloud-drawing.png"
+                                                           "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-cloud-tool.png",
+                                                           "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-cloud-drawing.png"
                                                        ]
                                       },
                      "editor-spotlight":  {
                                               "status":  "PASS",
                                               "evidence":  [
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-spotlight-tool.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-spotlight-drawing.png"
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-spotlight-tool.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-spotlight-drawing.png"
                                                            ]
                                           },
                      "editor-distinct-redaction-modes":  {
                                                              "status":  "PASS",
                                                              "evidence":  [
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-blackout-ready.png",
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-blackout-applied.png",
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-soft-ready.png",
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-soft-applied.png",
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-pixelate-ready.png",
-                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\redaction-pixelate-applied.png"
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-blackout-ready.png",
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-blackout-applied.png",
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-soft-ready.png",
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-soft-applied.png",
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-pixelate-ready.png",
+                                                                              "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\redaction-pixelate-applied.png"
                                                                           ]
                                                          },
                      "editor-arrow-bend-handle":  {
                                                       "status":  "PASS",
                                                       "evidence":  {
-                                                                       "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\arrow-straight-live.png",
+                                                                       "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\arrow-straight-live.png",
                                                                        "bendHandleMovedPixels":  60,
-                                                                       "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\arrow-bent-live.png"
+                                                                       "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\arrow-bent-live.png"
                                                                    }
                                                   },
                      "editor-undo-redo":  {
                                               "status":  "PASS",
                                               "evidence":  [
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-before-undo.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-undo.png",
-                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-redo.png"
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-before-undo.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-undo.png",
+                                                               "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-redo.png"
                                                            ]
                                           },
                      "editor-shortcut-sheet":  {
                                                    "status":  "PASS",
-                                                   "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-shortcuts.png"
+                                                   "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-shortcuts.png"
                                                },
                      "background-composer":  {
                                                  "status":  "PASS",
                                                  "evidence":  [
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\background-composer.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\background-composer-gradient-changed.png"
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\background-composer.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\background-composer-gradient-changed.png"
                                                               ]
                                              },
                      "editor-project-roundtrip":  {
                                                       "status":  "PASS",
                                                       "evidence":  {
-                                                                       "reopened":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\editor-project-reopened.png",
+                                                                       "reopened":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\editor-project-reopened.png",
                                                                        "editableMarks":  11,
-                                                                       "project":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Editable marks é.winshot",
+                                                                       "project":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Editable marks é.winshot",
                                                                        "version":  1
                                                                    }
                                                   },
                      "editor-sanitized-pixels-and-exif":  {
                                                               "status":  "PASS",
                                                               "evidence":  {
-                                                                               "output":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\sanitized.png",
+                                                                               "output":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\sanitized.png",
                                                                                "leakedPixels":  0,
                                                                                "exifChunks":  0,
                                                                                "chunks":  [
@@ -249,25 +259,25 @@
                      "quick-access-keyboard-edit":  {
                                                         "status":  "PASS",
                                                         "evidence":  {
-                                                                         "E":  11411560,
-                                                                         "CtrlE":  38476298
+                                                                         "E":  58924852,
+                                                                         "CtrlE":  58859316
                                                                      }
                                                     },
                      "quick-access-keyboard-save":  {
                                                         "status":  "PASS",
                                                         "evidence":  {
                                                                          "bytes":  17580,
-                                                                         "path":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E 2.png"
+                                                                         "path":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 3.png"
                                                                      }
                                                     },
                      "quick-access-keyboard-pin":  {
                                                        "status":  "PASS",
-                                                       "evidence":  29498972
+                                                       "evidence":  20906092
                                                    },
                      "pin-hover-and-menu":  {
                                                 "status":  "PASS",
                                                 "evidence":  {
-                                                                 "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\pin-menu.png",
+                                                                 "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-menu.png",
                                                                  "items":  [
                                                                                "Edit",
                                                                                "Copy",
@@ -276,22 +286,33 @@
                                                                                "---",
                                                                                "Close"
                                                                            ],
-                                                                 "hover":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\pin-hover.png"
+                                                                 "hover":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-hover.png"
                                                              }
                                             },
                      "pin-double-click":  {
                                               "status":  "PASS",
-                                              "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\pin-double-click-editor.png"
+                                              "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-double-click-editor.png"
                                           },
                      "pin-zoom-opacity-lock-close":  {
                                                          "status":  "PASS",
                                                          "evidence":  {
+                                                                          "widthAfter":  705,
+                                                                          "unchangedSource":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-source-after.png",
                                                                           "widthBefore":  641,
-                                                                          "lockAndUnlock":  "verified by wheel, body click-through and the unlock chip",
                                                                           "opacityByte":  229,
-                                                                          "widthAfter":  705
+                                                                          "lockAndUnlock":  "verified by wheel, body click-through and the unlock chip",
+                                                                          "movedBounds":  "{X=0,Y=0,Width=641,Height=361}"
                                                                       }
                                                      },
+                     "pin-appearance-settings":  {
+                                                     "status":  "PASS",
+                                                     "evidence":  [
+                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-appearance-0.png",
+                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-appearance-zoom-0.png",
+                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-appearance-1.png",
+                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-appearance-zoom-1.png"
+                                                                  ]
+                                                 },
                      "quick-access-keyboard-close":  {
                                                          "status":  "PASS",
                                                          "evidence":  "Both captures closed on focused keyboard input."
@@ -300,21 +321,21 @@
                                                                        "status":  "PASS",
                                                                        "evidence":  {
                                                                                         "recognizedText":  "Sam Ie ro•ect board\nWINSHOT TEST CAPTURE\nPRIVATE FIXTURE 0741 62",
-                                                                                        "backgroundShortcut":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-background-shortcut.png"
+                                                                                        "backgroundShortcut":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-background-shortcut.png"
                                                                                     }
                                                                    },
                      "quick-access-resize-and-save-as":  {
                                                              "status":  "PASS",
                                                              "evidence":  {
-                                                                              "savedPng":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\card-save-as.png",
-                                                                              "resize":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-resize-dialog.png"
+                                                                              "savedPng":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\card-save-as.png",
+                                                                              "resize":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-resize-dialog.png"
                                                                           }
                                                          },
                      "quick-access-hide-and-close-stack":  {
                                                                "status":  "PASS",
                                                                "evidence":  {
-                                                                                "restoredEditedCapture":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-recently-closed.png",
-                                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-stack-restored.png",
+                                                                                "restoredEditedCapture":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-recently-closed.png",
+                                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-stack-restored.png",
                                                                                 "unhiddenCount":  3
                                                                             }
                                                            },
@@ -323,22 +344,22 @@
                                                                 "evidence":  {
                                                                                  "directCapture":  {
                                                                                                        "intermediateExports":  0,
-                                                                                                       "export":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\direct-capture-proof.png",
+                                                                                                       "export":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\direct-capture-proof.png",
                                                                                                        "editorCount":  1,
                                                                                                        "exactPixels":  true
                                                                                                    },
                                                                                  "discard":  "Unsaved card closed",
-                                                                                 "editor":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-menu-open-editor.png"
+                                                                                 "editor":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-menu-open-editor.png"
                                                                              }
                                                             },
                      "quick-access-save-all-folder-dialog":  {
                                                                  "status":  "PASS",
-                                                                 "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-save-all-folder.png"
+                                                                 "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-save-all-folder.png"
                                                              },
                      "color-picker":  {
                                           "status":  "PASS",
                                           "evidence":  {
-                                                           "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\color-picker.png",
+                                                           "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\color-picker.png",
                                                            "clipboardRows":  [
                                                                                  "#4682B4",
                                                                                  "rgb(70, 130, 180)",
@@ -347,10 +368,27 @@
                                                                              ]
                                                        }
                                       },
+                     "color-history-and-cancel":  {
+                                                      "status":  "PASS",
+                                                      "evidence":  {
+                                                                       "recentColors":  [
+                                                                                            "1E847F",
+                                                                                            "7747A3",
+                                                                                            "A54468",
+                                                                                            "A56332",
+                                                                                            "A09028",
+                                                                                            "238448",
+                                                                                            "2A6190",
+                                                                                            "234768"
+                                                                                        ],
+                                                                       "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\color-history.png",
+                                                                       "clipboardPreservedOnCancel":  true
+                                                                   }
+                                                  },
                      "recording-hud-ratios":  {
                                                   "status":  "PASS",
                                                   "evidence":  {
-                                                                   "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-hud.png",
+                                                                   "before":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-hud.png",
                                                                    "rows":  [
                                                                                 "Freeform",
                                                                                 "1:1",
@@ -367,92 +405,176 @@
                                                                                 "2:3",
                                                                                 "9:16"
                                                                             ],
-                                                                   "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-hud-16x9.png"
+                                                                   "after":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-hud-16x9.png"
                                                                }
                                               },
                      "recording-hud-input-toggles":  {
                                                          "status":  "PASS",
                                                          "evidence":  [
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-0-off.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-0-on.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-1-off.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-1-on.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-2-off.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-2-on.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-3-off.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-3-on.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-4-off.png",
-                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\recording-toggle-4-on.png"
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-0-off.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-0-on.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-1-off.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-1-on.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-2-off.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-2-on.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-3-off.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-3-on.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-4-off.png",
+                                                                          "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\recording-toggle-4-on.png"
                                                                       ]
                                                      },
                      "history-search":  {
                                             "status":  "PASS",
                                             "evidence":  [
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\history.png",
-                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\history-search.png"
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history.png",
+                                                             "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-search.png"
                                                          ]
                                         },
                      "history-filters-and-bulk-actions":  {
                                                               "status":  "PASS",
                                                               "evidence":  {
-                                                                               "filter":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\history-filter-video.png",
+                                                                               "filter":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-filter-video.png",
                                                                                "clipboardFiles":  [
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E 3.png",
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\card-save-as.png",
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E 2.png",
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\sanitized.png",
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Editable marks é.winshot",
-                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E.png"
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 4.png",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\card-save-as.png",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 3.png",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\sanitized.png",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Editable marks é.winshot",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 2.png",
+                                                                                                      "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E.png"
                                                                                                   ],
-                                                                               "bulk":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\history-select-all.png"
+                                                                               "bulk":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-select-all.png"
                                                                            }
                                                           },
+                     "history-large-library-layout-preview-and-selection":  {
+                                                                                "status":  "PASS",
+                                                                                "evidence":  {
+                                                                                                 "noMatches":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-no-search-results.png",
+                                                                                                 "second":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-preview-next.png",
+                                                                                                 "initialCount":  96,
+                                                                                                 "deleted":  [
+                                                                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\history-large\\Library 000.png",
+                                                                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\history-large\\Library 001.png",
+                                                                                                                 "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\history-large\\Library 003.png"
+                                                                                                             ],
+                                                                                                 "selection":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-range-and-additive.png",
+                                                                                                 "remainingCount":  93,
+                                                                                                 "last":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-last-of-96.png",
+                                                                                                 "narrowGrid":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-library-grid-narrow.png",
+                                                                                                 "wideGrid":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-library-grid-wide.png",
+                                                                                                 "first":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-preview-first.png",
+                                                                                                 "controlsReadyMs":  367,
+                                                                                                 "list":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-library-list.png"
+                                                                                             }
+                                                                            },
+                     "history-item-actions-and-recent-tray":  {
+                                                                  "status":  "PASS",
+                                                                  "evidence":  {
+                                                                                   "renamed":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\history-actions\\Renamed (2).png",
+                                                                                   "edited":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-edit-selected-file.png",
+                                                                                   "rotated":  "96x184",
+                                                                                   "restored":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-restore-quick-access.png",
+                                                                                   "recent":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-recent-tray.png",
+                                                                                   "chooser":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-open-with.png",
+                                                                                   "pinned":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-pin-selected-file.png",
+                                                                                   "missing":  "Missing fixture.png (missing)",
+                                                                                   "existingTargetPreserved":  true
+                                                                               }
+                                                              },
+                     "history-media-preview-and-action-validity":  {
+                                                                       "status":  "PASS",
+                                                                       "evidence":  {
+                                                                                        "gif":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-gif-preview.png",
+                                                                                        "gifPinRotateAndPrintDisabled":  true,
+                                                                                        "still":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-still-preview-after-gif.png",
+                                                                                        "video":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-video-preview.png"
+                                                                                    }
+                                                                   },
+                     "history-system-open-reveal-and-print":  {
+                                                                  "status":  "PASS",
+                                                                  "evidence":  {
+                                                                                   "print":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-system-print.png",
+                                                                                   "reveal":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-system-reveal.png",
+                                                                                   "defaultOpen":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-system-default-open.png"
+                                                                               }
+                                                              },
+                     "history-empty-state-and-placement":  {
+                                                               "status":  "PASS",
+                                                               "evidence":  {
+                                                                                "restoredBounds":  "{X=0,Y=0,Width=1200,Height=760}",
+                                                                                "disconnectedSave":  "-9000,-4000",
+                                                                                "workArea":  "{X=0,Y=0,Width=1920,Height=1140}",
+                                                                                "empty":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\history-no-captures.png"
+                                                                            }
+                                                           },
                      "settings-eight-tabs":  {
                                                  "status":  "PASS",
                                                  "evidence":  [
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-general.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-shortcuts.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-quick-access.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-recording.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-screenshots.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-annotate.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-advanced.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-about.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\settings-reopened.png",
-                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\roaming\\WinShot\\Native.ini"
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-general.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-shortcuts.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-quick-access.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-recording.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-screenshots.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-annotate.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-advanced.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-about.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\settings-reopened.png",
+                                                                  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\roaming\\WinShot\\Native.ini"
                                                               ]
                                              },
+                     "quick-access-file-drag":  {
+                                                    "status":  "PASS",
+                                                    "evidence":  [
+                                                                     {
+                                                                         "path":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 5.png",
+                                                                         "dismissed":  false
+                                                                     },
+                                                                     {
+                                                                         "path":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 6.png",
+                                                                         "dismissed":  true
+                                                                     }
+                                                                 ]
+                                                },
                      "video-editor":  {
                                           "status":  "PASS",
                                           "evidence":  {
-                                                           "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\video-editor.png",
-                                                           "source":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\Video source é.mp4"
+                                                           "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\video-editor.png",
+                                                           "source":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\Video source é.mp4"
                                                        }
                                       },
                      "gif-editor":  {
                                         "status":  "PASS",
-                                        "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\gif-editor.png"
+                                        "evidence":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\gif-editor.png"
                                     },
                      "tray-icon-right-click":  {
                                                    "status":  "PASS",
                                                    "evidence":  {
-                                                                    "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\tray-context-menu.png",
+                                                                    "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\tray-context-menu.png",
                                                                     "iconBounds":  "{X=1430,Y=917,Width=50,Height=50}",
-                                                                    "itemCount":  23
+                                                                    "itemCount":  26
                                                                 }
                                                },
                      "tray-context-menu":  {
                                                "status":  "PASS",
                                                "evidence":  {
-                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\tray-context-menu.png",
+                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\tray-context-menu.png",
                                                                 "iconBounds":  "{X=1430,Y=917,Width=50,Height=50}",
-                                                                "itemCount":  23
+                                                                "itemCount":  26
                                                             }
                                            },
+                     "pin-overlay-editor-last-and-file":  {
+                                                              "status":  "PASS",
+                                                              "evidence":  {
+                                                                               "overlay":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-overlay.png",
+                                                                               "last-capture":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-last-capture.png",
+                                                                               "file":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-file.png",
+                                                                               "editor":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\pin-editor.png"
+                                                                           }
+                                                          },
                      "quick-access-print-dialog":  {
                                                        "status":  "PASS",
                                                        "evidence":  {
-                                                                        "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-print-dialog.png",
+                                                                        "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-print-dialog.png",
                                                                         "captureRetained":  true,
                                                                         "canceled":  true
                                                                     }
@@ -461,11 +583,11 @@
                                                             "status":  "FAIL",
                                                             "evidence":  {
                                                                              "completed":  {
-                                                                                               "reveal":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-show-in-folder.png",
+                                                                                               "reveal":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-show-in-folder.png",
                                                                                                "recycle":  {
                                                                                                                "foundInRecycleBin":  true,
                                                                                                                "removed":  true,
-                                                                                                               "file":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\Windows E2E 4.png",
+                                                                                                               "file":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\Windows E2E 7.png",
                                                                                                                "restoredForCleanup":  true
                                                                                                            },
                                                                                                "saveAll":  {
@@ -477,25 +599,32 @@
                                                                                                                              "Windows E2E 2.png",
                                                                                                                              "Windows E2E.png"
                                                                                                                          ],
-                                                                                                               "folder":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\round14-stack"
+                                                                                                               "folder":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\round14-stack"
                                                                                                            },
-                                                                                               "missing":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-missing-file.png",
+                                                                                               "missing":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-missing-file.png",
                                                                                                "openWith":  {
-                                                                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-open-with.png",
-                                                                                                                "selectedApp":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-open-with-paint.png",
-                                                                                                                "file":  "Windows E2E 5.png",
+                                                                                                                "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-open-with.png",
+                                                                                                                "selectedApp":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-open-with-paint.png",
+                                                                                                                "file":  "Windows E2E 8.png",
                                                                                                                 "canceled":  true
                                                                                                             }
                                                                                            },
-                                                                             "reason":  "Windows Share. Timed out waiting for the Windows Share window."
+                                                                             "reason":  "Windows Share. Timed out waiting for the Windows Share window. Newly visible windows: none."
                                                                          }
                                                         },
+                     "quick-access-recording-file-drag":  {
+                                                              "status":  "PASS",
+                                                              "evidence":  {
+                                                                               "received":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\live-media-card.mp4",
+                                                                               "original":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\live-media-card.mp4"
+                                                                           }
+                                                          },
                      "quick-access-media-menu":  {
                                                      "status":  "PASS",
                                                      "evidence":  {
-                                                                      "editOpened":  11870632,
-                                                                      "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\evidence\\quick-access-media-menu.png",
-                                                                      "capturedMedia":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\75b58fb8db124c9c88a42db7cc5cc87a\\captures\\live-media-card.mp4",
+                                                                      "editOpened":  24975330,
+                                                                      "screenshot":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\evidence\\quick-access-media-menu.png",
+                                                                      "capturedMedia":  "C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\apps\\windows-native\\out\\windows-e2e\\03794d79add44cbd8f56b939bebdbf89\\captures\\live-media-card.mp4",
                                                                       "rows":  [
                                                                                    "Open",
                                                                                    "Edit video\tCtrl+E",
@@ -519,14 +648,15 @@
     "comparisonFiles":  {
 
                         },
+    "referenceComparisonsRequested":  false,
     "visualReview":  [
-                         "Native Settings uses a vertical sidebar. The shipped Settings reference uses top tabs and different controls.",
+                         "Native Settings uses eight top tabs. Some controls and their save behavior still differ from the Settings v2 contract.",
                          "The native Background Composer has a live preview, gradients, solid colors, wallpaper selection and layout controls. The shipped view also has a preset picker and blurred backgrounds.",
                          "The editor comparison shows the centered Arrow controls. The palettes, control shapes and window chrome still differ.",
                          "The native Color Picker adds CMYK and Display-P3 controls beyond the shown shipped results reference.",
                          "Comparison panels show different fixture content at their original pixel sizes."
                      ],
     "failureLocations":  {
-                             "quick-access-each-menu-command":  "at \u003cScriptBlock\u003e, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 1388\r\nat Case, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 76\r\nat \u003cScriptBlock\u003e, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 1197"
+                             "quick-access-each-menu-command":  "at \u003cScriptBlock\u003e, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 2071\r\nat Case, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 79\r\nat \u003cScriptBlock\u003e, C:\\Users\\icalvo\\.t3\\worktrees\\winshot\\t3-fb91b211-9908de0d180aa7fa\\evals\\windows-computer-use\\run_windows_e2e_eval.ps1: line 1873\r\nat \u003cScriptBlock\u003e, \u003cNo file\u003e: line 20"
                          }
 }
