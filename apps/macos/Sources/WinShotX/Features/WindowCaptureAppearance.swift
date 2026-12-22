@@ -20,6 +20,26 @@ struct WindowCaptureAppearance {
         return result
     }
 
+    static func restoreCornerWedges(_ image: CGImage, from backdrop: CGImage, scale: CGFloat) -> CGImage {
+        let size = CGSize(width: image.width, height: image.height)
+        let corner = ceil(20 * scale)
+        guard backdrop.width == image.width, backdrop.height == image.height,
+              min(size.width, size.height) > corner * 2,
+              let context = Images.context(image.width, image.height) else { return image }
+        let bounds = CGRect(origin: .zero, size: size)
+        context.draw(image, in: bounds)
+        context.setBlendMode(.destinationOver)
+        for x in [0, size.width - corner] {
+            for y in [0, size.height - corner] {
+                context.saveGState()
+                context.clip(to: CGRect(x: x, y: y, width: corner, height: corner))
+                context.draw(backdrop, in: bounds)
+                context.restoreGState()
+            }
+        }
+        return context.makeImage() ?? image
+    }
+
     static func load(_ url: URL, pixels: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [

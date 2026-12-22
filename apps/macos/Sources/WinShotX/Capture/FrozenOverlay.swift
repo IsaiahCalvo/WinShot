@@ -137,6 +137,7 @@ final class SelectorView: NSView {
     private var mode: Command = .region
     private var dockButtons: [ChromeButton] = []
     private var sizeFields: [NSTextField] = []
+    private var dockSurfaces: [NSView] = []
     private var aspect: Double?
     private struct Handle {
         let point: CGPoint
@@ -242,6 +243,7 @@ final class SelectorView: NSView {
         dimensions.frame = CGRect(x: (bounds.width - 352) / 2, y: 94, width: 352, height: 64)
         dimensions.autoresizingMask = [.minXMargin, .maxXMargin]
         addSubview(dimensions)
+        dockSurfaces = [bar, dimensions]
         for (index, name) in ["Width", "Height"].enumerated() {
             let field = NSTextField(string: "0")
             field.frame = CGRect(x: 12 + CGFloat(index) * 78, y: 20, width: 62, height: 24)
@@ -586,7 +588,9 @@ final class SelectorView: NSView {
                 NSBezierPath(roundedRect: CGRect(x: corner.x - 3, y: corner.y - 3, width: 6, height: 6),
                              xRadius: 1, yRadius: 1).fill()
             }
-            label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px", at: CGPoint(x: selection.minX, y: max(10, selection.minY - 27)))
+            label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px",
+                  at: CGPoint(x: selection.minX, y: max(10, selection.minY - 34)),
+                  alternateY: selection.maxY + 8)
         }
         guard let cursor else { return }
         let mode = preferences.crosshair ?? .modifier
@@ -639,7 +643,9 @@ final class SelectorView: NSView {
         context.draw(detail, in: CGRect(x: (crop.minX - sample.minX) * 8, y: (sample.maxY - crop.maxY) * 8,
                                         width: crop.width * 8, height: crop.height * 8))
         context.restoreGState()
-        ShippedChrome.color(0x45FFFFFF).setStroke()
+        let value = ScreenColor.sample(image, x: x, y: y)
+        let brightness = value.map { (Int($0.red) + Int($0.green) + Int($0.blue)) / 3 } ?? 0
+        (brightness > 160 ? NSColor.black : NSColor.white).withAlphaComponent(0.27).setStroke()
         for cell in 1..<15 {
             let offset = CGFloat(cell) * 8
             NSBezierPath.strokeLine(from: CGPoint(x: lens.minX + offset, y: lens.minY),
@@ -653,13 +659,13 @@ final class SelectorView: NSView {
         frame.lineWidth = 2
         frame.stroke()
         context.restoreGState()
-        if let value = ScreenColor.sample(image, x: x, y: y) {
+        if let value {
             label("\(x), \(y)   \(value.hex)", at: CGPoint(x: lens.minX, y: lens.maxY + 5),
                   swatch: color ? value : nil)
         }
     }
 
-    private func label(_ text: String, at point: CGPoint, swatch: ScreenColor? = nil) {
+    private func label(_ text: String, at point: CGPoint, swatch: ScreenColor? = nil, alternateY: CGFloat? = nil) {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                                                         .foregroundColor: NSColor.white]
         let size = (text as NSString).size(withAttributes: attributes)
@@ -667,9 +673,15 @@ final class SelectorView: NSView {
         let textInset: CGFloat = swatch == nil ? 16 : 34
         let width = size.width + textInset + 16
         let height = size.height + 16
-        let origin = CGPoint(x: min(point.x, max(0, bounds.width - width)),
-                             y: min(point.y, max(0, bounds.height - height)))
-        NSBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)),
+        let limit = max(0, bounds.height - height)
+        var box = CGRect(x: min(point.x, max(0, bounds.width - width)), y: min(point.y, limit),
+                         width: width, height: height)
+        if let alternateY, dockSurfaces.contains(where: { $0.frame.intersects(box) }) {
+            box.origin.y = min(alternateY, limit)
+            guard !dockSurfaces.contains(where: { $0.frame.intersects(box) }) else { return }
+        }
+        let origin = box.origin
+        NSBezierPath(roundedRect: box,
                      xRadius: 6, yRadius: 6).fill()
         if let swatch {
             swatch.appKit.setFill()

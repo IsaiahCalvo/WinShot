@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import ImageIO
+import WinShotStartup
 import XCTest
 @testable import WinShotX
 
@@ -15,56 +16,123 @@ final class MacParityUITests: XCTestCase {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
+        let profile = scratch.appendingPathComponent("home", isDirectory: true)
+        let folder = profile.appendingPathComponent("Library/Application Support/WinShotX", isDirectory: true)
+        let store = LocalStore(directory: folder)
+        var preferences = Settings()
+        preferences.saveFolder = profile.appendingPathComponent("Fixture Export", isDirectory: true)
+        try store.write(preferences, as: "settings.json")
+        let fixture = try Images.png(capture())
+        try store.addToHistory("png", limit: 4) { try fixture.write(to: $0) }
         let project = scratch.appendingPathComponent("WinShot Launch Fixture.winshot")
         try Project(source: capture()).write(to: project)
         let ready = scratch.appendingPathComponent("ready")
         let firstOpen = NSWorkspace.OpenConfiguration()
         firstOpen.createsNewApplicationInstance = true
         firstOpen.activates = false
-        firstOpen.arguments = ["--benchmark-no-hotkeys", "--ready-file", ready.path]
+        firstOpen.arguments = ["--ready-file", ready.path]
+        firstOpen.environment = ["HOME": profile.path, "CFFIXED_USER_HOME": profile.path]
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: firstOpen)
         defer { if !running.isTerminated { _ = running.terminate() } }
         let pid = running.processIdentifier
         let app = AXUIElementCreateApplication(pid)
-        func titles() throws -> [String] {
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
             var result: CFTypeRef?
-            let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &result)
-            if status == .noValue { return [] }
-            XCTAssertEqual(status, .success)
-            return (try XCTUnwrap(result as? [AXUIElement])).compactMap { window in
-                var title: CFTypeRef?
-                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
-                return title as? String
-            }
+            AXUIElementCopyAttributeValue(element, name as CFString, &result)
+            return result
+        }
+        func windows() -> [AXUIElement] { attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] }
+        func titles() -> [String] { windows().compactMap { attribute($0, kAXTitleAttribute) as? String } }
+        func elements(_ root: AXUIElement, depth: Int = 12) -> [AXUIElement] {
+            guard depth > 0 else { return [root] }
+            let children = attribute(root, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            return [root] + children.flatMap { elements($0, depth: depth - 1) }
         }
         func waitFor(_ condition: () throws -> Bool) async throws {
             for _ in 0..<60 {
                 if try condition() { return }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            XCTFail("The packaged app did not reach the expected state.")
+            throw WinShotError.message("The packaged app did not reach the expected state.")
         }
         try await waitFor { FileManager.default.fileExists(atPath: ready.path) }
-        XCTAssertTrue(try titles().isEmpty)
+        let fields = try String(contentsOf: ready, encoding: .utf8).split(separator: " ").compactMap { Int($0) }
+        XCTAssertEqual(fields.count, 9)
+        XCTAssertEqual(fields.first, Int(pid))
+        XCTAssertEqual(fields.dropFirst(2).first, preferences.shortcuts.count)
+        XCTAssertEqual(fields.dropFirst(3).first, 0, "The cold app must register all fixture shortcuts.")
+        XCTAssertEqual(fields.last, 1, "The status item must receive its icon before the first feature request.")
+        XCTAssertTrue(titles().isEmpty)
         let reuse = NSWorkspace.OpenConfiguration()
         reuse.activates = false
         let second = try await NSWorkspace.shared.openApplication(at: bundle, configuration: reuse)
         XCTAssertEqual(second.processIdentifier, pid)
         let file = try await NSWorkspace.shared.open([project], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(file.processIdentifier, pid)
-        try await waitFor { try titles().contains(project.lastPathComponent) }
+        try await waitFor { titles().contains(project.lastPathComponent) }
         let settings = try XCTUnwrap(URL(string: "winshot://settings"))
         let url = try await NSWorkspace.shared.open([settings], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(url.processIdentifier, pid)
-        try await waitFor { try titles().contains { $0.hasSuffix("Settings") } }
+        try await waitFor { titles().contains { $0.hasSuffix("Settings") } }
         try await Task.sleep(for: .milliseconds(450))
-        let observed = try titles()
+        let observed = titles()
         XCTAssertEqual(observed.filter { $0 == project.lastPathComponent }.count, 1)
         XCTAssertEqual(observed.filter { $0.hasSuffix("Settings") }.count, 1)
+        _ = try XCTUnwrap(windows().flatMap { elements($0) }.first {
+            (attribute($0, kAXValueAttribute) as? String)?.contains("Fixture Export") == true
+        }, "Packaged Settings must read the isolated user preferences.")
+        let cli = Process()
+        cli.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        cli.arguments = ["-g", "-a", bundle.path, "winshot://history"]
+        try cli.run()
+        cli.waitUntilExit()
+        XCTAssertEqual(cli.terminationStatus, 0)
+        try await waitFor { titles().contains { $0.hasSuffix("History") } }
+        XCTAssertEqual(NSRunningApplication(processIdentifier: pid)?.processIdentifier, pid)
+        let records = store.load("history.json", fallback: [HistoryItem]())
+        let item = try XCTUnwrap(records.first)
+        XCTAssertEqual(try Data(contentsOf: store.url(for: item)), fixture)
+        XCTAssertEqual(store.url(for: item).deletingLastPathComponent(), folder.appendingPathComponent("History", isDirectory: true))
+
+        let invalid = scratch.appendingPathComponent("private-fixture-name.png")
+        try Data("private fixture payload".utf8).write(to: invalid)
+        let log = folder.appendingPathComponent("Logs/errors.log")
+        let invalidOpen = try await NSWorkspace.shared.open([invalid], withApplicationAt: bundle, configuration: reuse)
+        XCTAssertEqual(invalidOpen.processIdentifier, pid)
+        try await waitFor { FileManager.default.fileExists(atPath: log.path) }
+        let entry = try String(contentsOf: log, encoding: .utf8)
+        XCTAssertTrue(entry.contains(" app "))
+        XCTAssertFalse(entry.contains("private-fixture-name"))
+        XCTAssertFalse(entry.contains("private fixture payload"))
+        let logAttributes = try FileManager.default.attributesOfItem(atPath: log.path)
+        XCTAssertEqual(logAttributes[.posixPermissions] as? Int, 0o600)
+        var dismiss: AXUIElement?
+        try await waitFor {
+            dismiss = windows().flatMap { elements($0) }.first {
+                attribute($0, kAXRoleAttribute) as? String == kAXButtonRole
+                    && attribute($0, kAXTitleAttribute) as? String == "OK"
+            }
+            return dismiss != nil
+        }
+        XCTAssertEqual(AXUIElementPerformAction(try XCTUnwrap(dismiss), kAXPressAction as CFString), .success)
+        let timer = try XCTUnwrap(URL(string: "winshot://self-timer?delayed=60"))
+        let countdown = try await NSWorkspace.shared.open([timer], withApplicationAt: bundle, configuration: reuse)
+        XCTAssertEqual(countdown.processIdentifier, pid)
+        func countdownIsVisible() -> Bool {
+            let snapshot = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+            return snapshot.contains { row in
+                guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
+                      let values = row[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: values) else { return false }
+                return rect.size == CGSize(width: 130, height: 86)
+            }
+        }
+        try await waitFor { countdownIsVisible() }
         let exit = try XCTUnwrap(URL(string: "winshot://exit"))
         let quitting = try await NSWorkspace.shared.open([exit], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(quitting.processIdentifier, pid)
-        try await waitFor { running.isTerminated }
+        try await waitFor { running.isTerminated && !countdownIsVisible() }
+        XCTAssertEqual(try Data(contentsOf: store.url(for: item)), fixture)
     }
 
     @MainActor

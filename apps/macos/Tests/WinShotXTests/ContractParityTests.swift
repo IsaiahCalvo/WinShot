@@ -4970,6 +4970,21 @@ extension ContractParityTests {
         XCTAssertLessThan(try XCTUnwrap(edge.first), 0.06, "The outside corner stays transparent")
         XCTAssertGreaterThan(edge.count(where: { (0.03..<0.65).contains($0) }), 24, "Shadow fades in around the window")
         XCTAssertEqual(try alpha(trimmed, x: trimmed.width / 2, y: trimmed.height - 15), 1, "The trimmed edge stays opaque")
+
+        let backdrop = try solid(128, width: trimmed.width, height: trimmed.height)
+        let native = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let untrimmed = try await native.windowScreenshot(filter, cursor: false, backdrop: backdrop)
+        XCTAssertEqual([untrimmed.width, untrimmed.height], [trimmed.width, trimmed.height])
+        XCTAssertEqual(try alpha(untrimmed, x: 0, y: 0), 1, "The untrimmed corner retains the frozen desktop wedge.")
+        XCTAssertEqual(try alpha(untrimmed, x: untrimmed.width / 2, y: 0), 1)
+        XCTAssertEqual(try alpha(untrimmed, x: untrimmed.width / 2, y: untrimmed.height / 2), 1)
+        try roundTripToggle("Trim window shadow", enabled: true, tab: "Screenshots", store: store)
+        let afterReopen = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let cropped = try await afterReopen.windowScreenshot(filter, cursor: false, backdrop: backdrop)
+        XCTAssertEqual([cropped.width, cropped.height], [untrimmed.width, untrimmed.height])
+        XCTAssertLessThan(try alpha(cropped, x: 0, y: 0), 0.1)
+        XCTAssertEqual(try alpha(cropped, x: cropped.width / 2, y: 0), 1)
+        XCTAssertEqual(try alpha(cropped, x: cropped.width / 2, y: cropped.height / 2), 1)
     }
 
     @MainActor

@@ -1,5 +1,26 @@
 import AppKit
 
+struct RecordingTimer {
+    private var started: ContinuousClock.Instant?
+    private var elapsed: Duration = .zero
+    var isPaused: Bool { started == nil }
+
+    init(start: ContinuousClock.Instant) { started = start }
+
+    mutating func togglePause(at now: ContinuousClock.Instant) {
+        if let started {
+            elapsed += started.duration(to: now)
+            self.started = nil
+        } else { started = now }
+    }
+
+    func label(at now: ContinuousClock.Instant) -> String {
+        let seconds = (elapsed + (started.map { $0.duration(to: now) } ?? .zero)).components.seconds
+        return String(format: "%02lld:%02lld", seconds / 60, seconds % 60)
+    }
+}
+
+
 @MainActor
 final class RecordingDimming {
     private var panels: [NSPanel] = []

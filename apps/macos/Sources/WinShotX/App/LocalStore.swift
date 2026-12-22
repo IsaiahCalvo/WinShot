@@ -274,6 +274,35 @@ struct LocalStore {
 
     private var historyFolder: URL { directory.appendingPathComponent("History", isDirectory: true) }
 
+    func logError(_ error: Error) {
+        // Keep only error codes. Descriptions can include local paths or captured text.
+        let failure = error as NSError
+        let code = switch failure.domain {
+        case NSCocoaErrorDomain: "file"
+        case NSOSStatusErrorDomain: "os"
+        case NSPOSIXErrorDomain: "posix"
+        default: "app"
+        }
+        let folder = directory.appendingPathComponent("Logs", isDirectory: true)
+        let url = folder.appendingPathComponent("errors.log")
+        let manager = FileManager.default
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+            let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            if (size ?? 64 * 1024) >= 64 * 1024 {
+                try Data().write(to: url, options: .atomic)
+                try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("\(Date().formatted(.iso8601)) \(code) \(failure.code)\n".utf8))
+        } catch {
+            // Diagnostics must never prevent reporting the original error.
+        }
+    }
+
     func load<T: Decodable>(_ name: String, fallback: T) -> T {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
               let loaded = try? JSONDecoder().decode(T.self, from: data) else { return fallback }

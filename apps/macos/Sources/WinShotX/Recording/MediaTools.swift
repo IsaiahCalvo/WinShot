@@ -326,7 +326,6 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         window.title = gif ? "WinShot X — GIF Editor" : "WinShot X — Video Trimmer"
         window.contentMinSize = CGSize(width: 620, height: 480)
         window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
         window.backgroundColor = ShippedChrome.color(0xFF212121)
         window.appearance = NSAppearance(named: .darkAqua)
         let stage = ShippedChrome.surface(ShippedChrome.color(0xFF171717), radius: 6)
@@ -349,6 +348,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         }
         view.translatesAutoresizingMaskIntoConstraints = false
         view.setContentHuggingPriority(.init(1), for: .vertical)
+        view.setContentCompressionResistancePriority(.init(1), for: .vertical)
         stage.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
