@@ -4,6 +4,34 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 18
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
+| Dell XPS, native Windows | 253/380 contract checks, including 253/350 desktop checks, up 12 from Round 17: PIN-002, OCR-001, OCR-009, CAP-002, CAP-008, CAP-009, CAP-010, CAP-014, CAP-021, SET-010, OS-002, and OS-021. Standalone and Rust-linked builds pass 214/214 and 265/265 self-tests with zero compiler warnings. |
+| Mac mini M4, native macOS | 301/380 contract checks, including 301/350 desktop checks, up 14 from Round 17: CAP-001, CAP-002, CAP-004, CAP-009, CAP-010, CAP-012, CFG-026, CLR-001, OCR-009, OS-012, OS-017, REC-007, SCR-011, and SCR-014. Two macOS 26.3 scrolling capture bugs are fixed: capture refused to start, then read blank frames. |
+
+The Dell end-to-end run records 79 passes, one Windows Share failure, and one cross-monitor check blocked by the single display. On the M4, debug and release each execute 359 XCTests: 326 pass, 32 skip, and one fails. The failing test times the Quick Access slide-out at 0.57 to 0.66 seconds against a 0.57-second limit, and it also fails on the unchanged starting commit `d6bac80a`. All 12 new live tests pass. The installed computer-use run blocks all 65 cases because the console belongs to user 501 and the runner is user 502. [Dell desktop audit](../evals/windows-computer-use/round18-desktop-audit.md) · [Dell end-to-end results](../evals/windows-computer-use/round18-windows-e2e-results.json) · [M4 computer-use results](../evals/macos-computer-use/round18-m4.json)
+
+[Dell measurements](../evals/candidates/windows-native-wave4.json)
+
+| Dell measurement | Standalone, Round 17 → 18 | Rust-linked, Round 17 → 18 |
+| --- | ---: | ---: |
+| Launch readiness, median / p95 (ms) | 213.17 / 660.68 → 190.62 / 205.27 | 261.13 / 690.13 → 185.58 / 209.34 |
+| 4K60 encode throughput (fps) | 58.546 → 75.082 | 38.606 → 78.895 |
+| Encode CPU, percent of one core | 20.583% → 18.575% | 14.578% → 28.764% |
+| Idle private memory (bytes) | 6,557,696 → 6,623,232 | 6,590,464 → 6,606,848 |
+| Idle CPU | 0% | 0% |
+| Dropped frames | 0 | 0 |
+| Executable size (bytes) | 1,383,424 → 1,519,104 | 2,095,104 → 2,226,688 |
+
+Executable size and idle private memory grow. Most of the size growth is already in the starting commit, whose Rust-linked build is 2,221,056 bytes; this round adds 5,632 bytes to it. Encode speed varies from about 57 to 86 fps between runs of the same recorder code, so the change from Round 17 reflects machine load more than the code.
+
+The M4 ad hoc signed diagnostic bundle is 2,927,081 logical bytes, 2,940,928 allocated bytes, and has a 110,304-byte executable. Idle footprint is 10.49 MiB at 0% CPU after 60 seconds. Compared with Round 17, the bundle grows by 116,594 logical bytes and idle memory rises. That growth is already in `d6bac80a`; this round adds 32 logical bytes. The scorecard keeps the earlier accepted M4 matched measurements. [M4 conformance results](../evals/candidates/macos-rust-linked.json) · [M4 resource results](../evals/candidates/macos-m4-matched.json)
+
+Against the Round 17 commit, the hill-climb tracker's checks report zero regressions, 40 gains, and zero missing comparisons: 26 new passing features and 14 new Windows measurements. The tracker counts per-round Windows measurements as new entries, so it does not flag the size and memory growth above. Against the accepted checkpoints, the full tracker reports zero regressions, 984 gains, and 29 missing or incomparable measurements. The checkpoint gate remains blocked.
+
 ### Round 17
 
 | Build | Verified result |

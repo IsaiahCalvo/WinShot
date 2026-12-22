@@ -12,8 +12,8 @@
 | Platform | Passed | Required | Status |
 | --- | ---: | ---: | --- |
 | rust | 102 | 102 | pass |
-| windows | 241 | 380 | blocked |
-| macos | 287 | 380 | blocked |
+| windows | 253 | 380 | blocked |
+| macos | 301 | 380 | blocked |
 
 ## Six-competitor comparison
 
@@ -247,9 +247,11 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Exe bytes linked round15 | 1.917 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Exe bytes linked round16 | 1.975 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Exe bytes linked round17 | 1.998 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Exe bytes linked round18 | 2.124 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Exe bytes standalone round15 | 1.235 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Exe bytes standalone round16 | 1.297 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Exe bytes standalone round17 | 1.319 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Exe bytes standalone round18 | 1.449 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round10 | 1.609 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round11 | 1.670 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round12 | 1.805 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -297,6 +299,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k dropped frames linked round15 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round16 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round17 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k dropped frames linked round18 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round9 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames round8 | 0 frames | - | - | - | - | - | - | - | - | 0 frames | - | - | - |
 | H264 aac 4k dropped frames standalone round10 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -307,6 +310,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k dropped frames standalone round15 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames standalone round16 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames standalone round17 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k dropped frames standalone round18 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round10 | 72.353 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round11 | 73.758 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round12 | 90.508 fps | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -315,6 +319,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k fps linked round15 | 77.316 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round16 | 75.041 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round17 | 38.606 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps linked round18 | 78.895 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round9 | 78.424 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps round7 | 72.436 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps round8 | 75.46 fps | - | - | - | - | - | - | - | - | 75.46 fps | - | - | - |
@@ -328,6 +333,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k fps standalone round15 | 74.029 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round16 | 76.046 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round17 | 58.546 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps standalone round18 | 75.082 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round9 | 79.108 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps track a round7 | 75.292 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 compositor drops | - | - | - | - | 0 frames | - | - | - | - | - | - | - | - |
@@ -343,6 +349,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Idle cpu linked round15 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round16 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round17 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle cpu linked round18 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round9 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu rust linked | - | - | - | - | - | - | - | - | - | 0% of one core | - | - | - |
 | Idle cpu rust linked round8 | 0% of one core | - | - | - | - | - | - | - | - | 0% of one core | - | - | - |
@@ -354,14 +361,17 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Idle cpu standalone round15 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round16 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round17 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle cpu standalone round18 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round9 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle footprint 60s | - | - | - | - | - | 11.454 MiB | - | - | - | - | - | - | - |
 | Idle private bytes linked round15 | 6.262 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private bytes linked round16 | 6.266 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private bytes linked round17 | 6.285 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle private bytes linked round18 | 6.301 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private bytes standalone round15 | 6.270 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private bytes standalone round16 | 6.246 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private bytes standalone round17 | 6.254 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle private bytes standalone round18 | 6.316 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round10 | 6.156 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round11 | 6.117 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round12 | 6.152 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -496,6 +506,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test passed linked round15 | 258 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round16 | 261 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round17 | 261 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed linked round18 | 265 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round9 | 163 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
@@ -511,6 +522,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test passed standalone round15 | 207 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round16 | 210 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round17 | 210 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed standalone round18 | 214 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round9 | 112 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed track a round7 | 78 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total | 20 checks | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -522,6 +534,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test total linked round15 | 258 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round16 | 261 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round17 | 261 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total linked round18 | 265 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round9 | 163 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
@@ -537,6 +550,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test total standalone round15 | 207 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round16 | 210 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round17 | 210 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total standalone round18 | 214 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round9 | 112 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total track a round7 | 78 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Shared fixtures passed | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - | 86 fixtures | - | - |
