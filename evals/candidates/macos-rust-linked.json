@@ -1614,6 +1614,11 @@
       "eval_type": "live-os-harness",
       "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testDesktopIconCoverTogglesAndRestoresOwnedWindows. The real AppKit menu ordered and removed nonactivating, click-through wallpaper cover panels above the desktop-icon layer. Shutdown removed the panels and the Finder PID stayed the same."
     },
+    "OS-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 16, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppShowsWelcomeOnceAndDisplaysAbout. Launch Services started the ad-hoc app with a fresh isolated profile. Accessibility read the real welcome alert and pressed Open Settings and About. About displayed WinShot X, Kal Voe, the bundle version and the third-party notices link. After quit and relaunch, Settings opened without a welcome alert and the original marker persisted."
+    },
     "REC-008": {
       "status": "pass",
       "eval_type": "live-os-harness",
@@ -2340,5 +2345,141 @@
       "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
       "The accepted matched capture observations are historical. This run measured package size and idle resources only."
     ]
+  },
+  "round16_m4_conformance": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "e91633509b06c744929352c130787ec79aabc6e8",
+    "tested_commit": "26c85649f06ecae9def204dc5b69df40fee87603",
+    "old_pass_count": 285,
+    "new_pass_count": 286,
+    "required": 380,
+    "desktop_required": 350,
+    "promoted": [
+      "OS-018"
+    ],
+    "test_results": {
+      "swift_debug": {
+        "executed": 332,
+        "passed": 316,
+        "skipped": 16,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_warnings": 0,
+        "skipped_tests": [
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testMatchedLiveCapturePNG",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testLiveScreenScroll"
+        ]
+      },
+      "swift_release": {
+        "executed": 332,
+        "passed": 316,
+        "skipped": 16,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_warnings": 0,
+        "skipped_tests": [
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testMatchedLiveCapturePNG",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testLiveScreenScroll"
+        ]
+      },
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      }
+    },
+    "test_source_note": "The Swift suites include the Pending directory assertion fix committed with this report. The app source is identical to tested_commit.",
+    "visual_checks": {
+      "scale": 2,
+      "passed_per_configuration": 7,
+      "tests": [
+        "testQuickAccessThumbnailRendersFixturePixelsAtTwoX",
+        "testScrollingHUDWrapsRecoveryTextAndRendersControlsAtTwoX",
+        "testSelectorCrosshairModesRenderAtOneOneAndAHalfAndTwoX",
+        "testSelectorGuideAndReadoutRenderInsideLowerRightEdgeAtTwoX",
+        "testSelectorLoupeAtBottomRightRendersSampleGridAndClippingAtTwoX",
+        "testScreenColorPreviewAtTwoXMatchesCenterAndNeighborPixels",
+        "testRecordingModeAreaAndActiveControlsRenderAtTwoX"
+      ]
+    },
+    "computer_use": {
+      "report": "evals/macos-computer-use/round16-m4.json",
+      "counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "BLOCKED": 65
+      },
+      "preflight": {
+        "accessibility": true,
+        "blockers": [
+          "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+        ],
+        "canPostEvents": true,
+        "consoleReady": false,
+        "consoleUID": 501,
+        "loginDone": true,
+        "runnerUID": 502,
+        "screenRecording": true,
+        "sessionOnConsole": false
+      }
+    },
+    "resource_evidence": "evals/candidates/macos-m4-matched.json#/round_16_verification",
+    "open_checks": {
+      "QAC-017": "The 2× AppKit thumbnail test verified fixture pixels. A native image or media drag into a separate drop receiver remains unverified.",
+      "CFG-080": "Native drop with both persisted close-after-dragging settings remains unverified.",
+      "CFG-096": "Pin visibility command and panels have AppKit coverage. Physical binding, conflict, restart, and unbind dispatch remain unverified.",
+      "CFG-097": "Close-all-pins command and panels have AppKit coverage. Physical binding, conflict, restart, and unbind dispatch remain unverified.",
+      "CAP-001": "Native selector fixture crop and 2× overlay checks passed. Global HID drag and saved desktop pixel comparison remain unverified.",
+      "CAP-012": "Frozen and refreshed fixture frames produced the expected selection. The live desktop mutation and saved pixel readback remain unverified.",
+      "CAP-019": "Live pointer hotspot and clipping need an unlocked console owned by the runner.",
+      "CFG-033": "The recording cursor test needs an unlocked console owned by the runner to verify encoded cursor pixels.",
+      "SCR-008": "The app requires the original window to cover the whole selection before and after each capture. Native nested-pane targeting and overlap by a second app, including floating windows, remain unverified.",
+      "SCR-009": "The 2× HUD test verified recovery text wrapping, layout and AppKit button actions. A complete live capture started, finished and cancelled from the panel remains unverified.",
+      "SCR-010": "Auto-scroll adapts after movement and increases the step on stationary frames before stopping. The slow and fast native pane matrix remains unverified.",
+      "SCR-011": "The Swift-to-Rust test verified stationary, lost, resumed and exact partial output on fixtures. Manual recovery in a live scroll session remains unverified.",
+      "SCR-014": "Scroll output calls the shared screenshot delivery path. Live scrolling output through each destination setting remains unverified.",
+      "OCR-009": "The blank and unavailable-language tests preserved the clipboard. Denied Screen Recording access through the OCR command remains unverified.",
+      "OS-012": "The isolated package passed project-file reuse, Settings and History dispatch, self-timer and exit. Full native URL and CLI dispatch remains unverified.",
+      "OS-016": "The recording and screenshot tests used an injected notification result and verified real in-app fallback and isolated pasteboard output. macOS system authorization, delivery and denial remain unverified.",
+      "OS-017": "Selected native shutter sound and the off setting passed. System audio exclusion is set in ScreenCaptureKit but has no encoded track readback here.",
+      "OS-021": "Packaged exit interrupted an active countdown and preserved history. An in-process Quick Access test removed owned temporary files. Exit during active capture or recording remains unverified."
+    }
   }
 }

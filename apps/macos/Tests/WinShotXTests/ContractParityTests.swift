@@ -551,9 +551,7 @@ extension ContractParityTests {
             try await task.value
             try await Task.sleep(for: .milliseconds(300))
             try await app.endRecord(discard: false, gif: false)
-            let files = try FileManager.default.contentsOfDirectory(at: recordingFolder, includingPropertiesForKeys: nil)
-            XCTAssertEqual(files.count, 1)
-            let file = try XCTUnwrap(files.first)
+            let file = try onlyPublishedRecording(in: recordingFolder)
             let track = try await AVURLAsset(url: file).loadTracks(withMediaType: .video).first
             let size = try await XCTUnwrap(track).load(.naturalSize)
             XCTAssertEqual(size, selected.applying(dimensions).size)
@@ -570,6 +568,19 @@ extension ContractParityTests {
         try roundTripToggle("Remember the last recording region", enabled: false, tab: "Recording", store: store)
         try await record(third, expectEmpty: true)
         XCTAssertEqual(store.load("settings.json", fallback: Settings()).previousRecordingRegion?.pixels, second.applying(dimensions))
+    }
+
+    private func onlyPublishedRecording(in directory: URL) throws -> URL {
+        let manager = FileManager.default
+        let pending = directory.appendingPathComponent("Pending", isDirectory: true)
+        XCTAssertTrue(try manager.contentsOfDirectory(at: pending, includingPropertiesForKeys: nil).isEmpty)
+        let entries = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        let published = entries.filter { $0.lastPathComponent != pending.lastPathComponent }
+        XCTAssertEqual(published.count, 1)
+        let file = try XCTUnwrap(published.first)
+        XCTAssertEqual(file.pathExtension, "mp4")
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile, true)
+        return file
     }
 
     @MainActor
@@ -4231,9 +4242,7 @@ extension ContractParityTests {
                 try await Task.sleep(for: .milliseconds(550))
                 try await app.endRecord(discard: false, gif: false)
                 let directory = store.directory.appendingPathComponent("Recordings")
-                let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                XCTAssertEqual(files.count, 1)
-                let file = try XCTUnwrap(files.first)
+                let file = try onlyPublishedRecording(in: directory)
                 defer { try? FileManager.default.removeItem(at: file) }
                 return try await AVAssetImageGenerator(asset: AVURLAsset(url: file)).image(at: .zero).image
             }
