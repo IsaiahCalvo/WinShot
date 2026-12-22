@@ -1653,6 +1653,76 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. A packaged app opened Settings and History with no account using an isolated per-user Library profile. The test verified the stored preference, exact history PNG bytes and the error log path, mode 0600 and omission of fixture payloads."
+    },
+    "CAP-001": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testRegionCommandReturnsExactlyTheDraggedPhysicalPixels. A 161x91 drag on each display returned exactly those pixels, including a 2-point red edge and green fill. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-002": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow. Among overlapping foreign windows the chosen one was delivered at its exact size, without the windows covering it. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-004": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testDisplayCommandCapturesOnlyTheChosenSecondaryDisplay. Choosing the second display returned its full size and marker and not the first display's marker. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-009": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testRegionSelfTimerCapturesTheScreenAtExpiry. A color changed during the 2-second countdown appears in the delivered region. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow. Window and region selectors highlighted the eligible window under the pointer across back, overlap, front and under-own-window positions. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-012": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testFrozenSelectorSuppliesTheFrameFromBeforeTheDesktopChanged. With freeze on, output kept the color from before a change made under the selector; with freeze off it took the new color. Setting persisted through Settings. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CFG-026": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18AudioTests.swift::testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter. The Record command ran twice after System audio was changed in Settings and reopened. Off: the MP4 has no audio track. On: one track whose only two bursts are another process's 1 kHz tone and shutter file; the app's three shutter plays during the take are absent."
+    },
+    "CLR-001": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testScreenEyedropperSamplesLivePixelsOnEveryDisplay. On both displays the picker returned a color painted after it opened. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "OCR-009": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testOCRCommandReportsBlankAndMissingLanguageAndKeepsTheClipboard; Mac mini M4, apps/macos/Tests/WinShotXTests/Round18PackagedTests.swift::testTextCaptureWithoutScreenAccessExplainsRecoveryAndKeepsTheClipboard. Blank, unavailable language and a real system denial (copy with an ungranted bundle id) gave three distinct messages and left the clipboard unchanged."
+    },
+    "OS-012": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18PackagedTests.swift::testPackagedAppRunsEveryCommandFromURLAndCommandLine and testSelectorCommandsFromURLAndCommandLineFormsReachDistinctActions. All 27 commands reached the packaged app by URL and by command-line flag; selector commands were also finished in process to their distinct results."
+    },
+    "OS-017": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4. ContractParityTests.swift::testShutterSettingsPlayChosenNativeSoundAndCanDisablePlayback (chosen sound plays; off is silent) and Round18AudioTests.swift::testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter. The Record command ran twice after System audio was changed in Settings and reopened. Off: the MP4 has no audio track. On: one track whose only two bursts are another process's 1 kHz tone and shutter file; the app's three shutter plays during the take are absent."
+    },
+    "REC-007": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18AudioTests.swift::testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter. The Record command ran twice after System audio was changed in Settings and reopened. Off: the MP4 has no audio track. On: one track whose only two bursts are another process's 1 kHz tone and shutter file; the app's three shutter plays during the take are absent."
+    },
+    "SCR-011": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices. A live window moved its own content: matched, lost overlap with Save Partial, resumed, lost again, then saved a partial whose checked rows all match the document. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "SCR-014": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices. The live scrolling result reached clipboard, saved file, History as scrolling, Quick Access and the editor. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
     }
   },
   "verification": {
@@ -2855,5 +2925,278 @@
       }
     },
     "publication_note": "The shared scorecard assertion still expects the Round 16 count of 286. The scorecard publisher will update it with the unified Round 17 scorecard."
+  },
+  "round18_m4_conformance": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "d6bac80",
+    "tested_commit": "e1795c9398f0886c77c8010172533977e38e6e97",
+    "old_pass_count": 287,
+    "new_pass_count": 301,
+    "required": 380,
+    "desktop_required": 350,
+    "promoted": [
+      "CAP-001",
+      "CAP-002",
+      "CAP-004",
+      "CAP-009",
+      "CAP-010",
+      "CAP-012",
+      "CFG-026",
+      "CLR-001",
+      "OCR-009",
+      "OS-012",
+      "OS-017",
+      "REC-007",
+      "SCR-011",
+      "SCR-014"
+    ],
+    "product_fixes": [
+      "Scrolling capture always refused to start: the Dock's click-through full-screen window counted as covering the target.",
+      "Scrolling capture then read blank frames: a display filter including one window moved it to the output's top-left. The window is now captured alone."
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "executed": 359,
+        "passed": 326,
+        "skipped": 32,
+        "failed_tests": 1,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "one timing test failed",
+        "failed": "MotionParityTests.testQuickAccessBothSidesSlideOutOnTheDisplayClock (exit measured 0.57-0.66 s against a 0.57 s bound). It failed the same way on unchanged d6bac80a (3 of 3 runs) and passed 4 of 4 isolated release runs earlier in the session; this round changes no motion code.",
+        "skipped_tests": [
+          "testDisplayCommandCapturesOnlyTheChosenSecondaryDisplay",
+          "testFrozenSelectorSuppliesTheFrameFromBeforeTheDesktopChanged",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testLiveScreenScroll",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices",
+          "testMatchedLiveCapturePNG",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testOCRCommandReportsBlankAndMissingLanguageAndKeepsTheClipboard",
+          "testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "testPackagedAppRunsEveryCommandFromURLAndCommandLine",
+          "testPackagedAppShowsWelcomeOnceAndDisplaysAbout",
+          "testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRegionCommandReturnsExactlyTheDraggedPhysicalPixels",
+          "testRegionSelfTimerCapturesTheScreenAtExpiry",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenEyedropperSamplesLivePixelsOnEveryDisplay",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSelectorCommandsFromURLAndCommandLineFormsReachDistinctActions",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testTextCaptureWithoutScreenAccessExplainsRecoveryAndKeepsTheClipboard",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow"
+        ]
+      },
+      "swift_release": {
+        "executed": 359,
+        "passed": 326,
+        "skipped": 32,
+        "failed_tests": 1,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "one timing test failed",
+        "failed": "MotionParityTests.testQuickAccessBothSidesSlideOutOnTheDisplayClock (exit measured 0.57-0.66 s against a 0.57 s bound). It failed the same way on unchanged d6bac80a (3 of 3 runs) and passed 4 of 4 isolated release runs earlier in the session; this round changes no motion code.",
+        "skipped_tests": [
+          "testDisplayCommandCapturesOnlyTheChosenSecondaryDisplay",
+          "testFrozenSelectorSuppliesTheFrameFromBeforeTheDesktopChanged",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testLiveScreenScroll",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices",
+          "testMatchedLiveCapturePNG",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testOCRCommandReportsBlankAndMissingLanguageAndKeepsTheClipboard",
+          "testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "testPackagedAppRunsEveryCommandFromURLAndCommandLine",
+          "testPackagedAppShowsWelcomeOnceAndDisplaysAbout",
+          "testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRegionCommandReturnsExactlyTheDraggedPhysicalPixels",
+          "testRegionSelfTimerCapturesTheScreenAtExpiry",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenEyedropperSamplesLivePixelsOnEveryDisplay",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSelectorCommandsFromURLAndCommandLineFormsReachDistinctActions",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testTextCaptureWithoutScreenAccessExplainsRecoveryAndKeepsTheClipboard",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow"
+        ]
+      },
+      "round18_live": {
+        "passed": 12,
+        "skipped": 0,
+        "failures": 0,
+        "note": "WINSHOT_TEST_OWN_WINDOW=1 and WINSHOT_TEST_LAUNCH_BUNDLE; debug."
+      }
+    },
+    "visual_checks": {
+      "scale": 2,
+      "method": "Regenerated AppKit renders at 2 pixels per point and inspected light and dark contact sheets for contrast, clipping and overlap. Not a physical Retina display.",
+      "renders": [
+        {
+          "image": "dragging-selection.png",
+          "width": 1920,
+          "height": 1000,
+          "sha256": "69eeb7749ead602567d45ef83192c1076c04253a5a3df37978dd84494f947d4b"
+        },
+        {
+          "image": "notice-dark.png",
+          "width": 360,
+          "height": 84,
+          "sha256": "aec682ae959dff08442cef3ce50130a37a0f091c7bd2c9c266cf6523a22d3a03"
+        },
+        {
+          "image": "notice-light.png",
+          "width": 360,
+          "height": 84,
+          "sha256": "73f75321a922b95bb9f8a0e68ad45d42d8b38cc407b4dbeaf4ebeffd8b8acfc8"
+        },
+        {
+          "image": "pending-selection.png",
+          "width": 1920,
+          "height": 1000,
+          "sha256": "60bd5d8e776b3b89d749a2dd87c66cb3b05f0be20fc93b0e5b7868ef86de7cbc"
+        },
+        {
+          "image": "quick-access-180x320-dark.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "7e6eb946a6b9a6003f1187cb68d86075cd7770e80b564475afc029aa14c8e998"
+        },
+        {
+          "image": "quick-access-180x320-light.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "e0b5f0c749c84d17fb4ef4e877c907512eefc2e1a1daff025b0cab735a8673e4"
+        },
+        {
+          "image": "quick-access-320x180-dark.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "d844b69e3fe530fb79791880283dd48dc9dfd05e6d43ddb49be5381f3e286915"
+        },
+        {
+          "image": "quick-access-320x180-light.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "de30d311b88f563d1225bb2c22241c8744069cdc5fc160baae26fdc2b5193bc0"
+        },
+        {
+          "image": "quick-access-controls-180x320-dark.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "a7de2f94a64ce718955729fe73b0a293d2f25578bd8c94f8b5d15562889547d3"
+        },
+        {
+          "image": "quick-access-controls-180x320-light.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "1291c060d049044cca7075dee348796dc25fb1e03567c4d9f55634a608570a13"
+        },
+        {
+          "image": "quick-access-controls-320x180-dark.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "1f2b333f4d8ee3afde7f0d63d43385fd367d79aaf170c24a03b0f397bc43313b"
+        },
+        {
+          "image": "quick-access-controls-320x180-light.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "dae24c5fb5ad879ea232088a40092288f5ad58cfedd87eedf39e6122d680d9e5"
+        },
+        {
+          "image": "scroll-progress-dark.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "dd8ced60ae8585b2fa80f34186072f9579d99c4619d0d457230f980105af8549"
+        },
+        {
+          "image": "scroll-progress-light.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "dd8ced60ae8585b2fa80f34186072f9579d99c4619d0d457230f980105af8549"
+        },
+        {
+          "image": "scroll-recovery-dark.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "1f07f99d06a9753811a246c3409346664738abf85161e4e26a64a8cc22b3df25"
+        },
+        {
+          "image": "scroll-recovery-light.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "1f07f99d06a9753811a246c3409346664738abf85161e4e26a64a8cc22b3df25"
+        }
+      ]
+    },
+    "computer_use": {
+      "report": "evals/macos-computer-use/round18-m4.json",
+      "counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "BLOCKED": 65
+      },
+      "preflight": {
+        "accessibility": true,
+        "blockers": [
+          "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+        ],
+        "canPostEvents": true,
+        "consoleReady": false,
+        "consoleUID": 501,
+        "loginDone": true,
+        "runnerUID": 502,
+        "screenRecording": true,
+        "sessionOnConsole": false
+      }
+    },
+    "resource_evidence": "evals/candidates/macos-m4-matched.json#/round_18_verification",
+    "open_checks": {
+      "SCR-008, SCR-009, SCR-010": "Auto-scroll posts input events, which were not sent from an off-console session.",
+      "CFG-096, CFG-097, OS-006": "Global shortcut dispatch needs the runner's own console.",
+      "CFG-080, QAC-017": "Needs a real drag into a receiving app.",
+      "CAP-026": "Sleep and display hot-plug were not exercised.",
+      "CAP-007": "The wallpaper lookup returns the default picture while an aerial wallpaper is shown.",
+      "OS-009": "No installed release copy; many diagnostic copies claim the scheme.",
+      "OS-016": "Notification permission grant and denial were not exercised."
+    },
+    "publication_note": "evals/test_hillclimb.py and the scorecards still expect Round 17 counts; the publisher updates them."
   }
 }
