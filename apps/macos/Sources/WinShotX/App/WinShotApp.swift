@@ -196,9 +196,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             item.image = template
         }
         if let shortcut = settings.shortcuts[command] {
-            let keyNames: [UInt32: String] = [18: "1", 19: "2", 20: "3", 21: "4", 23: "5",
-                                              22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 8: "c"]
-            if let key = keyNames[shortcut.key] {
+            if let key = shortcut.menuKeyEquivalent {
                 item.keyEquivalent = key
                 var mask: NSEvent.ModifierFlags = []
                 if shortcut.modifiers & UInt32(cmdKey) != 0 { mask.insert(.command) }
@@ -318,6 +316,46 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
     }
 
+    private func finishHintSession(_ selection: Selection) {
+        if case .cancelled = selection { return }
+        var selector = settings.selector ?? .standard
+        let count = max(0, selector.hintSessions ?? 0)
+        guard count < 5 else { return }
+        selector.hintSessions = count + 1
+        settings.selector = selector
+        persist()
+    }
+
+    private func deliverWindow(_ id: CGWindowID, in content: SCShareableContent, displays: [FrozenDisplay],
+                               background: Bool, cursor: Bool, actions: Set<AfterCapture>,
+                               foreground: CaptureForeground) async throws {
+        guard let window = content.windows.first(where: { $0.windowID == id }) else {
+            throw WinShotError.message("The selected window is no longer available.")
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let scale = CGFloat(filter.pointPixelScale)
+        let backdrop = settings.trimWindowShadow == false ? displays.lazy.compactMap { display -> CGImage? in
+            let bounds = CGDisplayBounds(display.id)
+            guard bounds.contains(window.frame) else { return nil }
+            let local = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            let pixels = CaptureRegion.pixels(from: local, view: bounds.size, image: display.size)
+            return display.image.cropping(to: pixels)
+        }.first : nil
+        var image = try await windowScreenshot(filter, cursor: cursor, backdrop: backdrop)
+        if background {
+            let screen = NSScreen.screens.max { a, b in
+                func covered(_ screen: NSScreen) -> CGFloat {
+                    guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return 0 }
+                    return overlap(CGDisplayBounds(id.uint32Value), window.frame)
+                }
+                return covered(a) < covered(b)
+            }
+            let backgroundURL = screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
+            image = try settings.windowCaptureAppearance.render(image, scale: scale, wallpaperURL: backgroundURL)
+        }
+        try deliverScreenshot(image, scale: scale, actions: actions, foreground: foreground)
+    }
+
     private func showSettings(about: Bool = false, checkForUpdates: Bool = false) {
         let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
             self?.applySettings(value) ?? []
@@ -335,10 +373,19 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         current.recentColors = settings.recentColors
         let shortcutsChanged = current.shortcuts != settings.shortcuts
         let levelChanged = current.editorAlwaysOnTop != settings.editorAlwaysOnTop
+        let snapsChanged = current.editorSnapping != settings.editorSnapping
+        let dockChanged = current.editorDockLeft != settings.editorDockLeft
+        if let hintSessions = settings.selector?.hintSessions {
+            current.selector?.hintSessions = hintSessions
+        }
         settings = current
         if levelChanged {
             let level: NSWindow.Level = current.editorAlwaysOnTop == true ? .floating : .normal
             for editor in windows where editor is AnnotationEditor { editor.window?.level = level }
+        }
+        for case let editor as AnnotationEditor in windows {
+            if snapsChanged { editor.canvas.snaps = current.editorSnapping ?? true }
+            if dockChanged { editor.setDockLeft(current.editorDockLeft ?? true) }
         }
         startup.setMenuBarVisible?(current.showMenuBar ?? true)
         menuNeedsItems = true
@@ -397,33 +444,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             let displays = try await ScreenCapture.freeze(content, hideIcons: hideIcons)
             let picked = await FrozenOverlay().pick(displays, windows: windows, windowOnly: true,
                                                    preferences: settings.selector ?? .standard)
+            finishHintSession(picked)
             try Task.checkCancellation()
             if case .window(let id) = picked {
-                guard let window = content.windows.first(where: { $0.windowID == id }) else {
-                    throw WinShotError.message("The selected window is no longer available.")
-                }
-                let filter = SCContentFilter(desktopIndependentWindow: window)
-                let scale = CGFloat(filter.pointPixelScale)
-                let backdrop = settings.trimWindowShadow == false ? displays.lazy.compactMap { display -> CGImage? in
-                    let bounds = CGDisplayBounds(display.id)
-                    guard bounds.contains(window.frame) else { return nil }
-                    let local = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-                    let pixels = CaptureRegion.pixels(from: local, view: bounds.size, image: display.size)
-                    return display.image.cropping(to: pixels)
-                }.first : nil
-                var image = try await windowScreenshot(filter, cursor: cursor, backdrop: backdrop)
-                if command == .windowBackground {
-                    let screen = NSScreen.screens.max { a, b in
-                        func covered(_ screen: NSScreen) -> CGFloat {
-                            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return 0 }
-                            return overlap(CGDisplayBounds(id.uint32Value), window.frame)
-                        }
-                        return covered(a) < covered(b)
-                    }
-                    let backgroundURL = screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
-                    image = try settings.windowCaptureAppearance.render(image, scale: scale, wallpaperURL: backgroundURL)
-                }
-                try deliverScreenshot(image, scale: scale, actions: actions, foreground: foreground)
+                try await deliverWindow(id, in: content, displays: displays, background: command == .windowBackground,
+                                        cursor: cursor, actions: actions, foreground: foreground)
             }
         case .display, .recordDisplay:
             let display = try await ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
@@ -494,6 +519,13 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                                previousRegion: isRecording ? settings.previousRecordingRegion : settings.previousRegion,
                                                restoreRegion: isRecording && settings.rememberRecordingSelection == true,
                                                command: command, refresh: refresh)
+            if command != .color, command != .allInOne { finishHintSession(selection) }
+            if case .window(let id) = selection {
+                try Task.checkCancellation()
+                try await deliverWindow(id, in: content, displays: displays, background: false,
+                                        cursor: cursor, actions: actions, foreground: foreground)
+                return
+            }
             displays.removeAll()
             try Task.checkCancellation()
             switch selection {
@@ -1299,9 +1331,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         if settings.editorAlwaysOnTop == true { window.level = .floating }
         let editor = AnnotationEditor(project: project, url: url, window: window, profile: profile,
                                       inverseArrow: settings.inverseArrow ?? false, smoothPencil: settings.smoothPencil ?? true,
+                                      snaps: settings.editorSnapping ?? true, dockLeft: settings.editorDockLeft,
+                                      zoomMode: settings.editorZoomMode ?? .fit,
                                       saveFolder: settings.saveFolder, clipboard: pasteboard,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         editor.applyToCard = applyToCard
+        editor.dockSideChanged = { [weak self] left in
+            self?.settings.editorDockLeft = left
+            self?.persist()
+        }
         window.onClose = onClose
         editor.captureRegion = { [weak self, weak editor] receive in
             guard let self, let editor, let window = editor.window else { return }

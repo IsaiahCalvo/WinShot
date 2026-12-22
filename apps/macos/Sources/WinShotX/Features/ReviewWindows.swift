@@ -378,7 +378,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let screens = displayFrames()
         let frame = preferences.followPointerDisplay == false ? screens.fixed : screens.active
         let onTimeout: () -> Void
-        switch preferences.timeoutAction ?? .close {
+        switch preferences.timeoutAction ?? .save {
         case .close: onTimeout = {}
         case .save: onTimeout = saveImage
         case .copy: onTimeout = copyImage

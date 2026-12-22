@@ -392,8 +392,8 @@ final class MacParityUITests: XCTestCase {
         }
         let loupe = try pixels()
         try check(loupe, atX: 368, y: 424, color: center)
-        try check(loupe, atX: 352, y: 424, color: left)
-        try check(loupe, atX: 368, y: 408, color: above)
+        try check(loupe, atX: 352, y: 419, color: left)
+        try check(loupe, atX: 363, y: 408, color: above)
         try press("\r", flags: [], on: picker, code: 36)
         XCTAssertEqual(selection, center)
 
@@ -479,11 +479,12 @@ final class MacParityUITests: XCTestCase {
         view.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 400, y: 360), in: view))
         let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view)))
         XCTAssertEqual([bitmap.width, bitmap.height], [800, 720])
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 680, y: 488), marker)
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 664, y: 488), neighbor)
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 696, y: 488), ScreenColor(red: 0, green: 0, blue: 0))
-        XCTAssertGreaterThan(try XCTUnwrap(ScreenColor.sample(bitmap, x: 704, y: 488)).red, 20, "Grid line over clipped tile")
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 555, y: 488), source, "Loupe moves inboard")
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 743, y: 599), marker)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 728, y: 595), neighbor)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 490, y: 488), source, "Loupe flips left of the cursor")
+        let grid = try XCTUnwrap(ScreenColor.sample(bitmap, x: 592, y: 444))
+        XCTAssertLessThan(grid.red, source.red, "The grid is visible over the clamped sample")
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 580, y: 444), source)
         try press("\r", flags: [], on: view, code: 36)
         XCTAssertEqual(picked, marker)
     }
@@ -512,13 +513,13 @@ final class MacParityUITests: XCTestCase {
         let inside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 720, y: 664))
         let outside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 645, y: 664))
         XCTAssertGreaterThan(Int(inside.red) - Int(outside.red), 55)
-        XCTAssertGreaterThan(try XCTUnwrap(ScreenColor.sample(bitmap, x: 660, y: 650)).red, 220)
-        let hits = stride(from: 574, to: 629, by: 2).flatMap { y in
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 660, y: 650)?.hex, "#0A84FF")
+        let hits = stride(from: 552, to: 629, by: 2).flatMap { y in
             stride(from: 440, to: 800, by: 2).compactMap { x in ScreenColor.sample(bitmap, x: x, y: y)?.red }
         }
         XCTAssertGreaterThan(hits.count(where: { $0 > 224 }), 100, "Bright readout above the selection")
         XCTAssertGreaterThan(hits.count(where: { $0 < 35 }), 500, "Dark label backing")
-        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 440, y: 574, width: 360, height: 55)))
+        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 440, y: 552, width: 360, height: 76)))
         let text = try TextRecognition.words(label).flatMap { $0.map(\.text) }.joined(separator: " ")
         XCTAssertTrue(text.contains("120") && text.contains("72"), text)
         try press("\r", flags: [], on: view, code: 36)

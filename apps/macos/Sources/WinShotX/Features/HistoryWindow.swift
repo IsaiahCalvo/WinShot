@@ -98,7 +98,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let select = ChromeButton("Select", glyph: "SelectBox", width: 82) { [weak self] in self?.toggleSelectMode() }
         select.makePrimary()
         selectionButton = select
-        let sort = NSPopUpButton()
+        let sort = ChromePopup()
         sort.addItems(withTitles: ["Date", "File type"])
         sort.target = self
         sort.action = #selector(sortBy(_:))
@@ -113,7 +113,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let refresh = ChromeButton("Refresh", glyph: "Refresh", width: 90) { [weak self] in self?.reload() }
         sort.controlSize = .small
         let sortLabel = ShippedChrome.label("Sort by:", size: 12, color: ShippedChrome.muted)
-        let style = NSPopUpButton()
+        let style = ChromePopup()
         style.addItems(withTitles: ["Grid", "List"])
         style.selectItem(at: list ? 1 : 0)
         style.setAccessibilityLabel("History layout")

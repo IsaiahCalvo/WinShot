@@ -42,8 +42,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private static let toolbarHeight: CGFloat = 44
     private static let footerHeight: CGFloat = 42
     private static let railWidth: CGFloat = 48
-    private var hasToolbar = false
-    private let canvas: EditorCanvas
+    private(set) var hasToolbar = false
+    private(set) weak var zoomReadout: NSTextField?
+    private var viewportSize: CGSize = .zero
+    let canvas: EditorCanvas
     private lazy var groupStrip = NSStackView()
     private var toolButtons: [EditorTool: ChromeButton] = [:]
     private var groupButtons: [ChromeButton] = []
@@ -63,11 +65,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private weak var footer: NSView?
     private let preferences: UserDefaults
     private let clipboard: NSPasteboard
+    private var dockLeft: Bool
     private var projectURL: URL?
     private let saveFolder: URL?
     private let report: (Error) -> Void
     var captureRegion: ((@escaping (CGImage, Bool) throws -> Void) -> Void)?
     var applyToCard: ((CGImage) -> Void)?
+    var dockSideChanged: ((Bool) -> Void)?
 
     final class EditorWindow: MotionWindow {
         let scroller = NSScrollView()
@@ -120,34 +124,40 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     init(project: Project, url: URL? = nil, window: EditorWindow, profile: EditorProfile? = nil,
-         inverseArrow: Bool = false, smoothPencil: Bool = true, saveFolder: URL? = nil, preferences: UserDefaults = .standard, clipboard: NSPasteboard = .general,
+         inverseArrow: Bool = false, smoothPencil: Bool = true, snaps: Bool = true,
+         dockLeft: Bool? = nil, zoomMode: EditorCanvas.ZoomMode = .fit, saveFolder: URL? = nil, preferences: UserDefaults = .standard, clipboard: NSPasteboard = .general,
          pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
         canvas = EditorCanvas(project: project, inverseArrow: inverseArrow, smoothPencil: smoothPencil)
         projectURL = url
         self.saveFolder = saveFolder
         self.preferences = preferences
+        self.dockLeft = dockLeft ?? preferences.object(forKey: "editorDockLeft") as? Bool ?? true
         self.clipboard = clipboard
         canvas.clipboard = clipboard
         self.report = report
         super.init(window: window)
         self.pin = pin
+        canvas.snaps = snaps
         canvas.refresh()
         window.scroller.documentView = canvas
         window.initialFirstResponder = canvas
         canvas.showShortcuts = { [weak self] in self?.shortcuts() }
         profile?.mark("canvas_ready")
-        canvas.firstDraw = { [weak self] in
+        profile?.mark("toolbar_begin")
+        installToolbar()
+        profile?.mark("toolbar_end")
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.scroller.tile()
+        viewportSize = window.scroller.contentView.bounds.size
+        canvas.fitZoom(mode: zoomMode == .manual ? .fit : zoomMode)
+        canvas.firstDraw = {
             profile?.mark("image_drawn")
             if let profile {
-                DispatchQueue.main.async { profile.mark("display_turn_end") }
-            }
-            // Leave the first display pass free of toolbar and inspector construction.
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(17)) {
-                defer { profile?.finish() }
-                profile?.mark("toolbar_begin")
-                self?.installToolbar()
-                profile?.mark("toolbar_end")
+                DispatchQueue.main.async {
+                    profile.mark("display_turn_end")
+                    profile.finish()
+                }
             }
         }
     }
@@ -311,6 +321,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         zoom.target = self
         zoom.action = #selector(changeZoom(_:))
         zoom.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        zoomReadout = zoom
         canvas.zoomChanged = { [weak zoom] in zoom?.stringValue = "\(Int(($0 * 100).rounded()))%" }
         let snap = glyph("Snapping", canvas.snaps ? "Snapping" : "SnappingOff") { [weak self] in self?.toggleSnap() }
         canvas.snappingChanged = { [weak snap] in snap?.glyph = $0 ? "Snapping" : "SnappingOff" }
@@ -372,9 +383,14 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         preferences.stringArray(forKey: "editorFavorites") ?? []
     }
 
+    func setDockLeft(_ left: Bool) {
+        dockLeft = left
+        placeRail()
+    }
+
     private func placeRail() {
         guard let rail, let footer, let window = window as? EditorWindow else { return }
-        let left = preferences.bool(forKey: "editorDockLeft")
+        let left = dockLeft
         let x = left ? Self.railWidth : 0
         let scroller = window.scroller
         scroller.frame.origin.x = x
@@ -488,7 +504,9 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         commands.addItem(PropertyMenuItem(title: "Move Tool Dock to Other Side") { [weak self] in
             guard let self else { return }
-            preferences.set(!preferences.bool(forKey: "editorDockLeft"), forKey: "editorDockLeft")
+            dockLeft.toggle()
+            preferences.set(dockLeft, forKey: "editorDockLeft")
+            dockSideChanged?(dockLeft)
             placeRail()
         })
         commands.addItem(withTitle: "Paste Image", action: #selector(addClipboardImage), keyEquivalent: "").target = self
@@ -645,7 +663,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         positionSelectionBar()
     }
 
-    @objc private func viewportChanged(_ note: Notification) { positionSelectionBar() }
+    @objc private func viewportChanged(_ note: Notification) {
+        if let clip = note.object as? NSClipView, clip.bounds.size != viewportSize {
+            viewportSize = clip.bounds.size
+            canvas.fitZoom(mode: canvas.zoomMode)
+        }
+        positionSelectionBar()
+    }
 
     private func positionSelectionBar() {
         guard let bar = selectionBar, let root = window?.contentView,

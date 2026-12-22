@@ -58,3 +58,18 @@ public func writeVisualProof(_ path: UnsafePointer<CChar>) -> Int32 {
         }
     }
 }
+
+@_cdecl("winshot_import_windows_settings")
+public func importWindowsSettings(_ path: UnsafePointer<CChar>) -> Int32 {
+    do {
+        let store = LocalStore()
+        let current = store.load("settings.json", fallback: Settings())
+        let data = try Data(contentsOf: URL(fileURLWithPath: String(cString: path)))
+        let imported = try Settings.importingWindowsSnapshot(data: data, preservingSaveFolder: current.saveFolder)
+        try store.write(imported, as: "settings.json")
+        return 0
+    } catch {
+        FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+        return 1
+    }
+}

@@ -9,7 +9,7 @@ final class ReleaseCandidateTests: XCTestCase {
         let data = try JSONEncoder().encode(original)
         let decoded = try JSONDecoder().decode(Settings.self, from: data)
         XCTAssertNil(decoded.quickAccess)
-        XCTAssertNil(decoded.filenameTemplate)
+        XCTAssertEqual(decoded.filenameTemplate, CaptureFilename.defaultTemplate)
         XCTAssertNil(decoded.recording)
         XCTAssertEqual(decoded.after, original.after)
         XCTAssertEqual(decoded.shortcuts, original.shortcuts)

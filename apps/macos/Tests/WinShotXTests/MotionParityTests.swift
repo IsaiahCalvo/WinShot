@@ -181,8 +181,13 @@ final class MotionParityTests: XCTestCase {
                 try await until { !panel.isVisible }
             }
             let oldest = try showCard(in: access, corner: .bottomRight)
-            for _ in 0..<5 { _ = try showCard(in: access, corner: .bottomRight) }
-            try await until { oldest.alphaValue < 0.9 && oldest.isVisible }
+            try await until { oldest.isVisible && oldest.alphaValue == 1 }
+            for _ in 0..<4 { _ = try showCard(in: access, corner: .bottomRight) }
+            try await until { WinShotMotion.Tween.activeCount == 0 }
+            let origin = oldest.frame.origin
+            _ = try showCard(in: access, corner: .bottomRight)
+            XCTAssertTrue(oldest.isVisible)
+            try await until { oldest.frame.origin.x > origin.x && oldest.alphaValue < 0.9 && oldest.isVisible }
             try await until { !oldest.isVisible }
             let remaining = NSApp.windows.filter { $0.title == "Quick Access" && $0.isVisible }
             access.dismiss()
@@ -191,10 +196,10 @@ final class MotionParityTests: XCTestCase {
 
             var preferences = QuickAccessPreferences.standard
             preferences.timeout = 1
+            preferences.corner = NSEvent.mouseLocation.x < (NSScreen.main?.frame.midX ?? 0) ? .bottomRight : .bottomLeft
             access.show(try image(), preferences: preferences, copy: {}, save: {}, edit: {}, pin: {}, text: {})
             let timed = try XCTUnwrap(access.panel)
-            try await Task.sleep(for: .milliseconds(950))
-            try await until { timed.alphaValue < 0.9 && timed.isVisible }
+            try await until(timeout: .seconds(2)) { timed.alphaValue < 0.9 && timed.isVisible }
             try await until { !timed.isVisible }
         }
     }
@@ -446,8 +451,9 @@ final class MotionParityTests: XCTestCase {
     }
 
     @MainActor
-    private func until(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+    private func until(timeout: Duration = .seconds(1), _ condition: () -> Bool,
+                       file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Animation did not reach the expected state", file: file, line: line)

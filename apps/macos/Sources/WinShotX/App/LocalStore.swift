@@ -13,7 +13,7 @@ struct Settings: Codable {
     var recentColors: [ScreenColor] = []
     var previousRegion: CaptureRegion?
     var quickAccess: QuickAccessPreferences?
-    var filenameTemplate: String?
+    var filenameTemplate: String? = CaptureFilename.defaultTemplate
     var filenameCounter: Int32?
     var downscaleHiDPI: Bool?
     var askForFilename: Bool?
@@ -21,7 +21,7 @@ struct Settings: Codable {
     var screenshotBackgroundColor: String?
     var screenshotBackgroundShadow: Bool?
     var screenshotCursor: Bool?
-    var windowWallpaper: Bool?
+    var windowWallpaper: Bool? = true
     var windowPadding: Int?
     var windowCaptureAppearance: WindowCaptureAppearance {
         WindowCaptureAppearance(wallpaper: windowWallpaper ?? true, padding: windowPadding ?? 24)
@@ -31,23 +31,23 @@ struct Settings: Codable {
     var recording: RecordingOptions?
     var recordingAfter: Set<AfterCapture>?
     var checkForUpdates: Bool?
-    var playSounds: Bool?
-    var shutterSound: ShutterSound?
+    var playSounds: Bool? = false
+    var shutterSound: ShutterSound? = .default
     var showMenuBar: Bool?
     var hideDesktopIcons: Bool?
     var editorAlwaysOnTop: Bool?
     var inverseArrow: Bool?
-    var pinRoundedCorners: Bool?
-    var pinShadow: Bool?
-    var pinBorder: Bool?
-    var ocrJoinLines: Bool?
-    var ocrDetectLinks: Bool?
+    var pinRoundedCorners: Bool? = true
+    var pinShadow: Bool? = true
+    var pinBorder: Bool? = false
+    var ocrJoinLines: Bool? = false
+    var ocrDetectLinks: Bool? = true
     var showCopiedText: Bool?
     var historyRetentionDays: Int?
     var imageExportFormat: ImageExportFormat?
     var selector: SelectorPreferences?
     var ocrLanguage: String?
-    var smoothPencil: Bool?
+    var smoothPencil: Bool? = true
     var expandForAddedCapture: Bool?
     var gifFPS: Int32?
     var gifWidth: Int?
@@ -57,10 +57,14 @@ struct Settings: Codable {
     var showRecordingControls: Bool?
     var showRecordingTimer: Bool?
     var measureTolerance: Int?
-    var trimWindowShadow: Bool?
+    var trimWindowShadow: Bool? = true
     var notifyOCR: CaptureNotificationStyle?
     var notifyCopy: CaptureNotificationStyle?
     var notifySave: CaptureNotificationStyle?
+    var editorSnapping: Bool?
+    var editorDockLeft: Bool?
+    var editorZoomMode: EditorCanvas.ZoomMode?
+    var windowsSnapshotRemainder: Data?
 
     // Keep the persisted names in one table instead of generating an enum
     // string switch for every field in the release binary.
@@ -75,6 +79,8 @@ struct Settings: Codable {
         case gifFPS, gifWidth, gifPaletteSize, optimizeGIFs, recordingCountdown, showRecordingControls
         case showRecordingTimer, measureTolerance, trimWindowShadow, notifyOCR, notifyCopy, notifySave
 
+        case editorSnapping, editorDockLeft, editorZoomMode, windowsSnapshotRemainder
+
         static let names = [
             "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
             "recentColors", "previousRegion", "quickAccess", "filenameTemplate", "filenameCounter", "downscaleHiDPI",
@@ -85,6 +91,7 @@ struct Settings: Codable {
             "historyRetentionDays", "imageExportFormat", "selector", "ocrLanguage", "smoothPencil", "expandForAddedCapture",
             "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
             "showRecordingTimer", "measureTolerance", "trimWindowShadow", "notifyOCR", "notifyCopy", "notifySave",
+            "editorSnapping", "editorDockLeft", "editorZoomMode", "windowsSnapshotRemainder",
         ]
 
         var stringValue: String { Self.names[rawValue] }
@@ -96,7 +103,7 @@ struct Settings: Codable {
         }
     }
 
-    static let defaultRecordingActions: Set<AfterCapture> = [.edit]
+    static let defaultRecordingActions: Set<AfterCapture> = [.thumbnail]
 
     func filenameStem(date: Date, id: UUID, kind: String, foreground: CaptureForeground = .desktop,
                       timeZone: TimeZone = .current, counter: inout Int32) -> String {
@@ -166,7 +173,16 @@ enum ScreenshotBackground: String, Codable, CaseIterable {
 }
 
 enum CrosshairMode: String, Codable, CaseIterable {
-    case always = "Always", modifier = "With Control", never = "Never"
+    case always = "Always", command = "command", modifier = "With Control", never = "Never"
+
+    func shows(with flags: NSEvent.ModifierFlags) -> Bool {
+        switch self {
+        case .always: return true
+        case .command: return flags.contains(.command)
+        case .modifier: return flags.contains(.control)
+        case .never: return false
+        }
+    }
 }
 
 struct SelectorPreferences: Codable {
@@ -177,7 +193,10 @@ struct SelectorPreferences: Codable {
     var rememberAllInOne: Bool?
     var freezeScreen: Bool?
 
-    static let standard = Self()
+    var hintSessions: Int?
+
+    static let standard = Self(crosshair: .command, showCrosshair: true, showMagnifier: true,
+                               adjustSelection: false, rememberAllInOne: true, freezeScreen: true, hintSessions: 0)
 }
 
 enum ImageExportFormat: String, Codable, CaseIterable {
@@ -194,13 +213,20 @@ enum ImageExportFormat: String, Codable, CaseIterable {
 enum ShutterSound: String, Codable, CaseIterable {
     case `default` = "Default", classic = "Classic", subtle = "Subtle", silent = "Silent"
 
+    static let sounds: [Self: NSSound] = Dictionary(uniqueKeysWithValues: allCases.compactMap { sound in
+        guard let url = sound.resourceURL, let player = NSSound(contentsOf: url, byReference: false) else { return nil }
+        return (sound, player)
+    })
+
+    var resourceURL: URL? {
+        guard self != .silent else { return nil }
+        let name = "shutter-" + rawValue.lowercased()
+        if let bundled = Bundle.main.url(forResource: name, withExtension: "wav") { return bundled }
+        return Bundle.module.url(forResource: name, withExtension: "wav")
+    }
+
     func play() {
-        switch self {
-        case .default: NSSound(named: "Tink")?.play()
-        case .classic: NSSound(named: "Pop")?.play()
-        case .subtle: NSSound(named: "Morse")?.play()
-        case .silent: break
-        }
+        Self.sounds[self]?.play()
     }
 }
 
@@ -224,7 +250,7 @@ enum QuickAccessTimeoutAction: String, Codable, CaseIterable {
 
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
-    var timeout = 15
+    var timeout = 0
     var sizePercent: Int?
     var corner: ScreenCorner?
     var followPointerDisplay: Bool?
@@ -234,7 +260,8 @@ struct QuickAccessPreferences: Codable, Equatable {
 
     var placement: ScreenCorner { corner ?? (onLeft ? .bottomLeft : .bottomRight) }
 
-    static let standard = Self()
+    static let standard = Self(sizePercent: 50, corner: .bottomRight, followPointerDisplay: true,
+                               timeoutAction: .save, closeAfterDrag: true)
 }
 
 struct HistoryItem: Codable, Identifiable {

@@ -28,13 +28,15 @@ let package = Package(
         .target(
             name: "WinShotX",
             dependencies: ["WinShotCoreBridge", "WinShotLegacyArchive", startup],
+            resources: [.process("Sounds")],
             swiftSettings: [.unsafeFlags(["-Osize"], .when(configuration: .release))],
             linkerSettings: [.unsafeFlags([
                 "-Xlinker", "-dead_strip",
-                // The shell loads only these entry points from the feature library.
+                // The shell loads these entry points from the feature library.
                 "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_open_features",
                 "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_run_benchmark",
-                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_write_visual_proof"
+                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_write_visual_proof",
+                "-Xlinker", "-exported_symbol", "-Xlinker", "_winshot_import_windows_settings"
             ], .when(configuration: .release))]
         ),
         .testTarget(name: "WinShotXTests", dependencies: ["WinShotX", "WinShotCoreBridge", startup])

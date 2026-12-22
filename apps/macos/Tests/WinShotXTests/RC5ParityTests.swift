@@ -32,11 +32,11 @@ final class RC5ParityTests: XCTestCase {
         let recording = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Recording: Copy file to clipboard" })
         let screenshot = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Screenshot: Copy file to clipboard" })
         recording.performClick(nil)
-        XCTAssertEqual(latest.recordingAfter, [.copy, .edit])
+        XCTAssertEqual(latest.recordingAfter, [.copy, .thumbnail])
         XCTAssertTrue(latest.after.contains(.copy))
         screenshot.performClick(nil)
         XCTAssertEqual(latest.after, [.thumbnail])
-        XCTAssertEqual(latest.recordingAfter, [.copy, .edit])
+        XCTAssertEqual(latest.recordingAfter, [.copy, .thumbnail])
     }
 
     func testOlderSettingsDecodeWithoutNewFields() throws {
@@ -44,7 +44,7 @@ final class RC5ParityTests: XCTestCase {
         let data = try JSONEncoder().encode(old)
         let decoded = try JSONDecoder().decode(Settings.self, from: data)
         XCTAssertNil(decoded.recordingAfter)
-        XCTAssertEqual(Settings.defaultRecordingActions, [.edit])
+        XCTAssertEqual(Settings.defaultRecordingActions, [.thumbnail])
         XCTAssertEqual(decoded.after, old.after)
         XCTAssertEqual(decoded.saveFolder.path, old.saveFolder.path)
     }
