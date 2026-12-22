@@ -117,8 +117,13 @@ enum PostCapture : unsigned { PostCard=1, PostCopy=2, PostSave=4, PostEdit=8, Po
 struct CaptureCommand {
     Action action{};
     unsigned then{}, delay{};
+    RECT area{};
 };
-struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; std::vector<RECT> regions{}; };
+struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; std::vector<RECT> regions{}; HWND window{}, interrupted{}; };
+void ShowToast(PCWSTR message);
+void ShowCountdown(unsigned seconds,RECT area);
+void CloseFeedback();
+void DeleteOwnedTemporaries();
 UINT MonitorDpi(HMONITOR monitor,bool physical=false);
 void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end);
 struct MeasurementGuide { POINT start,end; std::wstring report; };

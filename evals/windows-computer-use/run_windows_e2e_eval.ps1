@@ -288,7 +288,7 @@ function Drop-CardFile([IntPtr]$Window,[string]$ExpectedPath) {
     $drag.GetAwaiter().GetResult()
     $received=@($dropProbe.Paths)
     Check ($received.Count -eq 1 -and $received[0]) "The receiver did not get one real shell file. DragEnter events: $($dropProbe.Entered)."
-    Check ($received[0] -eq $ExpectedPath) "The receiver got a different file: $($received[0])"
+    Check (!$ExpectedPath -or $received[0] -eq $ExpectedPath) "The receiver got a different file: $($received[0])"
     Check ([IO.File]::Exists($received[0])) 'The received file does not exist.'
     $received[0]
 }
@@ -442,6 +442,63 @@ function Dismiss-ShellSurface([IntPtr]$Window,[switch]$Share) {
         [WindowsInput]::Close($Window)
         Wait-Live { ![WindowsInput]::IsPresented($Window) } 'the system surface to close' | Out-Null
     }
+}
+function Wait-Notification([string]$Message,[string]$Name,[int]$Millis=8000) {
+    $toast=Wait-Live {
+        [WindowsInput]::Windows($hostProcess.Id,$prefix+'Toast',$Message) | Select-Object -First 1
+    } "the notification '$Message'" $Millis
+    Start-Sleep -Milliseconds 250
+    $bounds=[WindowsInput]::Bounds($toast,$false)
+    Check (![WindowsInput]::FindColor([Drawing.Rectangle]::new($bounds.X,($bounds.Y+[int]($bounds.Height/2)),3,3),0x0A84FF).IsEmpty) "The notification '$Message' exists but is not visible on screen."
+    Capture $Name $toast
+}
+function Close-Cards {
+    foreach ($card in @([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard',$null))) { Owned-Close $card }
+}
+function Wait-Card([IntPtr[]]$Before,[int]$Millis=9000) {
+    Wait-Live {
+        [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+            Where-Object { $_ -notin $Before } | Select-Object -First 1
+    } 'the Quick Access card' $Millis
+}
+function Card-Pixels([IntPtr]$Card) {
+    $file=New-CardFile $Card
+    Start-Sleep -Milliseconds 200
+    $stream=[IO.MemoryStream]::new([IO.File]::ReadAllBytes($file.FullName))
+    [Drawing.Bitmap]::new($stream)
+}
+function Near-Color([Drawing.Color]$Actual,[int]$R,[int]$G,[int]$B) {
+    [Math]::Abs($Actual.R-$R) -le 6 -and [Math]::Abs($Actual.G-$G) -le 6 -and [Math]::Abs($Actual.B-$B) -le 6
+}
+function Set-NativeKey([string]$Key,[string]$Value) {
+    $text=Get-Content -LiteralPath $nativeIni -Raw
+    if ($text -match "(?m)^$Key=") { $text=$text -replace "(?m)^$Key=[^\r\n]*","$Key=$Value" }
+    else { $text=$text.TrimEnd()+"`r`n$Key=$Value`r`n" }
+    Set-Content -LiteralPath $nativeIni -Value $text -Encoding Unicode -NoNewline
+}
+function Stop-Host {
+    Invoke-Action 'exit'
+    Check ($hostProcess.WaitForExit(6000)) 'The eval host did not exit.'
+}
+function Start-Host {
+    $script:hostProcess=Start-Native
+    Wait-Live { [WindowsInput]::ProcessId([WindowsInput]::NativeHost()) -eq $hostProcess.Id } 'the restarted eval host' 15000 | Out-Null
+}
+function Color-Panel([Drawing.Rectangle]$Screen,[Drawing.Color]$Color) {
+    $panel=[Windows.Forms.Panel]::new()
+    $panel.BackColor=$Color
+    $panel.SetBounds(($Screen.X-$fixture.Left),($Screen.Y-$fixture.Top),$Screen.Width,$Screen.Height)
+    $fixture.Controls.Add($panel)
+    $panel.BringToFront()
+    $panel.Refresh()
+    $panel
+}
+function Plain-Form([string]$Title,[Drawing.Rectangle]$Bounds,[Drawing.Color]$Color) {
+    $form=[Windows.Forms.Form]::new()
+    $form.Text=$Title; $form.FormBorderStyle='None'; $form.StartPosition='Manual'; $form.ShowInTaskbar=$false
+    $form.Bounds=$Bounds; $form.BackColor=$Color
+    $form.Show(); $form.Bounds=$Bounds; $form.Refresh()
+    $form
 }
 function Check-MenuCommand($Errors,[string]$Name,[scriptblock]$Test) {
     try { & $Test }
@@ -953,6 +1010,19 @@ try {
         Start-Sleep -Milliseconds 160
         $alpha=[byte]0; $color=0; $flags=0
         Check (([WindowsInput]::GetLayeredWindowAttributes($pin,[ref]$color,[ref]$alpha,[ref]$flags)) -and $alpha -lt 255) 'Ctrl+wheel did not reduce opacity.'
+        1..30 | ForEach-Object { [WindowsInput]::Wheel(120,$false) }
+        Start-Sleep -Milliseconds 400
+        $largest=[WindowsInput]::Bounds($pin,$true)
+        Check ($area.Contains($largest) -and $largest.Width -gt $zoom.Width) "Maximum zoom left the work area: $largest in $area."
+        1..30 | ForEach-Object { [WindowsInput]::Wheel(-120,$true) }
+        Start-Sleep -Milliseconds 300
+        $faintest=[byte]0
+        Check (([WindowsInput]::GetLayeredWindowAttributes($pin,[ref]$color,[ref]$faintest,[ref]$flags)) -and $faintest -gt 0 -and $faintest -lt $alpha) 'Minimum opacity did not stay visible.'
+        1..30 | ForEach-Object { [WindowsInput]::Wheel(120,$true) }
+        1..30 | ForEach-Object { [WindowsInput]::Wheel(-120,$false) }
+        1..5 | ForEach-Object { [WindowsInput]::Wheel(120,$false) }
+        Start-Sleep -Milliseconds 400
+        $zoom=[WindowsInput]::Bounds($pin,$true)
         [WindowsInput]::Press([uint16[]]@(0x11,0x4C))
         Start-Sleep -Milliseconds 180
         [WindowsInput]::Wheel(120,$false)
@@ -979,7 +1049,7 @@ try {
         Check ([WindowsInput]::SameImagePixels($originalFile,$afterFile)) 'Moving, zooming or changing opacity altered the source pixels.'
         [WindowsInput]::Press([uint16[]]@(0x1B))
         Wait-Live { ![WindowsInput]::IsWindow($pin) } 'pin to close on Escape' | Out-Null
-        @{ widthBefore=$r.Width; widthAfter=$zoom.Width; opacityByte=$alpha; movedBounds=$moved.ToString(); unchangedSource=$afterFile; lockAndUnlock='verified by wheel, body click-through and the unlock chip' }
+        @{ widthBefore=$r.Width; widthAfter=$zoom.Width; opacityByte=$alpha; minimumOpacityByte=$faintest; largestBounds=$largest.ToString(); workArea=$area.ToString(); movedBounds=$moved.ToString(); unchangedSource=$afterFile; lockAndUnlock='verified by wheel, body click-through and the unlock chip' }
     } 'quick-access-keyboard-pin'
     Case 'pin-appearance-settings' {
         $toggles='PinnedRoundedCorners','PinnedShadow','PinnedBorder'
@@ -1310,23 +1380,15 @@ try {
                 if ([WindowsInput]::GetClipboardSequenceNumber() -ne $sequence) { Clipboard-Text }
             } 'the locally recognized region text'
             Check ($text -ceq 'WINSHOT LOCAL TEXT') "OCR returned unexpected text '$text'."
-            $feedback=$null
-            foreach ($shell in [WindowsInput]::Windows(0,$null,$null)) {
-                if (![WindowsInput]::IsPresented($shell)) { continue }
-                $process=Get-Process -Id ([WindowsInput]::ProcessId($shell)) -ErrorAction SilentlyContinue
-                if ($process -and $process.Name -match '^(ShellExperienceHost|ShellHost)$' -and
-                    (Has-AutomationName $shell @('Copied recognized text to the clipboard.'))) {
-                    $feedback=Capture 'ocr-copied-feedback' $shell
-                    break
-                }
-            }
+            $feedback=Wait-Notification 'Copied recognized text to the clipboard.' 'ocr-copied-feedback'
             $sequence=[WindowsInput]::GetClipboardSequenceNumber()
             Open-Selector 'ocr'
             [WindowsInput]::Drag(($region.X+10),($region.Y+123),($region.X+300),($region.Y+186))
             Wait-Live { [WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count -eq 0 } 'the blank selection to complete' | Out-Null
             Start-Sleep -Milliseconds 750
             Check ([WindowsInput]::GetClipboardSequenceNumber() -eq $sequence) 'The blank selection overwrote the clipboard.'
-            @{ text=$text; feedback=$feedback; source=$fixtureShot; clipboardUnchangedAfterBlank=$true }
+            $blankFeedback=Wait-Notification 'No text or QR code found in the selection.' 'ocr-blank-feedback'
+            @{ blankFeedback=$blankFeedback; text=$text; feedback=$feedback; source=$fixtureShot; clipboardUnchangedAfterBlank=$true }
         } finally {
             $fixture.Controls.Remove($target); $target.Dispose(); $page.Dispose()
         }
@@ -2780,6 +2842,265 @@ try {
             if ([WindowsInput]::Windows($hostProcess.Id,'#32768',$null).Count) { [WindowsInput]::Press([uint16[]]@(0x1B)) }
         }
     } 'recording-hud-ratios'
+    Case 'window-capture-overlapping-foreign' {
+        Close-Cards
+        $back=Plain-Form 'Eval back window' ([Drawing.Rectangle]::new(300,250,520,340)) ([Drawing.Color]::FromArgb(32,192,64))
+        $front=Plain-Form 'Eval front window' ([Drawing.Rectangle]::new(580,390,460,320)) ([Drawing.Color]::FromArgb(200,40,40))
+        try {
+            $front.Activate(); [Windows.Forms.Application]::DoEvents()
+            $backBounds=[WindowsInput]::Bounds($back.Handle,$false); $frontBounds=[WindowsInput]::Bounds($front.Handle,$false)
+            Check ([WindowsInput]::AllowSetForegroundWindow($hostProcess.Id)) 'Could not grant the eval host foreground access.'
+            Invoke-Action 'window'
+            $selector=Surface ($prefix+'Selector'); Focus-Surface $selector
+            $backEdge=[Drawing.Rectangle]::new(($backBounds.X-2),($backBounds.Y+40),6,6)
+            $frontEdge=[Drawing.Rectangle]::new(($frontBounds.X-2),($frontBounds.Bottom-60),6,6)
+            [WindowsInput]::Move(($backBounds.X+60),($backBounds.Y+60))
+            Wait-Live { ![WindowsInput]::FindColor($backEdge,0x0A84FF).IsEmpty } 'the highlight on the back window' 3000 | Out-Null
+            $hoverBack=Capture 'window-snap-back' $selector
+            [WindowsInput]::Move(($frontBounds.Right-60),($frontBounds.Bottom-60))
+            Wait-Live { ![WindowsInput]::FindColor($frontEdge,0x0A84FF).IsEmpty -and [WindowsInput]::FindColor($backEdge,0x0A84FF).IsEmpty } 'the highlight to follow the front window' 3000 | Out-Null
+            $hoverFront=Capture 'window-snap-front' $selector
+            [WindowsInput]::Move(($backBounds.X+60),($backBounds.Y+60))
+            Start-Sleep -Milliseconds 400
+            [WindowsInput]::Click(($backBounds.X+60),($backBounds.Y+60),$false)
+            $card=Wait-Card @()
+            $image=Card-Pixels $card
+            try {
+                Check ($image.Width -eq $backBounds.Width -and $image.Height -eq $backBounds.Height) "Window output is $($image.Width)x$($image.Height); window is $($backBounds.Width)x$($backBounds.Height)."
+                $hidden=$image.GetPixel(($frontBounds.X-$backBounds.X+80),($frontBounds.Y-$backBounds.Y+80))
+                Check (Near-Color $hidden 32 192 64) "The overlapping window is in the output: $hidden."
+            } finally { $image.Dispose() }
+            @{ snapBack=$hoverBack; snapFront=$hoverFront; card=(Capture 'window-capture-card' $card); backBounds=$backBounds.ToString(); occludedPixelsFromChosenWindow=$true }
+        } finally {
+            if ([WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count) { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+            $front.Close(); $front.Dispose(); $back.Close(); $back.Dispose(); Close-Cards
+        }
+    } 'isolated-app'
+    Case 'fullscreen-self-timer' {
+        Close-Cards
+        Prepare-Selector
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        Invoke-Action 'self-timer'
+        $countdown=Surface ($prefix+'Countdown')
+        $badge=[WindowsInput]::Bounds($countdown,$false)
+        $first=[WindowsInput]::Title($countdown)
+        $shown=Capture 'self-timer-countdown' $countdown
+        $clicks=$fixtureClicks
+        [WindowsInput]::Click(($badge.X+[int]($badge.Width/2)),($badge.Y+[int]($badge.Height/2)),$false)
+        Wait-Live { $fixtureClicks -gt $clicks } 'a click through the countdown' 1500 | Out-Null
+        Check ([WindowsInput]::GetForegroundWindow() -eq $fixture.Handle) 'The countdown took focus.'
+        # Painted after the countdown starts, under the badge: it must appear and the badge must not.
+        $panel=Color-Panel $badge ([Drawing.Color]::Magenta)
+        try {
+            $card=Wait-Card @()
+            $elapsed=$watch.ElapsedMilliseconds
+            Check ($first -eq '3' -and $elapsed -ge 2900) "Countdown started at '$first' and captured after $elapsed ms."
+            Check ([WindowsInput]::Windows($hostProcess.Id,$prefix+'Countdown',$null).Count -eq 0) 'The countdown stayed on screen.'
+            $image=Card-Pixels $card
+            try {
+                foreach ($fx in .1,.5,.9) { foreach ($fy in .1,.5,.9) {
+                    $pixel=$image.GetPixel(($badge.X+[int]($badge.Width*$fx)),($badge.Y+[int]($badge.Height*$fy)))
+                    Check (Near-Color $pixel 255 0 255) "The countdown or a stale screen is in the output: $pixel."
+                } }
+            } finally { $image.Dispose() }
+            @{ countdown=$shown; configuredSeconds=3; capturedAfterMs=$elapsed; clickPassedThrough=$true; absentFromOutput=$true }
+        } finally { $fixture.Controls.Remove($panel); $panel.Dispose(); $fixture.Refresh(); Close-Cards }
+    } 'isolated-app'
+    Case 'region-self-timer' {
+        Close-Cards
+        Prepare-Selector
+        $region=[Drawing.Rectangle]::new(330,330,320,220)
+        $null=Start-Native '"winshot://capture-area?delay=4"'
+        $selector=Surface ($prefix+'Selector'); Focus-Surface $selector
+        [WindowsInput]::Drag($region.X,$region.Y,($region.Right-1),($region.Bottom-1))
+        $countdown=Surface ($prefix+'Countdown')
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        $shown=Capture 'region-timer-countdown' $countdown
+        Check ([WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count -eq 0) 'The selector was still open during the countdown.'
+        $panel=Color-Panel $region ([Drawing.Color]::Magenta)
+        try {
+            $card=Wait-Card @() 10000
+            $elapsed=$watch.ElapsedMilliseconds
+            Check ($elapsed -ge 3400) "The region was captured after only $elapsed ms."
+            $image=Card-Pixels $card
+            try {
+                Check ($image.Width -eq $region.Width -and $image.Height -eq $region.Height) "Region output is $($image.Width)x$($image.Height)."
+                foreach ($fx in .05,.5,.95) { foreach ($fy in .05,.5,.95) {
+                    $pixel=$image.GetPixel([int](($image.Width-1)*$fx),[int](($image.Height-1)*$fy))
+                    Check (Near-Color $pixel 255 0 255) "A change made during the countdown is missing: $pixel."
+                } }
+            } finally { $image.Dispose() }
+            @{ countdown=$shown; capturedAfterMs=$elapsed; region=$region.ToString(); changeDuringCountdownCaptured=$true }
+        } finally { $fixture.Controls.Remove($panel); $panel.Dispose(); $fixture.Refresh(); Close-Cards }
+    } 'isolated-app'
+    Case 'selector-loupe-display-edge' {
+        $screen=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $px=$screen.Right-3; $py=$screen.Top+[int]($screen.Height/2)
+        $grid=[Drawing.Bitmap]::new(40,40)
+        for ($x=0;$x -lt 40;$x++) { for ($y=0;$y -lt 40;$y++) { $grid.SetPixel($x,$y,[Drawing.Color]::FromArgb(($x*6),($y*6),(($x+$y)%2*200))) } }
+        $box=[Windows.Forms.PictureBox]::new()
+        $box.SetBounds(($screen.Right-40-$fixture.Left),($py-20-$fixture.Top),40,40)
+        $box.Image=$grid
+        $fixture.Controls.Add($box)
+        try {
+            $fixture.Refresh()
+            Prepare-Selector
+            Start-Sleep -Milliseconds 200
+            $source=[WindowsInput]::Screenshot([Drawing.Rectangle]::new(($screen.Right-15),($py-7),15,15))
+            Open-Selector 'region'
+            $selector=Surface ($prefix+'Selector')
+            [WindowsInput]::Move(($px-60),$py)
+            [WindowsInput]::Move($px,$py)
+            [WindowsInput]::Press([uint16[]]@(0x12))
+            Start-Sleep -Milliseconds 500
+            $s=[WindowsInput]::GetDpiForWindow($selector)/96.0
+            $cell=[Math]::Max(1,[Math]::Round(8*$s)); $edge=15*$cell
+            $left=$px-[Math]::Round(24*$s)-$edge
+            $top=$py+[Math]::Round(52*$s)
+            if ($top+$edge+[Math]::Round(58*$s) -gt $screen.Height) { $top=$py-[Math]::Round(56*$s)-$edge }
+            $live=[WindowsInput]::Screenshot([Drawing.Rectangle]::new($left,$top,$edge,$edge))
+            $shot=Capture 'selector-loupe-edge' $selector
+            $compared=0; $bad=[Collections.Generic.List[string]]::new()
+            try {
+                for ($i=0;$i -lt 15;$i++) { for ($j=0;$j -lt 15;$j++) {
+                    # The crosshair covers the cursor's row and column; the rounded corners clip the outer cells.
+                    if ($i -eq 12 -or $j -eq 7 -or (($i -le 1 -or $i -ge 13) -and ($j -le 1 -or $j -ge 13))) { continue }
+                    $want=$source.GetPixel($i,$j)
+                    $got=$live.GetPixel([int]($i*$cell+$cell/2),[int]($j*$cell+$cell/2))
+                    $compared++
+                    if (!(Near-Color $got $want.R $want.G $want.B)) { $bad.Add("$i,$j want $($want.Name) got $($got.Name)") }
+                } }
+            } finally { $source.Dispose(); $live.Dispose() }
+            Check ($compared -ge 150 -and $bad.Count -eq 0) "$($bad.Count) of $compared magnified cells differ: $(($bad | Select-Object -First 6) -join '; ')"
+            @{ screenshot=$shot; comparedCells=$compared; lens="$left,$top,$edge"; cursor="$px,$py"; flippedLeftOfCursor=$true }
+        } finally {
+            if ([WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count) { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+            $fixture.Controls.Remove($box); $box.Dispose(); $grid.Dispose()
+        }
+    } 'isolated-app'
+    Case 'selector-input-and-focus-restore' {
+        Close-Cards
+        $other=Plain-Form 'Eval focused app' ([Drawing.Rectangle]::new(360,300,420,200)) ([Drawing.Color]::White)
+        $typeBox=[Windows.Forms.TextBox]::new(); $typeBox.SetBounds(20,20,300,30); $other.Controls.Add($typeBox)
+        try {
+            Check ([WindowsInput]::SetForegroundWindow($other.Handle)) 'The focused app could not take the foreground.'
+            $typeBox.Focus() | Out-Null
+            $rounds=foreach ($cancel in @($true,$false)) {
+                [WindowsInput]::Press([uint16[]]@(0x11,0x12,0x10,0x77))
+                $selector=Surface ($prefix+'Selector')
+                Wait-Live { [WindowsInput]::GetForegroundWindow() -eq $selector } 'the overlay to accept input' 3000 | Out-Null
+                if ($cancel) { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+                else { [WindowsInput]::Drag(380,380,620,470) }
+                Wait-Live { [WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count -eq 0 } 'the overlay to close' 3000 | Out-Null
+                Wait-Live { [WindowsInput]::GetForegroundWindow() -eq $other.Handle } 'foreground to return to the focused app' 3000 | Out-Null
+                $before=$typeBox.Text
+                [WindowsInput]::Press([uint16[]]@(0x41))
+                Wait-Live { $typeBox.Text.Length -gt $before.Length } 'typing to reach the focused app' 2000 | Out-Null
+                if ($cancel) { 'escape' } else { 'capture' }
+            }
+            @{ restoredAfter=@($rounds); typed=$typeBox.Text }
+        } finally { $other.Close(); $other.Dispose(); Close-Cards }
+    } 'isolated-app'
+    Case 'ocr-denied-and-missing-language' {
+        [Windows.Forms.Clipboard]::SetText('keep this')
+        $sequence=[WindowsInput]::GetClipboardSequenceNumber()
+        $desktops=[WindowsInput]::BlockDesktop()
+        try {
+            Invoke-Action 'ocr'
+            Start-Sleep -Milliseconds 700
+        } finally { [WindowsInput]::RestoreDesktop($desktops) }
+        $denied=Wait-Notification 'Windows denied access to the selected screen contents.' 'ocr-denied-feedback' 4000
+        Check ([WindowsInput]::GetClipboardSequenceNumber() -eq $sequence) 'The denied OCR changed the clipboard.'
+        $original=Get-Content -LiteralPath $nativeIni -Raw
+        Stop-Host
+        try {
+            Set-NativeKey 'OcrLanguage' 'mi-NZ'
+            Start-Host
+            Start-Sleep -Milliseconds 1500
+            Open-Selector 'ocr'
+            [WindowsInput]::Drag(100,100,700,260)
+            $missing=Wait-Notification 'The selected OCR language is unavailable. Install its Windows language pack.' 'ocr-missing-language-feedback'
+            Check ([WindowsInput]::GetClipboardSequenceNumber() -eq $sequence) 'The missing-language OCR changed the clipboard.'
+            Stop-Host
+        } finally {
+            Set-Content -LiteralPath $nativeIni -Value $original -Encoding Unicode -NoNewline
+            if ($hostProcess.HasExited) { Start-Host }
+        }
+        @{ denied=$denied; missingLanguage=$missing; clipboardPreserved=$true; deniedBy='temporary input desktop'; missingTag='mi-NZ' }
+    } 'isolated-app'
+    Case 'local-data-per-user' {
+        $history=Join-Path $workLocal 'NativeHistory.txt'
+        Check ((Test-Path -LiteralPath $nativeIni) -and (Test-Path -LiteralPath $history)) 'Settings or history is missing from its per-user root.'
+        $entries=@(Get-Content -LiteralPath $history | Where-Object { $_ })
+        Check ($entries.Count -gt 0) 'History has no entries after local captures.'
+        $tcp=@(Get-NetTCPConnection -OwningProcess $hostProcess.Id -ErrorAction SilentlyContinue)
+        $udp=@(Get-NetUDPEndpoint -OwningProcess $hostProcess.Id -ErrorAction SilentlyContinue)
+        Check ($tcp.Count -eq 0 -and $udp.Count -eq 0) "The local app holds network endpoints: $($tcp.Count) TCP, $($udp.Count) UDP."
+        @{ settings=$nativeIni; history=$history; historyEntries=$entries.Count; exports=$exports; networkEndpoints=0; accountRequired=$false }
+    } 'isolated-app'
+    Case 'hotkey-conflict-unbound-and-defaults' {
+        $original=Get-Content -LiteralPath $nativeIni -Raw
+        Stop-Host
+        $held=$false
+        try {
+            $held=[WindowsInput]::RegisterHotKey([IntPtr]::Zero,77,7,0x78)
+            Check $held 'The harness could not take ownership of Ctrl+Alt+Shift+F9.'
+            Start-Host
+            $conflict=Wait-Notification 'Some shortcuts are already in use. You can still use the tray menu.' 'hotkey-conflict-feedback'
+            Start-Sleep -Milliseconds 1000
+            Prepare-Selector
+            [WindowsInput]::Press([uint16[]]@(0x11,0x12,0x10,0x77))
+            $selector=Surface ($prefix+'Selector'); Focus-Surface $selector
+            [WindowsInput]::Press([uint16[]]@(0x1B))
+            Wait-Live { [WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count -eq 0 } 'the selector to close' | Out-Null
+            Check ([WindowsInput]::PostTrayContextCallback([WindowsInput]::NativeHost())) 'Could not open the eval tray menu.'
+            $popup=Menu $hostProcess.Id
+            try {
+                $ids=[WindowsInput]::MenuIds($popup)
+                # Owner-drawn rows: check the command ids for the unbound previous-region, measure and pin-last commands.
+                foreach ($id in 10,11,42) { Check ($ids -contains $id) "Unbound command $id is not in the tray menu." }
+                $menu=Capture 'hotkey-unbound-menu' $popup
+            } finally { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+            Invoke-Action 'settings'
+            $settings=Surface ($prefix+'Settings'); Focus-Surface $settings
+            Click-Point $settings (156.5625/760) (34/740)
+            $page=Capture 'hotkey-settings-before-restore' $settings -Client
+            Click-Point $settings (97/760) (710/740)
+            Wait-Live { [WindowsInput]::Windows($hostProcess.Id,'#32770',$null) | Select-Object -First 1 } 'the restore confirmation' | Out-Null
+            [WindowsInput]::Press([uint16[]]@(0x59))
+            Wait-Live { [WindowsInput]::Windows($hostProcess.Id,'#32770',$null).Count -eq 0 } 'the confirmation to close' | Out-Null
+            $restored=Capture 'hotkey-settings-defaults' $settings -Client
+            Click-Point $settings (690/760) (710/740)
+            Start-Sleep -Milliseconds 600
+            foreach ($dialog in @([WindowsInput]::Windows($hostProcess.Id,'#32770',$null))) { [WindowsInput]::Press([uint16[]]@(0x0D)) }
+            Wait-Live { ![WindowsInput]::IsWindow($settings) } 'Settings to save' 4000 | Out-Null
+            $saved=Get-Content -LiteralPath $nativeIni -Raw
+            Check ($saved -match '(?m)^Hotkey0=Ctrl\+Alt\+Shift\+1\r?$') 'Restore defaults did not restore the region shortcut.'
+            @{ conflict=$conflict; boundRouteOpened=$true; unboundMenu=$menu; settingsBefore=$page; settingsDefaults=$restored }
+        } finally {
+            if ($held) { [void][WindowsInput]::UnregisterHotKey([IntPtr]::Zero,77) }
+            if (!$hostProcess.HasExited) { $hostProcess.Kill(); [void]$hostProcess.WaitForExit(3000) }
+            Set-Content -LiteralPath $nativeIni -Value $original -Encoding Unicode -NoNewline
+            Start-Host
+        }
+    } 'isolated-app'
+    Case 'exit-releases-owned-resources' {
+        Close-Cards
+        Start-Sleep -Milliseconds 1500
+        $card=New-Card
+        $dropped=Drop-CardFile $card ''
+        Check ($dropped.StartsWith($work,[StringComparison]::OrdinalIgnoreCase)) "The drag temporary is outside the isolated TEMP: $dropped"
+        $preserved=@(Get-ChildItem -LiteralPath $exports -File).Count
+        Check (![WindowsInput]::RegisterHotKey([IntPtr]::Zero,78,7,0x77)) 'The app did not own its region shortcut before exit.'
+        Stop-Host
+        Check ($hostProcess.ExitCode -eq 0) "The app exited with code $($hostProcess.ExitCode)."
+        Check (!(Test-Path -LiteralPath $dropped)) 'The owned temporary file survived exit.'
+        Check (@(Get-ChildItem -LiteralPath $exports -File).Count -eq $preserved) 'Exit removed completed captures.'
+        Check ([WindowsInput]::RegisterHotKey([IntPtr]::Zero,78,7,0x77)) 'The shortcut was not released.'
+        [void][WindowsInput]::UnregisterHotKey([IntPtr]::Zero,78)
+        Check ([WindowsInput]::Windows($hostProcess.Id,$null,$null).Count -eq 0) 'Windows stayed open after exit.'
+        @{ removedTemporary=$dropped; preservedCaptures=$preserved; hotkeyReleased=$true }
+    } 'isolated-app'
 } catch {
     Record 'suite-error' 'FAIL' $_.Exception.Message
     $failures['suite-error'] = $_.ScriptStackTrace

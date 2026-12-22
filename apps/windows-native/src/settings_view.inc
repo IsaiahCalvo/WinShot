@@ -239,13 +239,13 @@ Image SettingsPixels(Dialog& d) {
             text(L"Detect links",rect(666,629,165,26));
             toggle(848,642,v.ocrDetectLinks,[&v]{v.ocrDetectLinks^=1;});
         } else if (d.page==Shortcuts) {
-            constexpr unsigned order[]{0,1,7,5,6,9,13,2,3,4,8,10,11,12,14};
+            constexpr unsigned order[]{0,1,7,5,6,9,13,2,3,4,8,10,11,12,14,15};
             constexpr PCWSTR titles[]{L"Capture",L"Recording",L"Tools"};
-            constexpr float tops[]{103,324,390}, bottoms[]{317,383,658};
+            constexpr float tops[]{103,345,417}, bottoms[]{338,410,672};
             unsigned occurrence{};
             for (unsigned group=0;group<3;++group) {
                 card(tops[group],bottoms[group],titles[group]);
-                const auto count=group==1 ? 1u : 7u;
+                const auto count=group==0 ? 7u : group==1 ? 1u : 8u;
                 for (unsigned j=0;j<count;++j) {
                     const auto i=order[occurrence++];
                     const auto y=tops[group]+49+float(j)*27;

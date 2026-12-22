@@ -49,6 +49,29 @@ public static class WindowsInput
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32")] public static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint key);
+    [DllImport("user32")] public static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
+    [DllImport("user32", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateDesktop(string name,IntPtr device,IntPtr mode,uint flags,uint access,IntPtr security);
+    [DllImport("user32", SetLastError=true)] static extern bool SwitchDesktop(IntPtr desktop);
+    [DllImport("user32")] static extern bool CloseDesktop(IntPtr desktop);
+    // Makes Windows deny screen access for a moment. The caller must call RestoreDesktop in a finally block.
+    public static IntPtr[] BlockDesktop() {
+        var original=OpenInputDesktop(0,false,0x0100);
+        var blocked=CreateDesktop("WinShotEvalBlocked",IntPtr.Zero,IntPtr.Zero,0,0x10000000,IntPtr.Zero);
+        if (original==IntPtr.Zero || blocked==IntPtr.Zero || !SwitchDesktop(blocked)) {
+            if (blocked!=IntPtr.Zero) CloseDesktop(blocked);
+            if (original!=IntPtr.Zero) CloseDesktop(original);
+            throw new InvalidOperationException("Could not switch to a temporary desktop.");
+        }
+        return new[]{original,blocked};
+    }
+    public static void RestoreDesktop(IntPtr[] desktops) {
+        var restored=SwitchDesktop(desktops[0]);
+        CloseDesktop(desktops[1]);
+        CloseDesktop(desktops[0]);
+        if (!restored) throw new InvalidOperationException("Could not switch back to the original desktop.");
+    }
     [DllImport("user32", SetLastError=true)] static extern uint SendInput(uint count, Input[] input, int size);
     [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp,uint flags,uint ms,out IntPtr result);
     [DllImport("user32", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW", ExactSpelling=true)]
@@ -214,6 +237,13 @@ public static class WindowsInput
             rows[i]=(GetMenuState(menu,i,0x400)&0x800)!=0 ? "---" : text.ToString();
         }
         return rows;
+    }
+    [DllImport("user32")] static extern uint GetMenuItemID(IntPtr menu,int position);
+    public static uint[] MenuIds(IntPtr hwnd) {
+        var menu=Menu(hwnd);
+        var ids=new uint[Math.Max(0,GetMenuItemCount(menu))];
+        for (int i=0;i<ids.Length;++i) ids[i]=GetMenuItemID(menu,i);
+        return ids;
     }
     public static void ChooseMenuRow(IntPtr popup,uint index) {
         Rect r;

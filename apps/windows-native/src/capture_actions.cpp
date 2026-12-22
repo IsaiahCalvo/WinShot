@@ -66,6 +66,7 @@ struct ClosedCapture {
 std::optional<ClosedCapture> closedCapture;
 Image lastScreenshot;
 std::wstring lastScreenshotPath;
+std::vector<std::wstring> ownedTemporaries;
 
 constexpr UINT CardShellCommand=WM_APP+2;
 constexpr UINT CardDragComplete=WM_APP+3;
@@ -1389,8 +1390,13 @@ std::wstring MaterializeCapture(const Image& image) {
     settings.imageFormat=unsigned(ImageFormat::Png);
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    return ExportScreenshot(settings,image,time);
+    ownedTemporaries.push_back(ExportScreenshot(settings,image,time));
+    return ownedTemporaries.back();
 }
+}
+void DeleteOwnedTemporaries() {
+    for (const auto& path : ownedTemporaries) DeleteFileW(path.c_str());
+    ownedTemporaries.clear();
 }
 void ShareLocalFile(HWND owner,std::wstring path,std::shared_ptr<FileShare>& session) {
     const auto interop=winrt::get_activation_factory<FileShare::Manager>().as<IDataTransferManagerInterop>();

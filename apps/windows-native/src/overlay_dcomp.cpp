@@ -805,6 +805,9 @@ struct Selector {
         } else {
             if (!HasArea(selected)) return;
             result={selected,action,start,point};
+            if (action==Action::Window)
+                for (const auto& target : windows)
+                    if (EqualRect(&target.bounds,&selected)) { result.window=target.window; break; }
         }
         done = true;
     }
@@ -1005,6 +1008,7 @@ Selection Select(Desktop& desktop, Action mode,RECT initial) {
         ++settings.selectorHintSessions;
         try { StoreSettings(settings); } catch (...) {}
     }
+    const auto interrupted=GetForegroundWindow();
     HWND active{};
     for (auto& pane : selector.panes) {
         ShowWindow(pane->window, SW_SHOWNA);
@@ -1022,6 +1026,12 @@ Selection Select(Desktop& desktop, Action mode,RECT initial) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
+    // A picked window is raised while the overlay still owns the foreground, which Windows always allows.
+    // Otherwise the interrupted app gets the foreground back.
+    if (selector.result.window) {
+        SetForegroundWindow(selector.result.window);
+        selector.result.interrupted=interrupted;
+    } else if (interrupted && IsWindow(interrupted)) SetForegroundWindow(interrupted);
     Check(selector.failure);
     return selector.result;
 }

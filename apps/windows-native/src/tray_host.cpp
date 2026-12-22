@@ -127,12 +127,22 @@ struct DesktopIcons {
     ~DesktopIcons() { if (view) ShowWindow(view,SW_SHOWNA); }
 };
 
+bool InputDesktopBlocked() {
+    const auto input=OpenInputDesktop(0,FALSE,DESKTOP_READOBJECTS);
+    if (!input) return true;
+    wchar_t visible[256]{}, own[256]{};
+    DWORD size{};
+    const bool named=GetUserObjectInformationW(input,UOI_NAME,visible,sizeof(visible),&size) &&
+        GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),UOI_NAME,own,sizeof(own),&size);
+    CloseDesktop(input);
+    return named && wcscmp(visible,own)!=0;
+}
+
 struct Tray {
     HWND window{};
     NOTIFYICONDATAW icon{sizeof(NOTIFYICONDATAW)};
     UINT restartMessage{};
     bool busy{}, probe{}, quit{}, apartment{}, iconAdded{}, restartPending{};
-    const wchar_t* pendingError{};
     std::unique_ptr<Desktop> desktop;
     bool hotkeys[std::size(Commands)]{};
     NativeSettings options;
@@ -148,6 +158,8 @@ struct Tray {
             DestroyWindow(window);
         }
         if (menu) DestroyMenu(menu);
+        CloseFeedback();
+        DeleteOwnedTemporaries();
         desktop.reset();
         if (apartment) RoUninitialize();
     }
@@ -278,31 +290,27 @@ struct Tray {
         return id>0 && id<=options.shortcuts.size() && hotkeys[id-1] ?
             Commands[CommandFromShortcut(UINT(id-1))].action : Action::None;
     }
-    void Error(const wchar_t* message, DWORD iconFlags=NIIF_WARNING) {
-        if (!iconAdded) { pendingError = message; return; }
-        auto notice = icon;
-        notice.uFlags = NIF_INFO;
-        notice.dwInfoFlags = iconFlags;
-        wcscpy_s(notice.szInfoTitle, L"WinShot X");
-        wcscpy_s(notice.szInfo, message);
-        Shell_NotifyIconW(NIM_MODIFY, &notice);
-    }
+    void Error(const wchar_t* message) { ShowToast(message); }
     void Schedule(CaptureCommand command) {
         const auto id=++nextTimer;
-        const auto milliseconds=command.delay*1000u;
-        command.delay=0;
-        if (!SetTimer(window,id,milliseconds,nullptr)) {
+        if (!SetTimer(window,id,1000,nullptr)) {
             Error(L"Could not schedule the capture.");
             return;
         }
         try { scheduled.emplace_back(id,command); }
         catch (...) { KillTimer(window,id); throw; }
+        ShowCountdown(command.delay,command.area);
     }
     CaptureCommand Expire(UINT_PTR id) {
         const auto match=std::find_if(scheduled.begin(),scheduled.end(),
             [id](const auto& entry) { return entry.first==id; });
         if (match==scheduled.end()) return {};
-        const auto command=match->second;
+        if (match->second.delay>1) {
+            ShowCountdown(--match->second.delay,match->second.area);
+            return {};
+        }
+        auto command=match->second;
+        command.delay=0;
         KillTimer(window,id);
         scheduled.erase(match);
         return command;
@@ -316,13 +324,16 @@ struct Tray {
         if (action == Action::ClosePins) { ClosePins(); return; }
         if (action==Action::SelfTimer && !command.delay)
             command={Action::TimedFullscreen,0,Settings().selfTimerSeconds};
-        if (command.delay) {
+        // A delayed region capture selects first and counts down afterwards.
+        if (command.delay && action!=Action::Region) {
             try { Schedule(command); }
             catch (...) { Error(L"Could not schedule the capture."); }
             return;
         }
         busy = true;
+        CloseFeedback();
         try {
+            if (InputDesktopBlocked()) throw HRESULT{E_ACCESSDENIED};
             if (!apartment) {
                 Check(RoInitialize(RO_INIT_MULTITHREADED));
                 apartment = true;
@@ -384,6 +395,7 @@ struct Tray {
                 desktop = std::move(next);
                 wait = 80;
             }
+            if (action==Action::TimedFullscreen || !IsRectEmpty(&command.area)) wait = 80;
             try { desktop->Freeze(wait, true); }
             catch (...) {
                 desktop->Initialize();
@@ -391,6 +403,7 @@ struct Tray {
             }
             Selection selection;
             if (action==Action::Fullscreen || action==Action::TimedFullscreen) selection={desktop->bounds,action};
+            else if (!IsRectEmpty(&command.area)) selection={command.area,Action::Region};
             else if (action==Action::Previous) {
                 const auto region=PreviousRegion(previous,desktop->bounds);
                 if (!IsRectEmpty(&region)) selection={region,Action::Region};
@@ -398,6 +411,18 @@ struct Tray {
             } else {
                 selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds));
                 if (selection.action!=Action::None && action!=Action::Color) previous=selection.area;
+                if (command.delay && selection.action!=Action::None) {
+                    command.area=selection.area;
+                    Schedule(command);
+                    selection={};
+                }
+            }
+            if (selection.window) {
+                // The chosen window is now in front: read the screen again so overlapping windows are not in its image.
+                DwmFlush();
+                Sleep(150);
+                desktop->Freeze(200,true);
+                if (IsWindow(selection.interrupted)) SetForegroundWindow(selection.interrupted);
             }
             const auto screenshot=[&] {
                 const auto& options=Settings();
@@ -436,8 +461,8 @@ struct Tray {
             case Action::Ocr: {
                 if (CopyOcrCapture(window,desktop->Crop(selection.area))) {
                     if (Settings().playSounds) MessageBeep(MB_OK);
-                    Error(L"Copied recognized text to the clipboard.",NIIF_INFO);
-                } else Error(L"No text or QR code found in the selection.",NIIF_INFO);
+                    Error(L"Copied recognized text to the clipboard.");
+                } else Error(L"No text or QR code found in the selection.");
                 break;
             }
             case Action::Copy:
@@ -455,7 +480,7 @@ struct Tray {
             desktop.reset();
             if (action==Action::Ocr && error==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
                 Error(L"The selected OCR language is unavailable. Install its Windows language pack.");
-            else if (action==Action::Ocr && (error==E_ACCESSDENIED || error==DXGI_ERROR_ACCESS_DENIED))
+            else if (error==E_ACCESSDENIED || error==DXGI_ERROR_ACCESS_DENIED)
                 Error(L"Windows denied access to the selected screen contents.");
             else Error(L"Capture could not finish. Check display and clipboard access.");
         } catch (...) {
@@ -697,11 +722,13 @@ void TestSelfTimer(PCWSTR base) {
         tray.Dispatch(Action::SelfTimer);
         if (tray.scheduled.size()!=1 || tray.busy) Check(E_FAIL);
         MSG event{};
+        CaptureCommand command{};
         const auto wait=1000.0*seconds;
-        while (Milliseconds(start)<wait+1500 && !PeekMessageW(&event,tray.window,WM_TIMER,WM_TIMER,PM_REMOVE))
-            MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_TIMER,MWMO_INPUTAVAILABLE);
-        if (event.message!=WM_TIMER || Milliseconds(start)<wait-20) Check(E_FAIL);
-        const auto command=tray.Expire(event.wParam);
+        while (command.action==Action::None && Milliseconds(start)<wait+1500)
+            if (PeekMessageW(&event,tray.window,WM_TIMER,WM_TIMER,PM_REMOVE)) command=tray.Expire(event.wParam);
+            else MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_TIMER,MWMO_INPUTAVAILABLE);
+        if (Milliseconds(start)<wait-20) Check(E_FAIL);
+        CloseFeedback();
         if (command.action!=Action::TimedFullscreen || command.delay || command.then || !tray.scheduled.empty() ||
             tray.Expire(event.wParam).action!=Action::None) Check(E_FAIL);
     }
@@ -911,7 +938,6 @@ int RunTray(CaptureCommand initial, const wchar_t* readyEvent, bool probe, Clock
             icon.thread.value = nullptr;
             if (!tray.iconAdded) return 5;
             if (tray.restartPending) tray.RestoreIcon();
-            if (tray.pendingError) tray.Error(tray.pendingError);
             if (ready) {
                 trace.Mark(StartupTrace::Ready);
                 trace.Publish(readyEvent);
