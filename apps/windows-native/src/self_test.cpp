@@ -729,6 +729,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CFG-097",[](ID3D11Device*,PCWSTR report){ TestShortcutBinding(report,12,Action::ClosePins); }},
         {"PIN-004",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinVisibility); }},
         {"PIN-006",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPinActions,true); }},
+        {"quick_access_print_fit",[](ID3D11Device*,PCWSTR){ TestPrintFit(); }},
         {"QAC-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSaveAs(report); },true); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
         {"QAC-007",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestCardEditorReturn(QuickEdit::Backdrop);}); }},

@@ -7,6 +7,7 @@ param(
     [switch]$UseExistingBinary,
     [switch]$NoPublish,
     [string]$ArtifactDirectory,
+    [ValidateRange(1, 3600)][int]$SelfTestTimeoutSeconds = 180,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot 'out')
 )
 $ErrorActionPreference = 'Stop'
@@ -156,10 +157,10 @@ $selfTest = Start-NativeProcess $binary.FullName "--self-test ""$diagnostics"" "
 try {
     # Live conformance checks run before the measured startup and idle trials.
     # Their timeout does not change the startup sample count, idle period or encode workload.
-    if (!$selfTest.WaitForExit(180000)) {
+    if (!$selfTest.WaitForExit($SelfTestTimeoutSeconds * 1000)) {
         $selfTest.Kill()
         $selfTest.WaitForExit()
-        throw 'Native self-test exceeded 180 seconds.'
+        throw "Native self-test exceeded $SelfTestTimeoutSeconds seconds."
     }
     $selfTestExit = $selfTest.ExitCode
 } finally { $selfTest.Dispose() }

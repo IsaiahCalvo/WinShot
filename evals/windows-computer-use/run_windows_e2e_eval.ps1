@@ -1,7 +1,7 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [string]$Executable = 'apps/windows-native/out/parity-verified/MD-Size-Rust/WinShotX.Native.exe',
+    [string]$Executable = 'apps/windows-native/out/round13/MD-Size-Rust/WinShotX.Native.exe',
     [string]$VideoFixture,
     [switch]$NoComparisons
 )
@@ -77,7 +77,9 @@ function Case($Name,[scriptblock]$Test,[string[]]$Requires=@()) {
     catch [System.OperationCanceledException] { Record $Name 'BLOCKED' $_.Exception.Message }
     catch {
         $failures[$Name] = $_.ScriptStackTrace
-        Record $Name 'FAIL' $_.Exception.Message
+        $partial=$_.Exception.Data['partialEvidence']
+        if ($partial) { Record $Name 'FAIL' @{ reason=$_.Exception.Message; completed=$partial } }
+        else { Record $Name 'FAIL' $_.Exception.Message }
     }
 }
 function Wait-Live([scriptblock]$Query,[string]$Description,[int]$Millis=6500) {
@@ -96,9 +98,8 @@ function Start-Native([string]$arguments='') {
     $start.Arguments = $arguments
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $work
-    $start.EnvironmentVariables['APPDATA'] = Split-Path $workRoaming
-    $start.EnvironmentVariables['LOCALAPPDATA'] = Split-Path $workLocal
-    $start.EnvironmentVariables['USERPROFILE'] = $work
+    $start.EnvironmentVariables['WINSHOT_X_ROAMING_ROOT'] = Split-Path $workRoaming
+    $start.EnvironmentVariables['WINSHOT_X_LOCAL_ROOT'] = Split-Path $workLocal
     $start.EnvironmentVariables['TEMP'] = $work
     $start.EnvironmentVariables['TMP'] = $work
     $p = [Diagnostics.Process]::Start($start)
@@ -159,8 +160,15 @@ function Owned-Close([IntPtr]$Window) {
         Wait-Live { ![WindowsInput]::IsWindow($Window) } "eval window to close" 2200 | Out-Null
     }
 }
+function Prepare-Selector {
+    if ([WindowsInput]::GetForegroundWindow() -ne $fixture.Handle) {
+        Click-Point $fixture.Handle .025 .10
+        Focus-Surface $fixture.Handle
+    }
+    Check ([WindowsInput]::AllowSetForegroundWindow($hostProcess.Id)) 'Could not grant the eval host foreground access.'
+}
 function Open-Selector([string]$Action) {
-    [void][WindowsInput]::SetForegroundWindow($fixture.Handle)
+    Prepare-Selector
     Invoke-Action $Action
     $selectionWindow=Surface ($prefix+'Selector')
     Focus-Surface $selectionWindow
@@ -172,9 +180,10 @@ function New-Card([switch]$UseHotkey) {
     $fixture.Update()
     Start-Sleep -Milliseconds 170
     if ($UseHotkey) {
+        Prepare-Selector
         [WindowsInput]::Press([uint16[]]@(0x11,0x12,0x10,0x77))
         $selectionWindow=Surface ($prefix+'Selector')
-    Focus-Surface $selectionWindow
+        Focus-Surface $selectionWindow
     } else { Open-Selector 'region' }
     [WindowsInput]::Drag($sample.X,$sample.Y,$sample.Right,$sample.Bottom)
     $candidate = Wait-Live {
@@ -205,6 +214,88 @@ function Choose-CardAction([IntPtr]$Window,[string]$Label,[int]$OwnerProcess=$ho
     }
     [WindowsInput]::ChooseMenuRow($popup,$index)
 }
+function New-CardFile([IntPtr]$Window) {
+    $before=@(Get-ChildItem -LiteralPath $exports -Filter '*.png' | Select-Object -ExpandProperty FullName)
+    Choose-CardAction $Window "Save`tCtrl+S"
+    Wait-Live {
+        Get-ChildItem -LiteralPath $exports -Filter '*.png' |
+            Where-Object FullName -notin $before | Select-Object -First 1
+    } 'the individual card PNG' 10000
+}
+function Card-Dialog([IntPtr]$Owner,[string]$Title,[int]$Millis=6500) {
+    Wait-Live {
+        [WindowsInput]::Windows($hostProcess.Id,'#32770',$null) |
+            Where-Object { [WindowsInput]::Title($_) -eq $Title -and [WindowsInput]::GetWindow($_,4) -eq $Owner } |
+            Select-Object -First 1
+    } "the card-owned $Title dialog" $Millis
+}
+function Automation-Names([IntPtr]$Window) {
+    $element=[Windows.Automation.AutomationElement]::FromHandle($Window)
+    $element.Current.Name
+    $element.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+}
+function Has-AutomationName([IntPtr]$Window,[string[]]$Names) {
+    $root=[Windows.Automation.AutomationElement]::FromHandle($Window)
+    $scope=[Windows.Automation.TreeScope]::Descendants
+    $name=[Windows.Automation.AutomationElement]::NameProperty
+    $conditions=[Windows.Automation.Condition[]]@(foreach ($item in $Names) {
+        [Windows.Automation.PropertyCondition]::new($name,$item)
+    })
+    $condition=if ($conditions.Count -eq 1) { $conditions[0] } else { [Windows.Automation.OrCondition]::new($conditions) }
+    return $root.Current.Name -in $Names -or $null -ne $root.FindFirst($scope,$condition)
+}
+function New-ShellSurface([IntPtr[]]$Before,[scriptblock]$MatchSurface,[string]$Description) {
+    Wait-Live {
+        foreach ($window in [WindowsInput]::Windows(0,$null,$null) | Where-Object { $_ -notin $Before }) {
+            if (![WindowsInput]::IsPresented($window)) { continue }
+            $process=Get-Process -Id ([WindowsInput]::ProcessId($window)) -ErrorAction SilentlyContinue
+            $class=[WindowsInput]::Class($window)
+            if ($process.Name -ne 'OpenWith' -and
+                ($process.Name -notin @('ShellExperienceHost','ApplicationFrameHost','ShellHost','ShareHost','explorer','WinShotX.Native') -or
+                $class -notmatch 'ApplicationFrameWindow|CoreWindow|Shell_Dialog|Xaml_WindowedPopupClass|^#32770$')) { continue }
+            if ([WindowsInput]::Bounds($window,$false).Width -lt 100) { continue }
+            try { if (& $MatchSurface $window) { return $window } }
+            catch {
+                $cause=$_.Exception.GetBaseException()
+                if ($cause -isnot [Windows.Automation.ElementNotAvailableException] -and
+                    $cause -isnot [TimeoutException] -and $cause.HResult -ne -2146233083) { throw }
+            }
+        }
+    } $Description 12000
+}
+function Dismiss-ShellSurface([IntPtr]$Window,[switch]$Share) {
+    if (![WindowsInput]::IsPresented($Window)) { return }
+    if ($Share) {
+        # The Explorer share frame draws its own Close button.
+        $bounds=[WindowsInput]::Bounds($Window,$false)
+        [WindowsInput]::Click(($bounds.X+[int]($bounds.Width*.952)),($bounds.Y+[int]($bounds.Height*.044)),$false)
+        try {
+            Wait-Live { ![WindowsInput]::IsPresented($Window) } 'the Share Close button to dismiss the window' 1200 | Out-Null
+            return
+        } catch {
+            Click-Point $fixture.Handle .025 .10
+        }
+        Wait-Live { ![WindowsInput]::IsPresented($Window) } 'the Share window to close' | Out-Null
+        return
+    }
+    Focus-Surface $Window
+    [WindowsInput]::Press([uint16[]]@(0x1B))
+    try {
+        Wait-Live { ![WindowsInput]::IsPresented($Window) } 'Escape to dismiss the system surface' 900 | Out-Null
+    } catch {
+        [WindowsInput]::Close($Window)
+        Wait-Live { ![WindowsInput]::IsPresented($Window) } 'the system surface to close' | Out-Null
+    }
+}
+function Check-MenuCommand($Errors,[string]$Name,[scriptblock]$Test) {
+    try { & $Test }
+    catch {
+        $reason="$Name. $($_.Exception.Message)"
+        $Errors.Add($reason)
+        Write-Host $reason
+    }
+}
 function Draw-Mark([IntPtr]$Window,[int]$Index) {
     $r=[WindowsInput]::Bounds($Window,$true)
     $x=$r.X+[int]($r.Width*(.22+.085*($Index%5)))
@@ -220,10 +311,15 @@ try {
     $baselineForeground=[WindowsInput]::GetForegroundWindow()
     Case 'isolated-app' {
         Check ([IO.File]::Exists($Executable)) "Executable is missing: $Executable"
+        $binaryText=[Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes($Executable))
+        Check ($binaryText.Contains('WINSHOT_X_ROAMING_ROOT') -and $binaryText.Contains('WINSHOT_X_LOCAL_ROOT')) 'Build an executable that supports isolated WinShot profile roots before running this suite.'
         Check ([Threading.Thread]::CurrentThread.GetApartmentState() -eq 'STA') 'Run the suite with PowerShell -STA.'
         if (@(Get-Process 'WinShotX.Native' -ErrorAction SilentlyContinue).Count) { Block 'Another WinShotX.Native process is running. The single-instance pipe would forward into it.' }
         $script:hostProcess=Start-Native
-        Wait-Live { !$hostProcess.HasExited -and [WindowsInput]::Windows($hostProcess.Id,$prefix+'Host',$null).Count -eq 0 -and $hostProcess.Threads.Count -gt 1 } 'app startup' | Out-Null
+        Wait-Live {
+            if ($hostProcess.HasExited) { throw "The eval host exited during startup with code $($hostProcess.ExitCode)." }
+            [WindowsInput]::ProcessId([WindowsInput]::NativeHost()) -eq $hostProcess.Id
+        } 'the eval-owned tray host' 15000 | Out-Null
         Start-Sleep -Seconds 10
         $hostProcess.Refresh()
         Check (!$hostProcess.HasExited) 'The app closed during startup.'
@@ -236,6 +332,8 @@ try {
         $fixture.StartPosition='Manual'
         $fixture.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
         $fixture.BackColor=[Drawing.Color]::FromArgb(228,234,241)
+        $script:fixtureClicks=0
+        $fixture.Add_MouseDown({ $script:fixtureClicks++ })
         $fixture.Add_Paint({
             param($sender,$e)
             $fonts=@([Drawing.Font]::new('Segoe UI',32),[Drawing.Font]::new('Segoe UI',18))
@@ -255,7 +353,7 @@ try {
         Check ($b.Width -ge 900 -and $b.Height -ge 650) 'The primary display is too small for the test fixture.'
         $script:sample=[Drawing.Rectangle]::new(($b.X+90),($b.Y+90),640,360)
         Wait-Live { ![WindowsInput]::FindColor($sample,0x4682B4).IsEmpty } 'the rendered synthetic source' | Out-Null
-        $script:sourceImage=Join-Path $work 'editor-source.png'
+        $script:sourceImage=Join-Path $work ('Editor source '+[char]0x00E9+'.png')
         $inputImage=[WindowsInput]::Screenshot($sample)
         try { $inputImage.Save($sourceImage,[Drawing.Imaging.ImageFormat]::Png) }
         finally { $inputImage.Dispose() }
@@ -522,7 +620,7 @@ try {
         if ($index -lt 0) { [WindowsInput]::Press([uint16[]]@(0x1B)); Block 'This build has no editable project export.' }
         [WindowsInput]::ChooseMenuRow($popup,$index)
         $dialog=Surface '#32770'
-        $project=Join-Path $exports 'marks.winshot'
+        $project=Join-Path $exports ('Editable marks '+[char]0x00E9+'.winshot')
         [WindowsInput]::Press([uint16[]]@(0x11,0x41))
         [WindowsInput]::Type($project)
         [WindowsInput]::Press([uint16[]]@(0x0D))
@@ -658,8 +756,10 @@ try {
         [WindowsInput]::Wheel(120,$false)
         Start-Sleep -Milliseconds 170
         Check ([WindowsInput]::Bounds($pin,$true).Width -eq $zoom.Width) 'The locked pin still zooms.'
+        Focus-Surface $fixture.Handle
+        $clicks=$fixtureClicks
         Click-Point $pin .5 .5
-        Wait-Live { [WindowsInput]::GetForegroundWindow() -eq $fixture.Handle } 'click through the locked pin to the fixture' | Out-Null
+        Wait-Live { $fixtureClicks -gt $clicks } 'click through the locked pin to the fixture' | Out-Null
         $lockX=$zoom.X+[int]($zoom.Width/2+28*[WindowsInput]::GetDpiForWindow($pin)/96)
         [WindowsInput]::Move($lockX,($zoom.Y+16))
         Start-Sleep -Milliseconds 140
@@ -740,6 +840,7 @@ try {
         @{ restoredCount=$count; screenshot=$evidence }
     } 'quick-access-fixture-card'
     Case 'quick-access-menu-edit-and-discard' {
+        if ($pin) { Owned-Close $pin }
         $edited=New-Card
         try {
             Choose-CardAction $edited "Open Annotate tool`tCtrl+E"
@@ -748,7 +849,39 @@ try {
             Owned-Close $window
             Choose-CardAction $edited 'Move to Recycle Bin'
             Wait-Live { ![WindowsInput]::IsWindow($edited) } 'discard the unsaved capture' | Out-Null
-            @{ editor=$shot; discard='Unsaved card closed' }
+            $initialEditors=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'Editor','WinShot X Editor'))
+            $initialCards=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access'))
+            $initialFiles=@(Get-ChildItem -LiteralPath $exports -File | Select-Object -ExpandProperty Name)
+            Open-Selector 'winshot://capture-area?then=annotate'
+            [WindowsInput]::Drag($sample.X,$sample.Y,($sample.Right-1),($sample.Bottom-1))
+            $direct=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,$prefix+'Editor','WinShot X Editor') |
+                    Where-Object { $_ -notin $initialEditors } | Select-Object -First 1
+            } 'Annotate directly from the captured region'
+            try {
+                Check (@([WindowsInput]::Windows($hostProcess.Id,$prefix+'Editor','WinShot X Editor') |
+                    Where-Object { $_ -notin $initialEditors }).Count -eq 1) 'Direct capture opened multiple editors.'
+                Check (@([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+                    Where-Object { $_ -notin $initialCards }).Count -eq 0) 'Direct capture opened a Quick Access card.'
+                Check (@(Get-ChildItem -LiteralPath $exports -File | Where-Object Name -notin $initialFiles).Count -eq 0) 'Direct capture wrote an intermediate export.'
+                Focus-Surface $direct
+                [WindowsInput]::Press([uint16[]]@(0x11,0x53))
+                $saveDialog=Wait-Live {
+                    [WindowsInput]::Windows($hostProcess.Id,'#32770',$null) |
+                        Where-Object { [WindowsInput]::GetWindow($_,4) -eq $direct -and
+                            [WindowsInput]::VisibleChild($_,'Edit') -ne [IntPtr]::Zero } | Select-Object -First 1
+                } 'the direct Annotate export dialog'
+                $directExport=Join-Path $work 'direct-capture-proof.png'
+                try {
+                    Focus-Surface $saveDialog
+                    [WindowsInput]::Press([uint16[]]@(0x11,0x41))
+                    [WindowsInput]::Type($directExport)
+                    [WindowsInput]::Press([uint16[]]@(0x0D))
+                    Wait-Live { Test-Path -LiteralPath $directExport } 'export from the sole Annotate window' | Out-Null
+                    Check ([WindowsInput]::SameImagePixels($sourceImage,$directExport)) 'The direct Annotate export differs from the fixture.'
+                } finally { Owned-Close $saveDialog }
+            } finally { Owned-Close $direct }
+            @{ editor=$shot; discard='Unsaved card closed'; directCapture=@{ editorCount=1; intermediateExports=0; exactPixels=$true; export=$directExport } }
         } finally { Owned-Close $edited }
     } 'quick-access-fixture-card'
     Case 'quick-access-save-all-folder-dialog' {
@@ -895,7 +1028,9 @@ try {
             ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
         }
         if (!$VideoFixture -or !(Test-Path -LiteralPath $VideoFixture)) { Block 'Supply a synthetic video with -VideoFixture, or generate the self-test MP4 next to the executable.' }
-        $video=Start-Native ('--edit "'+(Resolve-Path -LiteralPath $VideoFixture).Path+'"')
+        $videoPath=Join-Path $work ('Video source '+[char]0x00E9+'.mp4')
+        Copy-Item -LiteralPath $VideoFixture -Destination $videoPath
+        $video=Start-Native ('--edit "'+$videoPath+'"')
         $window=Surface ($prefix+'MediaEditor') 'WinShot X Video Trimmer' $video.Id
         try {
             Focus-Surface $window
@@ -903,7 +1038,7 @@ try {
             $shot=Capture 'video-editor' $window
             Write-Comparison 'video-editor' 'video-trimmer.png' $shot
             Check ('Button' -in [WindowsInput]::ChildClasses($window)) 'The video editor did not expose its controls.'
-            $shot
+            @{ screenshot=$shot; source=$videoPath }
         } finally { Owned-Close $window }
     } 'isolated-app'
     Case 'gif-editor' {
@@ -925,43 +1060,47 @@ try {
     Case 'tray-icon-right-click' {
         $fixture.Bounds=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         [Windows.Forms.Application]::DoEvents()
-        $tray=[WindowsInput]::TrayBounds([WindowsInput]::NativeHost())
-        if ($tray.IsEmpty) { Block 'Windows did not report a visible notification icon rectangle.' }
+        $nativeHost=[WindowsInput]::NativeHost()
+        $tray=[WindowsInput]::TrayBounds($nativeHost)
+        if ($tray.IsEmpty) { Block 'Windows did not report notification icon bounds for the eval host.' }
         [WindowsInput]::Click(($tray.X+[int]($tray.Width/2)),($tray.Y+[int]($tray.Height/2)),$true)
-        try { $popup=Menu $hostProcess.Id }
-        catch {
-            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-            $taskbar=[Windows.Automation.AutomationElement]::FromHandle([WindowsInput]::ShellTaskbar())
-            $scope=[Windows.Automation.TreeScope]::Descendants
-            $names=[Windows.Automation.AutomationElement]::NameProperty
-            $more=$taskbar.FindAll($scope,[Windows.Automation.Condition]::TrueCondition) | Where-Object {
-                $_.Current.Name -match 'hidden icons|notification overflow' -or
-                    $_.Current.AutomationId -match 'chevron|overflow'
-            } | Where-Object { !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1
-            if (!$more) { Block 'Windows lists the icon outside the visible tray and does not expose a Show hidden icons button.' }
+        try {
+            $popup=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,'#32768',$null) | Select-Object -First 1
+            } 'the visible tray icon menu' 1100
+        } catch {
+            # For a hidden icon, Shell_NotifyIconGetRect can give the overflow anchor
+            # until the drawer is open. Win+B reaches the current taskbar's tray controls.
             [WindowsInput]::Press([uint16[]]@(0x1B))
-            $bounds=$more.Current.BoundingRectangle
-            [WindowsInput]::Click([int]($bounds.X+$bounds.Width/2),[int]($bounds.Y+$bounds.Height/2),$false)
-            $root=[Windows.Automation.AutomationElement]::RootElement
-            $search=[Windows.Automation.PropertyCondition]::new($names,'WinShot X')
+            Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+            [WindowsInput]::Press([uint16[]]@(0x5B,0x42))
             try {
-                $icon=Wait-Live {
-                    $root.FindAll($scope,$search) | Where-Object {
-                        !$_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -lt 100 -and
-                            $_.Current.BoundingRectangle.Width -gt 0
-                    } | Select-Object -First 1
-                } 'WinShot X in the notification overflow' 2500
+                Wait-Live {
+                    $focused=[Windows.Automation.AutomationElement]::FocusedElement
+                    if ($focused.Current.Name -match 'hidden icons|notification overflow') { $focused }
+                } 'keyboard focus on the tray overflow button' 2500 | Out-Null
+            } catch { Block 'Win+B did not focus the Show hidden icons button.' }
+            [WindowsInput]::Press([uint16[]]@(0x0D))
+            $explorerId=[WindowsInput]::ProcessId([WindowsInput]::ShellTaskbar())
+            try {
+                $tray=Wait-Live {
+                    $icon=[WindowsInput]::TrayBounds($nativeHost)
+                    foreach ($drawer in [WindowsInput]::Windows($explorerId,$null,$null)) {
+                        if ([WindowsInput]::Class($drawer) -in @('TopLevelWindowForOverflowXamlIsland','NotifyIconOverflowWindow') -and
+                            [WindowsInput]::IsPresented($drawer) -and !$icon.IsEmpty -and
+                            ([WindowsInput]::Bounds($drawer,$false)).Contains($icon)) { return $icon }
+                    }
+                } 'WinShot X icon bounds inside the notification overflow' 3000
+                [WindowsInput]::Click(($tray.X+[int]($tray.Width/2)),($tray.Y+[int]($tray.Height/2)),$true)
+                $popup=Menu $hostProcess.Id
             } catch {
                 [WindowsInput]::Press([uint16[]]@(0x1B))
-                Block 'Windows opened the notification overflow but did not expose the WinShot X icon as a visible control.'
+                throw
             }
-            $bounds=$icon.Current.BoundingRectangle
-            [WindowsInput]::Click([int]($bounds.X+$bounds.Width/2),[int]($bounds.Y+$bounds.Height/2),$true)
-            $popup=Menu $hostProcess.Id
         }
         try {
             $labels=[WindowsInput]::MenuRows($popup)
-            Check ($labels.Count -ge 17) 'The live notification menu has fewer than 17 entries.'
+            Check ($labels.Count -eq 22) 'The live notification menu does not have 22 entries.'
             @{ screenshot=(Capture 'tray-context-menu' $popup); itemCount=$labels.Count; iconBounds=$tray.ToString() }
         } finally { [WindowsInput]::Press([uint16[]]@(0x1B)) }
     } 'isolated-app'
@@ -1037,33 +1176,213 @@ try {
         }
     } 'recording-hud-ratios'
     Case 'quick-access-print-dialog' {
-        $printProcess=Start-Native ('--edit "'+$sourceImage+'"')
+        $temporary=New-Card
         try {
-            $printEditor=Surface ($prefix+'Editor') 'WinShot X Editor' $printProcess.Id
-            Focus-Surface $printEditor
-            Click-Point $printEditor .43 .45 -Right
-            $popup=Menu $printProcess.Id
-            $index=[Array]::IndexOf([WindowsInput]::MenuRows($popup),'Quick Access')
-            Check ($index -ge 0) 'The editor did not offer Quick Access for the print fixture.'
-            [WindowsInput]::ChooseMenuRow($popup,$index)
-            $temporary=Surface ($prefix+'CaptureCard') 'Quick Access' $printProcess.Id
-            Choose-CardAction $temporary ('Print'+[char]0x2026) $printProcess.Id
-            try { $dialog=Surface '#32770' '' $printProcess.Id }
-            catch { Block 'The native print command started, but the Windows print dialog did not appear during the live check.' }
-            $shot=Capture 'quick-access-print-dialog' $dialog
+            Choose-CardAction $temporary ('Print'+[char]0x2026)
+            try { $dialog=Card-Dialog $temporary 'Print' 20000 }
+            catch {
+                $message=[WindowsInput]::Windows($hostProcess.Id,'#32770','WinShot X') |
+                    Where-Object { [WindowsInput]::GetWindow($_,4) -eq $temporary } | Select-Object -First 1
+                if ($message) {
+                    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+                    $reason=(Automation-Names $message) -join ' '
+                    Owned-Close $message
+                    throw "Print failed: $reason"
+                }
+                throw
+            }
             try {
-                Check (([WindowsInput]::Title($dialog)) -match 'Print') "The Print command opened a different dialog. Evidence: $shot"
-                $shot
+                Check ([WindowsInput]::GetDlgItem($dialog,2) -ne [IntPtr]::Zero) 'The Print dialog has no Cancel control.'
+                Focus-Surface $dialog
+                $shot=Capture 'quick-access-print-dialog' $dialog
+                [WindowsInput]::Press([uint16[]]@(0x1B))
+                Wait-Live { ![WindowsInput]::IsWindow($dialog) } 'Print cancellation' | Out-Null
+                Check ([WindowsInput]::IsWindow($temporary)) 'Canceling Print closed its capture.'
+                @{ screenshot=$shot; canceled=$true; captureRetained=$true }
             } finally { Owned-Close $dialog }
+        } finally { Owned-Close $temporary }
+    } 'quick-access-fixture-card'
+    Case 'quick-access-each-menu-command' {
+        Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+        $shell=New-Object -ComObject Shell.Application
+        $ellipsis=[char]0x2026
+        $caseCards=New-Object 'System.Collections.Generic.List[IntPtr]'
+        $caseFiles=New-Object 'System.Collections.Generic.List[string]'
+        $errors=New-Object 'System.Collections.Generic.List[string]'
+        $evidence=[ordered]@{}
+        try {
+            # Start with only the stack created by this case.
+            foreach ($pending in [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access')) {
+                Owned-Close $pending
+            }
+            $reveal=New-Card
+            $caseCards.Add($reveal)
+            $revealedFile=New-CardFile $reveal
+            $caseFiles.Add($revealedFile.FullName)
+            Check-MenuCommand $errors 'Show in folder' {
+                $before=@($shell.Windows() | ForEach-Object { $_.HWND })
+                Choose-CardAction $reveal 'Show in folder'
+                $explorer=Wait-Live {
+                    foreach ($candidate in $shell.Windows()) {
+                        try {
+                            if ($candidate.HWND -notin $before -and
+                                @($candidate.Document.SelectedItems() | ForEach-Object { $_.Path }) -contains $revealedFile.FullName) {
+                                return $candidate
+                            }
+                        } catch [Runtime.InteropServices.COMException] {}
+                    }
+                } 'Explorer selecting the exact capture'
+                try {
+                    $evidence.reveal=Capture 'quick-access-show-in-folder' ([IntPtr][long]$explorer.HWND)
+                    Check (Test-Path -LiteralPath $revealedFile.FullName) 'Show in folder removed the capture.'
+                } finally { $explorer.Quit() }
+            }
+
+            Check-MenuCommand $errors 'Move to Recycle Bin' {
+                $bin=$shell.NameSpace(10)
+                $inBin={
+                    $bin.Items() | Where-Object {
+                        ($_.Name -in @($revealedFile.Name,$revealedFile.BaseName) -or
+                            $_.ExtendedProperty('System.FileName') -eq $revealedFile.Name) -and
+                            $_.ExtendedProperty('System.Recycle.DeletedFrom') -eq $exports
+                    } | Select-Object -First 1
+                }
+                Check (!(& $inBin)) 'The eval filename already exists at this Recycle Bin origin.'
+                try {
+                    Choose-CardAction $reveal 'Move to Recycle Bin'
+                    $removed=Wait-Live { & $inBin } 'the exact Recycle Bin item and source folder'
+                    Check (!(Test-Path -LiteralPath $revealedFile.FullName)) 'The recycled capture still exists in the capture directory.'
+                } finally {
+                    $removed=& $inBin
+                    if ($removed) {
+                        $removed.InvokeVerb('undelete')
+                        Wait-Live { Test-Path -LiteralPath $revealedFile.FullName } 'restoration of the eval-owned Recycle Bin item' | Out-Null
+                        Check (!(& $inBin)) 'The restored eval capture remains in the Recycle Bin.'
+                    }
+                }
+                Owned-Close $reveal
+                $evidence.recycle=@{ file=$revealedFile.FullName; removed=$true; foundInRecycleBin=$true; restoredForCleanup=$true }
+            }
+
+            Check-MenuCommand $errors 'Save all' {
+                foreach ($pending in $caseCards) { Owned-Close $pending }
+                $destination=(New-Item -ItemType Directory -Path (Join-Path $exports 'round13-stack')).FullName
+                $first=New-Card
+                $caseCards.Add($first)
+                $second=New-Card
+                $caseCards.Add($second)
+                Choose-CardAction $second 'Rotate right'
+                Choose-CardAction $second "Save all$ellipsis"
+                $folderDialog=Card-Dialog $second 'Browse For Folder'
+                try {
+                    Focus-Surface $folderDialog
+                    $edit=Wait-Live {
+                        $field=[WindowsInput]::VisibleChild($folderDialog,'Edit')
+                        if ($field -ne [IntPtr]::Zero) { $field }
+                    } 'the folder chooser entry field'
+                    Click-Point $edit .5 .5
+                    [WindowsInput]::Press([uint16[]]@(0x11,0x41))
+                    [WindowsInput]::Type($destination)
+                    $ok=[WindowsInput]::GetDlgItem($folderDialog,1)
+                    Check ($ok -ne [IntPtr]::Zero) 'The folder chooser has no OK button.'
+                    Click-Point $ok .5 .5
+                    Wait-Live { ![WindowsInput]::IsWindow($folderDialog) } 'Save all folder confirmation' | Out-Null
+                    $saved=Wait-Live {
+                        $files=@(Get-ChildItem -LiteralPath $destination -File)
+                        if ($files.Count -ge 2) { $files }
+                    } 'both stacked captures in the chosen folder'
+                    Check ($saved.Count -eq 2) 'Save all wrote an unexpected number of files.'
+                    $dimensions=@(foreach ($image in $saved) {
+                        $bitmap=[Drawing.Bitmap]::new($image.FullName)
+                        try { "$($bitmap.Width)x$($bitmap.Height)" }
+                        finally { $bitmap.Dispose() }
+                    })
+                    $captureWidth=$sample.Width+1
+                    $captureHeight=$sample.Height+1
+                    Check ("${captureWidth}x${captureHeight}" -in $dimensions -and
+                        "${captureHeight}x${captureWidth}" -in $dimensions) 'Save all did not preserve both orientations.'
+                    $evidence.saveAll=@{ folder=$destination; files=@($saved.Name); dimensions=$dimensions }
+                } finally {
+                    Owned-Close $folderDialog
+                    Owned-Close $second
+                    Owned-Close $first
+                }
+            }
+            Check-MenuCommand $errors 'Missing file feedback' {
+                $missing=New-Card
+                $caseCards.Add($missing)
+                $file=New-CardFile $missing
+                Remove-Item -LiteralPath $file.FullName
+                Choose-CardAction $missing "Open with$ellipsis"
+                $missingDialog=Card-Dialog $missing 'WinShot X'
+                try {
+                    Check ((Automation-Names $missingDialog) -contains 'The capture file could not be found or opened.') 'Open with did not explain that the capture file was missing.'
+                    $evidence.missing=Capture 'quick-access-missing-file' $missingDialog
+                } finally { Owned-Close $missingDialog }
+                Owned-Close $missing
+            }
+
+            Check-MenuCommand $errors 'Open with' {
+                $openWith=New-Card
+                $caseCards.Add($openWith)
+                try {
+                    $file=New-CardFile $openWith
+                    $caseFiles.Add($file.FullName)
+                    $before=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
+                    Choose-CardAction $openWith "Open with$ellipsis"
+                    $chooser=New-ShellSurface $before {
+                        param($window)
+                        $names=@(Automation-Names $window)
+                        ($names -match 'Select an app to open|Choose an app|How do you want to open|Open with|Pick an app') -and
+                            ($names -match 'Just once|Always|Choose another app|More apps|\.png')
+                    } 'the Windows Open with chooser'
+                    try { $chooserProof=Capture 'quick-access-open-with' $chooser }
+                    finally { Dismiss-ShellSurface $chooser }
+                    $evidence.openWith=$chooserProof
+                } finally { Owned-Close $openWith }
+            }
+
+            Check-MenuCommand $errors 'Windows Share' {
+                $send=New-Card
+                $caseCards.Add($send)
+                $file=New-CardFile $send
+                $caseFiles.Add($file.FullName)
+                $before=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
+                Choose-CardAction $send "Share$ellipsis"
+                $share=New-ShellSurface $before {
+                    param($window)
+                    Has-AutomationName $window @('Share')
+                } 'the Windows Share window'
+                $shareError=$null
+                try {
+                    Wait-Live { Has-AutomationName $share @($file.Name,$file.BaseName) } 'the selected capture in Windows Share' 12000 | Out-Null
+                    $shareProof=Capture 'quick-access-windows-share' $share
+                } catch { $shareError=$_.Exception.Message }
+                try { Dismiss-ShellSurface $share -Share }
+                catch {
+                    if ($shareError) { throw "$shareError $($_.Exception.Message)" }
+                    throw
+                }
+                if ($shareError) { throw $shareError }
+                $evidence.share=@{ screenshot=$shareProof; capture=$file.Name; closed=$true }
+                Owned-Close $send
+            }
+
+            if ($errors.Count) {
+                $failure=[InvalidOperationException]::new(($errors -join ' | '))
+                $failure.Data['partialEvidence']=$evidence
+                throw $failure
+            }
+            $evidence
         } finally {
-            $printProcess.Refresh()
-            if (!$printProcess.HasExited) {
-                $printProcess.Kill()
-                [void]$printProcess.WaitForExit(4000)
+            foreach ($window in $caseCards) {
+                if ([WindowsInput]::IsWindow($window)) { [WindowsInput]::Close($window) }
+            }
+            foreach ($path in $caseFiles) {
+                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
             }
         }
-    } 'isolated-app'
-    Record 'quick-access-each-menu-command' 'BLOCKED' 'The suite verifies menu labels and exercises rotation, resize, Save as, Print, Hide and Close all. Shell open, Windows Share, moving an existing file to the Recycle Bin, and confirming a Save all destination lack independent live assertions.'
+    } 'quick-access-fixture-card'
 } catch {
     Record 'suite-error' 'FAIL' $_.Exception.Message
     $failures['suite-error'] = $_.ScriptStackTrace

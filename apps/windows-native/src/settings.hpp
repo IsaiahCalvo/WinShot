@@ -42,7 +42,7 @@ std::wstring CaptureFilenameForSave(std::wstring_view pattern,std::wstring_view 
     std::wstring_view extension,SYSTEMTIME time,HWND foreground);
 std::wstring CaptureCollisionName(std::wstring_view stem,std::wstring_view extension,unsigned index,bool explicitName);
 std::wstring SuggestCaptureName(const std::wstring& folder,std::wstring_view stem,std::wstring_view extension);
-std::wstring PickFolder(HWND owner, PCWSTR title);
+std::wstring PickFolder(HWND owner, PCWSTR title, PCWSTR initialFolder=nullptr);
 bool EditSettings(HWND owner, NativeSettings& candidate);
 void StoreSettings(const NativeSettings& settings);
 void TestSettings();

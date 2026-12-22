@@ -188,6 +188,7 @@ void TestPinVisibility();
 void TestPinnedImage(const Image& image);
 void TestCardPin();
 void TestCardSaveAs(PCWSTR base);
+void TestPrintFit();
 void TestCardEditing(PCWSTR base,PCWSTR recording,unsigned control);
 void TestCardSave(PCWSTR base);
 void TestPostCaptureWindows(PCWSTR base, PCWSTR recording, unsigned control);

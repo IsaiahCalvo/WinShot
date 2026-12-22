@@ -250,7 +250,8 @@ void AddRecent(std::vector<std::wstring>& paths, std::wstring path) {
 }
 std::wstring HistoryDirectory() {
     wchar_t local[32768]{};
-    const auto length = GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
+    auto length=GetEnvironmentVariableW(L"WINSHOT_X_LOCAL_ROOT",local,DWORD(std::size(local)));
+    if (!length) length=GetEnvironmentVariableW(L"LOCALAPPDATA",local,DWORD(std::size(local)));
     return length && length < std::size(local) ? std::wstring(local)+L"\\WinShot" : std::wstring{};
 }
 std::vector<std::wstring> ReadHistory(const std::wstring& directory) {

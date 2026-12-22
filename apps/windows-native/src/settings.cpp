@@ -169,7 +169,8 @@ NativeSettings& Settings() {
 }
 std::wstring SettingsFolder() {
     wchar_t folder[32768]{};
-    const auto size = GetEnvironmentVariableW(L"APPDATA",folder,DWORD(std::size(folder)));
+    auto size = GetEnvironmentVariableW(L"WINSHOT_X_ROAMING_ROOT",folder,DWORD(std::size(folder)));
+    if (!size) size=GetEnvironmentVariableW(L"APPDATA",folder,DWORD(std::size(folder)));
     return size && size < std::size(folder) ? std::wstring(folder) + L"\\WinShot" : std::wstring{};
 }
 std::wstring ShortcutText(Shortcut shortcut) {
@@ -295,9 +296,18 @@ void StoreSettings(const NativeSettings& settings) {
         Check(HRESULT_FROM_WIN32(GetLastError()));
     WriteSettingsFile(folder+L"\\Native.ini",settings);
 }
-std::wstring PickFolder(HWND owner, PCWSTR title) {
+namespace {
+int CALLBACK InitializeFolderPicker(HWND window, UINT message, LPARAM, LPARAM initialFolder) {
+    if (message==BFFM_INITIALIZED && initialFolder)
+        SendMessageW(window,BFFM_SETSELECTIONW,TRUE,initialFolder);
+    return 0;
+}
+}
+std::wstring PickFolder(HWND owner, PCWSTR title, PCWSTR initialFolder) {
     wchar_t name[MAX_PATH]{};
-    BROWSEINFOW browse{owner,nullptr,name,title,BIF_RETURNONLYFSDIRS,nullptr,0,0};
+    const UINT flags=BIF_RETURNONLYFSDIRS|(initialFolder ? BIF_EDITBOX : 0);
+    BROWSEINFOW browse{owner,nullptr,name,title,flags,InitializeFolderPicker,
+        reinterpret_cast<LPARAM>(initialFolder),0};
     const auto item=SHBrowseForFolderW(&browse);
     if (!item) return {};
     const auto found=SHGetPathFromIDListW(item,name);

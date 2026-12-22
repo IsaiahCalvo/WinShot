@@ -38,20 +38,30 @@ public static class WindowsInput
     [DllImport("user32")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("user32")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr hwnd, uint command);
     [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32")] public static extern uint GetDoubleClickTime();
     [DllImport("user32")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd,out int color,out byte alpha,out int flags);
     [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp);
     [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref TrayIcon icon,out Rect rect);
     [DllImport("user32")] static extern IntPtr FindWindow(string cls,string title);
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
 
     public static void Close(IntPtr hwnd) { PostMessage(hwnd,0x10,IntPtr.Zero,IntPtr.Zero); }
+    public static int ProcessId(IntPtr hwnd) { int id; GetWindowThreadProcessId(hwnd,out id); return id; }
     public static IntPtr NativeHost() { return FindWindow("WinShotX.Native.Host",null); }
     public static bool PostTrayContextCallback(IntPtr host) {
         return PostMessage(host,0x8001,new IntPtr(1),new IntPtr(0x205));
     }
     public static IntPtr ShellTaskbar() { return FindWindow("Shell_TrayWnd",null); }
+    public static bool IsPresented(IntPtr hwnd) {
+        int cloaked;
+        return IsWindowVisible(hwnd) &&
+            (DwmGetWindowAttribute(hwnd,14,out cloaked,sizeof(int))!=0 || cloaked==0); // DWMWA_CLOAKED
+    }
     public static Rectangle TrayBounds(IntPtr host) {
         var icon=new TrayIcon { size=Marshal.SizeOf(typeof(TrayIcon)),hwnd=host,id=1 };
         Rect r;
@@ -83,13 +93,23 @@ public static class WindowsInput
             return right<0 ? Rectangle.Empty : Rectangle.FromLTRB(area.X+left,area.Y+top,area.X+right+1,area.Y+bottom+1);
         }
     }
+    public static bool SameImagePixels(string first, string second) {
+        using (var expected=new Bitmap(first))
+        using (var actual=new Bitmap(second)) {
+            if (expected.Size!=actual.Size) return false;
+            for (int y=0;y<expected.Height;y++)
+                for (int x=0;x<expected.Width;x++)
+                    if (expected.GetPixel(x,y).ToArgb()!=actual.GetPixel(x,y).ToArgb()) return false;
+            return true;
+        }
+    }
     public static string Title(IntPtr h) { var b=new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
     public static string Class(IntPtr h) { var b=new StringBuilder(256); GetClassName(h,b,b.Capacity); return b.ToString(); }
     public static IntPtr[] Windows(int owner, string cls, string title) {
         var found=new List<IntPtr>();
         EnumWindows((h,_) => {
             int pid; GetWindowThreadProcessId(h,out pid);
-            if (pid==owner && IsWindowVisible(h) && (String.IsNullOrEmpty(cls) || Class(h)==cls) &&
+            if ((owner==0 || pid==owner) && IsWindowVisible(h) && (String.IsNullOrEmpty(cls) || Class(h)==cls) &&
                 (String.IsNullOrEmpty(title) || Title(h)==title)) found.Add(h);
             return true;
         },IntPtr.Zero);
@@ -99,6 +119,15 @@ public static class WindowsInput
         var children=new List<string>();
         EnumChildWindows(parent,(h,_) => { children.Add(Class(h)); return true; },IntPtr.Zero);
         return children.ToArray();
+    }
+    public static IntPtr VisibleChild(IntPtr parent, string cls) {
+        var child=IntPtr.Zero;
+        EnumChildWindows(parent,(h,_) => {
+            if (!IsWindowVisible(h) || Class(h)!=cls) return true;
+            child=h;
+            return false;
+        },IntPtr.Zero);
+        return child;
     }
     public static Rectangle Bounds(IntPtr hwnd, bool client) {
         Rect r;

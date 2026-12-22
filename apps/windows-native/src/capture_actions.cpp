@@ -13,6 +13,8 @@
 #include <wincodec.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 #include <utility>
 #include <cmath>
 #include <winrt/Windows.Foundation.h>
@@ -51,45 +53,117 @@ struct __declspec(uuid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8")) ShareInterop : I
     virtual HRESULT STDMETHODCALLTYPE ShowShareUIForWindow(HWND)=0;
 };
 using ShareManager=winrt::Windows::ApplicationModel::DataTransfer::DataTransferManager;
+winrt::fire_and_forget ProvideSharedCapture(
+    winrt::Windows::ApplicationModel::DataTransfer::DataRequest request,std::wstring path) {
+    try {
+        const auto deferral=request.GetDeferral();
+        try {
+            const auto file=co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(path);
+            const auto data=request.Data();
+            data.Properties().Title(L"WinShot capture");
+            data.RequestedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
+            data.SetStorageItems({file});
+        } catch (...) {
+            try { request.FailWithDisplayText(L"WinShot X could not read the capture for sharing."); }
+            catch (...) {}
+        }
+        deferral.Complete();
+    } catch (...) {
+        // The shell can cancel the request while the file is being loaded.
+    }
+}
+
 void ShareCapture(HWND owner,const std::wstring& path,ShareManager& manager,
     winrt::event_token& token) {
     const auto interop=winrt::get_activation_factory<ShareManager>().as<ShareInterop>();
     if (!manager) winrt::check_hresult(interop->GetForWindow(owner,winrt::guid_of<ShareManager>(),
         winrt::put_abi(manager)));
     if (token.value) { manager.DataRequested(token); token={}; }
-    const auto file=winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(path).get();
-    token=manager.DataRequested([file](const auto&,const auto& args) {
-        const auto data=args.Request().Data();
-        data.Properties().Title(L"WinShot capture");
-        data.SetStorageItems({file});
+    token=manager.DataRequested([path](const auto&,const auto& args) {
+        ProvideSharedCapture(args.Request(),path);
     });
     Check(interop->ShowShareUIForWindow(owner));
+}
+
+RECT FitPrintedImage(const Image& image,int width,int height) {
+    if (!image.width || !image.height || width<=0 || height<=0) Check(E_INVALIDARG);
+    const auto scale=std::min(double(width)/image.width,double(height)/image.height);
+    const auto w=std::clamp(int(std::lround(image.width*scale)),1,width);
+    const auto h=std::clamp(int(std::lround(image.height*scale)),1,height);
+    const auto x=(width-w)/2,y=(height-h)/2;
+    return {x,y,x+w,y+h};
+}
+
+UINT_PTR CALLBACK PositionPrintDialog(HWND window,UINT message,WPARAM,LPARAM) {
+    if (message!=WM_INITDIALOG) return 0;
+    RECT bounds{};
+    MONITORINFO monitor{sizeof(monitor)};
+    if (GetWindowRect(window,&bounds) &&
+        GetMonitorInfoW(MonitorFromWindow(GetWindow(window,GW_OWNER),MONITOR_DEFAULTTONEAREST),&monitor)) {
+        const auto width=Width(bounds),height=Height(bounds);
+        const auto work=monitor.rcWork;
+        SetWindowPos(window,nullptr,work.left+std::max(0,(Width(work)-width)/2),
+            work.top+std::max(0,(Height(work)-height)/2),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+    }
+    return 0;
 }
 
 void PrintCapture(HWND owner,const Image& image) {
     PRINTDLGW dialog{sizeof(dialog)};
     dialog.hwndOwner=owner;
-    dialog.Flags=PD_RETURNDC|PD_NOSELECTION|PD_NOPAGENUMS;
+    dialog.Flags=PD_RETURNDC|PD_NOSELECTION|PD_NOPAGENUMS|PD_USEDEVMODECOPIESANDCOLLATE|PD_ENABLEPRINTHOOK;
+    dialog.lpfnPrintHook=PositionPrintDialog;
+    dialog.nFromPage=dialog.nToPage=dialog.nMinPage=dialog.nMaxPage=dialog.nCopies=1;
     const auto accepted=PrintDlgW(&dialog);
     struct Cleanup {
         PRINTDLGW& dialog;
         ~Cleanup() { if (dialog.hDC) DeleteDC(dialog.hDC); GlobalFree(dialog.hDevMode); GlobalFree(dialog.hDevNames); }
     } cleanup{dialog};
-    if (!accepted) { if (CommDlgExtendedError()) Check(E_FAIL); return; }
+    if (!accepted) {
+        if (const auto error=CommDlgExtendedError()) {
+            wchar_t detail[120]{};
+            swprintf_s(detail,L"Windows could not open Print (error 0x%04lX). Check that a printer is available.",error);
+            MessageBoxW(owner,detail,L"WinShot X",MB_ICONERROR);
+        }
+        return;
+    }
+    if (!dialog.hDC) Check(E_FAIL);
     const auto dc=dialog.hDC;
-    const auto width=GetDeviceCaps(dc,HORZRES),height=GetDeviceCaps(dc,VERTRES);
-    const auto scale=std::min(double(width)/image.width,double(height)/image.height);
-    const auto w=std::max(1,int(image.width*scale)),h=std::max(1,int(image.height*scale));
+    const auto page=FitPrintedImage(image,GetDeviceCaps(dc,HORZRES),GetDeviceCaps(dc,VERTRES));
     const DOCINFOW doc{sizeof(doc),L"WinShot capture"};
     if (StartDocW(dc,&doc)<=0) Check(E_FAIL);
     const BITMAPINFO bitmap{{sizeof(BITMAPINFOHEADER),LONG(image.width),-LONG(image.height),1,32,BI_RGB}};
     SetStretchBltMode(dc,HALFTONE);
-    if (StartPage(dc)<=0 || StretchDIBits(dc,(width-w)/2,(height-h)/2,w,h,0,0,image.width,
+    if (StartPage(dc)<=0 || StretchDIBits(dc,page.left,page.top,Width(page),Height(page),0,0,image.width,
         image.height,image.pixels.data(),&bitmap,DIB_RGB_COLORS,SRCCOPY)==GDI_ERROR || EndPage(dc)<=0) {
         AbortDoc(dc);
         Check(E_FAIL);
     }
     if (EndDoc(dc)<=0) Check(E_FAIL);
+}
+
+void RunCardDialog(HWND owner,const std::shared_ptr<std::atomic_bool>& active,auto action) {
+    if (active->exchange(true)) return;
+    try {
+        // Shell and printer dialogs can require an STA and a responsive owner.
+        std::thread([owner,action=std::move(action),active] {
+            struct Reset {
+                std::atomic_bool& active;
+                ~Reset() { active=false; }
+            } reset{*active};
+            try {
+                Check(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED|COINIT_DISABLE_OLE1DDE));
+                struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+                if (IsWindow(owner)) action();
+            } catch (...) {
+                if (IsWindow(owner)) MessageBoxW(owner,L"WinShot X could not finish this action.",
+                    L"WinShot X",MB_ICONERROR);
+            }
+        }).detach();
+    } catch (...) {
+        *active=false;
+        throw;
+    }
 }
 
 HWND Control(HWND parent, PCWSTR kind, PCWSTR label, DWORD style, int x, int y, int w, int h, UINT id) {
@@ -339,6 +413,7 @@ struct Card {
     HWND owner{};
     HWND imageEditor{};
     std::shared_ptr<int> editLifetime;
+    std::shared_ptr<std::atomic_bool> systemDialog;
     HMONITOR monitor{};
     bool dragReady{}, firstBodyClick{}, doublePress{}, pressArmed{};
     POINT dragStart{};
@@ -391,17 +466,30 @@ struct Card {
         }
         else if (id==OpenId || id==OpenWithId || id==ShowInFolderId) {
             const auto path=ShellFile();
+            if (GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES) {
+                MessageBoxW(window,L"The capture file could not be found or opened.",L"WinShot X",MB_ICONWARNING);
+                return;
+            }
             if (id==ShowInFolderId) {
                 PIDLIST_ABSOLUTE item{};
                 Check(SHParseDisplayName(path.c_str(),nullptr,&item,0,nullptr));
                 const auto result=SHOpenFolderAndSelectItems(item,0,nullptr,0);
                 CoTaskMemFree(item);
                 Check(result);
-            } else {
-                const auto args=L"shell32.dll,OpenAs_RunDLL \""+path+L"\"";
-                const auto result=id==OpenWithId ? ShellExecuteW(window,L"open",L"rundll32.exe",args.c_str(),nullptr,SW_SHOWNORMAL) :
-                    ShellExecuteW(window,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
-                if (INT_PTR(result)<=32) Check(E_FAIL);
+                return;
+            }
+            if (id==OpenWithId) {
+                if (!systemDialog) systemDialog=std::make_shared<std::atomic_bool>(false);
+                RunCardDialog(window,systemDialog,[window,path] {
+                    OPENASINFO info{path.c_str(),nullptr,OAIF_EXEC};
+                    const auto result=SHOpenWithDialog(window,&info);
+                    if (result==HRESULT_FROM_WIN32(ERROR_CANCELLED) || result==E_ABORT) return;
+                    Check(result);
+                    PostMessageW(window,WM_CLOSE,0,0);
+                });
+                return;
+            } else if (INT_PTR(ShellExecuteW(window,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32) {
+                Check(E_FAIL);
             }
             if (IsWindow(window)) DestroyWindow(window);
         }
@@ -416,10 +504,13 @@ struct Card {
             DestroyWindow(window);
         }
         else if (id==ShareId) ShareCapture(window,ShellFile(),shareManager,shareToken);
-        else if (id==PrintId) PrintCapture(window,image);
+        else if (id==PrintId) {
+            if (!systemDialog) systemDialog=std::make_shared<std::atomic_bool>(false);
+            RunCardDialog(window,systemDialog,[window,pixels=image] { PrintCapture(window,pixels); });
+        }
         else if (id==FitPreviewId) { fitPreview=!fitPreview; hover=false; Refresh(window); }
         else if (id==SaveAllId) {
-            const auto folder=PickFolder(window,L"Choose a folder for the Quick Access stack");
+            const auto folder=PickFolder(window,L"Choose a folder for the Quick Access stack",Settings().folder.c_str());
             if (!folder.empty()) SaveCaptureStack(folder);
         }
         else if (recording.empty() && id>=RotateRightId && id<=FlipVerticalId) {
@@ -731,6 +822,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         }
         case WM_TIMER:
             if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->interacting &&
+                (!card->systemDialog || !*card->systemDialog) &&
                 (!card->imageEditor || !IsWindow(card->imageEditor))) {
                 KillTimer(window,DismissCardTimer);
                 card->AutoDismiss(window);
@@ -989,6 +1081,12 @@ LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
 #endif
 }
 
+void TestPrintFit() {
+    const auto landscape=FitPrintedImage(Image{640,360,{}},800,1000);
+    const auto portrait=FitPrintedImage(Image{360,640,{}},800,1000);
+    const RECT expectedLandscape{0,275,800,725}, expectedPortrait{118,0,681,1000};
+    if (!EqualRect(&landscape,&expectedLandscape) || !EqualRect(&portrait,&expectedPortrait)) Check(E_FAIL);
+}
 void QuickAccess(Image image) { OpenCard(std::move(image)); }
 void RecordingCard(Image preview,const std::wstring& path) { OpenCard(std::move(preview),false,nullptr,path); }
 PCWSTR ScreenshotExtension(unsigned format) {
