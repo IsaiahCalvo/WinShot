@@ -247,14 +247,24 @@ final class ScrollingCapture: NSObject {
     private static func windows() -> [(CGWindowID, CGRect)] {
         let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        let pid = ProcessInfo.processInfo.processIdentifier
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        return windows(entries, excluding: ProcessInfo.processInfo.processIdentifier,
+                       displays: ids.prefix(Int(count)).map(CGDisplayBounds))
+    }
+
+    static func windows(_ entries: [[String: Any]], excluding pid: pid_t,
+                        displays: [CGRect]) -> [(CGWindowID, CGRect)] {
+        let dock = Int(CGWindowLevelForKey(.dockWindow))
         return entries.compactMap { info in
             guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer >= 0,
                   (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != pid,
                   (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
                   let raw = info[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
-                  let window = info[kCGWindowNumber as String] as? NSNumber else { return nil }
+                  let window = info[kCGWindowNumber as String] as? NSNumber,
+                  // The Dock keeps a clear, click-through window over each whole display.
+                  layer != dock || !displays.contains(frame) else { return nil }
             return (window.uint32Value, frame)
         }
     }

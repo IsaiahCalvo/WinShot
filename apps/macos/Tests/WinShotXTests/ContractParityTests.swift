@@ -170,6 +170,22 @@ final class ContractParityTests: XCTestCase {
     }
 
     @MainActor
+    func testScrollWindowHitTestSkipsTheDocksFullScreenWindow() {
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let target = CGRect(x: 100, y: 100, width: 400, height: 300)
+        func entry(_ id: Int, _ layer: Int32, _ frame: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: id as NSNumber, kCGWindowLayer as String: layer as NSNumber,
+             kCGWindowOwnerPID as String: 1 as NSNumber, kCGWindowAlpha as String: 1 as NSNumber,
+             kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let dock = CGWindowLevelForKey(.dockWindow)
+        let bar = CGRect(x: 0, y: 1000, width: 1920, height: 80)
+        let ids = ScrollingCapture.windows([entry(1, dock, display), entry(2, dock, bar), entry(3, 0, target)],
+                                           excluding: 0, displays: [display]).map(\.0)
+        XCTAssertEqual(ids, [2, 3])
+    }
+
+    @MainActor
     func testScrollViewportRejectsOverlappingOrReplacementWindows() {
         let pane = CGRect(x: -320, y: 120, width: 180, height: 300)
         let parent = CGRect(x: -560, y: 60, width: 600, height: 500)
