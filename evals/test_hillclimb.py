@@ -248,6 +248,8 @@ class HillClimb(unittest.TestCase):
             (11, "linked", 223, "64.0078", "82.986", "73.758", "20.168", 1751040),
             (12, "standalone", 202, "37.2356", "40.8281", "91.417", "26.187", 1178112),
             (12, "linked", 253, "43.5442", "48.473", "90.508", "9.428", 1892864),
+            (13, "standalone", 203, "109.1701", "121.7562", "60.812", "21.379", 1260544),
+            (13, "linked", 254, "144.3949", "250.2164", "85.015", "32.102", 1975296),
         ]:
             for metric, expected in {
                 "self_test_passed": passed, "self_test_total": passed, "idle_cpu": 0,
@@ -260,6 +262,7 @@ class HillClimb(unittest.TestCase):
                     self.assertEqual(Fraction(row["value_exact"]), Fraction(expected))
         self.assertEqual(observations["windows"]["idle_private_linked_round11"]["value_exact"], "6414336")
         self.assertEqual(observations["windows"]["idle_private_linked_round12"]["value_exact"], "6451200")
+        self.assertEqual(observations["windows"]["idle_private_linked_round13"]["value_exact"], "6578176")
         rust = scorecard.read(scorecard.CANDIDATE_DIR / "rust-core.json")
         windows = scorecard.read(scorecard.CANDIDATE_DIR / "windows-native-wave4.json")
         release_tests = observations["rust"]["rust_release_tests_passed"]["value_exact"]
@@ -269,16 +272,21 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
         native_mapped = sum(feature["status"] == "pass" for feature in windows["features"].values())
-        self.assertEqual(native_mapped, 205)
-        for round_number, passed, base in [(11, 175, 145), (12, 205, 175)]:
+        self.assertEqual(native_mapped, 209)
+        for round_number, passed, base, promoted in [(11, 175, 145, 30), (12, 205, 175, 30), (13, 209, 205, 4)]:
             windows_round = windows[f"round{round_number}_conformance"]
             self.assertEqual((windows_round[f"verified_with_round{round_number}"], windows_round["base_passed"]),
                              (passed, base))
-            self.assertEqual(len(windows_round["promoted"]), 30)
+            self.assertEqual(len(windows_round["promoted"]), promoted)
             self.assertEqual(windows_round["rust_workspace_release_tests"], 129)
             self.assertEqual(windows_round["shared_fixture_cases"], 86)
         self.assertEqual(windows["round12_conformance"]["editor_passed"], 69)
-        for platform, passed, required in [("rust", 102, 102), ("macos", 249, 380), ("windows", 205, 380)]:
+        windows_promoted = ["CAP-029", "OS-008", "QAC-010", "QAC-014"]
+        self.assertEqual(windows["round13_conformance"]["promoted"], windows_promoted)
+        self.assertEqual(windows["round13_conformance"]["editor_passed"], 69)
+        for feature in windows_promoted:
+            self.assertEqual(windows["features"][feature]["status"], "pass")
+        for platform, passed, required in [("rust", 102, 102), ("macos", 253, 380), ("windows", 209, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
         for platform in ("windows", "macos"):
@@ -450,6 +458,75 @@ class HillClimb(unittest.TestCase):
         ]:
             with self.subTest(metric=metric):
                 self.assertAlmostEqual(float(package["shottr_to_winshot_ratio"][metric]), expected, places=2)
+
+    def test_m4_round13_verification_preserves_accepted_observations(self):
+        macos = scorecard.read(scorecard.CANDIDATE_DIR / "macos-rust-linked.json")
+        conformance = macos["round13_m4_conformance"]
+        report = scorecard.read(scorecard.CANDIDATE_DIR / "macos-m4-matched.json")["round_13_verification"]
+        self.assertEqual((conformance["old_pass_count"], conformance["new_pass_count"], conformance["required"]),
+                         (249, 253, 380))
+        self.assertEqual(conformance["promoted"], ["CLR-002", "OS-004", "PIN-001", "QAC-010"])
+        for feature in conformance["promoted"]:
+            self.assertEqual(macos["features"][feature]["status"], "pass")
+        self.assertEqual(conformance["base_commit"], report["base_commit"])
+        self.assertTrue(report["base_commit"].startswith("519605c7"))
+        self.assertIn("Darius (UID 501) owned it", conformance["limitations"][0])
+
+        verification = report["verification"]
+        self.assertEqual(conformance["verification"], verification)
+        self.assertEqual(verification["rust_release"], {"passed": 127, "failed": 0, "ignored": 0, "warnings": 0})
+        self.assertEqual(verification["fixtures"], {"passed": 86, "total": 86, "files": 66})
+        for suite, passed, skipped, failed, excluded in [
+            ("swift_debug", 271, 16, 0, 0),
+            ("swift_release", 271, 16, 0, 0),
+            ("swift_release_live", 281, 3, 1, 2),
+            ("matched_release_xctest_candidate", 1, 0, 0, 0),
+            ("fast_png_unit_tests_release", 6, 0, 0, 0),
+        ]:
+            with self.subTest(suite=suite):
+                tests = verification[suite]
+                self.assertEqual((tests["passed"], tests["skipped_by_test"], tests["failed"], tests["warnings"],
+                                  len(tests.get("excluded", []))), (passed, skipped, failed, 0, excluded))
+        self.assertIn("55.372944 fps", verification["earlier_live_release_attempt"]["notes"][1])
+        self.assertEqual(verification["visual_golden_2x"], {
+            "passed": 1, "modes": ["loupe", "crosshair", "swatch"],
+            "visual_proof_png_dimensions": [840, 720], "physical_retina": False,
+        })
+
+        self.assertEqual((report["macos_version"], report["display"]["scale"]), ("26.3", 1))
+        self.assertEqual(report["capture_protocol"]["trials_per_tool_per_size_per_build"], 50)
+        self.assertEqual(report["capture_protocol"]["warmups_per_tool_per_size_per_build"], 4)
+        self.assertIsNone(report["capture"]["fresh_base"])
+        capture = report["capture"]["round_13_candidate"]
+        for size, winshot_median, winshot_p95, apple_median, apple_p95 in [
+            ("1920", "21.308771", "51.6235", "210.622813", "284.72125"),
+            ("800", "15.899708", "62.635917", "209.8678125", "272.577166"),
+        ]:
+            with self.subTest(size=size):
+                timings = capture["measurements"][size]
+                for statistic, winshot, apple in [
+                    ("median", winshot_median, apple_median), ("p95", winshot_p95, apple_p95),
+                ]:
+                    self.assertEqual(Fraction(timings["winshot"]["elapsed_ms"][statistic]), Fraction(winshot))
+                    self.assertEqual(Fraction(timings["apple"]["elapsed_ms"][statistic]), Fraction(apple))
+                    self.assertAlmostEqual(
+                        Fraction(capture["apple_to_winshot_ratio"][size][statistic]),
+                        Fraction(apple) / Fraction(winshot), places=6,
+                    )
+
+        package = report["package"]["round_13_candidate"]
+        self.assertEqual(package["bundle"], {
+            "logical_bytes": 2720907, "allocated_bytes": 2727936, "executable_bytes": 91824,
+        })
+        self.assertEqual([row["footprint_end_bytes"] for row in package["idle_windows"]], [10764936, 10633864])
+        for metric, expected in [
+            ("logical_bundle", 2.67), ("allocated_bundle", 2.70), ("executable", 64.77),
+            ("idle_end_30s", 15.24), ("idle_end_60s", 15.43),
+        ]:
+            with self.subTest(metric=metric):
+                self.assertAlmostEqual(float(package["shottr_to_winshot_ratio"][metric]), expected, places=2)
+        self.assertTrue(report["acceptance"]["retained_candidate_code"])
+        self.assertFalse(report["acceptance"]["replaced_accepted_observations"])
 
     def write_native_benchmark(self):
         native = self.directory / "native-baseline.json"

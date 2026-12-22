@@ -12,8 +12,8 @@
 | Platform | Passed | Required | Status |
 | --- | ---: | ---: | --- |
 | rust | 102 | 102 | pass |
-| windows | 205 | 380 | blocked |
-| macos | 249 | 380 | blocked |
+| windows | 209 | 380 | blocked |
+| macos | 253 | 380 | blocked |
 
 ## Six-competitor comparison
 
@@ -247,6 +247,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Executable size linked round10 | 1.609 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round11 | 1.670 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round12 | 1.805 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Executable size linked round13 | 1.884 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size linked round9 | 1.557 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size round7 | 0.660 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size rust linked round7 | 1.309 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -256,6 +257,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Executable size standalone round10 | 0.925 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size standalone round11 | 0.985 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size standalone round12 | 1.124 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Executable size standalone round13 | 1.202 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size standalone round9 | 0.873 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Executable size track a round7 | 0.718 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Expanded msix size | - | - | - | - | - | - | - | 147.531 MiB | - | - | - | - | - |
@@ -264,6 +266,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k cpu linked round10 | 5.653% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu linked round11 | 20.168% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu linked round12 | 9.428% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k cpu linked round13 | 32.102% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu linked round9 | 17.36% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu round7 | 31.125% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu round8 | 16.703% of one core | - | - | - | - | - | - | - | - | 16.703% of one core | - | - | - |
@@ -273,19 +276,23 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k cpu standalone round10 | 15.664% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu standalone round11 | 21.123% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu standalone round12 | 26.187% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k cpu standalone round13 | 21.379% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu standalone round9 | 26.782% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k cpu track a round7 | 19.607% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round10 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round11 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round12 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k dropped frames linked round13 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames linked round9 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames round8 | 0 frames | - | - | - | - | - | - | - | - | 0 frames | - | - | - |
 | H264 aac 4k dropped frames standalone round10 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames standalone round11 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k dropped frames standalone round12 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k dropped frames standalone round13 | 0 frames | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round10 | 72.353 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round11 | 73.758 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round12 | 90.508 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps linked round13 | 85.015 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps linked round9 | 78.424 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps round7 | 72.436 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps round8 | 75.46 fps | - | - | - | - | - | - | - | - | 75.46 fps | - | - | - |
@@ -294,6 +301,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | H264 aac 4k fps standalone round10 | 75.185 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round11 | 95.428 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round12 | 91.417 fps | - | - | - | - | - | - | - | - | - | - | - | - |
+| H264 aac 4k fps standalone round13 | 60.812 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps standalone round9 | 79.108 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 aac 4k fps track a round7 | 75.292 fps | - | - | - | - | - | - | - | - | - | - | - | - |
 | H264 compositor drops | - | - | - | - | 0 frames | - | - | - | - | - | - | - | - |
@@ -304,17 +312,20 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Idle cpu linked round10 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round11 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round12 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle cpu linked round13 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu linked round9 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu rust linked | - | - | - | - | - | - | - | - | - | 0% of one core | - | - | - |
 | Idle cpu rust linked round8 | 0% of one core | - | - | - | - | - | - | - | - | 0% of one core | - | - | - |
 | Idle cpu standalone round10 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round11 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round12 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle cpu standalone round13 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle cpu standalone round9 | 0% of one core | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle footprint 60s | - | - | - | - | - | 11.454 MiB | - | - | - | - | - | - | - |
 | Idle private linked round10 | 6.156 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round11 | 6.117 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round12 | 6.152 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle private linked round13 | 6.273 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private linked round9 | 6.156 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private round7 | 6.309 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private rust linked | 6.348 MiB | - | - | - | - | - | - | - | 6.312 MiB | 6.328 MiB | - | - | - |
@@ -324,12 +335,14 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Idle private standalone round10 | 6.176 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private standalone round11 | 6.141 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private standalone round12 | 6.145 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle private standalone round13 | 6.223 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private standalone round9 | 6.238 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle private track a round7 | 6.156 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle ram | - | - | - | - | - | - | 11.563000 MiB | - | - | - | - | 11.130000 MiB | - |
 | Idle working set linked round10 | 18.848 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set linked round11 | 18.812 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set linked round12 | 18.852 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle working set linked round13 | 19.250 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set linked round9 | 18.867 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set round7 | 18.000 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set rust linked | 19.137 MiB | - | - | - | - | - | - | - | - | 17.898 MiB | - | - | - |
@@ -339,6 +352,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Idle working set standalone round10 | 18.867 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set standalone round11 | 18.844 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set standalone round12 | 18.855 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
+| Idle working set standalone round13 | 19.199 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set standalone round9 | 18.871 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Idle working set track a round7 | 18.832 MiB | - | - | - | - | - | - | - | - | - | - | - | - |
 | Inputs ready | 65.90 ms | - | - | - | - | - | - | - | - | - | - | - | - |
@@ -357,21 +371,25 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Launch to inputs ready linked round10 | 78.17 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready linked round11 | 64.01 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready linked round12 | 43.54 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Launch to inputs ready linked round13 | 144.39 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready linked round9 | 120.15 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 | - | - | - | - | - | - | - | - | 397.96 ms | 115.83 ms | - | - | - |
 | Launch to inputs ready p95 linked round10 | 86.71 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 linked round11 | 82.99 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 linked round12 | 48.47 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Launch to inputs ready p95 linked round13 | 250.22 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 linked round9 | 212.40 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 round8 | 80.10 ms | - | - | - | - | - | - | - | - | 80.10 ms | - | - | - |
 | Launch to inputs ready p95 standalone round10 | 90.31 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 standalone round11 | 56.35 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 standalone round12 | 40.83 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Launch to inputs ready p95 standalone round13 | 121.76 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready p95 standalone round9 | 122.72 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready round8 | 66.12 ms | - | - | - | - | - | - | - | - | 66.12 ms | - | - | - |
 | Launch to inputs ready standalone round10 | 76.72 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready standalone round11 | 47.93 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready standalone round12 | 37.24 ms | - | - | - | - | - | - | - | - | - | - | - | - |
+| Launch to inputs ready standalone round13 | 109.17 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Launch to inputs ready standalone round9 | 112.00 ms | - | - | - | - | - | - | - | - | - | - | - | - |
 | Lossless png capture and save | - | - | - | - | - | - | - | - | - | - | - | - | 21.30 ms |
 | Lossless png size | - | - | - | - | - | - | - | - | - | - | - | - | 565 KB |
@@ -425,6 +443,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test passed linked round10 | 193 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round11 | 223 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round12 | 253 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed linked round13 | 254 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed linked round9 | 163 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
@@ -435,12 +454,14 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test passed standalone round10 | 142 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round11 | 172 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round12 | 202 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test passed standalone round13 | 203 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed standalone round9 | 112 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test passed track a round7 | 78 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total | 20 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round10 | 193 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round11 | 223 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round12 | 253 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total linked round13 | 254 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total linked round9 | 163 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total round7 | 61 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total rust linked | 21 checks | - | - | - | - | - | - | - | 33 checks | 106 checks | 117 checks | - | - |
@@ -451,6 +472,7 @@ The native macOS probe tests selected components. Its output includes 12/12 OCR 
 | Self test total standalone round10 | 142 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round11 | 172 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round12 | 202 checks | - | - | - | - | - | - | - | - | - | - | - | - |
+| Self test total standalone round13 | 203 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total standalone round9 | 112 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Self test total track a round7 | 78 checks | - | - | - | - | - | - | - | - | - | - | - | - |
 | Shared fixtures passed | - | 86 cases | 86 fixtures | 86 cases | - | - | 86 fixtures | - | - | - | 86 fixtures | - | - |
