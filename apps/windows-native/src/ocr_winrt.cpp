@@ -16,15 +16,21 @@ namespace ws {
 namespace {
 using namespace winrt::Windows::Media::Ocr;
 using namespace winrt::Windows::Graphics::Imaging;
-}
-std::vector<RECT> ConcealWordBoxes(const Image& crop) {
-    auto engine = OcrEngine::TryCreateFromUserProfileLanguages();
+OcrEngine CreateEngine(std::wstring_view language) {
+    auto engine=language.empty() ? OcrEngine::TryCreateFromUserProfileLanguages() :
+        OcrEngine::TryCreateFromLanguage(winrt::Windows::Globalization::Language(language));
+    if (!engine && !language.empty()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
     if (!engine) {
         const auto languages = OcrEngine::AvailableRecognizerLanguages();
         if (!languages.Size()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
         engine = OcrEngine::TryCreateFromLanguage(languages.GetAt(0));
     }
     if (!engine) Check(E_FAIL);
+    return engine;
+}
+}
+std::vector<OcrWord> ReadOcrWords(const Image& crop,std::wstring_view language) {
+    const auto engine=CreateEngine(language);
     if (!crop.width || !crop.height) return {};
     const double fit = std::min(1.0, OcrEngine::MaxImageDimension() / double(std::max(crop.width, crop.height)));
     const UINT w = std::max(1u, UINT(std::lround(crop.width * fit)));
@@ -42,15 +48,27 @@ std::vector<RECT> ConcealWordBoxes(const Image& crop) {
         int(w), int(h), BitmapAlphaMode::Ignore);
     const auto result = engine.RecognizeAsync(bitmap).get();
     const double sx = crop.width / double(w), sy = crop.height / double(h);
+    std::vector<OcrWord> words;
+    for (const auto& line : result.Lines()) {
+        bool newLine=!words.empty();
+        for (const auto& word : line.Words()) {
+            const auto bounds=word.BoundingRect();
+            RECT box{LONG(std::floor(bounds.X*sx)),LONG(std::floor(bounds.Y*sy)),
+                LONG(std::ceil((bounds.X+bounds.Width)*sx)),LONG(std::ceil((bounds.Y+bounds.Height)*sy))};
+            if (IsRectEmpty(&box)) continue;
+            words.push_back({box,word.Text().c_str(),newLine});
+            newLine=false;
+        }
+    }
+    return words;
+}
+std::vector<RECT> ConcealWordBoxes(const Image& crop) {
     std::vector<RECT> boxes;
-    for (const auto& line : result.Lines()) for (const auto& word : line.Words()) {
-        const auto bounds = word.BoundingRect();
-        const LONG pad = std::clamp(LONG(std::ceil(.12 * bounds.Height * sy)), 1L, 4L);
-        RECT box{std::max(0L, LONG(std::floor(bounds.X * sx)) - pad),
-            std::max(0L, LONG(std::floor(bounds.Y * sy)) - pad),
-            std::min(LONG(crop.width), LONG(std::ceil((bounds.X + bounds.Width) * sx)) + pad),
-            std::min(LONG(crop.height), LONG(std::ceil((bounds.Y + bounds.Height) * sy)) + pad)};
-        if (!IsRectEmpty(&box)) boxes.push_back(box);
+    const RECT limit{0,0,LONG(crop.width),LONG(crop.height)};
+    for (auto& word : ReadOcrWords(crop)) {
+        const auto pad=std::clamp(LONG(std::ceil(.12*Height(word.bounds))),1L,4L);
+        InflateRect(&word.bounds,pad,pad);
+        if (RECT box{}; IntersectRect(&box,&word.bounds,&limit)) boxes.push_back(box);
     }
     return boxes;
 }
@@ -165,33 +183,39 @@ void TestOcrFormatting(bool links) {
 }
 std::wstring RecognizeCapture(const Image& image) {
     const auto& options=Settings();
-    auto text=Recognize(image,options.ocrLanguage,options.ocrJoin!=0);
 #ifdef WINSHOT_USE_RUST_CORE
-    CoreBuffer payload;
-    winshot_rect bounds{};
-    if (winshot_qr_decode(CoreImage(image),0,&payload.value,&bounds)==WINSHOT_OK) {
+    const auto qr=[&](unsigned deep) -> std::wstring {
+        CoreBuffer payload;
+        winshot_rect bounds{};
+        if (winshot_qr_decode(CoreImage(image),deep,&payload.value,&bounds)!=WINSHOT_OK) return {};
         const auto raw=reinterpret_cast<const char*>(payload.value.data);
         const auto length=int(payload.value.len);
         const auto chars=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,raw,length,nullptr,0);
         if (chars) {
             std::wstring code(chars,L'\0');
             if (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,raw,length,code.data(),chars))
-                return OcrClipboardText({std::move(text)},{std::move(code)},false);
+                return code;
         }
+        return {};
+    };
+    const auto code=qr(0);
+    std::wstring text;
+    try { text=Recognize(image,options.ocrLanguage,options.ocrJoin!=0); }
+    catch (HRESULT error) {
+        if (error!=HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) throw;
+        if (!code.empty()) return code;
+        if (auto fallback=qr(1); !fallback.empty()) return fallback;
+        throw;
     }
-#endif
+    if (!code.empty()) return OcrClipboardText({std::move(text)},{code},false);
+    if (text.empty()) return qr(1);
     return text;
+#else
+    return Recognize(image,options.ocrLanguage,options.ocrJoin!=0);
+#endif
 }
 std::wstring Recognize(const Image& image, std::wstring_view language, bool join) {
-    auto engine = language.empty() ? OcrEngine::TryCreateFromUserProfileLanguages() :
-        OcrEngine::TryCreateFromLanguage(winrt::Windows::Globalization::Language(language));
-    if (!engine && !language.empty()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-    if (!engine) {
-        auto languages = OcrEngine::AvailableRecognizerLanguages();
-        if (!languages.Size()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
-        engine = OcrEngine::TryCreateFromLanguage(languages.GetAt(0));
-    }
-    if (!engine) Check(E_FAIL);
+    const auto engine=CreateEngine(language);
     const auto maximum = OcrEngine::MaxImageDimension();
     if (!image.width || !image.height || image.width > maximum || image.height > maximum) Check(E_INVALIDARG);
     auto rotate = [&](unsigned turn) {

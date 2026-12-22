@@ -213,10 +213,12 @@ void SaveGifFrames(const wchar_t* path, UINT count, UINT fps, const std::functio
     const auto bytes=EncodeGif(Timeline(0,count-1,fps,false),0,frame,options);
     WriteLocalFile(path,bytes.data(),bytes.size());
 }
-void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats, GifOutput output) const {
+void GifFile::Save(const wchar_t* path, UINT first, UINT last, UINT fps, bool pingPong, UINT repeats,
+    GifOutput output, std::stop_token stop) const {
     if (last >= Count()) Check(E_INVALIDARG);
     const auto bytes = EncodeGif(Timeline(first, last, fps, pingPong), repeats,
-        [&](UINT index) -> const Image& { return state->images.at(index); },output);
+        [&](UINT index) -> const Image& { CheckMediaCancellation(stop); return state->images.at(index); },output);
+    CheckMediaCancellation(stop);
     WriteLocalFile(path, bytes.data(), bytes.size());
 }
 

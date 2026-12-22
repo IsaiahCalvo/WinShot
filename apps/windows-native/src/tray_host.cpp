@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <sddl.h>
 #include <roapi.h>
+#include <dwmapi.h>
 #include <cwchar>
 #include <string_view>
 #include <cstring>
@@ -277,11 +278,11 @@ struct Tray {
         return id>0 && id<=options.shortcuts.size() && hotkeys[id-1] ?
             Commands[CommandFromShortcut(UINT(id-1))].action : Action::None;
     }
-    void Error(const wchar_t* message) {
+    void Error(const wchar_t* message, DWORD iconFlags=NIIF_WARNING) {
         if (!iconAdded) { pendingError = message; return; }
         auto notice = icon;
         notice.uFlags = NIF_INFO;
-        notice.dwInfoFlags = NIIF_WARNING;
+        notice.dwInfoFlags = iconFlags;
         wcscpy_s(notice.szInfoTitle, L"WinShot X");
         wcscpy_s(notice.szInfo, message);
         Shell_NotifyIconW(NIM_MODIFY, &notice);
@@ -401,7 +402,14 @@ struct Tray {
             case Action::None: break;
             case Action::Record: Record(*desktop, window, selection.area); break;
             case Action::Color: {
-                auto sample=desktop->Crop(selection.area);
+                // The selector is hidden when Select returns. Wait for that frame before reading the desktop.
+                Check(DwmFlush());
+                const auto screen=GetDC(nullptr);
+                if (!screen) Check(E_ACCESSDENIED);
+                const auto pixel=GetPixel(screen,selection.area.left,selection.area.top);
+                ReleaseDC(nullptr,screen);
+                if (pixel==CLR_INVALID) Check(E_ACCESSDENIED);
+                Image sample{1,1,{GetBValue(pixel),GetGValue(pixel),GetRValue(pixel),255}};
                 CopyText(window,ColorRows(sample)[0]);
                 PresentColor(std::move(sample),window);
                 break;
@@ -409,7 +417,10 @@ struct Tray {
             case Action::Measure: ShowMeasurement(window,*desktop,selection.start,selection.end); break;
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
-                if (!CopyOcrCapture(window,desktop->Crop(selection.area))) Error(L"No text found in the selection.");
+                if (CopyOcrCapture(window,desktop->Crop(selection.area))) {
+                    if (Settings().playSounds) MessageBeep(MB_OK);
+                    Error(L"Copied recognized text to the clipboard.",NIIF_INFO);
+                } else Error(L"No text or QR code found in the selection.",NIIF_INFO);
                 break;
             }
             case Action::Copy:
@@ -423,6 +434,13 @@ struct Tray {
             case Action::Pin: Pin(screenshot()); break;
             default: FinishScreenshot(window,screenshot(),command.then,foreground); break;
             }
+        } catch (HRESULT error) {
+            desktop.reset();
+            if (action==Action::Ocr && error==HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+                Error(L"The selected OCR language is unavailable. Install its Windows language pack.");
+            else if (action==Action::Ocr && (error==E_ACCESSDENIED || error==DXGI_ERROR_ACCESS_DENIED))
+                Error(L"Windows denied access to the selected screen contents.");
+            else Error(L"Capture could not finish. Check display and clipboard access.");
         } catch (...) {
             desktop.reset();
             Error(L"Capture could not finish. Check display access, clipboard availability, and installed OCR languages.");

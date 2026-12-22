@@ -34,6 +34,8 @@ struct Image {
     std::vector<std::uint8_t> pixels;
 };
 std::vector<RECT> ConcealWordBoxes(const Image& crop);
+struct OcrWord { RECT bounds; std::wstring text; bool newLine; };
+std::vector<OcrWord> ReadOcrWords(const Image& image,std::wstring_view language={});
 HICON AppIcon(int width, int height);
 void SetAppWindowIcons(HWND window);
 Image AppIconPixels(unsigned size);
@@ -158,7 +160,8 @@ void TestOpenWithFile(PCWSTR path);
 void TestCardOpenWith(PCWSTR base);
 HWND OpenImageFile(const wchar_t* path, bool show=true);
 int RunFileEditor(const wchar_t* path);
-bool EditMediaFile(const wchar_t* path, bool standalone);
+using MediaExported = std::function<void(const std::wstring&,Image)>;
+bool EditMediaFile(const wchar_t* path, bool standalone, MediaExported exported={}, HWND* opened=nullptr);
 Image DecodeLocalImage(const wchar_t* path);
 std::wstring PickLocalFile(HWND owner, const wchar_t* filter);
 std::wstring ParseEditUri(std::wstring_view uri);

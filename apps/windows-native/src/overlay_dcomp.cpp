@@ -320,7 +320,13 @@ struct Selector {
             const float mx=left+(x-sx)*8, my=top+(y-sy)*8;
             ui::Outline(g,{mx,my,mx+8,my+8},0,Accent);
             ui::Outline(g,loupe,8,Border);
-            g.Label(color[0],{left+10,top+120,left+117,top+146});
+            if (color[0].size()==7) {
+                const auto rgb=wcstoul(color[0].c_str()+1,nullptr,16);
+                const D2D1_RECT_F swatch{left+8,top+127,left+23,top+142};
+                g.Fill(swatch,D2D1::ColorF(static_cast<UINT32>(rgb)));
+                ui::Outline(g,swatch,1,Border);
+            }
+            g.Label(color[0],{left+30,top+120,left+117,top+146});
         }
         if (PtInRect(&pane.bounds, point) && h>50 && instruction.value>0) {
             const auto label = D2D1::RectF(12, 12, std::min(w - 12, 490.0f), 44);
@@ -443,7 +449,8 @@ struct Selector {
         dragging = false;
         placed = HasArea(selected);
         if (GetCapture() == hwnd) ReleaseCapture();
-        if (placed && (mode==Action::Measure || (!adjust && mode==Action::Region))) Confirm(mode);
+        if (placed && (mode==Action::Measure || (!adjust && (mode==Action::Region || mode==Action::Ocr))))
+            Confirm(mode);
         else Move(p);
     }
 

@@ -149,6 +149,12 @@ public static class WindowsInput
         }
     }
     public static string Title(IntPtr h) { var b=new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
+    public static string ControlText(IntPtr h) {
+        var text=new StringBuilder(512);
+        IntPtr count;
+        SendListText(h,0x000D,(IntPtr)text.Capacity,text,2,500,out count);
+        return text.ToString();
+    }
     public static string Class(IntPtr h) { var b=new StringBuilder(256); GetClassName(h,b,b.Capacity); return b.ToString(); }
     public static IntPtr[] Windows(int owner, string cls, string title) {
         var found=new List<IntPtr>();
@@ -240,6 +246,7 @@ public static class WindowsInput
         try { Thread.Sleep(60); Press(key); Thread.Sleep(70); }
         finally { Send(KeyInput(modifier,2)); }
     }
+    public static void SetKey(ushort key,bool held) { Send(KeyInput(key,held ? 0u : 2u)); }
     [DllImport("user32",SetLastError=true)]
     static extern bool SetWindowPos(IntPtr hwnd,IntPtr after,int x,int y,int w,int h,uint flags);
     public static bool Resize(IntPtr hwnd,int width,int height) {

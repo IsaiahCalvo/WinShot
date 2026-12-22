@@ -7,17 +7,31 @@
 #include <climits>
 #include <cwchar>
 #include <cmath>
+#include <atomic>
+#include <thread>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <shlwapi.h>
 
 #pragma comment(lib, "comctl32.lib")
 
 namespace ws {
 namespace {
-enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput, PlayId, CancelId, GifAspect, GifScale, GifQuality };
+enum : UINT { Start = 1, End, Save, FramePng, Audio, PingPong, WidthInput, HeightInput, FpsInput, LoopsInput,
+    PlayId, CancelId, GifAspect, GifScale, GifQuality, VideoQuality, AudioChannels, AudioQuality, OpenOutput, RevealOutput };
+constexpr UINT ThumbnailReady=WM_APP+1, ExportTimer=2;
+constexpr UINT VideoDivisors[]{12,20,8}, AudioRates[]{16000,12000,24000};
 constexpr auto MediaClass = L"WinShotX.Native.MediaEditor";
 constexpr PCWSTR AspectOptions[]{L"Source aspect",L"1:1",L"4:3",L"16:9",L"9:16"};
 constexpr PCWSTR ScaleOptions[]{L"100%",L"75%",L"50%",L"25%"};
 constexpr PCWSTR QualityOptions[]{L"256 colors",L"128 colors",L"64 colors",L"32 colors"};
 constexpr int FieldHeight=28, FieldFromBottom=82;
+
+struct MediaApartment {
+    MediaApartment() { Check(CoInitializeEx(nullptr,COINIT_MULTITHREADED)); }
+    ~MediaApartment() { CoUninitialize(); }
+};
 
 struct MediaPainter {
     ComPtr<ID2D1DCRenderTarget> draw;
@@ -69,6 +83,13 @@ struct MediaWindow {
     int trimDrag{};
     Image preview;
     int cursor{}, first{}, last{}, max{};
+    std::array<LONGLONG,5> thumbnailTimes{};
+    std::vector<Image> thumbnails;
+    std::atomic_bool thumbnailsReady{};
+    std::atomic<HRESULT> exportResult{E_PENDING};
+    std::wstring target, output;
+    MediaExported exported;
+    std::jthread thumbnailWorker, exportWorker;
     LONGLONG Time(int position) const {
         if (position == max) return video.duration;
         return LONGLONG(position) * MediaSecond / 1000;
@@ -90,12 +111,16 @@ struct MediaWindow {
     }
     std::pair<double, uint64_t> Estimate(UINT w, UINT h, UINT fps, bool audio) const {
         const auto seconds = (Time(last) - Time(first)) / double(MediaSecond);
-        const auto bytesPerSecond = VideoExportBitrate(w, h, fps) / 8.0 +
-            (video.audio && audio ? VideoAudioBytesPerSecond : 0);
+        const auto bytesPerSecond = VideoExportBitrate(w,h,fps,VideoDivisors[Option(VideoQuality)]) / 8.0 +
+            (video.audio && audio ? AudioRates[Option(AudioQuality)] : 0);
         return {seconds, uint64_t(std::ceil(seconds * bytesPerSecond))};
     }
+    UINT Option(UINT id) const {
+        const auto index=SendDlgItemMessageW(window,id,CB_GETCURSEL,0,0);
+        return index>0 ? UINT(index) : 0;
+    }
     void UpdateStatus() {
-        if (!status) return;
+        if (!status || exportWorker.joinable()) return;
         wchar_t text[256]{};
         if (gif) swprintf_s(text,L"Frame %d of %d    Trim %d-%d",cursor+1,max+1,first+1,last+1);
         else {
@@ -258,6 +283,18 @@ int PositionX(RECT bar,int value,int limit) {
 int PositionAt(RECT bar,int x,int limit) {
     return int(double(std::clamp(x-int(bar.left)-8,0,Width(bar)-16))*limit/std::max(1,Width(bar)-16));
 }
+void LoadThumbnails(MediaWindow& editor) {
+    for (size_t i=0; i<editor.thumbnailTimes.size(); ++i)
+        editor.thumbnailTimes[i]=editor.video.duration/10*LONGLONG(2*i+1);
+    editor.thumbnailWorker=std::jthread([&editor](std::stop_token stop) {
+        try {
+            MediaApartment apartment;
+            editor.thumbnails=VideoThumbnails(editor.path.c_str(),editor.thumbnailTimes,stop);
+        } catch (...) {}
+        editor.thumbnailsReady.store(true);
+        PostMessageW(editor.window,ThumbnailReady,0,0);
+    });
+}
 void Paint(MediaWindow& editor,HDC dc) {
     RECT client{};
     GetClientRect(editor.window,&client);
@@ -281,12 +318,28 @@ void Paint(MediaWindow& editor,HDC dc) {
     FillRect(dc,&bar,range);
     const int left=PositionX(bar,editor.first,editor.max), right=PositionX(bar,editor.last,editor.max);
     const int cursor=PositionX(bar,editor.cursor,editor.max);
-    if (image.width && image.height) {
+    if (!editor.gif) {
+        const auto ready=editor.thumbnailsReady.load();
+        const int count=int(editor.thumbnailTimes.size());
+        for (int i=0; i<count; ++i) {
+            const int x=bar.left+8+i*(Width(bar)-16)/count;
+            const int end=bar.left+8+(i+1)*(Width(bar)-16)/count;
+            if (ready && size_t(i)<editor.thumbnails.size())
+                ui::Blit(dc,editor.thumbnails[i],{x,bar.top+2,end-2,bar.bottom-19});
+            wchar_t time[32]{};
+            swprintf_s(time,L"%.2f s",editor.thumbnailTimes[i]/double(MediaSecond));
+            RECT label{x,bar.bottom-18,end-2,bar.bottom};
+            SetBkMode(dc,TRANSPARENT);
+            SetTextColor(dc,RGB(242,242,244));
+            DrawTextW(dc,time,-1,&label,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
+        }
+    } else if (image.width && image.height) {
         for (int x=bar.left+8; x+72<bar.right; x+=74)
             ui::Blit(dc,image,{x,bar.top+3,x+72,bar.bottom-3});
     }
     const auto shade=CreateSolidBrush(RGB(34,34,34));
-    for (const RECT box : {RECT{bar.left,bar.top,left,bar.bottom},RECT{right,bar.top,bar.right,bar.bottom}})
+    const auto shadeBottom=editor.gif ? bar.bottom : bar.bottom-19;
+    for (const RECT box : {RECT{bar.left,bar.top,left,shadeBottom},RECT{right,bar.top,bar.right,shadeBottom}})
         FillRect(dc,&box,shade);
     for (const RECT box : {RECT{left-3,bar.top,left+3,bar.bottom},RECT{right-3,bar.top,right+3,bar.bottom},
         RECT{cursor-1,bar.top+3,cursor+1,bar.bottom-3}}) FillRect(dc,&box,blue);
@@ -310,7 +363,58 @@ void Layout(MediaWindow& editor) {
         MoveWindow(slot.child,x,client.bottom-slot.y,slot.width,slot.height,TRUE);
     }
 }
+bool OpenExport(HWND owner,PCWSTR path) {
+    wchar_t appId[256]{};
+    DWORD length=DWORD(std::size(appId));
+    // Packaged file handlers can accept the shell verb without opening a window.
+    // Resolve the user's default handler and activate its file contract directly.
+    if (AssocQueryStringW(ASSOCF_NONE,ASSOCSTR_APPID,PathFindExtensionW(path),nullptr,appId,&length)==S_OK &&
+        wcschr(appId,L'!')) {
+        ComPtr<IShellItem> file;
+        ComPtr<IShellItemArray> files;
+        ComPtr<IApplicationActivationManager> activation;
+        DWORD process{};
+        if (SUCCEEDED(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(&file))) &&
+            SUCCEEDED(SHCreateShellItemArrayFromShellItem(file.Get(),IID_PPV_ARGS(&files))) &&
+            SUCCEEDED(CoCreateInstance(CLSID_ApplicationActivationManager,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&activation))) &&
+            SUCCEEDED(activation->ActivateForFile(appId,files.Get(),L"open",&process))) return true;
+    }
+    return INT_PTR(ShellExecuteW(owner,L"open",path,nullptr,nullptr,SW_SHOWNORMAL))>32;
+}
+void ExportControls(MediaWindow& editor,bool running) {
+    for (const auto& slot : editor.controls) {
+        const auto id=GetDlgCtrlID(slot.child);
+        if (id==CancelId || id==OpenOutput || id==RevealOutput || slot.child==editor.status) continue;
+        if (id==Audio && !editor.video.audio) continue;
+        EnableWindow(slot.child,!running);
+    }
+    const bool audio=IsDlgButtonChecked(editor.window,Audio)==BST_CHECKED;
+    for (const auto id : {AudioChannels,AudioQuality}) EnableWindow(GetDlgItem(editor.window,id),!running && audio);
+    for (const auto id : {OpenOutput,RevealOutput}) EnableWindow(GetDlgItem(editor.window,id),!running && !editor.output.empty());
+    SetDlgItemTextW(editor.window,CancelId,running ? L"Stop export" : L"Close");
+}
+void CompleteExport(MediaWindow& editor) {
+    const auto result=editor.exportResult.load();
+    if (result==E_PENDING) return;
+    KillTimer(editor.window,ExportTimer);
+    editor.exportWorker.join();
+    if (SUCCEEDED(result)) editor.output=std::move(editor.target);
+    ExportControls(editor,false);
+    const auto message=SUCCEEDED(result) ? L"Export saved." :
+        result==HRESULT_FROM_WIN32(ERROR_CANCELLED) ? L"Export canceled." :
+        result==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) || result==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) ?
+        L"The destination exists. Choose a new file." : L"Could not export the media.";
+    SetWindowTextW(editor.status,message);
+    if (SUCCEEDED(result)) {
+        RememberLocalFile(editor.output);
+        if (editor.exported) {
+            auto frame=editor.gif ? GifFile(editor.output.c_str()).Frame(0) : VideoFrame(editor.output.c_str(),0);
+            editor.exported(editor.output,std::move(frame));
+        }
+    }
+}
 void Export(MediaWindow& editor) {
+    if (editor.exportWorker.joinable()) return;
     const auto window = editor.window;
     BOOL valid{};
     const auto fps = GetDlgItemInt(window, FpsInput, &valid, FALSE);
@@ -344,19 +448,51 @@ void Export(MediaWindow& editor) {
     dialog.lpstrDefExt = editor.gif ? L"gif" : L"mp4";
     dialog.lpstrFile = file.data();
     dialog.nMaxFile = static_cast<DWORD>(file.size());
-    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+    dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
     file.resize(wcslen(file.c_str()));
-    SetWindowTextW(editor.status, L"Exporting…");
-    UpdateWindow(editor.status);
-    const auto old = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-    struct Cursor { HCURSOR value; ~Cursor() { SetCursor(value); } } cursor{old};
-    if (editor.gif) editor.gif->Save(file.c_str(), editor.first, editor.last, fps,
-        IsDlgButtonChecked(window, PingPong) == BST_CHECKED, repeats,gifOutput);
-    else SaveVideo(editor.path.c_str(), file.c_str(), editor.Time(editor.first), editor.Time(editor.last), w, h, fps,
-        IsDlgButtonChecked(window, Audio) == BST_CHECKED);
-    RememberLocalFile(file);
-    SetWindowTextW(editor.status, L"Export saved.");
+    if (GetFileAttributesW(file.c_str())!=INVALID_FILE_ATTRIBUTES) {
+        SetWindowTextW(editor.status,L"The destination exists. Choose a new file.");
+        return;
+    }
+    editor.SetPlaying(false);
+    const auto first=editor.first, last=editor.last;
+    const auto from=editor.Time(first), to=editor.Time(last);
+    const bool pingPong=IsDlgButtonChecked(window,PingPong)==BST_CHECKED;
+    const bool audio=IsDlgButtonChecked(window,Audio)==BST_CHECKED;
+    const VideoOutput options{VideoDivisors[editor.Option(VideoQuality)],editor.Option(AudioChannels),
+        AudioRates[editor.Option(AudioQuality)]};
+    GUID token{};
+    Check(CoCreateGuid(&token));
+    wchar_t suffix[39]{};
+    if (!StringFromGUID2(token,suffix,int(std::size(suffix)))) Check(E_FAIL);
+    auto staging=file.substr(0,file.find_last_of(L"\\/")+1)+suffix+
+        (editor.gif ? L".partial.gif" : L".partial.mp4");
+    editor.target=std::move(file);
+    editor.exportResult.store(E_PENDING);
+    if (!SetTimer(window,ExportTimer,40,nullptr)) Check(HRESULT_FROM_WIN32(GetLastError()));
+    try {
+        editor.exportWorker=std::jthread([&editor,staging=std::move(staging),first,last,from,to,w,h,fps,
+            pingPong,audio,repeats,gifOutput,options](std::stop_token stop) {
+            HRESULT result=S_OK;
+            try {
+                MediaApartment apartment;
+                if (editor.gif) editor.gif->Save(staging.c_str(),first,last,fps,pingPong,repeats,gifOutput,stop);
+                else SaveVideo(editor.path.c_str(),staging.c_str(),from,to,w,h,fps,audio,options,stop);
+                CheckMediaCancellation(stop);
+                if (!MoveFileExW(staging.c_str(),editor.target.c_str(),MOVEFILE_WRITE_THROUGH))
+                    Check(HRESULT_FROM_WIN32(GetLastError()));
+            } catch (HRESULT error) { result=error; }
+            catch (...) { result=E_FAIL; }
+            if (FAILED(result)) DeleteFileW(staging.c_str());
+            editor.exportResult.store(result);
+        });
+    } catch (...) {
+        KillTimer(window,ExportTimer);
+        throw;
+    }
+    ExportControls(editor,true);
+    SetWindowTextW(editor.status,L"Exporting…");
 }
 
 LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
@@ -364,7 +500,14 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (!editor) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case ThumbnailReady: InvalidateRect(window,nullptr,FALSE); return 0;
+        case WM_CLOSE:
+            if (!editor->exportWorker.joinable()) break;
+            editor->exportWorker.request_stop();
+            SetWindowTextW(editor->status,L"Canceling export…");
+            return 0;
         case WM_COMMAND:
+            if (editor->exportWorker.joinable() && LOWORD(wp)!=CancelId) return 0;
             switch (LOWORD(wp)) {
             case Start: editor->SetTrim(editor->cursor, editor->last); editor->Read(); break;
             case End:
@@ -378,11 +521,24 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 if (HIWORD(wp)==EN_SETFOCUS || HIWORD(wp)==EN_KILLFOCUS) InvalidateRect(window,nullptr,FALSE);
                 break;
             case GifAspect: case GifScale: case GifQuality: ChooseGifOption(*editor,LOWORD(wp)); break;
-            case Audio: editor->UpdateStatus(); break;
+            case VideoQuality: case AudioChannels: case AudioQuality:
+                if (HIWORD(wp)==CBN_SELCHANGE) editor->UpdateStatus();
+                break;
+            case Audio: ExportControls(*editor,false); editor->UpdateStatus(); break;
             case Save: Export(*editor); break;
             case FramePng: SaveFlatImage(window,editor->preview); break;
-            case CancelId: DestroyWindow(window); break;
+            case CancelId: SendMessageW(window,WM_CLOSE,0,0); break;
             case PlayId: editor->SetPlaying(!editor->playing); break;
+            case OpenOutput: case RevealOutput:
+                if (editor->output.empty()) break;
+                if (GetFileAttributesW(editor->output.c_str())==INVALID_FILE_ATTRIBUTES) {
+                    SetWindowTextW(editor->status,L"The exported file is missing. Export again to create it.");
+                    break;
+                }
+                if (LOWORD(wp)==RevealOutput) RevealLocalFile(editor->output.c_str());
+                else if (!OpenExport(window,editor->output.c_str()))
+                    SetWindowTextW(editor->status,L"Windows could not open the exported file.");
+                break;
             }
             return 0;
         case WM_CTLCOLORSTATIC:
@@ -408,6 +564,7 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         case WM_TIMER:
+            if (wp==ExportTimer) { CompleteExport(*editor); return 0; }
             if (wp==1 && editor->playing) {
                 const auto next=editor->cursor>=editor->last ? editor->first :
                     std::min(editor->last,editor->cursor+(editor->gif ? 1 : 100));
@@ -415,6 +572,10 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case WM_KEYDOWN: {
+            if (editor->exportWorker.joinable()) {
+                if (wp==VK_ESCAPE) SendMessageW(window,WM_CLOSE,0,0);
+                return 0;
+            }
             const auto ctrl=GetKeyState(VK_CONTROL)<0, shift=GetKeyState(VK_SHIFT)<0;
             const auto step=(editor->gif ? 1 : std::max(1,int(1000.0*editor->video.denominator/editor->video.fps)))*
                 (shift ? 10 : 1);
@@ -435,6 +596,7 @@ LRESULT CALLBACK MediaProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONDOWN: {
+            if (editor->exportWorker.joinable()) return 0;
             RECT client{}; GetClientRect(window,&client);
             const auto bar=Timeline(client);
             const POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
@@ -514,12 +676,19 @@ void AddControls(MediaWindow& editor) {
         if (!SetWindowSubclass(button,ToggleProc,id,reinterpret_cast<DWORD_PTR>(&editor.painter))) Check(E_FAIL);
         return button;
     };
+    const auto combo=[&](int x,int width,UINT id,std::initializer_list<PCWSTR> labels) {
+        const auto control=child(L"COMBOBOX",L"",WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,x,FieldFromBottom-1,width,26,id);
+        for (const auto label : labels) SendMessageW(control,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+        SendMessageW(control,CB_SETCURSEL,0,0);
+    };
     button(L"Play",16,190,62,PlayId);
     if (!editor.gif) button(L"Save frame",86,190,92,FramePng);
     button(L"Set in",editor.gif ? 86 : 186,190,58,Start);
     button(L"Set out",editor.gif ? 152 : 252,190,64,End);
     button(editor.gif ? L"Save GIF" : L"Trim & convert",128,41,112,Save,true);
-    button(L"Cancel",202,41,66,CancelId,true);
+    button(L"Close",230,41,94,CancelId,true);
+    button(L"Show in folder",239,190,108,RevealOutput,true);
+    button(L"Open export",123,190,107,OpenOutput,true);
     if (editor.gif) {
         number(L"FPS",16,34,12,FpsInput);
         number(L"Plays (0 = forever)",116,109,0,LoopsInput);
@@ -528,15 +697,19 @@ void AddControls(MediaWindow& editor) {
         button(ScaleOptions[0],529,FieldFromBottom-1,66,GifScale);
         button(QualityOptions[0],603,FieldFromBottom-1,93,GifQuality);
     } else {
-        number(L"Width",16,40,std::min(editor.video.width,3840u)&~1u,WidthInput);
-        number(L"Height",119,44,std::min(editor.video.height,2160u)&~1u,HeightInput);
-        number(L"FPS",235,34,std::clamp(UINT(double(editor.video.fps)/editor.video.denominator+.5),1u,60u),FpsInput);
-        const auto audio=toggle(L"Keep audio",344,112,Audio);
+        number(L"Width",16,37,std::min(editor.video.width,3840u)&~1u,WidthInput);
+        number(L"Height",110,40,std::min(editor.video.height,2160u)&~1u,HeightInput);
+        number(L"FPS",207,28,std::clamp(UINT(double(editor.video.fps)/editor.video.denominator+.5),1u,60u),FpsInput);
+        combo(293,92,VideoQuality,{L"H.264 Std",L"H.264 Low",L"H.264 High"});
+        const auto audio=toggle(L"Keep audio",391,100,Audio);
         CheckDlgButton(editor.window,Audio,editor.video.audio ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(audio,editor.video.audio);
+        combo(496,85,AudioChannels,{L"Source",L"Mono",L"Stereo"});
+        combo(589,85,AudioQuality,{L"AAC 128k",L"AAC 96k",L"AAC 192k"});
     }
-    editor.status=child(L"STATIC",L"",SS_NOPREFIX,16,35,402,25);
+    editor.status=child(L"STATIC",L"",SS_NOPREFIX,16,35,421,25);
     Layout(editor);
+    ExportControls(editor,false);
 }
 }
 
@@ -564,7 +737,7 @@ void TestVideoRange(bool estimate) {
     editor.SetTrim(10000,0); check(0,50);
 }
 
-bool EditMediaFile(const wchar_t* path, bool standalone) {
+bool EditMediaFile(const wchar_t* path, bool standalone, MediaExported exported, HWND* opened) {
     const auto extension = wcsrchr(path, L'.');
     if (!extension) return false;
     const auto gif = _wcsicmp(extension, L".gif") == 0;
@@ -572,6 +745,7 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
         return false;
     auto editor = std::make_unique<MediaWindow>();
     editor->path = path;
+    editor->exported=std::move(exported);
     if (gif) {
         editor->gif = std::make_unique<GifFile>(path);
         editor->max = int(editor->gif->Count()) - 1;
@@ -590,9 +764,10 @@ bool EditMediaFile(const wchar_t* path, bool standalone) {
     SetAppWindowIcons(window);
     editor->window = window;
     ui::DarkTitle(window);
-    try { AddControls(*editor); editor->Read(); }
+    try { AddControls(*editor); editor->Read(); if (!gif) LoadThumbnails(*editor); }
     catch (...) { DestroyWindow(window); throw; }
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(editor.release()));
+    if (opened) *opened=window;
     RememberLocalFile(path);
     ShowWindow(window, SW_SHOW);
     if (standalone) {

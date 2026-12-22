@@ -634,7 +634,17 @@ struct Card {
         }
         else if (!recording.empty()) {
             if (id==EditId) {
-                if (EditMediaFile(recording.c_str(),false)) DestroyWindow(window);
+                if (imageEditor && IsWindow(imageEditor)) { SetForegroundWindow(imageEditor); return; }
+                editLifetime=std::make_shared<int>(0);
+                EditMediaFile(recording.c_str(),false,[this,window,alive=std::weak_ptr<int>(editLifetime)]
+                    (const std::wstring& path,Image applied) {
+                        if (!alive.lock()) return;
+                        recording=path;
+                        image=std::move(applied);
+                        ResetHover();
+                        Sync(window);
+                        Refresh(window);
+                    },&imageEditor);
             } else if (id==CopyId) {
                 CopyFileList(window,{recording});
                 DestroyWindow(window);
@@ -1195,7 +1205,7 @@ bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t s
         std::wstring path;
         bool owned{};
         ~TemporaryFile() { if (owned) DeleteFileW(path.c_str()); }
-    } temporary{std::wstring(path) + nonce + L".tmp"};
+    } temporary{std::wstring(path,size_t(PathFindFileNameW(path)-path))+nonce+L".tmp"};
     {
         Handle handle(CreateFileW(temporary.path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
         if (!handle) Check(HRESULT_FROM_WIN32(GetLastError()));

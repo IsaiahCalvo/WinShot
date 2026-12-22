@@ -50,6 +50,7 @@ RecordingRate=1
 QuickCorner=3
 QuickDismiss=0
 AdjustSelection=0
+OcrDetectLinks=1
 QuickSaveImmediately=1
 HistoryEnabled=1
 Hotkey0=Ctrl+Alt+Shift+F8
@@ -131,6 +132,72 @@ function Click-Point([IntPtr]$Window,[double]$X,[double]$Y,[switch]$Right) {
 function Focus-Surface([IntPtr]$Window) {
     [void][WindowsInput]::SetForegroundWindow($Window)
     Wait-Live { [WindowsInput]::GetForegroundWindow() -eq $Window } "eval window focus" 1400 | Out-Null
+}
+function Media-Control([IntPtr]$Window,[int]$Id) {
+    $child=[WindowsInput]::GetDlgItem($Window,$Id)
+    Check ($child -ne [IntPtr]::Zero) "Media control $Id is missing."
+    $child
+}
+function Focus-MediaWindow([IntPtr]$Window) {
+    try { Focus-Surface $Window }
+    catch {
+        $bounds=[WindowsInput]::Bounds($Window,$false)
+        $x=$bounds.Left+[int]($bounds.Width/2)
+        $y=$bounds.Top+[int](18*[WindowsInput]::GetDpiForWindow($Window)/96)
+        if (![WindowsInput]::IsWindowAt($Window,$x,$y)) { throw }
+        [WindowsInput]::Click($x,$y,$false)
+        Focus-Surface $Window
+    }
+}
+function Set-MediaNumber([IntPtr]$Window,[int]$Id,[int]$Value) {
+    $field=Media-Control $Window $Id
+    Click-Point $field .5 .5
+    [WindowsInput]::Press([uint16[]]@(0x24))
+    [WindowsInput]::Press([uint16[]]@(0x10,0x23))
+    [WindowsInput]::Type([string]$Value)
+    Wait-Live { [WindowsInput]::ControlText($field) -eq [string]$Value } "media field $Id to accept $Value" | Out-Null
+}
+function Select-MediaOption([IntPtr]$Window,[int]$Id,[int]$Index) {
+    Click-Point (Media-Control $Window $Id) .9 .5
+    [WindowsInput]::Press([uint16[]]@(0x24))
+    for ($i=0;$i -lt $Index;$i++) { [WindowsInput]::Press([uint16[]]@(0x28)) }
+    [WindowsInput]::Press([uint16[]]@(0x0D))
+}
+function Save-Media([IntPtr]$Window,[int]$Owner,[string]$Path) {
+    Click-Point (Media-Control $Window 3) .5 .5
+    $dialog=Wait-Live {
+        [WindowsInput]::Windows($Owner,'#32770',$null) |
+            Where-Object { [WindowsInput]::GetWindow($_,4) -eq $Window } | Select-Object -First 1
+    } 'the media export destination dialog'
+    if ($Path) {
+        [WindowsInput]::Press([uint16[]]@(0x11,0x41))
+        [WindowsInput]::Type($Path)
+        [WindowsInput]::Press([uint16[]]@(0x0D))
+    } else { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+    Wait-Live { ![WindowsInput]::IsWindow($dialog) } 'the destination dialog to close' | Out-Null
+}
+function Media-Status([IntPtr]$Window,[string]$Pattern) {
+    Wait-Live {
+        foreach ($name in Automation-Names $Window) {
+            if ($name -match $Pattern) { return $name }
+            if ($name -eq 'Could not export the media.') { throw $name }
+        }
+    } "media status $Pattern" 20000
+}
+function Read-MediaStreams([string]$Path) {
+    $data=& ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,channels,bit_rate,nb_read_frames -of json $Path
+    Check ($LASTEXITCODE -eq 0) "ffprobe could not decode $Path."
+    ($data | ConvertFrom-Json).streams
+}
+function Round17-VideoFixture {
+    $path=Join-Path $work 'Round 17 five timestamp colors.mp4'
+    if (Test-Path -LiteralPath $path) { return $path }
+    $palette=@('red','lime','blue','yellow','magenta')
+    $filter=@(for ($i=0;$i -lt 5;$i++) { "color=c=$($palette[$i]):s=320x180:r=30:d=1.6[c$i]" })
+    $filter+='[c0][c1][c2][c3][c4]concat=n=5:v=1:a=0'
+    & ffmpeg -v error -nostdin -y -f lavfi -i ($filter -join ';') -f lavfi -i 'aevalsrc=0.4*sin(2*PI*444*t)|0.2*sin(2*PI*888*t):s=48000:d=8' -c:v libx264 -c:a aac -shortest $path
+    Check ($LASTEXITCODE -eq 0) 'Could not create the five-color video fixture.'
+    $path
 }
 function Capture([string]$Name,[IntPtr]$Window,[switch]$Client,[Drawing.Rectangle]$Rectangle=[Drawing.Rectangle]::Empty) {
     if ($Rectangle.IsEmpty) { $Rectangle=[WindowsInput]::Bounds($Window,[bool]$Client) }
@@ -435,6 +502,7 @@ try {
                 $e.Graphics.FillRectangle([Drawing.Brushes]::SeaGreen,418,310,282,90)
             } finally { foreach ($font in $fonts) { $font.Dispose() } }
         })
+        $fixture.TopMost=$true
         $fixture.Show()
         $fixture.Activate()
         [Windows.Forms.Application]::DoEvents()
@@ -442,6 +510,7 @@ try {
         Check ($b.Width -ge 900 -and $b.Height -ge 650) 'The primary display is too small for the test fixture.'
         $script:sample=[Drawing.Rectangle]::new(($b.X+90),($b.Y+90),640,360)
         Wait-Live { ![WindowsInput]::FindColor($sample,0x4682B4).IsEmpty } 'the rendered synthetic source' | Out-Null
+        $fixture.TopMost=$false
         $script:sourceImage=Join-Path $work ('Editor source '+[char]0x00E9+'.png')
         $render=[Drawing.Bitmap]::new($fixture.ClientSize.Width,$fixture.ClientSize.Height)
         try {
@@ -1141,6 +1210,236 @@ try {
         Check (($values -join '|') -ceq ($expectedColors -join '|')) ('Color formats: '+($values -join ' | '))
         @{ screenshot=$file; clipboardRows=$values }
     } 'isolated-app'
+    Case 'color-live-grid-and-swatch' {
+        $tile=[Windows.Forms.PictureBox]::new()
+        $tile.SetBounds(($sample.X+35),($sample.Y+260),65,65)
+        $bitmap=[Drawing.Bitmap]::new(65,65)
+        $draw=[Drawing.Graphics]::FromImage($bitmap)
+        try { $draw.Clear([Drawing.Color]::Navy) } finally { $draw.Dispose() }
+        $colors=@(0x46A19A,0xF4A261,0x87CEFA,0xCC3366,0x5C9155)
+        $offsets=@(@(0,0),@(-1,0),@(1,0),@(0,-1),@(0,1))
+        for ($i=0;$i -lt $colors.Count;$i++) {
+            $bitmap.SetPixel((32+$offsets[$i][0]),(32+$offsets[$i][1]),[Drawing.Color]::FromArgb(($colors[$i] -bor [int]0xff000000)))
+        }
+        $tile.Image=$bitmap
+        $fixture.Controls.Add($tile)
+        $fixture.Refresh()
+        $x=$fixture.Left+$tile.Left+32; $y=$fixture.Top+$tile.Top+32
+        $cardColor=$null
+        try {
+            Open-Selector 'color'
+            [WindowsInput]::SetKey(0x11,$true)
+            [WindowsInput]::Move($x,$y)
+            Wait-Live {
+                $pixel=[Drawing.Rectangle]::new(($x+84),($y+112),1,1)
+                ![WindowsInput]::FindColor($pixel,$colors[0]).IsEmpty
+            } 'the exact pixel at the loupe center' | Out-Null
+            $crop=[Drawing.Rectangle]::new(($x-82),($y-32),244,239)
+            for ($i=0;$i -lt $colors.Count;$i++) {
+                $sampleX=$x+84+8*$offsets[$i][0]; $sampleY=$y+112+8*$offsets[$i][1]
+                $pixel=[Drawing.Rectangle]::new($sampleX,$sampleY,1,1)
+                Check (![WindowsInput]::FindColor($pixel,$colors[$i]).IsEmpty) "Loupe cell $i differs from the fixture pixel."
+            }
+            $swatch=[Drawing.Rectangle]::new(($x+37),($y+184),3,3)
+            Check (![WindowsInput]::FindColor($swatch,$colors[0]).IsEmpty) 'The color swatch differs from the loupe center.'
+            $loupe=Capture 'color-grid-crosshair-and-swatch' $fixture.Handle -Rectangle $crop
+            [WindowsInput]::SetKey(0x11,$false)
+            $bitmap.SetPixel(32,32,[Drawing.Color]::FromArgb(230,120,56))
+            $tile.Refresh()
+            [WindowsInput]::Click($x,$y,$false)
+            $cardColor=Surface ($prefix+'CaptureCard') 'Screen color'
+            Wait-Live { (Clipboard-Text) -eq '#E67838' } 'the current desktop pixel after it changes behind the picker' | Out-Null
+            @{ screenshot=$loupe; gridColors=@($colors | ForEach-Object { '{0:X6}' -f $_ })
+               liveSample='#E67838'; result=(Capture 'color-live-sample' $cardColor); displays=[Windows.Forms.Screen]::AllScreens.Count }
+        } finally {
+            [WindowsInput]::SetKey(0x11,$false)
+            if ($cardColor) { Owned-Close $cardColor }
+            if ([WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count) {
+                [WindowsInput]::Press([uint16[]]@(0x1B))
+            }
+            $fixture.Controls.Remove($tile); $tile.Dispose(); $bitmap.Dispose()
+        }
+    } 'isolated-app'
+    Case 'color-sample-each-connected-display' {
+        $screens=[Windows.Forms.Screen]::AllScreens
+        if ($screens.Count -lt 2) { Block "Windows reports $($screens.Count) connected display. Cross-monitor sampling needs two." }
+        $checked=@(for ($i=0;$i -lt $screens.Count;$i++) {
+            $display=$screens[$i]
+            $bounds=$display.WorkingArea
+            $tile=[Windows.Forms.Form]::new()
+            $tile.FormBorderStyle='None'; $tile.StartPosition='Manual'; $tile.ShowInTaskbar=$false; $tile.TopMost=$true
+            $tile.Bounds=[Drawing.Rectangle]::new(($bounds.X+90),($bounds.Y+90),160,120)
+            $tile.BackColor=[Drawing.Color]::FromArgb(255,(40+$i%180),95,150)
+            $expected='#{0:X6}' -f ($tile.BackColor.ToArgb() -band 0xffffff)
+            $cardColor=$null
+            try {
+                $tile.Show()
+                [Windows.Forms.Application]::DoEvents()
+                Open-Selector 'color'
+                [WindowsInput]::Click(($tile.Left+80),($tile.Top+60),$false)
+                $cardColor=Surface ($prefix+'CaptureCard') 'Screen color'
+                Wait-Live { (Clipboard-Text) -ceq $expected } 'the expected desktop color on the connected display' | Out-Null
+                @{ display=$display.DeviceName; expected=$expected; screenshot=(Capture "color-display-$i" $cardColor) }
+            } finally {
+                if ($cardColor) { Owned-Close $cardColor }
+                $tile.Dispose()
+            }
+        })
+        $checked
+    } 'isolated-app'
+    Case 'ocr-region-controlled-text-and-empty' {
+        $target=[Windows.Forms.PictureBox]::new()
+        $target.SetBounds(110,120,620,200)
+        $page=[Drawing.Bitmap]::new(620,200)
+        $font=[Drawing.Font]::new('Segoe UI',46,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+        $paint=[Drawing.Graphics]::FromImage($page)
+        try {
+            $paint.Clear([Drawing.Color]::White)
+            $paint.DrawString('WINSHOT LOCAL TEXT',$font,[Drawing.Brushes]::Black,22,24)
+        } finally { $paint.Dispose(); $font.Dispose() }
+        $target.Image=$page
+        $fixture.Controls.Add($target)
+        try {
+            $fixture.Refresh()
+            $region=[Drawing.Rectangle]::new(($fixture.Left+$target.Left),($fixture.Top+$target.Top),620,108)
+            $fixtureShot=Capture 'ocr-controlled-screen-target' $fixture.Handle -Rectangle $region
+            Open-Selector 'ocr'
+            $sequence=[WindowsInput]::GetClipboardSequenceNumber()
+            [WindowsInput]::Drag($region.Left,$region.Top,($region.Right-1),($region.Bottom-1))
+            $text=Wait-Live {
+                if ([WindowsInput]::GetClipboardSequenceNumber() -ne $sequence) { Clipboard-Text }
+            } 'the locally recognized region text'
+            Check ($text -ceq 'WINSHOT LOCAL TEXT') "OCR returned unexpected text '$text'."
+            $feedback=$null
+            foreach ($shell in [WindowsInput]::Windows(0,$null,$null)) {
+                if (![WindowsInput]::IsPresented($shell)) { continue }
+                $process=Get-Process -Id ([WindowsInput]::ProcessId($shell)) -ErrorAction SilentlyContinue
+                if ($process -and $process.Name -match '^(ShellExperienceHost|ShellHost)$' -and
+                    (Has-AutomationName $shell @('Copied recognized text to the clipboard.'))) {
+                    $feedback=Capture 'ocr-copied-feedback' $shell
+                    break
+                }
+            }
+            $sequence=[WindowsInput]::GetClipboardSequenceNumber()
+            Open-Selector 'ocr'
+            [WindowsInput]::Drag(($region.X+10),($region.Y+123),($region.X+300),($region.Y+186))
+            Wait-Live { [WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count -eq 0 } 'the blank selection to complete' | Out-Null
+            Start-Sleep -Milliseconds 750
+            Check ([WindowsInput]::GetClipboardSequenceNumber() -eq $sequence) 'The blank selection overwrote the clipboard.'
+            @{ text=$text; feedback=$feedback; source=$fixtureShot; clipboardUnchangedAfterBlank=$true }
+        } finally {
+            $fixture.Controls.Remove($target); $target.Dispose(); $page.Dispose()
+        }
+    } 'isolated-app'
+    Case 'ocr-qr-fast-deep-and-explicit-link' {
+        $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        $panel=[Windows.Forms.PictureBox]::new()
+        $panel.SetBounds(($sample.X+22),($sample.Top+21),232,232)
+        $fixture.Controls.Add($panel)
+        $listener.Start()
+        $prior=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
+        $pageTitle='WinShot X Round 17 loopback proof'
+        $url="http://127.0.0.1:$($listener.LocalEndpoint.Port)/winshot-round17"
+        try {
+            $resultsQr=@(foreach ($deep in @($false,$true)) {
+                $name=if ($deep) {'qr-deep'} else {'qr-fast'}
+                $shade=if ($deep) {'fc=0x909090:bc=0xf6f6f6'} else {'fc=black:bc=white'}
+                $png=Join-Path $work ($name+'.png')
+                Push-Location -LiteralPath $work
+                try {
+                    [IO.File]::WriteAllText((Join-Path $work 'qr-url.txt'),$url)
+                    & ffmpeg -v error -nostdin -y -f lavfi -i "qrencodesrc=textfile=qr-url.txt:q=184:Q=232:$shade" -frames:v 1 -update 1 $png
+                    Check ($LASTEXITCODE -eq 0) 'Could not generate a QR test fixture.'
+                } finally { Pop-Location }
+                $panel.Image=[Drawing.Bitmap]::new($png); $panel.Refresh()
+                try {
+                    Open-Selector 'ocr'
+                    $before=[WindowsInput]::GetClipboardSequenceNumber()
+                    [WindowsInput]::Drag(($fixture.Left+$panel.Left),($fixture.Top+$panel.Top),
+                        ($fixture.Left+$panel.Right-1),($fixture.Top+$panel.Bottom-1))
+                    $popup=Menu $hostProcess.Id
+                    $clipboardValue=Wait-Live {
+                        if ([WindowsInput]::GetClipboardSequenceNumber() -ne $before) { Clipboard-Text }
+                    } 'the QR clipboard result'
+                    Check ($clipboardValue -ceq $url) 'The QR payload was missing, duplicated or mixed with spurious text.'
+                    Check (!$listener.Pending()) 'The app opened a link before explicit input.'
+                    $shot=Capture "$name-link-menu" $popup
+                    if (!$deep) {
+                        [WindowsInput]::Press([uint16[]]@(0x1B))
+                        Wait-Live { ![WindowsInput]::IsPresented($popup) } 'Escape to dismiss the link menu' | Out-Null
+                        Check (!$listener.Pending()) 'Dismissing the QR result opened the link.'
+                    } else {
+                        Choose-MenuLabel $popup $url
+                        Wait-Live { $listener.Pending() } 'an HTTP request after clicking Open' 20000 | Out-Null
+                        $client=$listener.AcceptTcpClient()
+                        try {
+                            $client.ReceiveTimeout=4000
+                            $socket=$client.GetStream()
+                            $reader=[IO.StreamReader]::new($socket)
+                            $request=$reader.ReadLine()
+                            Check ($request -match '^GET /winshot-round17 HTTP/') 'The browser opened a different path.'
+                            $body="<html><title>$pageTitle</title><p>$pageTitle</p></html>"
+                            $response="HTTP/1.1 200 OK`r`nContent-Type: text/html`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n$body"
+                            $bytes=[Text.Encoding]::ASCII.GetBytes($response)
+                            $socket.Write($bytes,0,$bytes.Length)
+                        } finally { $client.Dispose() }
+                        $browser=Wait-Live {
+                            $top=[WindowsInput]::GetForegroundWindow()
+                            if ([WindowsInput]::Title($top) -like "*$pageTitle*") { return $top }
+                        } 'the local proof page title' 8000
+                        if ($browser -notin $prior) { Owned-Close $browser }
+                        else { [WindowsInput]::Press([uint16[]]@(0x11,0x57)) }
+                    }
+                    @{ fixture=$png; screenshot=$shot; payload=$clipboardValue; adaptive=$deep; explicitOpen=$deep }
+                } finally {
+                    if ([WindowsInput]::Windows($hostProcess.Id,'#32768',$null).Count) { [WindowsInput]::Press([uint16[]]@(0x1B)) }
+                    if ($panel.Image) { $panel.Image.Dispose(); $panel.Image=$null }
+                }
+            })
+            $resultsQr
+        } finally {
+            $listener.Stop()
+            $fixture.Controls.Remove($panel); $panel.Dispose()
+        }
+    } 'isolated-app'
+    Case 'ocr-editor-select-word-span-and-all' {
+        $source=Join-Path $work 'Text selection fixture.png'
+        $img=[Drawing.Bitmap]::new(640,180)
+        $draw=[Drawing.Graphics]::FromImage($img)
+        $font=[Drawing.Font]::new('Consolas',31,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+        try {
+            $draw.Clear([Drawing.Color]::FromArgb(252,244,216))
+            $draw.DrawString('ALPHA BETA GAMMA',$font,[Drawing.Brushes]::Black,40,40)
+            $draw.DrawString('DELTA EPSILON',$font,[Drawing.Brushes]::Black,40,97)
+            $img.Save($source,[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $font.Dispose(); $draw.Dispose(); $img.Dispose() }
+        $p=Start-Native ('--edit "'+$source+'"')
+        $editor=Surface ($prefix+'Editor') 'WinShot X Editor' $p.Id
+        try {
+            Focus-Surface $editor
+            $box=Wait-Live {
+                $r=[WindowsInput]::FindColor([WindowsInput]::Bounds($editor,$true),0xFCF4D8)
+                if (!$r.IsEmpty) { $r }
+            } 'the text image on the editor canvas'
+            [WindowsInput]::Press([uint16[]]@(0x10,0x56))
+            Start-Sleep -Milliseconds 450
+            $x=$box.X+[int](74*$box.Width/640); $y=$box.Y+[int](55*$box.Height/180)
+            [WindowsInput]::Click($x,$y,$false)
+            [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+            Wait-Live { (Clipboard-Text) -ceq 'ALPHA' } 'the clicked OCR word' | Out-Null
+            [WindowsInput]::Press([uint16[]]@(0x10,0x27))
+            [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+            Wait-Live { (Clipboard-Text) -ceq 'ALPHA BETA' } 'the keyboard-extended OCR span' | Out-Null
+            $span=Capture 'ocr-editor-selected-span' $editor -Client
+            [WindowsInput]::Press([uint16[]]@(0x11,0x41))
+            [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+            $all=Wait-Live {
+                $value=Clipboard-Text
+                if (($value -replace '\r','') -ceq "ALPHA BETA GAMMA`nDELTA EPSILON") { $value }
+            } 'the full OCR selection in reading order'
+            @{ word='ALPHA'; span='ALPHA BETA'; all=$all; screenshot=$span }
+        } finally { Owned-Close $editor }
+    } 'isolated-app'
     Case 'color-history-and-cancel' {
         $palette=@('1E3348','234768','2A6190','1E847F','238448','A09028','A56332','A54468','7747A3')
         $swatches=@(for ($i=0;$i -lt $palette.Count;$i++) {
@@ -1716,6 +2015,332 @@ try {
             Check ('Button' -in [WindowsInput]::ChildClasses($window)) 'The GIF editor did not expose its controls.'
             $shot
         } finally { Owned-Close $window }
+    } 'isolated-app'
+    Case 'video-timeline-timestamp-thumbnails' {
+        $source=Round17-VideoFixture
+        $process=Start-Native ('--edit "'+$source+'"')
+        $window=Surface ($prefix+'MediaEditor') 'WinShot X Video Trimmer' $process.Id
+        try {
+            Focus-Surface $window
+            $shots=@()
+            foreach ($width in @(900,700)) {
+                Check ([WindowsInput]::Resize($window,$width,520)) 'The live video editor could not be resized.'
+                $client=[WindowsInput]::Bounds($window,$true)
+                $expected=@('R','G','B','RG','RB')
+                Wait-Live {
+                    $image=[WindowsInput]::Screenshot($client)
+                    try {
+                        $actual=@(for ($i=0;$i -lt 5;$i++) {
+                            $p=$image.GetPixel([int](24+($client.Width-48)*($i+.5)/5),($client.Height-140))
+                            $(if ($p.R -gt 180) {'R'})+$(if ($p.G -gt 180) {'G'})+$(if ($p.B -gt 180) {'B'})
+                        })
+                        ($actual -join ',') -eq ($expected -join ',') -and
+                            $image.GetPixel(24,($client.Height-13)).R -lt 80 -and
+                            $image.GetPixel(396,($client.Height-80)).R -lt 80
+                    } finally { $image.Dispose() }
+                } "all five distinct timestamp thumbnails at window width $width" 15000 | Out-Null
+                $shots+=Capture "video-timeline-$width" $window -Client
+            }
+            Click-Point $window .5 (1-145/$client.Height)
+            $seek=Media-Status $window '^3\.9\d+ s|^4\.0\d+ s'
+            @{ screenshots=$shots; source=$source; expectedSeconds=@(0.8,2.4,4,5.6,7.2); centerSeek=$seek }
+        } finally { Owned-Close $window }
+    } 'isolated-app'
+    Case 'video-convert-audio-and-destination' {
+        $source=Round17-VideoFixture
+        $hash=(Get-FileHash -LiteralPath $source).Hash
+        $process=Start-Native ('--edit "'+$source+'"')
+        $window=Surface ($prefix+'MediaEditor') 'WinShot X Video Trimmer' $process.Id
+        try {
+            Focus-Surface $window
+            $folder=(New-Item -ItemType Directory (Join-Path $work 'Round 17 chosen exports')).FullName
+            Save-Media $window $process.Id
+            Save-Media $window $process.Id $source
+            $collision=Media-Status $window '^The destination exists'
+            Set-MediaNumber $window 7 384
+            Set-MediaNumber $window 8 216
+            Set-MediaNumber $window 9 24
+            Select-MediaOption $window 16 2
+            Select-MediaOption $window 17 1
+            Select-MediaOption $window 18 2
+            $mono=Join-Path $folder 'Mono approved output.mp4'
+            Save-Media $window $process.Id $mono
+            $saved=Media-Status $window '^Export saved'
+            $monoStreams=@(Read-MediaStreams $mono)
+            $video=$monoStreams | Where-Object codec_name -eq 'h264'
+            $audio=$monoStreams | Where-Object codec_name -eq 'aac'
+            Check ($video.width -eq 384 -and $video.height -eq 216 -and $video.r_frame_rate -eq '24/1' -and
+                [int]$video.nb_read_frames -ge 190) 'The selected H.264 size or frame rate differs from the decoded video.'
+            Check ($audio.channels -eq 1 -and [int]$audio.nb_read_frames -gt 300 -and
+                [int]$audio.bit_rate -ge 180000) 'The AAC stream did not decode as mono at the selected 192 kbps.'
+            $selection=Capture 'video-convert-mono-settings' $window -Client
+            $outputHash=(Get-FileHash -LiteralPath $mono).Hash
+            Save-Media $window $process.Id $mono
+            Media-Status $window '^The destination exists' | Out-Null
+            Check ((Get-FileHash -LiteralPath $mono).Hash -eq $outputHash) 'Export overwrote the existing destination.'
+            Select-MediaOption $window 16 1
+            Select-MediaOption $window 17 2
+            Select-MediaOption $window 18 0
+            $stereo=Join-Path $folder 'Stereo approved output.mp4'
+            Save-Media $window $process.Id $stereo
+            Media-Status $window '^Export saved' | Out-Null
+            $stereoStreams=@(Read-MediaStreams $stereo)
+            $audio=$stereoStreams | Where-Object codec_name -eq 'aac'
+            Check ($audio.channels -eq 2 -and [int]$audio.bit_rate -in (120000..136000)) 'The AAC stream did not decode as stereo at the selected 128 kbps.'
+            $compactVideo=$stereoStreams | Where-Object codec_name -eq 'h264'
+            Check ([int]$compactVideo.bit_rate -lt [int]$video.bit_rate) 'The compact H.264 setting did not lower the encoded bitrate.'
+            Click-Point (Media-Control $window 5) .5 .5
+            $silent=Join-Path $folder 'Silent approved output.mp4'
+            Save-Media $window $process.Id $silent
+            Media-Status $window '^Export saved' | Out-Null
+            $silentStreams=@(Read-MediaStreams $silent)
+            Check ($silentStreams.Count -eq 1 -and $silentStreams[0].codec_name -eq 'h264') 'Disabling audio left a non-video stream.'
+            Set-MediaNumber $window 7 3840
+            Set-MediaNumber $window 8 2160
+            Set-MediaNumber $window 9 60
+            $canceled=Join-Path $folder 'Canceled output.mp4'
+            Save-Media $window $process.Id $canceled
+            Click-Point (Media-Control $window 12) .5 .5
+            $cancelStatus=Media-Status $window '^Export canceled'
+            Check (!(Test-Path -LiteralPath $canceled)) 'Cancellation published a destination.'
+            Check (@(Get-ChildItem -LiteralPath $folder -Filter '*partial*').Count -eq 0) 'Cancellation left an incomplete export on disk.'
+            Check ((Get-FileHash -LiteralPath $source).Hash -eq $hash) 'Export or cancellation changed the source video.'
+            @{ screenshot=$selection; mono=$monoStreams; stereo=$stereoStreams; silent=$silentStreams
+               destination=$folder; collision=$collision; cancel=$cancelStatus; sourcePreserved=$true; existingOutputPreserved=$true }
+        } finally { Owned-Close $window }
+    } 'isolated-app'
+    Case 'gif-trim-export-cancel-and-collision' {
+        $video=Round17-VideoFixture
+        $source=Join-Path $work 'Round 17 animated source.gif'
+        & ffmpeg -v error -nostdin -y -i $video -vf 'fps=2,scale=160:90' $source
+        Check ($LASTEXITCODE -eq 0) 'Could not create the animated GIF fixture.'
+        $hash=(Get-FileHash -LiteralPath $source).Hash
+        $process=Start-Native ('--edit "'+$source+'"')
+        $window=Surface ($prefix+'MediaEditor') 'WinShot X GIF Editor' $process.Id
+        try {
+            Focus-Surface $window
+            $client=[WindowsInput]::Bounds($window,$true)
+            Click-Point $window .3 (1-140/$client.Height)
+            [WindowsInput]::Press([uint16[]]@(0x49))
+            Click-Point $window .65 (1-140/$client.Height)
+            [WindowsInput]::Press([uint16[]]@(0x4F))
+            $trim=Media-Status $window 'Trim [2-9]-[0-9]+'
+            Save-Media $window $process.Id
+            Save-Media $window $process.Id $source
+            $collision=Media-Status $window '^The destination exists'
+            $path=Join-Path $exports 'Trimmed animated result.gif'
+            Save-Media $window $process.Id $path
+            Media-Status $window '^Export saved' | Out-Null
+            $animated=Read-MediaStreams $path
+            $original=Read-MediaStreams $source
+            Check ($animated.codec_name -eq 'gif' -and [int]$animated.nb_read_frames -gt 1 -and
+                [int]$animated.nb_read_frames -lt [int]$original.nb_read_frames) 'The output did not decode as a trimmed animation.'
+            Check ((Get-FileHash -LiteralPath $source).Hash -eq $hash) 'The source GIF changed.'
+            Check (@(Get-ChildItem -LiteralPath $exports -Filter '*partial*').Count -eq 0) 'An incomplete GIF remains.'
+            @{ screenshot=(Capture 'gif-trimmed-export' $window -Client); sourceFrames=$original.nb_read_frames
+               outputFrames=$animated.nb_read_frames; trim=$trim; collision=$collision; output=$path }
+        } finally { Owned-Close $window }
+    } 'isolated-app'
+    Case 'video-export-open-reveal-and-missing' {
+        $source=Round17-VideoFixture
+        $process=Start-Native ('--edit "'+$source+'"')
+        $window=Surface ($prefix+'MediaEditor') 'WinShot X Video Trimmer' $process.Id
+        $token=(Split-Path -Leaf $work).Substring(0,8)
+        $exportName="Round 17 playback $token"
+        $path=Join-Path $exports ($exportName+'.mp4')
+        try {
+            Focus-MediaWindow $window
+            Save-Media $window $process.Id $path
+            Media-Status $window '^Export saved' | Out-Null
+            $shell=New-Object -ComObject Shell.Application
+            $before=@($shell.Windows() | ForEach-Object { $_.HWND })
+            Click-Point (Media-Control $window 20) .5 .5
+            $explorer=Wait-Live {
+                foreach ($candidate in $shell.Windows()) {
+                    try {
+                        if ($candidate.HWND -notin $before -and
+                            @($candidate.Document.SelectedItems() | ForEach-Object { $_.Path }) -contains $path) { return $candidate }
+                    } catch [Runtime.InteropServices.COMException] {}
+                }
+            } 'Explorer selecting the completed video export'
+            try { $reveal=Capture 'video-reveal-completed-export' ([IntPtr][long]$explorer.HWND) }
+            finally { $explorer.Quit() }
+            [IO.File]::Delete($path)
+            Focus-MediaWindow $window
+            Click-Point (Media-Control $window 19) .5 .5
+            $missing=Media-Status $window '^The exported file is missing'
+            $missingShot=Capture 'video-missing-export' $window -Client
+            Save-Media $window $process.Id $path
+            Media-Status $window '^Export saved' | Out-Null
+            Check ([IO.File]::Exists($path)) 'The editor could not recreate the missing export.'
+            $proof=@{ reveal=$reveal; missing=$missing; missingScreenshot=$missingShot; recreated=$path }
+            Focus-MediaWindow $window
+            $old=@([WindowsInput]::Windows(0,$null,$null) | Where-Object { [WindowsInput]::IsPresented($_) })
+            $old+=@(Get-Process -Name Microsoft.Media.Player,wmplayer,Video.UI,Microsoft.Photos -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.MainWindowHandle } | Where-Object { $_ -ne [IntPtr]::Zero })
+            $playerWindows=[ordered]@{}
+            Click-Point (Media-Control $window 19) .5 .5
+            try {
+                $viewer=Wait-Live {
+                    $mediaProcesses=@(Get-Process -Name Microsoft.Media.Player,wmplayer,Video.UI,Microsoft.Photos -ErrorAction SilentlyContinue)
+                    $handles=@(foreach ($mediaProcess in $mediaProcesses) {
+                        $handle=$mediaProcess.MainWindowHandle
+                        if ($handle -ne [IntPtr]::Zero) { $handle }
+                    })
+                    $handles+=@([WindowsInput]::Windows(0,$null,$null))
+                    foreach ($candidate in @($handles | Select-Object -Unique)) {
+                        $ownerProcess=Get-Process -Id ([WindowsInput]::ProcessId($candidate)) -ErrorAction SilentlyContinue
+                        $title=[WindowsInput]::Title($candidate)
+                        if ($ownerProcess.Name -notmatch '^(Microsoft\.Media\.Player|MediaPlayer|wmplayer|Video\.UI|Microsoft\.Photos)$' -and
+                            $title -notmatch '^(Media Player|Windows Media Player|Movies & TV|Photos)$' -and
+                            $title -notlike "*$exportName*") { continue }
+                        $names=@(Automation-Names $candidate | Where-Object { $_ } | Select-Object -Unique -First 60)
+                        $playerWindows[[string]$candidate]=@{ process=$ownerProcess.Name; title=$title
+                            class=[WindowsInput]::Class($candidate); presented=[WindowsInput]::IsPresented($candidate); names=$names }
+                        if ($title -like "*$exportName*" -or $names -like "*$exportName*") {
+                            return $candidate
+                        }
+                    }
+                } 'the default video viewer showing the completed export' 30000
+                try {
+                    $proof.viewer=$playerWindows[[string]$viewer]
+                    if ($proof.viewer.presented) { Focus-Surface $viewer }
+                    $element=[Windows.Automation.AutomationElement]::FromHandle($viewer)
+                    $seekName=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Seek')
+                    $seek=$element.FindFirst([Windows.Automation.TreeScope]::Descendants,$seekName)
+                    if ($seek) {
+                        $readPosition={
+                            $control=$element.FindFirst([Windows.Automation.TreeScope]::Descendants,$seekName)
+                            $range=$null
+                            if ($control -and $control.TryGetCurrentPattern([Windows.Automation.RangeValuePattern]::Pattern,[ref]$range)) {
+                                $value=$range.Current.Value
+                                if ($null -ne $value -and ![double]::IsNaN($value) -and ![double]::IsInfinity($value)) {
+                                    [pscustomobject]@{ position=[double]$value }
+                                }
+                            }
+                        }
+                        $initial=(Wait-Live $readPosition 'the exported video seek control to initialize' 10000).position
+                        $playName=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Play')
+                        $play=$element.FindFirst([Windows.Automation.TreeScope]::Descendants,$playName)
+                        $invoke=$null
+                        if ($play -and $play.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)) {
+                            $invoke.Invoke()
+                            $initial=(Wait-Live $readPosition 'the first seek position after pressing Play' 6000).position
+                        }
+                        $proof.playbackFrom=$initial
+                        $proof.playbackTo=Wait-Live {
+                            $samplePosition=& $readPosition
+                            if ($samplePosition -and $samplePosition.position -gt $initial) { return $samplePosition.position }
+                        } 'the verified export to advance in the player' 8000
+                    } else {
+                        $bounds=[WindowsInput]::Bounds($viewer,$false)
+                        $region=[Drawing.Rectangle]::new(($bounds.Left+[int]($bounds.Width*.45)),
+                            ($bounds.Top+[int]($bounds.Height*.44)),8,8)
+                        $readFrame={
+                            $bitmap=[WindowsInput]::Screenshot($region)
+                            try {
+                                $pixel=$bitmap.GetPixel(4,4)
+                                if ($pixel.R -gt 180 -and $pixel.G -lt 70 -and $pixel.B -lt 70) { return 'red' }
+                                if ($pixel.G -gt 180 -and $pixel.R -lt 70 -and $pixel.B -lt 70) { return 'green' }
+                                if ($pixel.B -gt 180 -and $pixel.R -lt 70 -and $pixel.G -lt 70) { return 'blue' }
+                            } finally { $bitmap.Dispose() }
+                        }
+                        $initial=Wait-Live $readFrame 'a visible color frame from the exported video' 4500
+                        $proof.frameBefore=$initial
+                        $proof.frameAfter=Wait-Live {
+                            $frame=& $readFrame
+                            if ($frame -and $frame -ne $initial) { return $frame }
+                        } 'the playback pixels to change in the default viewer' 5500
+                    }
+                    $proof.viewer.presentedAfterPlayback=[WindowsInput]::IsPresented($viewer)
+                    if ($proof.viewer.presentedAfterPlayback) {
+                        $proof.open=Capture 'video-open-completed-export' $viewer
+                    }
+                }
+                finally {
+                    if ($viewer -notin $old -and [WindowsInput]::IsWindow($viewer)) {
+                        [WindowsInput]::Close($viewer)
+                    }
+                }
+            } catch {
+                $proof.playerWindows=$playerWindows
+                $_.Exception.Data['partialEvidence']=$proof
+                throw
+            }
+            $proof
+        } finally { Owned-Close $window }
+    } 'isolated-app'
+    Case 'quick-access-annotate-return-to-original-card' {
+        foreach ($pending in [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access')) {
+            Owned-Close $pending
+        }
+        $other=New-Card
+        $otherBefore=New-CardFile $other
+        $image=New-Card
+        $media=$null; $history=$null
+        $fixtureIndex=$false
+        try {
+            Choose-CardAction $image "Open Annotate tool`tCtrl+E"
+            $editor=Surface ($prefix+'Editor') 'WinShot X Editor'
+            try {
+                Focus-Surface $editor
+                $client=[WindowsInput]::Bounds($editor,$true)
+                $dpi=[WindowsInput]::GetDpiForWindow($editor)/96
+                [WindowsInput]::Press([uint16[]]@(0x50))
+                [WindowsInput]::Drag(($client.X+[int]($client.Width*.4)),($client.Y+[int]($client.Height*.4)),
+                    ($client.X+[int]($client.Width*.6)),($client.Y+[int]($client.Height*.6)))
+                [WindowsInput]::Click(($client.X+[int](83*$dpi)),($client.Bottom-[int](21*$dpi)),$false)
+                Wait-Live { ![WindowsInput]::IsWindow($editor) } 'Done to return the image to Quick Access' | Out-Null
+            } finally { Owned-Close $editor }
+            $applied=New-CardFile $image
+            $untouched=New-CardFile $other
+            Check ([WindowsInput]::SameImagePixels($untouched.FullName,$otherBefore.FullName)) 'The Annotate return changed the unrelated card.'
+            Check (![WindowsInput]::SameImagePixels($applied.FullName,$otherBefore.FullName)) 'The annotation did not return to the edited card.'
+            Owned-Close $image
+            $video=Round17-VideoFixture
+            $gif=Join-Path $work 'Quick Access animated fixture.gif'
+            & ffmpeg -v error -nostdin -y -i $video -vf 'fps=2,scale=160:90' $gif
+            Check ($LASTEXITCODE -eq 0) 'Could not create the animated card fixture.'
+            $proof=@(foreach ($path in @($video,$gif)) {
+                Set-HistoryFixture @($path); $fixtureIndex=$true
+                Invoke-Action 'history'
+                $history=Surface ($prefix+'History')
+                Focus-Surface $history
+                $known=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access'))
+                Choose-HistoryAction $history 'Restore to Quick Access'
+                $media=Wait-Live {
+                    [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+                        Where-Object { $_ -notin $known } | Select-Object -First 1
+                } 'the restored media card'
+                Owned-Close $history; $history=$null
+                Card-Body $media
+                [WindowsInput]::Press([uint16[]]@(0x11,0x45))
+                $gifCard=[IO.Path]::GetExtension($path) -eq '.gif'
+                $title=if ($gifCard) {'WinShot X GIF Editor'} else {'WinShot X Video Trimmer'}
+                $editor=Surface ($prefix+'MediaEditor') $title
+                try {
+                    Focus-Surface $editor
+                    $output=Join-Path $exports ('Returned to correct card'+[IO.Path]::GetExtension($path))
+                    Save-Media $editor $hostProcess.Id $output
+                    Media-Status $editor '^Export saved' | Out-Null
+                    $shot=Capture ('quick-access-returned-'+[IO.Path]::GetExtension($path).TrimStart('.')) $editor -Client
+                } finally { Owned-Close $editor }
+                Check ([WindowsInput]::IsWindow($media) -and [WindowsInput]::IsWindow($other)) 'An editor closed a Quick Access card.'
+                Card-Body $media
+                [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+                Wait-Live { [Windows.Forms.Clipboard]::GetFileDropList() -contains $output } 'the completed export returned to its own card' | Out-Null
+                $media=$null
+                Restore-HistoryFixture; $fixtureIndex=$false
+                @{ editor=$title; screenshot=$shot; returnedPath=$output }
+            })
+            @{ image=$applied.FullName; unaffectedImage=$untouched.FullName; media=$proof }
+        } finally {
+            if ($media) { Owned-Close $media }
+            if ($history) { Owned-Close $history }
+            if ($fixtureIndex) { Restore-HistoryFixture }
+            Owned-Close $image
+            Owned-Close $other
+        }
     } 'isolated-app'
     Case 'tray-icon-right-click' {
         $fixture.Bounds=[Windows.Forms.Screen]::PrimaryScreen.WorkingArea

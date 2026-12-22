@@ -672,6 +672,8 @@ struct Editor {
     UINT selectionMode{};
     int vertex{-1};
     std::vector<D2D1_POINT_2F> selectionPath;
+    std::vector<OcrWord> textWords;
+    int textAnchor{-1},textFocus{-1};
     Graphics graphics;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> gpu;
@@ -853,6 +855,7 @@ struct Editor {
         }
     }
     void Save(Document next) {
+        if (selectionMode==TextSelectId) selectionMode=0;
         QueueWords(next);
         groupDraft.clear();
         history.erase(history.begin() + revision + 1, history.end());
@@ -861,6 +864,7 @@ struct Editor {
     }
     void StepRevision(bool redo, float width, float height) {
         if ((redo && revision+1==history.size()) || (!redo && !revision)) return;
+        if (selectionMode==TextSelectId) selectionMode=0;
         if (!redo) { draft.reset(); editingText=SIZE_MAX; }
         const auto before=ViewTransform();
         if (redo) ++revision; else --revision;
@@ -2021,8 +2025,17 @@ struct Editor {
             ui::Outline(graphics,{bounds.left-rule,bounds.top-rule,bounds.right+rule,bounds.bottom+rule},0,ui::Hairline);
         }
         draw->SetTransform(D2D1::Matrix3x2F::Identity());
-        if (selectionPath.size()>1) {
-            if (selectionMode==TextSelectId || selectionMode==MarqueeId || selectionMode==RedactWordsId) {
+        if (selectionMode==TextSelectId) {
+            const auto bounds=ViewBounds();
+            const auto [first,last]=std::minmax(textAnchor,textFocus);
+            for (int i=0;i<int(textWords.size());++i) {
+                const auto r=textWords[i].bounds;
+                graphics.Fill({offset.x+(r.left+bounds.left)*zoom,offset.y+(r.top+bounds.top)*zoom,
+                    offset.x+(r.right+bounds.left)*zoom,offset.y+(r.bottom+bounds.top)*zoom},
+                    D2D1::ColorF(0x0A84FF,first>=0 && i>=first && i<=last ? .44f : .14f));
+            }
+        } else if (selectionPath.size()>1) {
+            if (selectionMode==MarqueeId || selectionMode==RedactWordsId) {
                 const auto a=selectionPath.front(), b=selectionPath.back();
                 const D2D1_RECT_F box{std::min(a.x,b.x),std::min(a.y,b.y),std::max(a.x,b.x),std::max(a.y,b.y)};
                 graphics.Fill(box,D2D1::ColorF(0x0A84FF,.25f));
@@ -3146,28 +3159,29 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     };
     const auto command = [&](UINT id) { SendMessageW(hwnd, WM_COMMAND, id, 0); };
     const auto selectTool = [&](Tool t) { command(ToolBase+t); };
+    const auto textWord=[&](D2D1_POINT_2F screen,bool nearest) {
+        const auto bounds=e->ViewBounds();
+        const auto x=(screen.x-e->offset.x)/e->zoom-bounds.left;
+        const auto y=(screen.y-e->offset.y)/e->zoom-bounds.top;
+        int best=-1;
+        float distance=FLT_MAX;
+        for (int i=0;i<int(e->textWords.size());++i) {
+            const auto r=e->textWords[i].bounds;
+            const auto dx=std::max({float(r.left)-x,x-float(r.right),0.f});
+            const auto dy=std::max({float(r.top)-y,y-float(r.bottom),0.f});
+            const auto score=dx*dx+dy*dy;
+            if (!score) return i;
+            if (nearest && score<distance) { best=i; distance=score; }
+        }
+        return best;
+    };
     const auto stopSelection=[&] {
         auto path=std::move(e->selectionPath);
         e->selectionPath.clear();
         ReleaseCapture();
         if (path.size()<2) return;
         if (e->selectionMode==TextSelectId) {
-            const auto flattened=e->Flatten(e->sanitizedExport);
-            const auto bounds=e->ViewBounds();
-            const auto a=path.front(), b=path.back();
-            const auto axis=[&](float value,float view,float origin,UINT limit) {
-                return UINT(std::clamp((value-view)/e->zoom-origin,0.0f,float(limit)));
-            };
-            const auto x=axis(std::min(a.x,b.x),e->offset.x,bounds.left,flattened.width);
-            const auto y=axis(std::min(a.y,b.y),e->offset.y,bounds.top,flattened.height);
-            const auto w=axis(std::max(a.x,b.x),e->offset.x,bounds.left,flattened.width)-x;
-            const auto h=axis(std::max(a.y,b.y),e->offset.y,bounds.top,flattened.height)-y;
-            if (!w || !h) return;
-            Image crop{w,h,std::vector<BYTE>(size_t(w)*h*4)};
-            for (UINT row=0;row<h;++row)
-                memcpy(crop.pixels.data()+size_t(row)*w*4,
-                    flattened.pixels.data()+(size_t(y+row)*flattened.width+x)*4,size_t(w)*4);
-            CopyOcrCapture(hwnd,crop);
+            if (e->textAnchor>=0) e->textFocus=textWord(path.back(),true);
         } else if (e->selectionMode==RedactWordsId) {
             e->selectionMode=0;
             if (!e->RedactWords(Box(e->ToDocument(path.front()),e->ToDocument(path.back()))))
@@ -3393,6 +3407,11 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 e->cropAspect=AspectValues[id-CropPresetBase];
             } else if (id == TextSelectId || id == LassoId || id==MarqueeId || id==RedactWordsId) {
                 selectTool(SelectTool);
+                if (id==TextSelectId) {
+                    e->textWords=ReadOcrWords(e->Flatten(e->sanitizedExport),Settings().ocrLanguage);
+                    e->textAnchor=e->textFocus=-1;
+                    if (e->textWords.empty()) MessageBeep(MB_ICONINFORMATION);
+                }
                 e->selectionMode=id;
             } else if (id == DoneId) {
                 finish();
@@ -3598,6 +3617,10 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             if (e->selectionMode) {
+                if (e->selectionMode==TextSelectId) {
+                    e->textFocus=textWord(screen,false);
+                    if (GetKeyState(VK_SHIFT)>=0 || e->textAnchor<0) e->textAnchor=e->textFocus;
+                }
                 e->selectionPath={screen,screen};
                 SetCapture(hwnd);
                 redraw();
@@ -3747,6 +3770,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (!e->pinned) {
                 const auto screen = clientPoint();
                 if (!e->selectionPath.empty()) {
+                    if (e->selectionMode==TextSelectId && e->textAnchor>=0) e->textFocus=textWord(screen,true);
                     if (e->selectionMode!=LassoId) e->selectionPath.back()=screen;
                     else e->selectionPath.push_back(screen);
                     redraw(); return 0;
@@ -3919,6 +3943,32 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp==VK_SPACE) e->spacePan=false;
             break;
         case WM_KEYDOWN:
+            if (e->selectionMode==TextSelectId && !e->textWords.empty()) {
+                const auto ctrl=GetKeyState(VK_CONTROL)<0, shift=GetKeyState(VK_SHIFT)<0;
+                if (ctrl && wp=='A') {
+                    e->textAnchor=0; e->textFocus=int(e->textWords.size())-1;
+                    redraw(); return 0;
+                }
+                if (ctrl && wp=='C') {
+                    const auto [first,last]=std::minmax(e->textAnchor,e->textFocus);
+                    if (first>=0) {
+                        std::wstring text;
+                        for (int i=first;i<=last;++i) {
+                            if (i!=first) text+=e->textWords[i].newLine ? L'\n' : L' ';
+                            text+=e->textWords[i].text;
+                        }
+                        CopyText(hwnd,text);
+                    }
+                    return 0;
+                }
+                if (wp==VK_LEFT || wp==VK_RIGHT || wp==VK_HOME || wp==VK_END) {
+                    const auto last=int(e->textWords.size())-1;
+                    e->textFocus=wp==VK_HOME ? 0 : wp==VK_END ? last :
+                        std::clamp(e->textFocus+(wp==VK_RIGHT ? 1 : -1),0,last);
+                    if (!shift || e->textAnchor<0) e->textAnchor=e->textFocus;
+                    redraw(); return 0;
+                }
+            }
             if (e->pinned) {
                 const bool control=GetKeyState(VK_CONTROL)<0;
                 if (wp==VK_ESCAPE) command(ClosePinId);

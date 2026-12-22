@@ -116,7 +116,8 @@ struct Output {
         Check(CoCreateGuid(&id));
         wchar_t suffix[39]{};
         if (!StringFromGUID2(id, suffix, static_cast<int>(std::size(suffix)))) Check(E_FAIL);
-        path = std::wstring(destination) + suffix + L".partial.mp4";
+        const std::wstring target(destination);
+        path=target.substr(0,target.find_last_of(L"\\/")+1)+suffix+L".partial.mp4";
     }
     ~Output() { if (!path.empty()) DeleteFileW(path.c_str()); }
     void Commit(const wchar_t* destination) {
@@ -142,14 +143,13 @@ ComPtr<IMFSample> SampleWithBytes(const BYTE* source, DWORD bytes) {
 
 VideoInfo InspectVideo(const wchar_t* path) { return Reader(path).info; }
 
-Image VideoFrame(const wchar_t* path, LONGLONG time) {
-    Reader reader(path);
-    reader.EnableVideo();
+static Image ReadVideoFrame(Reader& reader, LONGLONG time, UINT maxWidth, std::stop_token stop={}) {
     time = std::clamp(time, 0LL, reader.info.duration - 1);
     reader.Seek(time);
     ComPtr<IMFSample> current;
     LONG currentStride{};
     for (;;) {
+        CheckMediaCancellation(stop);
         DWORD flags{};
         LONGLONG timestamp{};
         ComPtr<IMFSample> sample;
@@ -164,15 +164,33 @@ Image VideoFrame(const wchar_t* path, LONGLONG time) {
     }
     if (!current) Check(E_FAIL);
     reader.stride=currentStride;
-    Image frame{reader.info.width, reader.info.height, std::vector<BYTE>(size_t(reader.info.width) * reader.info.height * 4)};
+    const auto width=std::min(maxWidth,reader.info.width);
+    const auto height=std::max(1u,UINT(uint64_t(width)*reader.info.height/reader.info.width));
+    Image frame{width,height,std::vector<BYTE>(size_t(width)*height*4)};
     reader.ReadPixels(current.Get(), [&](const BYTE* pixels, LONG stride) {
         for (UINT y = 0; y < frame.height; ++y) {
             auto row = frame.pixels.data() + size_t(y) * frame.width * 4;
-            memcpy(row, pixels + ptrdiff_t(y) * stride, size_t(frame.width) * 4);
-            for (UINT x = 0; x < frame.width; ++x) row[x * 4 + 3] = 255;
+            const auto source=pixels+ptrdiff_t(uint64_t(y)*reader.info.height/height)*stride;
+            if (width==reader.info.width) memcpy(row,source,size_t(width)*4);
+            for (UINT x=0; x<width; ++x) {
+                if (width!=reader.info.width) memcpy(row+size_t(x)*4,source+(uint64_t(x)*reader.info.width/width)*4,3);
+                row[x*4+3]=255;
+            }
         }
     });
     return frame;
+}
+Image VideoFrame(const wchar_t* path, LONGLONG time) {
+    Reader reader(path);
+    reader.EnableVideo();
+    return ReadVideoFrame(reader,time,reader.info.width);
+}
+std::vector<Image> VideoThumbnails(const wchar_t* path, std::span<const LONGLONG> times, std::stop_token stop) {
+    Reader reader(path);
+    reader.EnableVideo();
+    std::vector<Image> frames;
+    for (const auto time : times) frames.push_back(ReadVideoFrame(reader,time,160,stop));
+    return frames;
 }
 
 void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT frameCount,UINT fps,const NativeSettings& settings) {
@@ -211,7 +229,8 @@ void ConvertVideoToGif(const wchar_t* source,const wchar_t* destination,UINT fra
 }
 
 void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, LONGLONG last,
-    UINT w, UINT h, UINT fps, bool keepAudio) {
+    UINT w, UINT h, UINT fps, bool keepAudio, VideoOutput options, std::stop_token stop) {
+    CheckMediaCancellation(stop);
     Reader reader(path);
     if (first < 0 || last <= first || last > reader.info.duration || w < 16 || h < 16 ||
         w > 3840 || h > 2160 || (w & 1) || (h & 1) || !fps || fps > 60) Check(E_INVALIDARG);
@@ -225,12 +244,13 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
     Check(MFCreateSinkWriterFromURL(output.path.c_str(), nullptr, attributes.Get(), &writer));
     DWORD video{}, audio{};
     auto h264 = VideoType(MFVideoFormat_H264, w, h, fps);
-    Check(h264->SetUINT32(MF_MT_AVG_BITRATE, VideoExportBitrate(w, h, fps)));
+    Check(h264->SetUINT32(MF_MT_AVG_BITRATE, VideoExportBitrate(w,h,fps,options.qualityDivisor)));
     Check(writer->AddStream(h264.Get(), &video));
     auto rgb = VideoType(MFVideoFormat_RGB32, w, h, fps);
     Check(rgb->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 4));
     Check(writer->SetInputMediaType(video, rgb.Get(), nullptr));
-    UINT32 sampleRate{}, channels{};
+    UINT32 sampleRate{}, channels{}, outputChannels{};
+    std::vector<int16_t> convertedAudio;
     if (keepAudio && reader.info.audio) {
         ComPtr<IMFMediaType> pcm;
         Check(reader.source->GetNativeMediaType(reader.audio, 0, &pcm));
@@ -251,9 +271,14 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
         Check(MFCreateMediaType(&aac));
         Check(pcm->CopyAllItems(aac.Get()));
         Check(aac->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC));
-        Check(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, VideoAudioBytesPerSecond));
+        outputChannels=options.audioChannels ? options.audioChannels : channels;
+        Check(aac->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,outputChannels));
+        Check(aac->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,options.audioBytesPerSecond));
         Check(aac->DeleteItem(MF_MT_AUDIO_BLOCK_ALIGNMENT));
         Check(writer->AddStream(aac.Get(), &audio));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS,outputChannels));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT,outputChannels*2));
+        Check(pcm->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,sampleRate*outputChannels*2));
         Check(writer->SetInputMediaType(audio, pcm.Get(), nullptr));
     }
     Check(writer->BeginWriting());
@@ -264,6 +289,7 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
     const auto videoTime = [&] { return static_cast<LONGLONG>(frames * MediaSecond / fps); };
     auto drainVideo = [&](LONGLONG through) {
         while (gotVideo && first + videoTime() < std::min(last, through)) {
+            CheckMediaCancellation(stop);
             const auto time = videoTime();
             ++frames;
             auto converted = SampleWithBytes(scaled.data(), static_cast<DWORD>(scaled.size()));
@@ -273,6 +299,7 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
         }
     };
     while (!videoDone || !audioDone) {
+        CheckMediaCancellation(stop);
         DWORD stream{}, flags{};
         LONGLONG time{};
         ComPtr<IMFSample> sample;
@@ -312,7 +339,18 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
                 };
                 const auto begin = clip(first), end = clip(last);
                 if (end > begin) {
-                    auto trimmed = SampleWithBytes(data + begin * block, static_cast<DWORD>((end - begin) * block));
+                    const BYTE* audioData=data+begin*block;
+                    if (channels!=outputChannels) {
+                        const auto pcm=reinterpret_cast<const int16_t*>(audioData);
+                        convertedAudio.resize(size_t(end-begin)*outputChannels);
+                        for (size_t i=0; i<size_t(end-begin); ++i) {
+                            if (outputChannels==1)
+                                convertedAudio[i]=int16_t((int(pcm[2*i])+pcm[2*i+1])/2);
+                            else convertedAudio[2*i]=convertedAudio[2*i+1]=pcm[i];
+                        }
+                        audioData=reinterpret_cast<const BYTE*>(convertedAudio.data());
+                    }
+                    auto trimmed=SampleWithBytes(audioData,DWORD((end-begin)*outputChannels*2));
                     const auto pts = std::max(0LL, time + begin * MediaSecond / sampleRate - first);
                     Check(trimmed->SetSampleTime(pts));
                     Check(trimmed->SetSampleDuration((end - begin) * MediaSecond / sampleRate));
@@ -327,6 +365,7 @@ void SaveVideo(const wchar_t* path, const wchar_t* destination, LONGLONG first, 
     if (!frames) Check(E_FAIL);
     Check(writer->Finalize());
     writer.Reset();
+    CheckMediaCancellation(stop);
     output.Commit(destination);
 }
 
