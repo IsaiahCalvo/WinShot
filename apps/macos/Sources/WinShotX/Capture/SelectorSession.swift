@@ -26,7 +26,7 @@ final class SelectorSession<Value> {
                 self.continuation = continuation
                 wasActive = false
                 installMonitors(keepOnFocusLoss: keepOnFocusLoss)
-                NSApp.activate()
+                if !keepOnFocusLoss { NSApp.activate() }
                 let windows = present()
                 guard self.continuation != nil else {
                     windows.forEach { $0.dismissSurface() }

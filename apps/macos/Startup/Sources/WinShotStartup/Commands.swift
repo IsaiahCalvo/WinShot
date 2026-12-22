@@ -23,6 +23,13 @@ public struct CommandRequest {
 
     public init(_ command: Command) { self.command = command }
 
+    public static func commandLineURL(_ argument: String) -> URL? {
+        if let url = URL(string: argument), CommandRequest(url: url) != nil { return url }
+        let name = argument.hasPrefix("--") ? String(argument.dropFirst(2)) : argument
+        guard let command = Command(rawValue: name) else { return nil }
+        return URL(string: "winshot://\(command.rawValue)")
+    }
+
     public init?(url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "winshot",

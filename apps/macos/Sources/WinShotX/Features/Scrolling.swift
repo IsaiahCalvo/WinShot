@@ -36,10 +36,36 @@ struct ScrollStitcher {
     }
 }
 
+struct ScrollCalibration {
+    private let maximum: Int
+    private var stationaryAtMaximum = 0
+    private(set) var step: Int
+
+    init(extent: CGFloat) {
+        maximum = max(4, Int(min(180, extent / 3)))
+        step = max(4, maximum / 2)
+    }
+
+    mutating func moved(_ displacement: Int, pixelExtent: Int) {
+        resetExtentCheck()
+        let ratio = min(1.5, max(0.6, Double(pixelExtent) * 0.24 / Double(abs(displacement))))
+        step = max(4, min(maximum, Int((Double(step) * ratio).rounded())))
+    }
+
+    mutating func stationary(after postedStep: Int) -> Bool {
+        if postedStep == maximum { stationaryAtMaximum += 1 }
+        step = min(maximum, postedStep * 2)
+        return stationaryAtMaximum >= 3
+    }
+
+    mutating func resetExtentCheck() { stationaryAtMaximum = 0 }
+}
+
 @MainActor
 final class ScrollingCapture: NSObject {
     private var task: Task<Void, Never>?
     private var automatic = false
+    private var automaticRun = 0
     private let session = SelectorSession(cancelled: false)
     private let stitcher: ScrollStitcher
     private let snapshot: ScreenCapture.ScrollSnapshot
@@ -73,25 +99,36 @@ final class ScrollingCapture: NSObject {
 
     static func makeHUD(status: NSTextField, buttons: [NSButton]) -> NSPanel {
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 82),
-                            styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
+                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.title = "Scrolling Capture"
-        panel.appearance = NSAppearance(named: .darkAqua)
-        status.textColor = ShippedChrome.ink
+        status.textColor = .labelColor
         status.font = ShippedChrome.font(12)
         status.maximumNumberOfLines = 2
         status.lineBreakMode = .byWordWrapping
         status.cell?.wraps = true
         status.preferredMaxLayoutWidth = 344
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for case let button as ChromeButton in buttons {
+            button.ink = .labelColor
+            button.hoverFace = .quaternaryLabelColor
+            button.pressFace = .tertiaryLabelColor
+        }
         let stack = NSStackView(views: [status, NSStackView(views: buttons)])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 7
         stack.edgeInsets = NSEdgeInsets(top: 9, left: 8, bottom: 8, right: 8)
-        panel.contentView = stack
+        let background = NSBox(frame: panel.contentLayoutRect)
+        background.boxType = .custom
+        background.borderWidth = 0
+        background.titlePosition = .noTitle
+        background.contentViewMargins = .zero
+        background.fillColor = .windowBackgroundColor
+        background.contentView = stack
+        panel.contentView = background
         NSLayoutConstraint.activate([
             status.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
             status.heightAnchor.constraint(equalToConstant: 32)
@@ -103,20 +140,19 @@ final class ScrollingCapture: NSObject {
         var partial = false
         // Manual scrolling needs the underlying app to be able to take focus.
         let accepted = await session.run(timeout: .seconds(300), keepOnFocusLoss: true) {
-            let autoScroll = ChromeButton("Auto-scroll", width: 128, height: 26) { [weak self] in self?.toggleAutoScroll() }
-            autoScrollButton = autoScroll
+            let start = ChromeButton("Start Auto-scroll", width: 128, height: 26) { [weak self] in self?.toggleAutoScroll() }
+            autoScrollButton = start
             let done = ChromeButton("Done", width: 112, height: 26) { [weak session] in session?.finish(true) }
             let panel = Self.makeHUD(status: status, buttons: [
-                autoScroll, done,
+                start, done,
                 ChromeButton("Cancel", width: 78, height: 26) { [weak session] in session?.cancel() }
             ])
             position(panel)
             panel.makeKeyAndOrderFront(nil)
             task = Task {
                 let extent = stitcher.direction.across ? rect.width : rect.height
-                let maximum = max(4, Int(min(180, extent / 3)))
-                var step = max(4, maximum / 2)
-                var stationaryAtMaximum = 0
+                var calibration = ScrollCalibration(extent: extent)
+                var observedRun = automaticRun
                 var matchedFrames = 0
                 var limited = false
 
@@ -129,20 +165,22 @@ final class ScrollingCapture: NSObject {
                 }
 
                 while !Task.isCancelled {
-                    let sentStep = automatic && targetIsVisible ? step : nil
+                    if observedRun != automaticRun {
+                        observedRun = automaticRun
+                        calibration.resetExtentCheck()
+                    }
+                    let sentStep = automatic && targetIsVisible ? calibration.step : nil
                     if let sentStep { postScroll(Int32(sentStep)) }
                     do {
                         try await Task.sleep(for: .milliseconds(sentStep == nil ? 240 : 330))
+                        guard !limited else { continue }
                         guard targetIsVisible else {
-                            stationaryAtMaximum = 0
                             recover("Target moved or is covered. Restore it to resume.")
                             continue
                         }
-                        guard !limited else { continue }
                         let image = try await snapshot.image()
                         try Task.checkCancellation()
                         guard targetIsVisible else {
-                            stationaryAtMaximum = 0
                             recover("Target moved or is covered. Restore it to resume.")
                             continue
                         }
@@ -152,34 +190,28 @@ final class ScrollingCapture: NSObject {
                         switch tracking {
                         case .moved(let displacement):
                             matchedFrames += 1
-                            stationaryAtMaximum = 0
-                            let ideal = Double(stitcher.direction.across ? image.width : image.height) * 0.24
-                            let ratio = min(1.5, max(0.6, ideal / Double(abs(displacement))))
-                            step = max(4, min(maximum, Int((Double(step) * ratio).rounded())))
+                            calibration.moved(displacement, pixelExtent: stitcher.direction.across ? image.width : image.height)
                             partial = false
                             done.title = "Done"
                             done.setAccessibilityLabel(done.title)
                             status.stringValue = "\(matchedFrames) matched · Scroll or choose Done."
                         case .stationary:
-                            guard automatic, let sentStep else { continue }
-                            if sentStep == maximum { stationaryAtMaximum += 1 }
-                            step = min(maximum, sentStep * 2)
-                            if stationaryAtMaximum >= 3 {
+                            guard automatic, observedRun == automaticRun, let sentStep else { continue }
+                            if calibration.stationary(after: sentStep) {
                                 setAutomatic(false)
-                                stationaryAtMaximum = 0
-                                status.stringValue = "No further movement. Choose Done or scroll manually."
+                                status.stringValue = matchedFrames == 0
+                                    ? "No movement detected. Scroll the selected pane manually or retry."
+                                    : "No further movement. Choose Done or scroll manually."
                             }
                         case .lost:
-                            stationaryAtMaximum = 0
                             recover("Lost overlap. Scroll back slowly or save the matched part.")
                         case .limit:
                             recover("Capture size limit reached. Save the matched part or cancel.")
                             limited = true
-                            autoScroll.isEnabled = false
+                            start.isEnabled = false
                         }
                     } catch is CancellationError { return }
                     catch {
-                        stationaryAtMaximum = 0
                         recover("Could not read the selected area. Scroll to retry or save the matched part.")
                     }
                 }
@@ -217,7 +249,7 @@ final class ScrollingCapture: NSObject {
             as? [[String: Any]] ?? []
         let pid = ProcessInfo.processInfo.processIdentifier
         return entries.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+            guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer >= 0,
                   (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != pid,
                   (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
                   let raw = info[kCGWindowBounds as String] as? [String: Any],
@@ -232,9 +264,14 @@ final class ScrollingCapture: NSObject {
     }
 
     private static func visibleFrame(of target: CGWindowID, covering viewport: CGRect) -> CGRect? {
-        for (window, frame) in windows() {
+        visibleFrame(of: target, covering: viewport, in: windows())
+    }
+
+    static func visibleFrame(of target: CGWindowID, covering viewport: CGRect,
+                             in frontToBack: [(CGWindowID, CGRect)]) -> CGRect? {
+        for (window, frame) in frontToBack {
             if window == target { return frame.contains(viewport) ? frame : nil }
-            if frame.intersects(viewport) { return nil }
+            if !frame.intersection(viewport).isEmpty { return nil }
         }
         return nil
     }
@@ -251,18 +288,24 @@ final class ScrollingCapture: NSObject {
     private weak var autoScrollButton: ChromeButton?
 
     private func toggleAutoScroll() {
-        if automatic { setAutomatic(false); return }
+        if automatic {
+            setAutomatic(false)
+            status.stringValue = "Auto-scroll paused. Scroll manually or finish."
+            return
+        }
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             status.stringValue = "Auto-scroll needs Accessibility access. Manual scrolling still works."
             Task { await CapturePermissions.offer(.accessibility) }
             return
         }
         setAutomatic(true)
+        status.stringValue = "Auto-scrolling the selected area."
     }
 
     private func setAutomatic(_ running: Bool) {
         automatic = running
-        autoScrollButton?.title = running ? "Pause Auto-scroll" : "Auto-scroll"
+        if running { automaticRun += 1 }
+        autoScrollButton?.title = running ? "Pause Auto-scroll" : "Start Auto-scroll"
         autoScrollButton?.setAccessibilityLabel(autoScrollButton?.title)
     }
 }

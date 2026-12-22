@@ -150,6 +150,125 @@ final class ContractParityTests: XCTestCase {
         XCTAssertThrowsError(try scroll.finish())
     }
 
+    func testScrollCalibrationChangesStepAndConfirmsExtentAfterThreeMaxAttempts() {
+        var calibration = ScrollCalibration(extent: 300)
+        XCTAssertEqual(calibration.step, 50)
+        calibration.moved(230, pixelExtent: 600)
+        XCTAssertEqual(calibration.step, 31, "Fast panes need more overlap.")
+        calibration.moved(15, pixelExtent: 600)
+        XCTAssertEqual(calibration.step, 47, "Slow panes need a larger step.")
+        XCTAssertFalse(calibration.stationary(after: 47))
+        XCTAssertEqual(calibration.step, 94)
+        XCTAssertFalse(calibration.stationary(after: 94))
+        XCTAssertEqual(calibration.step, 100)
+        XCTAssertFalse(calibration.stationary(after: 100))
+        XCTAssertFalse(calibration.stationary(after: 100))
+        calibration.resetExtentCheck()
+        XCTAssertFalse(calibration.stationary(after: 100))
+        XCTAssertFalse(calibration.stationary(after: 100))
+        XCTAssertTrue(calibration.stationary(after: 100))
+    }
+
+    @MainActor
+    func testScrollViewportRejectsOverlappingOrReplacementWindows() {
+        let pane = CGRect(x: -320, y: 120, width: 180, height: 300)
+        let parent = CGRect(x: -560, y: 60, width: 600, height: 500)
+        let nextPane = pane.offsetBy(dx: pane.width, dy: 0)
+        let covering = pane.offsetBy(dx: pane.width - 1, dy: 0)
+        XCTAssertEqual(ScrollingCapture.visibleFrame(of: 10, covering: pane, in: [(11, nextPane), (10, parent)]), parent)
+        XCTAssertEqual(ScrollingCapture.visibleFrame(of: 10, covering: pane, in: [(10, parent), (11, covering)]), parent)
+        XCTAssertNil(ScrollingCapture.visibleFrame(of: 10, covering: pane, in: [(11, covering), (10, parent)]))
+        XCTAssertNil(ScrollingCapture.visibleFrame(of: 10, covering: pane, in: [(10, parent.offsetBy(dx: 241, dy: 0))]))
+        XCTAssertNil(ScrollingCapture.visibleFrame(of: 10, covering: pane, in: [(11, parent)]))
+    }
+
+    @MainActor
+    func testStitchedPixelsReachEveryConfiguredScreenshotDestination() throws {
+        _ = NSApplication.shared
+        let first = try pattern(width: 80, height: 180)
+        let top = try XCTUnwrap(first.cropping(to: CGRect(x: 0, y: 0, width: 80, height: 120)))
+        let bottom = try XCTUnwrap(first.cropping(to: CGRect(x: 0, y: 60, width: 80, height: 120)))
+        let stitcher = ScrollStitcher(top, direction: .down)
+        guard case .moved = try stitcher.track(bottom) else { return XCTFail("The scroll did not add the bottom rows.") }
+        let result = try stitcher.finish(partial: false)
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.after = [.copy, .save, .thumbnail, .edit]
+        settings.keepHistory = true
+        settings.saveFolder = store.directory.appendingPathComponent("Saved")
+        try store.write(settings, as: "settings.json")
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard)
+        defer { app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        try app.deliverScreenshot(result, scale: 2, actions: settings.after, kind: "scrolling")
+        try assertPixels(XCTUnwrap(Images.clipboard(from: clipboard)), first)
+        let saved = try FileManager.default.contentsOfDirectory(at: settings.saveFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(saved.count, 1)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(saved.first)))), first)
+        let history = try XCTUnwrap(store.load("history.json", fallback: [HistoryItem]()).first)
+        XCTAssertEqual(history.kind, "scrolling")
+        let windows = newVisibleWindows(since: baseline)
+        let editor = try XCTUnwrap(windows.compactMap { $0 as? AnnotationEditor.EditorWindow }.first)
+        let canvas = try XCTUnwrap(editor.scroller.documentView as? EditorCanvas)
+        try assertPixels(canvas.project.source, first)
+        let card = try XCTUnwrap(windows.compactMap { $0.contentView as? QuickAccessCard }.first)
+        let preview = try XCTUnwrap(views(card, PromiseThumbnail.self).first)
+        try assertPixels(XCTUnwrap(preview.source), first)
+    }
+
+    @MainActor
+    func testQuickAccessDragExportsSelectedImageAndMediaAndHonorsCloseSetting() async throws {
+        _ = NSApplication.shared
+        let root = try scratch()
+        let source = try pattern(width: 80, height: 60)
+        let media = try await makeVideo(root.appendingPathComponent("Capture.mp4"), textured: true)
+        let store = LocalStore(directory: root)
+        for close in [false, true] {
+            var settings = Settings()
+            var preferences = QuickAccessPreferences.standard
+            preferences.closeAfterDrag = close
+            settings.quickAccess = preferences
+            try store.write(settings, as: "settings.json")
+            let saved = try XCTUnwrap(store.load("settings.json", fallback: Settings()).quickAccess)
+            XCTAssertEqual(saved.closeAfterDrag, close)
+            for mediaURL in [nil, Optional(media.url)] {
+                let quick = QuickAccess()
+                defer { quick.shutDown() }
+                quick.show(source, preferences: saved, present: false, mediaURL: mediaURL,
+                           copy: {}, save: {}, edit: {}, pin: {}, text: {})
+                let card = try XCTUnwrap(quick.panel?.contentView)
+                let preview = try XCTUnwrap(views(card, PromiseThumbnail.self).first)
+                if let mediaURL {
+                    let item = try XCTUnwrap(preview.dragPayload() as? NSURL)
+                    let board = NSPasteboard.withUniqueName()
+                    defer { board.releaseGlobally() }
+                    XCTAssertTrue(board.writeObjects([item]))
+                    XCTAssertTrue(board.types?.contains(.fileURL) == true)
+                    XCTAssertEqual(item as URL, mediaURL)
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: mediaURL.path))
+                } else {
+                    let item = try XCTUnwrap(preview.dragPayload() as? NSFilePromiseProvider)
+                    XCTAssertEqual(item.fileType, UTType.png.identifier)
+                    let writer = try XCTUnwrap(item.delegate)
+                    let destination = try scratch().appendingPathComponent(writer.filePromiseProvider(item, fileNameForType: item.fileType))
+                    let error = await withCheckedContinuation { reply in
+                        writer.filePromiseProvider(item, writePromiseTo: destination) { reply.resume(returning: $0) }
+                    }
+                    XCTAssertNil(error)
+                    try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: destination))), source)
+                }
+                preview.completeDrag([], keepOpen: false)
+                XCTAssertNotNil(quick.panel)
+                preview.completeDrag(.copy, keepOpen: true)
+                XCTAssertNotNil(quick.panel)
+                preview.completeDrag(.copy, keepOpen: false)
+                XCTAssertEqual(quick.panel == nil, close)
+            }
+        }
+    }
+
     func testQRReadsEveryRotationAndRejectsCroppedAndBlankPixels() throws {
         for angle in ["000", "090", "180", "270"] {
             let image = try fixture("qr-vectors/qr-\(angle).png")
@@ -268,6 +387,23 @@ final class ContractParityTests: XCTestCase {
             XCTAssertNil(try command("delayed=\(invalid)").delay)
         }
         XCTAssertEqual(LocalStore(directory: folder).load("settings.json", fallback: Settings()).after, [.pin])
+    }
+
+    func testEveryNativeCommandUsesTheSameRouteFromURLAndCLI() throws {
+        XCTAssertEqual(Command.allCases.count, 27)
+        for command in Command.allCases {
+            let url = "winshot://\(command.rawValue)?then=save,overlay&delayed=5"
+            for argument in [command.rawValue, "--\(command.rawValue)", url] {
+                let routed = try XCTUnwrap(CommandRequest.commandLineURL(argument))
+                let request = try XCTUnwrap(CommandRequest(url: routed))
+                XCTAssertEqual(request.command, command)
+                XCTAssertEqual(request.actions, argument == url ? [.save, .thumbnail] : nil)
+                XCTAssertEqual(request.delay, argument == url ? 5 : nil)
+            }
+        }
+        for argument in ["--unknown", "winshot://unknown", "https://settings", "--ready-file"] {
+            XCTAssertNil(CommandRequest.commandLineURL(argument))
+        }
     }
 
     func testSettingsMigrationAndAtomicReloadPreserveUserValues() throws {
@@ -396,6 +532,15 @@ extension ContractParityTests {
             XCTAssertEqual(board.changeCount, before)
             XCTAssertEqual(board.string(forType: .string), "keep this selection")
         }
+        var recovery: String?
+        try await CapturePermissions.ScreenAccess.perform(preflight: { false }, request: { false }, capture: {
+            throw NSError(domain: SCStreamError.errorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+        }, recover: {
+            recovery = CapturePermissions.screenRecoveryTitle(forTextCapture: true)
+        })
+        XCTAssertEqual(recovery, "Text capture needs screen access")
+        XCTAssertEqual(board.changeCount, before)
+        XCTAssertEqual(board.string(forType: .string), "keep this selection")
     }
 
     @MainActor

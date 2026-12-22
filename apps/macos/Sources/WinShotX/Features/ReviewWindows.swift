@@ -1001,8 +1001,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard click.dragged(event), let source else { return }
-        let writer: NSPasteboardWriting = mediaURL.map { $0 as NSURL } ?? ImageFilePromise.make(source)
+        guard click.dragged(event), let writer = dragPayload() else { return }
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
         isDragging = true
@@ -1010,9 +1009,18 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
+    func dragPayload() -> NSPasteboardWriting? {
+        if let mediaURL, source != nil { return mediaURL as NSURL }
+        return source.map(ImageFilePromise.make)
+    }
+
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        completeDrag(operation, keepOpen: NSEvent.modifierFlags.contains(.option))
+    }
+
+    func completeDrag(_ operation: NSDragOperation, keepOpen: Bool) {
         isDragging = false
-        onDragStateChanged?(false, !operation.isEmpty && !NSEvent.modifierFlags.contains(.option))
+        onDragStateChanged?(false, !operation.isEmpty && !keepOpen)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }

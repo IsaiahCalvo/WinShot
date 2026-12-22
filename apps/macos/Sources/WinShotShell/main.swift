@@ -164,7 +164,19 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 let processStart = DispatchTime.now().uptimeNanoseconds
 let arguments = CommandLine.arguments
 let projectProbe = arguments.count == 3 && arguments[1] == "--benchmark-project"
-if arguments.count == 3, arguments[1] == "--visual-proof" {
+if arguments.count == 2, let url = CommandRequest.commandLineURL(arguments[1]),
+   Bundle.main.bundleURL.pathExtension == "app" {
+    // Send the same Open URL event as Launch Services. The shell exits after
+    // delivery, whether this opens or reuses the packaged app.
+    let open = "/usr/bin/open"
+    let argv = [open, "-g", "-a", Bundle.main.bundleURL.path, "-u", url.absoluteString]
+    var pointers = argv.map { strdup($0) }
+    guard !pointers.contains(nil) else { exit(1) }
+    pointers.append(nil)
+    _ = execv(open, &pointers)
+    perror(open)
+    exit(1)
+} else if arguments.count == 3, arguments[1] == "--visual-proof" {
     guard let symbol = FeatureLibrary.symbol("winshot_write_visual_proof") else { exit(1) }
     let write = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>) -> Int32).self)
     exit(arguments[2].withCString { write($0) })
