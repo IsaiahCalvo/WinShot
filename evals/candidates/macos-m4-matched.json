@@ -5633,5 +5633,2058 @@
       "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
       "The accepted matched capture observations are historical. This run measured package size and idle resources only."
     ]
+  },
+  "round_16_verification": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "os_build": "25D125",
+    "base_commit": "e91633509b06c744929352c130787ec79aabc6e8",
+    "tested_commit": "26c85649f06ecae9def204dc5b69df40fee87603",
+    "bundle": {
+      "logical_bytes": 2838510,
+      "allocated_bytes": 2846720,
+      "executable_bytes": 91776,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 155.284459,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 69.029,
+        "swift_entry_to_appkit_delegate_ms": 51.12875,
+        "status_item_menu_and_services_ms": 26.408375,
+        "hotkey_registration_ms": 0.853125,
+        "after_hotkey_registration_ms": 7.865209,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.008281625,
+          "cpu_percent_one_core": 0.0009592809265849395,
+          "footprint_peak_sample_mib": 10.859992980957031,
+          "footprint_end_mib": 10.125617980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.001029875,
+          "cpu_percent_one_core": 0.0,
+          "footprint_peak_sample_mib": 10.125617980957031,
+          "footprint_end_mib": 10.125617980957031
+        }
+      ]
+    },
+    "round15_resource_comparison": {
+      "reference": "Round 15 M4 off-console follow-up with 11 registered global hotkeys",
+      "bundle_deltas": {
+        "logical_bytes_delta": 83344,
+        "allocated_bytes_delta": 81920
+      },
+      "idle_deltas": [
+        {
+          "window": "initial",
+          "cpu_percent_one_core": -0.00029529729364857586,
+          "footprint_peak_sample_mib": -0.109375,
+          "footprint_end_mib": -0.046875
+        },
+        {
+          "window": "settled",
+          "cpu_percent_one_core": -3.768572999700744e-05,
+          "footprint_peak_sample_mib": -0.0625,
+          "footprint_end_mib": -0.046875
+        }
+      ],
+      "zero_resource_regression": false
+    },
+    "matched_apple_screenshot_png": {
+      "status": "measured",
+      "trials_per_size": 50,
+      "sizes": [
+        "1920×1080",
+        "800×600"
+      ],
+      "protocol": "Alternating order after four warmup pairs per size, saved on APFS and decoded. WinShot output pixels compared with its source frame on every trial. Runner was in an inactive Aqua session.",
+      "summary": {
+        "1920": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 23.1176665,
+              "p95": 120.319417
+            },
+            "bytes": {
+              "median": 757622.0,
+              "p95": 757625
+            },
+            "acquire_ms": {
+              "median": 16.752479,
+              "p95": 115.088
+            },
+            "encode_ms": {
+              "median": 5.0457705,
+              "p95": 5.572959
+            },
+            "atomic_write_ms": {
+              "median": 0.443812,
+              "p95": 0.745167
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 308.680854,
+              "p95": 414.760416
+            },
+            "bytes": {
+              "median": 880314.0,
+              "p95": 880348
+            }
+          }
+        },
+        "800": {
+          "winshot": {
+            "elapsed_ms": {
+              "median": 35.749770999999996,
+              "p95": 146.554959
+            },
+            "bytes": {
+              "median": 159196.0,
+              "p95": 159197
+            },
+            "acquire_ms": {
+              "median": 34.7780835,
+              "p95": 145.37775
+            },
+            "encode_ms": {
+              "median": 0.9475210000000001,
+              "p95": 1.075292
+            },
+            "atomic_write_ms": {
+              "median": 0.246041,
+              "p95": 0.37075
+            }
+          },
+          "apple": {
+            "elapsed_ms": {
+              "median": 306.4388955,
+              "p95": 410.064417
+            },
+            "bytes": {
+              "median": 184772.0,
+              "p95": 184800
+            }
+          }
+        }
+      },
+      "trials": [
+        {
+          "elapsed_ms": 18.104834,
+          "trial": 1,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 5.002375,
+          "acquire_ms": 12.390334,
+          "atomic_write_ms": 0.712125,
+          "bytes": 757430,
+          "width": 1920
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 275.871833,
+          "tool": "apple",
+          "trial": 1,
+          "height": 1080,
+          "bytes": 879985
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 412.885541,
+          "tool": "apple",
+          "trial": 2,
+          "height": 1080,
+          "bytes": 880019
+        },
+        {
+          "elapsed_ms": 79.883125,
+          "trial": 2,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 5.013625,
+          "acquire_ms": 74.213083,
+          "atomic_write_ms": 0.656417,
+          "bytes": 757364,
+          "width": 1920
+        },
+        {
+          "elapsed_ms": 17.854667,
+          "trial": 3,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 5.183208,
+          "acquire_ms": 11.926292,
+          "atomic_write_ms": 0.745167,
+          "bytes": 757364,
+          "width": 1920
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 279.1275,
+          "tool": "apple",
+          "trial": 3,
+          "height": 1080,
+          "bytes": 879955
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 332.12925,
+          "tool": "apple",
+          "trial": 4,
+          "height": 1080,
+          "bytes": 879923
+        },
+        {
+          "elapsed_ms": 120.319417,
+          "trial": 4,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 4.792708,
+          "acquire_ms": 115.088,
+          "atomic_write_ms": 0.438709,
+          "bytes": 757362,
+          "width": 1920
+        },
+        {
+          "elapsed_ms": 22.654458,
+          "trial": 5,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 4.43025,
+          "acquire_ms": 15.391917,
+          "atomic_write_ms": 2.832291,
+          "bytes": 757348,
+          "width": 1920
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 282.021833,
+          "tool": "apple",
+          "trial": 5,
+          "height": 1080,
+          "bytes": 879907
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 353.623709,
+          "tool": "apple",
+          "trial": 6,
+          "height": 1080,
+          "bytes": 879850
+        },
+        {
+          "elapsed_ms": 23.580875,
+          "trial": 6,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 5.007459,
+          "acquire_ms": 18.113041,
+          "atomic_write_ms": 0.460375,
+          "bytes": 757359,
+          "width": 1920
+        },
+        {
+          "elapsed_ms": 16.967,
+          "trial": 7,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 4.915334,
+          "acquire_ms": 11.600458,
+          "atomic_write_ms": 0.451208,
+          "bytes": 757368,
+          "width": 1920
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 277.243667,
+          "tool": "apple",
+          "trial": 7,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 339.8815,
+          "tool": "apple",
+          "trial": 8,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "elapsed_ms": 117.166791,
+          "trial": 8,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 5.264167,
+          "acquire_ms": 111.442541,
+          "atomic_write_ms": 0.460083,
+          "bytes": 757365,
+          "width": 1920
+        },
+        {
+          "elapsed_ms": 18.036875,
+          "trial": 9,
+          "height": 1080,
+          "tool": "winshot",
+          "encode_ms": 4.989083,
+          "acquire_ms": 12.603334,
+          "atomic_write_ms": 0.444458,
+          "bytes": 757352,
+          "width": 1920
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 272.864916,
+          "tool": "apple",
+          "trial": 9,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 346.016583,
+          "tool": "apple",
+          "trial": 10,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 128.535667,
+          "tool": "winshot",
+          "encode_ms": 4.67575,
+          "width": 1920,
+          "bytes": 757357,
+          "elapsed_ms": 133.649542,
+          "atomic_write_ms": 0.438125,
+          "trial": 10
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.603375,
+          "tool": "winshot",
+          "encode_ms": 5.385875,
+          "width": 1920,
+          "bytes": 757357,
+          "elapsed_ms": 18.410791,
+          "atomic_write_ms": 0.421541,
+          "trial": 11
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 282.920875,
+          "tool": "apple",
+          "trial": 11,
+          "height": 1080,
+          "bytes": 879899
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 340.484458,
+          "tool": "apple",
+          "trial": 12,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 102.414583,
+          "tool": "winshot",
+          "encode_ms": 4.880417,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 107.747291,
+          "atomic_write_ms": 0.452291,
+          "trial": 12
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.377875,
+          "tool": "winshot",
+          "encode_ms": 5.13725,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 18.275334,
+          "atomic_write_ms": 0.760209,
+          "trial": 13
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 271.772,
+          "tool": "apple",
+          "trial": 13,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 404.7115,
+          "tool": "apple",
+          "trial": 14,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 74.760791,
+          "tool": "winshot",
+          "encode_ms": 4.801834,
+          "width": 1920,
+          "bytes": 757357,
+          "elapsed_ms": 79.986875,
+          "atomic_write_ms": 0.42425,
+          "trial": 14
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.466791,
+          "tool": "winshot",
+          "encode_ms": 5.3125,
+          "width": 1920,
+          "bytes": 757357,
+          "elapsed_ms": 18.214875,
+          "atomic_write_ms": 0.435584,
+          "trial": 15
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 269.477167,
+          "tool": "apple",
+          "trial": 15,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 418.848291,
+          "tool": "apple",
+          "trial": 16,
+          "height": 1080,
+          "bytes": 879945
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 70.506834,
+          "tool": "winshot",
+          "encode_ms": 4.834333,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 75.803625,
+          "atomic_write_ms": 0.462458,
+          "trial": 16
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.68775,
+          "tool": "winshot",
+          "encode_ms": 5.061709,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 18.202542,
+          "atomic_write_ms": 0.453083,
+          "trial": 17
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 280.022958,
+          "tool": "apple",
+          "trial": 17,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 407.912125,
+          "tool": "apple",
+          "trial": 18,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 60.43225,
+          "tool": "winshot",
+          "encode_ms": 4.6065,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 65.495833,
+          "atomic_write_ms": 0.457083,
+          "trial": 18
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.130292,
+          "tool": "winshot",
+          "encode_ms": 5.455833,
+          "width": 1920,
+          "bytes": 757357,
+          "elapsed_ms": 18.006542,
+          "atomic_write_ms": 0.420417,
+          "trial": 19
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 273.069209,
+          "tool": "apple",
+          "trial": 19,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 414.501625,
+          "tool": "apple",
+          "trial": 20,
+          "height": 1080,
+          "bytes": 879908
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 84.491708,
+          "tool": "winshot",
+          "encode_ms": 4.852542,
+          "width": 1920,
+          "bytes": 757359,
+          "elapsed_ms": 89.7525,
+          "atomic_write_ms": 0.40825,
+          "trial": 20
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.746667,
+          "tool": "winshot",
+          "encode_ms": 5.039791,
+          "width": 1920,
+          "bytes": 757360,
+          "elapsed_ms": 18.2475,
+          "atomic_write_ms": 0.461042,
+          "trial": 21
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 278.706125,
+          "tool": "apple",
+          "trial": 21,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 411.312959,
+          "tool": "apple",
+          "trial": 22,
+          "height": 1080,
+          "bytes": 879943
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 303.321375,
+          "tool": "winshot",
+          "encode_ms": 4.64825,
+          "width": 1920,
+          "bytes": 757617,
+          "elapsed_ms": 308.455875,
+          "atomic_write_ms": 0.48625,
+          "trial": 22
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.2895,
+          "tool": "winshot",
+          "encode_ms": 4.708916,
+          "width": 1920,
+          "bytes": 757625,
+          "elapsed_ms": 17.431458,
+          "atomic_write_ms": 0.433042,
+          "trial": 23
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 212.759958,
+          "tool": "apple",
+          "trial": 23,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 414.025583,
+          "tool": "apple",
+          "trial": 24,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 54.653709,
+          "tool": "winshot",
+          "encode_ms": 4.754958,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 59.844084,
+          "atomic_write_ms": 0.435417,
+          "trial": 24
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.4065,
+          "tool": "winshot",
+          "encode_ms": 5.18775,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 18.029459,
+          "atomic_write_ms": 0.435209,
+          "trial": 25
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 273.317958,
+          "tool": "apple",
+          "trial": 25,
+          "height": 1080,
+          "bytes": 880306
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 409.057667,
+          "tool": "apple",
+          "trial": 26,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 43.144083,
+          "tool": "winshot",
+          "encode_ms": 5.059334,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 48.646583,
+          "atomic_write_ms": 0.443166,
+          "trial": 26
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.361625,
+          "tool": "winshot",
+          "encode_ms": 5.148625,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 17.974958,
+          "atomic_write_ms": 0.464708,
+          "trial": 27
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 281.586,
+          "tool": "apple",
+          "trial": 27,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 351.050583,
+          "tool": "apple",
+          "trial": 28,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 79.459833,
+          "tool": "winshot",
+          "encode_ms": 4.62275,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 84.552458,
+          "atomic_write_ms": 0.469875,
+          "trial": 28
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.298,
+          "tool": "winshot",
+          "encode_ms": 5.646416,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 18.377166,
+          "atomic_write_ms": 0.43275,
+          "trial": 29
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 273.048083,
+          "tool": "apple",
+          "trial": 29,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 406.975958,
+          "tool": "apple",
+          "trial": 30,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 46.821958,
+          "tool": "winshot",
+          "encode_ms": 5.257042,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 52.516708,
+          "atomic_write_ms": 0.437708,
+          "trial": 30
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 13.521958,
+          "tool": "winshot",
+          "encode_ms": 5.572959,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 19.49575,
+          "atomic_write_ms": 0.400833,
+          "trial": 31
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 271.039833,
+          "tool": "apple",
+          "trial": 31,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 343.021083,
+          "tool": "apple",
+          "trial": 32,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 73.72825,
+          "tool": "winshot",
+          "encode_ms": 4.721375,
+          "width": 1920,
+          "bytes": 757630,
+          "elapsed_ms": 78.887584,
+          "atomic_write_ms": 0.437959,
+          "trial": 32
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 13.62825,
+          "tool": "winshot",
+          "encode_ms": 4.625625,
+          "width": 1920,
+          "bytes": 757623,
+          "elapsed_ms": 18.687625,
+          "atomic_write_ms": 0.43375,
+          "trial": 33
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 281.481708,
+          "tool": "apple",
+          "trial": 33,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 341.158958,
+          "tool": "apple",
+          "trial": 34,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 75.197542,
+          "tool": "winshot",
+          "encode_ms": 5.179041,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 80.80325,
+          "atomic_write_ms": 0.426667,
+          "trial": 34
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 11.684458,
+          "tool": "winshot",
+          "encode_ms": 5.189375,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 17.308,
+          "atomic_write_ms": 0.434167,
+          "trial": 35
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 276.85875,
+          "tool": "apple",
+          "trial": 35,
+          "height": 1080,
+          "bytes": 880349
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 411.944917,
+          "tool": "apple",
+          "trial": 36,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 47.677875,
+          "tool": "winshot",
+          "encode_ms": 4.258791,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 52.387208,
+          "atomic_write_ms": 0.450542,
+          "trial": 36
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.305709,
+          "tool": "winshot",
+          "encode_ms": 5.05175,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 17.774209,
+          "atomic_write_ms": 0.41675,
+          "trial": 37
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 285.232458,
+          "tool": "apple",
+          "trial": 37,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 414.760416,
+          "tool": "apple",
+          "trial": 38,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 73.677333,
+          "tool": "winshot",
+          "encode_ms": 5.0705,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 79.228291,
+          "atomic_write_ms": 0.480458,
+          "trial": 38
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.62175,
+          "tool": "winshot",
+          "encode_ms": 5.164041,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 18.224166,
+          "atomic_write_ms": 0.438375,
+          "trial": 39
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 273.288875,
+          "tool": "apple",
+          "trial": 39,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 400.279667,
+          "tool": "apple",
+          "trial": 40,
+          "height": 1080,
+          "bytes": 880317
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 64.410625,
+          "tool": "winshot",
+          "encode_ms": 5.079333,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 69.943083,
+          "atomic_write_ms": 0.453125,
+          "trial": 40
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.128833,
+          "tool": "winshot",
+          "encode_ms": 4.492,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 17.050583,
+          "atomic_write_ms": 0.42975,
+          "trial": 41
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 278.09975,
+          "tool": "apple",
+          "trial": 41,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 396.633667,
+          "tool": "apple",
+          "trial": 42,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 53.867,
+          "tool": "winshot",
+          "encode_ms": 5.288792,
+          "width": 1920,
+          "bytes": 757617,
+          "elapsed_ms": 59.89825,
+          "atomic_write_ms": 0.742458,
+          "trial": 42
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.393167,
+          "tool": "winshot",
+          "encode_ms": 4.5185,
+          "width": 1920,
+          "bytes": 757625,
+          "elapsed_ms": 17.351292,
+          "atomic_write_ms": 0.439625,
+          "trial": 43
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 265.958125,
+          "tool": "apple",
+          "trial": 43,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 339.245958,
+          "tool": "apple",
+          "trial": 44,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 92.739,
+          "tool": "winshot",
+          "encode_ms": 5.120583,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 98.291666,
+          "atomic_write_ms": 0.432083,
+          "trial": 44
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.747959,
+          "tool": "winshot",
+          "encode_ms": 5.277125,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 18.435,
+          "atomic_write_ms": 0.409916,
+          "trial": 45
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 270.552333,
+          "tool": "apple",
+          "trial": 45,
+          "height": 1080,
+          "bytes": 880317
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 408.454791,
+          "tool": "apple",
+          "trial": 46,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 84.542625,
+          "tool": "winshot",
+          "encode_ms": 4.294125,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 89.268708,
+          "atomic_write_ms": 0.431958,
+          "trial": 46
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.493959,
+          "tool": "winshot",
+          "encode_ms": 5.377291,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 18.335834,
+          "atomic_write_ms": 0.464584,
+          "trial": 47
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 268.619833,
+          "tool": "apple",
+          "trial": 47,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 418.673959,
+          "tool": "apple",
+          "trial": 48,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 69.09,
+          "tool": "winshot",
+          "encode_ms": 5.201125,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 74.743833,
+          "atomic_write_ms": 0.452708,
+          "trial": 48
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 12.879583,
+          "tool": "winshot",
+          "encode_ms": 6.072209,
+          "width": 1920,
+          "bytes": 757622,
+          "elapsed_ms": 19.424208,
+          "atomic_write_ms": 0.472416,
+          "trial": 49
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 270.248917,
+          "tool": "apple",
+          "trial": 49,
+          "height": 1080,
+          "bytes": 880314
+        },
+        {
+          "width": 1920,
+          "elapsed_ms": 401.558334,
+          "tool": "apple",
+          "trial": 50,
+          "height": 1080,
+          "bytes": 880348
+        },
+        {
+          "height": 1080,
+          "acquire_ms": 62.209,
+          "tool": "winshot",
+          "encode_ms": 4.727125,
+          "width": 1920,
+          "bytes": 757624,
+          "elapsed_ms": 67.387541,
+          "atomic_write_ms": 0.451416,
+          "trial": 50
+        },
+        {
+          "height": 600,
+          "acquire_ms": 12.277417,
+          "tool": "winshot",
+          "encode_ms": 0.711958,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 13.524334,
+          "atomic_write_ms": 0.534959,
+          "trial": 1
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 280.381209,
+          "tool": "apple",
+          "trial": 1,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 330.971125,
+          "tool": "apple",
+          "trial": 2,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 112.457333,
+          "tool": "winshot",
+          "encode_ms": 0.920709,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 113.917833,
+          "atomic_write_ms": 0.539791,
+          "trial": 2
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.955625,
+          "tool": "winshot",
+          "encode_ms": 1.004334,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.330709,
+          "atomic_write_ms": 0.37075,
+          "trial": 3
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 271.306625,
+          "tool": "apple",
+          "trial": 3,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 339.056208,
+          "tool": "apple",
+          "trial": 4,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 97.546917,
+          "tool": "winshot",
+          "encode_ms": 0.952958,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 98.741375,
+          "atomic_write_ms": 0.2415,
+          "trial": 4
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.740834,
+          "tool": "winshot",
+          "encode_ms": 0.982791,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.973375,
+          "atomic_write_ms": 0.24975,
+          "trial": 5
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 263.506375,
+          "tool": "apple",
+          "trial": 5,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 419.629333,
+          "tool": "apple",
+          "trial": 6,
+          "height": 600,
+          "bytes": 184775
+        },
+        {
+          "height": 600,
+          "acquire_ms": 56.83075,
+          "tool": "winshot",
+          "encode_ms": 0.704834,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 57.782875,
+          "atomic_write_ms": 0.247291,
+          "trial": 6
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.748417,
+          "tool": "winshot",
+          "encode_ms": 0.961958,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 11.931375,
+          "atomic_write_ms": 0.221,
+          "trial": 7
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 272.656666,
+          "tool": "apple",
+          "trial": 7,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.304667,
+          "tool": "apple",
+          "trial": 8,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 105.753708,
+          "tool": "winshot",
+          "encode_ms": 0.797334,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 106.788458,
+          "atomic_write_ms": 0.237416,
+          "trial": 8
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.715208,
+          "tool": "winshot",
+          "encode_ms": 0.988917,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.925167,
+          "atomic_write_ms": 0.221042,
+          "trial": 9
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 270.806875,
+          "tool": "apple",
+          "trial": 9,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 333.064959,
+          "tool": "apple",
+          "trial": 10,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 120.849583,
+          "tool": "winshot",
+          "encode_ms": 0.9155,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 122.036291,
+          "atomic_write_ms": 0.271208,
+          "trial": 10
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.03675,
+          "tool": "winshot",
+          "encode_ms": 0.966583,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.256,
+          "atomic_write_ms": 0.252667,
+          "trial": 11
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 276.234583,
+          "tool": "apple",
+          "trial": 11,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 338.839959,
+          "tool": "apple",
+          "trial": 12,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 85.648959,
+          "tool": "winshot",
+          "encode_ms": 0.95525,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 86.849,
+          "atomic_write_ms": 0.244791,
+          "trial": 12
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.703167,
+          "tool": "winshot",
+          "encode_ms": 1.075292,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 13.013917,
+          "atomic_write_ms": 0.235458,
+          "trial": 13
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 274.393584,
+          "tool": "apple",
+          "trial": 13,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 410.064417,
+          "tool": "apple",
+          "trial": 14,
+          "height": 600,
+          "bytes": 184779
+        },
+        {
+          "height": 600,
+          "acquire_ms": 83.059209,
+          "tool": "winshot",
+          "encode_ms": 0.961333,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 84.260167,
+          "atomic_write_ms": 0.239625,
+          "trial": 14
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.820833,
+          "tool": "winshot",
+          "encode_ms": 0.971917,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 13.058583,
+          "atomic_write_ms": 0.265833,
+          "trial": 15
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 266.505667,
+          "tool": "apple",
+          "trial": 15,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 330.809583,
+          "tool": "apple",
+          "trial": 16,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 122.133292,
+          "tool": "winshot",
+          "encode_ms": 0.91425,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 123.281334,
+          "atomic_write_ms": 0.233792,
+          "trial": 16
+        },
+        {
+          "height": 600,
+          "acquire_ms": 12.102917,
+          "tool": "winshot",
+          "encode_ms": 0.901875,
+          "width": 800,
+          "bytes": 159199,
+          "elapsed_ms": 13.246208,
+          "atomic_write_ms": 0.241416,
+          "trial": 17
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 280.216584,
+          "tool": "apple",
+          "trial": 17,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.239459,
+          "tool": "apple",
+          "trial": 18,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 142.387709,
+          "tool": "winshot",
+          "encode_ms": 1.491333,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 144.19025,
+          "atomic_write_ms": 0.311208,
+          "trial": 18
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.846459,
+          "tool": "winshot",
+          "encode_ms": 0.98775,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.072834,
+          "atomic_write_ms": 0.238625,
+          "trial": 19
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 274.695125,
+          "tool": "apple",
+          "trial": 19,
+          "height": 600,
+          "bytes": 184772
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 397.571166,
+          "tool": "apple",
+          "trial": 20,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 86.98725,
+          "tool": "winshot",
+          "encode_ms": 0.911209,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 88.146542,
+          "atomic_write_ms": 0.248083,
+          "trial": 20
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.470042,
+          "tool": "winshot",
+          "encode_ms": 0.964542,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.698084,
+          "atomic_write_ms": 0.2635,
+          "trial": 21
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 279.5945,
+          "tool": "apple",
+          "trial": 21,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 345.372041,
+          "tool": "apple",
+          "trial": 22,
+          "height": 600,
+          "bytes": 184772
+        },
+        {
+          "height": 600,
+          "acquire_ms": 110.430208,
+          "tool": "winshot",
+          "encode_ms": 0.880042,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 111.546542,
+          "atomic_write_ms": 0.236292,
+          "trial": 22
+        },
+        {
+          "height": 600,
+          "acquire_ms": 12.725417,
+          "tool": "winshot",
+          "encode_ms": 0.729625,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 13.716667,
+          "atomic_write_ms": 0.261625,
+          "trial": 23
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 277.263,
+          "tool": "apple",
+          "trial": 23,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 345.336917,
+          "tool": "apple",
+          "trial": 24,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 145.37775,
+          "tool": "winshot",
+          "encode_ms": 0.922625,
+          "width": 800,
+          "bytes": 159189,
+          "elapsed_ms": 146.554959,
+          "atomic_write_ms": 0.254584,
+          "trial": 24
+        },
+        {
+          "height": 600,
+          "acquire_ms": 12.411083,
+          "tool": "winshot",
+          "encode_ms": 0.983167,
+          "width": 800,
+          "bytes": 159199,
+          "elapsed_ms": 13.636541,
+          "atomic_write_ms": 0.242291,
+          "trial": 25
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 264.946958,
+          "tool": "apple",
+          "trial": 25,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.057709,
+          "tool": "apple",
+          "trial": 26,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 109.711792,
+          "tool": "winshot",
+          "encode_ms": 0.967125,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 110.939334,
+          "atomic_write_ms": 0.260417,
+          "trial": 26
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.104625,
+          "tool": "winshot",
+          "encode_ms": 0.89425,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 11.23325,
+          "atomic_write_ms": 0.234375,
+          "trial": 27
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 201.583583,
+          "tool": "apple",
+          "trial": 27,
+          "height": 600,
+          "bytes": 184758
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 334.320834,
+          "tool": "apple",
+          "trial": 28,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 137.355042,
+          "tool": "winshot",
+          "encode_ms": 0.939416,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 138.534,
+          "atomic_write_ms": 0.239542,
+          "trial": 28
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.6895,
+          "tool": "winshot",
+          "encode_ms": 0.973375,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 11.906292,
+          "atomic_write_ms": 0.243417,
+          "trial": 29
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 262.778041,
+          "tool": "apple",
+          "trial": 29,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.506042,
+          "tool": "apple",
+          "trial": 30,
+          "height": 600,
+          "bytes": 184758
+        },
+        {
+          "height": 600,
+          "acquire_ms": 91.5845,
+          "tool": "winshot",
+          "encode_ms": 0.821584,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 92.668167,
+          "atomic_write_ms": 0.262083,
+          "trial": 30
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.9385,
+          "tool": "winshot",
+          "encode_ms": 1.005125,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.183541,
+          "atomic_write_ms": 0.239916,
+          "trial": 31
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 278.278208,
+          "tool": "apple",
+          "trial": 31,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 341.921417,
+          "tool": "apple",
+          "trial": 32,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 121.683708,
+          "tool": "winshot",
+          "encode_ms": 0.886084,
+          "width": 800,
+          "bytes": 159194,
+          "elapsed_ms": 122.824333,
+          "atomic_write_ms": 0.254541,
+          "trial": 32
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.860125,
+          "tool": "winshot",
+          "encode_ms": 0.947583,
+          "width": 800,
+          "bytes": 159194,
+          "elapsed_ms": 12.044292,
+          "atomic_write_ms": 0.236584,
+          "trial": 33
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 278.340667,
+          "tool": "apple",
+          "trial": 33,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.17825,
+          "tool": "apple",
+          "trial": 34,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 91.020542,
+          "tool": "winshot",
+          "encode_ms": 0.9305,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 92.215459,
+          "atomic_write_ms": 0.264417,
+          "trial": 34
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.419667,
+          "tool": "winshot",
+          "encode_ms": 1.101666,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.801417,
+          "atomic_write_ms": 0.280084,
+          "trial": 35
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 271.841042,
+          "tool": "apple",
+          "trial": 35,
+          "height": 600,
+          "bytes": 184772
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 330.121458,
+          "tool": "apple",
+          "trial": 36,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 155.405709,
+          "tool": "winshot",
+          "encode_ms": 0.9425,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 156.600542,
+          "atomic_write_ms": 0.252333,
+          "trial": 36
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.380417,
+          "tool": "winshot",
+          "encode_ms": 0.967416,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.614458,
+          "atomic_write_ms": 0.266625,
+          "trial": 37
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 279.492459,
+          "tool": "apple",
+          "trial": 37,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 338.886833,
+          "tool": "apple",
+          "trial": 38,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 117.555084,
+          "tool": "winshot",
+          "encode_ms": 0.896375,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 118.685292,
+          "atomic_write_ms": 0.233833,
+          "trial": 38
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.134875,
+          "tool": "winshot",
+          "encode_ms": 0.907167,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.267917,
+          "atomic_write_ms": 0.225875,
+          "trial": 39
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 275.85725,
+          "tool": "apple",
+          "trial": 39,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 407.097458,
+          "tool": "apple",
+          "trial": 40,
+          "height": 600,
+          "bytes": 184772
+        },
+        {
+          "height": 600,
+          "acquire_ms": 112.929875,
+          "tool": "winshot",
+          "encode_ms": 0.90975,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 114.070916,
+          "atomic_write_ms": 0.231291,
+          "trial": 40
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.019667,
+          "tool": "winshot",
+          "encode_ms": 1.007917,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 12.255459,
+          "atomic_write_ms": 0.227875,
+          "trial": 41
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 263.806375,
+          "tool": "apple",
+          "trial": 41,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 330.855583,
+          "tool": "apple",
+          "trial": 42,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 124.803083,
+          "tool": "winshot",
+          "encode_ms": 0.900667,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 126.000208,
+          "atomic_write_ms": 0.296458,
+          "trial": 42
+        },
+        {
+          "height": 600,
+          "acquire_ms": 12.122,
+          "tool": "winshot",
+          "encode_ms": 0.947459,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 13.299167,
+          "atomic_write_ms": 0.229708,
+          "trial": 43
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 277.444916,
+          "tool": "apple",
+          "trial": 43,
+          "height": 600,
+          "bytes": 184772
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 425.77525,
+          "tool": "apple",
+          "trial": 44,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 71.947625,
+          "tool": "winshot",
+          "encode_ms": 0.969417,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 73.160417,
+          "atomic_write_ms": 0.243375,
+          "trial": 44
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.7885,
+          "tool": "winshot",
+          "encode_ms": 0.926083,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.975916,
+          "atomic_write_ms": 0.261333,
+          "trial": 45
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 271.113041,
+          "tool": "apple",
+          "trial": 45,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 334.316625,
+          "tool": "apple",
+          "trial": 46,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "height": 600,
+          "acquire_ms": 150.733875,
+          "tool": "winshot",
+          "encode_ms": 0.955875,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 151.951375,
+          "atomic_write_ms": 0.261625,
+          "trial": 46
+        },
+        {
+          "height": 600,
+          "acquire_ms": 11.904417,
+          "tool": "winshot",
+          "encode_ms": 1.016958,
+          "width": 800,
+          "bytes": 159197,
+          "elapsed_ms": 13.156334,
+          "atomic_write_ms": 0.234959,
+          "trial": 47
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 276.447209,
+          "tool": "apple",
+          "trial": 47,
+          "height": 600,
+          "bytes": 184800
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 344.053875,
+          "tool": "apple",
+          "trial": 48,
+          "height": 600,
+          "bytes": 184779
+        },
+        {
+          "height": 600,
+          "acquire_ms": 123.779333,
+          "tool": "winshot",
+          "encode_ms": 0.919417,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 124.958333,
+          "atomic_write_ms": 0.259583,
+          "trial": 48
+        },
+        {
+          "height": 600,
+          "acquire_ms": 10.962083,
+          "tool": "winshot",
+          "encode_ms": 0.967875,
+          "width": 800,
+          "bytes": 159196,
+          "elapsed_ms": 12.177833,
+          "atomic_write_ms": 0.247875,
+          "trial": 49
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 282.756333,
+          "tool": "apple",
+          "trial": 49,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "width": 800,
+          "elapsed_ms": 333.460708,
+          "tool": "apple",
+          "trial": 50,
+          "height": 600,
+          "bytes": 184737
+        },
+        {
+          "height": 600,
+          "acquire_ms": 126.868584,
+          "tool": "winshot",
+          "encode_ms": 0.8905,
+          "width": 800,
+          "bytes": 159188,
+          "elapsed_ms": 128.003459,
+          "atomic_write_ms": 0.244375,
+          "trial": 50
+        }
+      ]
+    },
+    "historical_observations_preserved": 19,
+    "tracker": {
+      "exit_code": 3,
+      "decision": "blocked",
+      "regressions": 0,
+      "missing_evidence": 29
+    }
   }
 }

@@ -308,7 +308,7 @@ class HillClimb(unittest.TestCase):
         stack = e2e["features"]["quick-access-hide-and-close-stack"]
         self.assertEqual(stack["status"], "PASS")
         self.assertTrue(stack["evidence"]["restoredEditedCapture"])
-        for platform, passed, required in [("rust", 102, 102), ("macos", 285, 380), ("windows", 221, 380)]:
+        for platform, passed, required in [("rust", 102, 102), ("macos", 286, 380), ("windows", 221, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
         desktop_ids = [key for key, row in self.features.items()

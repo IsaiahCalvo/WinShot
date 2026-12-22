@@ -7,6 +7,82 @@ import XCTest
 
 final class MacParityUITests: XCTestCase {
     @MainActor
+    func testPackagedAppShowsWelcomeOnceAndDisplaysAbout() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WINSHOT_TEST_LAUNCH_BUNDLE"] else {
+            throw XCTSkip("Set WINSHOT_TEST_LAUNCH_BUNDLE to the isolated diagnostic bundle.")
+        }
+        try XCTSkipUnless(AXIsProcessTrusted(), "Window readback requires Accessibility access.")
+        let bundleURL = URL(fileURLWithPath: path, isDirectory: true)
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let marker = profile.appendingPathComponent("Library/Application Support/WinShotX/welcome-shown")
+        let launch = NSWorkspace.OpenConfiguration()
+        launch.createsNewApplicationInstance = true
+        launch.activates = false
+        launch.environment = ["HOME": profile.path, "CFFIXED_USER_HOME": profile.path]
+
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            return value
+        }
+        func descendants(_ root: AXUIElement, depth: Int = 15) -> [AXUIElement] {
+            guard depth > 0 else { return [root] }
+            let children = attribute(root, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            return [root] + children.flatMap { descendants($0, depth: depth - 1) }
+        }
+        func elements(in running: NSRunningApplication) -> [AXUIElement] {
+            let root = AXUIElementCreateApplication(running.processIdentifier)
+            return (attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []).flatMap { descendants($0) }
+        }
+        func matches(_ element: AXUIElement, _ text: String) -> Bool {
+            [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute].contains { attribute(element, $0) as? String == text }
+        }
+        func find(_ text: String, in app: NSRunningApplication) async throws -> AXUIElement {
+            for _ in 0..<50 {
+                if let element = elements(in: app).first(where: { matches($0, text) }) { return element }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw WinShotError.message("Could not find \(text) in the packaged app.")
+        }
+        func quit(_ app: NSRunningApplication) async throws {
+            _ = app.terminate()
+            for _ in 0..<50 {
+                if app.isTerminated { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw WinShotError.message("The packaged app did not exit.")
+        }
+
+        let first = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: launch)
+        defer { if !first.isTerminated { _ = first.forceTerminate() } }
+        _ = try await find("Welcome to WinShot X", in: first)
+        let settingsButton = try await find("Open Settings", in: first)
+        XCTAssertEqual(AXUIElementPerformAction(settingsButton, kAXPressAction as CFString), .success)
+        let about = try await find("About", in: first)
+        XCTAssertEqual(AXUIElementPerformAction(about, kAXPressAction as CFString), .success)
+        let version = try XCTUnwrap(Bundle(url: bundleURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        for text in ["WinShot X", "Kal Voe", "Version \(version)", "Third-party notices", "View notices"] {
+            _ = try await find(text, in: first)
+        }
+        let originalMarker = try marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        try await quit(first)
+
+        let second = try await NSWorkspace.shared.openApplication(at: bundleURL, configuration: launch)
+        defer { if !second.isTerminated { _ = second.forceTerminate() } }
+        let settingsURL = try XCTUnwrap(URL(string: "winshot://settings"))
+        let open = NSWorkspace.OpenConfiguration()
+        open.activates = false
+        let reopened = try await NSWorkspace.shared.open([settingsURL], withApplicationAt: bundleURL, configuration: open)
+        XCTAssertEqual(reopened.processIdentifier, second.processIdentifier)
+        _ = try await find("About", in: second)
+        XCTAssertFalse(elements(in: second).contains { matches($0, "Welcome to WinShot X") })
+        XCTAssertEqual(try marker.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, originalMarker)
+        try await quit(second)
+    }
+
+    @MainActor
     func testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess() async throws {
         guard let path = ProcessInfo.processInfo.environment["WINSHOT_TEST_LAUNCH_BUNDLE"] else {
             throw XCTSkip("Set WINSHOT_TEST_LAUNCH_BUNDLE to the isolated diagnostic bundle.")
@@ -133,6 +209,58 @@ final class MacParityUITests: XCTestCase {
         XCTAssertEqual(quitting.processIdentifier, pid)
         try await waitFor { running.isTerminated && !countdownIsVisible() }
         XCTAssertEqual(try Data(contentsOf: store.url(for: item)), fixture)
+    }
+
+    @MainActor
+    func testScrollingHUDWrapsRecoveryTextAndRendersControlsAtTwoX() throws {
+        _ = NSApplication.shared
+        let status = NSTextField(labelWithString: "Could not read the selected area. Scroll to retry or save the matched part.")
+        var actions: [String] = []
+        let buttons = [("Pause Auto-scroll", 128), ("Save Partial", 112), ("Cancel", 78)].map { label, width in
+            ChromeButton(label, width: CGFloat(width), height: 26) { actions.append(label) }
+        }
+        let panel = ScrollingCapture.makeHUD(status: status, buttons: buttons)
+        defer { panel.close() }
+        let content = try XCTUnwrap(panel.contentView)
+        content.layoutSubtreeIfNeeded()
+        let pixels = try XCTUnwrap(Images.decode(VisualProof.bitmap(content, scale: 2)))
+        XCTAssertEqual([pixels.width, pixels.height], [720, 164])
+        let textFrame = status.convert(status.bounds, to: content)
+        XCTAssertTrue(content.bounds.contains(textFrame))
+        let font = try XCTUnwrap(status.font)
+        let attributed = NSAttributedString(string: status.stringValue, attributes: [.font: font])
+        let size = attributed.boundingRect(with: CGSize(width: status.bounds.width, height: .greatestFiniteMagnitude),
+                                           options: [.usesLineFragmentOrigin]).size
+        XCTAssertGreaterThan(size.height, 18, "The recovery message needs a second line.")
+        XCTAssertLessThanOrEqual(size.height.rounded(.up), textFrame.height)
+        for button in buttons {
+            let frame = button.convert(button.bounds, to: content)
+            XCTAssertTrue(content.bounds.contains(frame))
+            XCTAssertFalse(frame.intersects(textFrame))
+            button.performClick(nil)
+        }
+        XCTAssertEqual(actions, buttons.map(\.title))
+    }
+
+    @MainActor
+    func testQuickAccessThumbnailRendersFixturePixelsAtTwoX() throws {
+        _ = NSApplication.shared
+        let input = try XCTUnwrap(Images.context(320, 200))
+        let fill = ScreenColor(red: 224, green: 35, blue: 67)
+        input.setFillColor(fill.appKit.cgColor)
+        input.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+        let quick = QuickAccess()
+        defer { quick.dismiss() }
+        quick.show(try XCTUnwrap(input.makeImage()), present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
+        card.setHovered(false, useForcedControls: false)
+        let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? PromiseThumbnail }.first)
+        let pixels = try XCTUnwrap(Images.decode(VisualProof.bitmap(card, scale: 2)))
+        XCTAssertEqual(pixels.width, Int(card.bounds.width * 2))
+        XCTAssertEqual(pixels.height, Int(card.bounds.height * 2))
+        let center = thumbnail.convert(CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY), to: card)
+        let sample = try XCTUnwrap(ScreenColor.sample(pixels, x: Int(center.x * 2), y: Int((card.bounds.height - center.y) * 2)))
+        XCTAssertEqual(sample, fill)
     }
 
     @MainActor

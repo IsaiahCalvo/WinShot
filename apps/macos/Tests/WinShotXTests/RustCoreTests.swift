@@ -75,6 +75,37 @@ final class RustCoreTests: XCTestCase {
         }
     }
 
+    func testScrollingTrackingRecoversAndCanFinishOnlyTheMatchedPixels() throws {
+        let directory = "scroll-vectors/vertical"
+        let first = try png("\(directory)/frame-00.png")
+        let second = try png("\(directory)/frame-01.png")
+        let third = try png("\(directory)/frame-02.png")
+        let fourth = try png("\(directory)/frame-03.png")
+        let canvas = try XCTUnwrap(Images.context(first.width, first.height))
+        canvas.setFillColor(gray: 0, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: first.width, height: first.height))
+        let lost = try XCTUnwrap(canvas.makeImage())
+
+        let expected = try RustScroll(first: first, horizontal: false)
+        XCTAssertEqual(try expected.track(second), .moved(29))
+        let matched = try expected.finish()
+
+        let partial = try RustScroll(first: first, horizontal: false)
+        XCTAssertEqual(try partial.track(first), .stationary)
+        XCTAssertEqual(try partial.track(second), .moved(29))
+        XCTAssertEqual(try partial.track(lost), .lost)
+        XCTAssertEqual(try partial.track(second), .stationary)
+        XCTAssertEqual(try RustCore.encodeWebP(partial.finish(partial: true)), try RustCore.encodeWebP(matched))
+        XCTAssertThrowsError(try partial.finish(partial: true))
+
+        let resumed = try RustScroll(first: first, horizontal: false)
+        XCTAssertEqual(try resumed.track(second), .moved(29))
+        XCTAssertEqual(try resumed.track(lost), .lost)
+        XCTAssertEqual(try resumed.track(third), .moved(29))
+        XCTAssertEqual(try resumed.track(fourth), .moved(26))
+        XCTAssertEqual(try RustCore.encodeWebP(resumed.finish()), try RustCore.encodeWebP(png("\(directory)/stitched.png")))
+    }
+
     func testRustLosslessWebPPreservesStraightAlphaPixels() throws {
         let pixels = Data([10, 20, 58, 128, 25, 74, 228, 255, 0, 0, 0, 0, 134, 5, 60, 27])
         let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))

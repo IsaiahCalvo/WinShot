@@ -604,6 +604,22 @@ pub unsafe extern "C" fn winshot_scroll_finish(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_scroll_finish_partial(
+    session: *mut ScrollHandle,
+    out: *mut Raster,
+) -> i32 {
+    status(|| {
+        let out = destination(out)?;
+        destination(session)?;
+        let owned = unsafe { Box::from_raw(session) };
+        unsafe {
+            write(out, raster(owned.0.finish()?));
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn winshot_scroll_free(session: *mut ScrollHandle) {
     if !session.is_null() {
         unsafe {

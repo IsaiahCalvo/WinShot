@@ -297,6 +297,10 @@ public final class RustProject {
 }
 
 public final class RustScroll: @unchecked Sendable {
+    public enum Tracking: Equatable {
+        case stationary, moved(Int), lost, limit
+    }
+
     private let lock = NSLock()
     private var handle: OpaquePointer?
 
@@ -320,11 +324,25 @@ public final class RustScroll: @unchecked Sendable {
         }
     }
 
-    public func finish() throws -> CGImage {
+    public func track(_ frame: CGImage) throws -> Tracking {
+        do {
+            let offset = try feed(frame)
+            return offset == 0 ? .stationary : .moved(offset)
+        } catch let error as RustFailure where error.status == WINSHOT_AMBIGUOUS.rawValue {
+            return .lost
+        } catch let error as RustFailure where error.status == WINSHOT_LIMIT.rawValue {
+            return .limit
+        }
+    }
+
+    public func finish(partial: Bool = false) throws -> CGImage {
         try lock.withLock {
             guard let handle else { throw RustFailure(status: 1) }
             self.handle = nil
-            return try RustCore.raster { winshot_scroll_finish(handle, $0) }
+            return try RustCore.raster {
+                if partial { winshot_scroll_finish_partial(handle, $0) }
+                else { winshot_scroll_finish(handle, $0) }
+            }
         }
     }
 }
