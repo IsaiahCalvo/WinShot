@@ -12,12 +12,17 @@
 #include <cmath>
 #include <optional>
 #include <windowsx.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Data.Json.h>
+#include <roapi.h>
+#include <filesystem>
+#include <fstream>
 
 namespace ws {
 namespace {
 constexpr const wchar_t* Fields[]{L"Capture region",L"Copy full desktop",L"Record region",L"Copy text",
     L"Pick color",L"Scrolling capture",L"All-in-one",L"Capture window",L"History",L"Capture previous region",
-    L"Measure screen",L"Toggle pin visibility",L"Close all pins",L"Self-timer",L"Load clipboard image"};
+    L"Measure screen",L"Toggle pin visibility",L"Close all pins",L"Self-timer",L"Load clipboard image",L"Pin last capture"};
 std::optional<Shortcut> ParseShortcut(std::wstring text) {
     std::erase_if(text, [](wchar_t c) { return std::iswspace(c); });
     std::transform(text.begin(),text.end(),text.begin(),[](wchar_t c){ return wchar_t(std::towupper(c)); });
@@ -77,6 +82,10 @@ constexpr NumberSetting NewSettings[]{
     {L"GifSize",&NativeSettings::gifSize,0,3},
     {L"OptimizeGif",&NativeSettings::optimizeGif,0,1},
     {L"MeasureTolerance",&NativeSettings::measureTolerance,0,3},
+    {L"SelectorHintSessions",&NativeSettings::selectorHintSessions,0,5},
+    {L"EditorSnapping",&NativeSettings::editorSnapping,0,1},
+    {L"EditorZoomMode",&NativeSettings::editorZoomMode,0,3},
+    {L"EditorPinDockRight",&NativeSettings::editorDockRight,0,1},
     {L"SmoothPen",&NativeSettings::smoothPen,0,1},
     {L"InverseArrow",&NativeSettings::inverseArrow,0,1},
     {L"ScreenshotCursor",&NativeSettings::screenshotCursor,0,1},
@@ -90,7 +99,7 @@ constexpr NumberSetting NewSettings[]{
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
     {L"QuickScale",&NativeSettings::quickScale,75,150},
     {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
-    {L"QuickDismissSeconds",&NativeSettings::quickDismissSeconds,3,15},
+    {L"QuickDismissSeconds",&NativeSettings::quickDismissSeconds,0,86400},
     {L"QuickSaveImmediately",&NativeSettings::quickSaveImmediately,0,1},
     {L"OverlayCloseAfterDragging",&NativeSettings::quickCloseAfterDrag,0,1},
     {L"PinnedRoundedCorners",&NativeSettings::pinCorners,0,1},
@@ -104,9 +113,136 @@ constexpr NumberSetting NewSettings[]{
     {L"SanitizedExport",&NativeSettings::sanitizedExport,0,1},
 };
 constexpr PCWSTR InputKeys[]{L"RecordMic",L"RecordSystemAudio",L"RecordCamera",L"RecordClicks",L"RecordKeystrokes"};
+constexpr PCWSTR ShippedHotkeys[]{
+    L"HotkeyCaptureRegion",L"HotkeyCaptureFullscreen",L"HotkeyRecord",L"HotkeyOcr",
+    L"HotkeyPickColor",L"HotkeyScrolling",L"HotkeyAllInOne",L"HotkeyCaptureWindow",
+    L"HotkeyHistory",L"HotkeyCapturePrevious",L"HotkeyMeasure",L"HotkeyPinToggleVisibility",
+    L"HotkeyPinCloseAll",L"HotkeySelfTimer",L"HotkeyLoadClipboard",L"HotkeyPinLast"
+};
+void ReadShippedSnapshot(const std::wstring& path,NativeSettings& result,bool trayOnly) {
+    using namespace winrt::Windows::Data::Json;
+    std::ifstream input(std::filesystem::path(path),std::ios::binary);
+    if (!input) return;
+    const std::string bytes{std::istreambuf_iterator<char>(input),{}};
+    std::string_view utf8(bytes);
+    if (utf8.starts_with("\xef\xbb\xbf")) utf8.remove_prefix(3);
+    const auto initialized=RoInitialize(RO_INIT_MULTITHREADED);
+    if (FAILED(initialized) && initialized!=RPC_E_CHANGED_MODE) return;
+    struct Apartment { bool owned; ~Apartment() { if (owned) RoUninitialize(); } } apartment{SUCCEEDED(initialized)};
+    try {
+        JsonObject json{nullptr};
+        if (!JsonObject::TryParse(winrt::to_hstring(utf8),json)) return;
+        const auto read=[&](PCWSTR key,JsonValueType type) -> IJsonValue {
+            if (!json.HasKey(key)) return nullptr;
+            const auto value=json.GetNamedValue(key);
+            return value.ValueType()==type ? value : nullptr;
+        };
+        const auto flag=[&](PCWSTR key,auto& target) {
+            if (const auto value=read(key,JsonValueType::Boolean)) target=value.GetBoolean();
+        };
+        const auto string=[&](PCWSTR key,std::wstring& target) {
+            if (const auto value=read(key,JsonValueType::String)) target=value.GetString().c_str();
+        };
+        const auto number=[&](PCWSTR key,unsigned& target,unsigned low,unsigned high) {
+            if (const auto value=read(key,JsonValueType::Number)) {
+                const auto n=value.GetNumber();
+                if (std::isfinite(n) && n>=low && n<=high && std::floor(n)==n) target=unsigned(n);
+            }
+        };
+        const auto choice=[&](PCWSTR key,unsigned& target,std::initializer_list<PCWSTR> names) {
+            if (const auto value=read(key,JsonValueType::String)) {
+                const auto name=value.GetString();
+                unsigned index{};
+                for (const auto candidate : names) {
+                    if (!_wcsicmp(name.c_str(),candidate)) { target=index; break; }
+                    ++index;
+                }
+            }
+        };
+        static_assert(std::size(ShippedHotkeys)==std::tuple_size_v<decltype(result.shortcuts)>);
+        for (size_t i=0;i<result.shortcuts.size();++i)
+            if (const auto value=read(ShippedHotkeys[i],JsonValueType::String))
+                if (const auto key=ParseShortcut(value.GetString().c_str())) result.shortcuts[i]=*key;
+        flag(L"ShowTrayIcon",result.showIcon);
+        if (trayOnly) return;
+        string(L"SaveFolder",result.folder);
+        string(L"FileNameTemplate",result.name);
+        string(L"OcrLanguage",result.ocrLanguage);
+        flag(L"LaunchAtStartup",result.startAtLogin);
+        flag(L"CheckForUpdatesOnStartup",result.checkUpdates);
+        flag(L"HideDesktopIconsDuringCapture",result.hideDesktopIcons);
+        flag(L"PlaySounds",result.playSounds);
+        flag(L"AutoCopyToClipboard",result.screenshot[1]);
+        flag(L"ScreenshotShowOverlay",result.screenshot[0]);
+        flag(L"ScreenshotCopy",result.screenshot[1]);
+        flag(L"ScreenshotSave",result.screenshot[2]);
+        flag(L"ScreenshotOpenAnnotate",result.screenshot[3]);
+        flag(L"RecordingShowOverlay",result.recording[0]);
+        flag(L"RecordingCopy",result.recording[1]);
+        flag(L"OpenVideoEditorAfterRecording",result.recording[3]);
+        flag(L"RecordingOpenEditor",result.recording[3]);
+        flag(L"ShowCrosshair",result.showCrosshair);
+        if (const auto value=read(L"ShowMagnifier",JsonValueType::Boolean))
+            result.showMagnifier=value.GetBoolean() ? 1 : 2;
+        flag(L"AdjustSelectionBeforeCapturing",result.adjustSelection);
+        flag(L"AllInOneRememberLast",result.rememberAllInOne);
+        flag(L"AlwaysOnTop",result.editorTopmost);
+        flag(L"EditorSnapping",result.editorSnapping);
+        flag(L"SmoothPencil",result.smoothPen);
+        flag(L"InverseArrowDirection",result.inverseArrow);
+        flag(L"AutoExpandCanvas",result.autoExpandCanvas);
+        flag(L"OverlayAutoClose",result.quickDismiss);
+        flag(L"OverlayMoveToActiveScreen",result.quickActiveDisplay);
+        flag(L"OverlayCloseAfterDragging",result.quickCloseAfterDrag);
+        flag(L"DownscaleHiDpi",result.downscaleHiDpi);
+        flag(L"CursorOnScreenshots",result.screenshotCursor);
+        flag(L"CaptureCursor",result.recordingCursor);
+        flag(L"ShowRecordingTimer",result.recordingTimer);
+        flag(L"HistoryEnabled",result.historyEnabled);
+        flag(L"OcrJoinLines",result.ocrJoin);
+        flag(L"OcrDetectLinks",result.ocrDetectLinks);
+        flag(L"ScreenshotPin",result.screenshotPin);
+        flag(L"PinnedRoundedCorners",result.pinCorners);
+        flag(L"PinnedShadow",result.pinShadow);
+        flag(L"PinnedBorder",result.pinBorder);
+        flag(L"OptimizeGifs",result.optimizeGif);
+        flag(L"RecordAudio",result.recordingInputs[0]);
+        flag(L"RecordSystemAudio",result.recordingInputs[1]);
+        flag(L"ShowClickHighlights",result.recordingInputs[3]);
+        flag(L"ShowKeystrokes",result.recordingInputs[4]);
+        number(L"SelectorHintSessions",result.selectorHintSessions,0,5);
+        if (const auto value=read(L"SelectorHintSessions",JsonValueType::Number))
+            if (value.GetNumber()>=5) result.selectorHintSessions=5;
+        number(L"OverlayAutoCloseSeconds",result.quickDismissSeconds,0,86400);
+        number(L"SelfTimerSeconds",result.selfTimerSeconds,1,10);
+        choice(L"ImageFormat",result.imageFormat,{L"png",L"bmp",L"webp",L"jpeg"});
+        if (const auto value=read(L"ImageFormat",JsonValueType::String))
+            if (!_wcsicmp(value.GetString().c_str(),L"jpg")) result.imageFormat=unsigned(ImageFormat::Jpeg);
+        choice(L"CrosshairMode",result.crosshairMode,{L"command",L"always",L"never"});
+        choice(L"ShutterSound",result.shutterSound,{L"default",L"classic",L"subtle",L"silent"});
+        choice(L"EditorZoomMode",result.editorZoomMode,{L"Fit",L"FitWidth",L"FitHeight",L"Free"});
+        choice(L"EditorPinDock",result.editorDockRight,{L"Left",L"Right"});
+        choice(L"OverlayPosition",result.quickCorner,{L"top-left",L"top-right",L"bottom-left",L"bottom-right"});
+        choice(L"OverlayAutoCloseAction",result.quickDismissAction,{L"save-close",L"copy-close",L"close"});
+        choice(L"OverlaySaveButtonBehavior",result.quickSaveImmediately,{L"ask",L"export"});
+        choice(L"WebcamOverlayCorner",result.cameraCorner,{L"top-left",L"top-right",L"bottom-left",L"bottom-right"});
+        choice(L"GifSize",result.gifSize,{L"auto",L"800",L"480",L"320"});
+        unsigned fps{};
+        number(L"RecordingFps",fps,1,240);
+        if (fps==60 || fps==30 || fps==24) result.recordingRate=fps==60 ? 0 : fps==30 ? 1 : 2;
+        fps=0;
+        number(L"GifFps",fps,1,240);
+        if (fps==12 || fps==6 || fps==24) result.gifRate=fps==12 ? 0 : fps==6 ? 1 : 2;
+        unsigned days{};
+        number(L"HistoryRetentionDays",days,0,3650);
+        if (days==7 || days==30 || days==90) result.historyAge=days==7 ? 1 : days==30 ? 2 : 3;
+    } catch (const winrt::hresult_error&) {
+        // A missing or malformed legacy snapshot leaves native defaults in place.
+    }
+}
 __declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettings& result) {
     wchar_t text[32768];
-    GetPrivateProfileStringW(L"Native",L"Folder",L"",text,DWORD(std::size(text)),path.c_str());
+    GetPrivateProfileStringW(L"Native",L"Folder",result.folder.c_str(),text,DWORD(std::size(text)),path.c_str());
     result.folder = text;
     GetPrivateProfileStringW(L"Native",L"Name",result.name.c_str(),text,DWORD(std::size(text)),path.c_str());
     result.name = text;
@@ -115,7 +251,7 @@ __declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettin
     };
     for (size_t i=0;i<std::size(BehaviorFlags);++i)
         result.*BehaviorFlags[i]=read(BehaviorKeys[i],result.*BehaviorFlags[i])!=0;
-    result.shutterSound=std::min(read(L"ShutterSound",0),UINT(std::size(SoundNames)-1));
+    result.shutterSound=std::min(read(L"ShutterSound",result.shutterSound),UINT(std::size(SoundNames)-1));
     for (size_t i=0;i<result.screenshot.size();++i) {
         result.screenshot[i]=read((L"Screenshot"+std::to_wstring(i)).c_str(),result.screenshot[i])!=0;
         if (i!=2) result.recording[i]=read((L"Recording"+std::to_wstring(i)).c_str(),result.recording[i])!=0;
@@ -127,12 +263,19 @@ __declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettin
     for (const auto& item : NewSettings)
         result.*item.value=std::clamp(read(item.key,result.*item.value),item.low,item.high);
     for (size_t i=0;i<std::size(InputKeys);++i)
-        result.recordingInputs[i]=read(InputKeys[i],0)!=0;
-    GetPrivateProfileStringW(L"Native",L"OcrLanguage",L"",text,DWORD(std::size(text)),path.c_str());
+        result.recordingInputs[i]=read(InputKeys[i],result.recordingInputs[i])!=0;
+    GetPrivateProfileStringW(L"Native",L"OcrLanguage",result.ocrLanguage.c_str(),text,DWORD(std::size(text)),path.c_str());
     result.ocrLanguage=text;
 }
 NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
     auto result=DefaultSettings();
+    if (std::wstring_view(path).ends_with(L".json")) {
+        ReadShippedSnapshot(path,result,trayOnly);
+        return result;
+    }
+    const auto shipped=std::filesystem::path(path).parent_path()/L"settings.json";
+    if (std::filesystem::path(path).filename()==L"Native.ini")
+        ReadShippedSnapshot(shipped.wstring(),result,trayOnly);
     if (GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES) return result;
     for (size_t i=0;i<result.shortcuts.size();++i) {
         const auto key=L"Hotkey"+std::to_wstring(i);
@@ -147,7 +290,7 @@ NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
             if (const auto shortcut=ParseShortcut(std::move(full))) result.shortcuts[i]=*shortcut;
         } else if (const auto shortcut=ParseShortcut(text)) result.shortcuts[i]=*shortcut;
     }
-    if (trayOnly) result.showIcon=GetPrivateProfileIntW(L"Native",L"ShowIcon",1,path.c_str())!=0;
+    if (trayOnly) result.showIcon=GetPrivateProfileIntW(L"Native",L"ShowIcon",result.showIcon,path.c_str())!=0;
     else ReadFullSettings(path,result);
     return result;
 }
@@ -317,6 +460,7 @@ void PreserveCompatibilityValues(const std::wstring& path,std::wstring& settings
 }
 }
 void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings) {
+    if (std::wstring_view(path).ends_with(L".json")) Check(E_INVALIDARG);
     auto text = std::wstring(L"\uFEFF[Native]\r\nFolder=")+settings.folder+L"\r\nName="+settings.name+L"\r\n";
     for (size_t i = 0; i < settings.shortcuts.size(); ++i)
         text += L"Hotkey"+std::to_wstring(i)+L"="+ShortcutText(settings.shortcuts[i])+L"\r\n";
@@ -581,6 +725,43 @@ void TestSettingsPersistence(PCWSTR base) {
         reopened.showIcon!=legacy.showIcon || reopened.screenshot!=legacy.screenshot ||
         reopened.recording!=legacy.recording || reopened.shutterSound!=2 || !reopened.playSounds ||
         tray.shortcuts!=legacy.shortcuts || tray.showIcon!=legacy.showIcon) Check(E_FAIL);
+}
+void TestShippedSettingsSnapshot(PCWSTR base) {
+    const auto path=std::wstring(base)+L".shipped.json";
+    const auto native=std::wstring(base)+L".shipped.ini";
+    struct Cleanup { const std::wstring& a; const std::wstring& b;
+        ~Cleanup() { DeleteFileW(a.c_str()); DeleteFileW(b.c_str()); } } cleanup{path,native};
+    constexpr std::string_view snapshot=R"json({
+        "HotkeyCaptureRegion":"Alt+S","HotkeyCaptureWindow":"Alt+W","HotkeyCaptureFullscreen":"Alt+F",
+        "HotkeyRecord":"Alt+R","HotkeyOcr":"Alt+Q","HotkeyAllInOne":"Alt+A","HotkeyPickColor":"Alt+C",
+        "HotkeyScrolling":"Ctrl+Shift+S","HotkeyCapturePrevious":"Ctrl+Shift+6",
+        "HotkeyMeasure":"Ctrl+Shift+9","HotkeyHistory":"Ctrl+Shift+0","HotkeyPinLast":"Alt+P",
+        "HotkeySelfTimer":"","HotkeyLoadClipboard":"","HotkeyPinCloseAll":"","HotkeyPinToggleVisibility":"",
+        "OverlayAutoClose":false,"OverlayAutoCloseSeconds":0,"CrosshairMode":"command","PlaySounds":false,
+        "RecordingShowOverlay":true,"RecordingOpenEditor":false,"EditorSnapping":true,
+        "EditorZoomMode":"Fit","EditorPinDock":"Right","AlwaysOnTop":true,
+        "SmoothPencil":false,"InverseArrowDirection":true,"SelectorHintSessions":9,
+        "EditorPinnedTools":[{"Kind":"Arrow","StrokeWidth":2.5,"StrokeColor":"#0A84FF"}],
+        "EditorToolKeyBindings":{"pencil":"P"},"SavedColors":["#0A84FF"]
+    })json";
+    WriteLocalFile(path.c_str(),reinterpret_cast<const BYTE*>(snapshot.data()),snapshot.size());
+    const auto loaded=ReadSettingsFile(path);
+    const auto check=[](const NativeSettings& settings) {
+        const UINT chord=MOD_CONTROL|MOD_SHIFT;
+        const std::array<Shortcut,16> expected{{{MOD_ALT,'S'},{MOD_ALT,'F'},{MOD_ALT,'R'},{MOD_ALT,'Q'},
+            {MOD_ALT,'C'},{chord,'S'},{MOD_ALT,'A'},{MOD_ALT,'W'},{chord,'0'},{chord,'6'},{chord,'9'},
+            {},{},{},{},{MOD_ALT,'P'}}};
+        if (settings.shortcuts!=expected || settings.quickDismiss || settings.quickDismissSeconds ||
+            settings.crosshairMode || settings.playSounds || !settings.recording[0] || settings.recording[3] ||
+            !settings.editorSnapping || settings.editorZoomMode || !settings.editorDockRight ||
+            !settings.editorTopmost || settings.smoothPen || !settings.inverseArrow ||
+            settings.selectorHintSessions!=5) Check(E_FAIL);
+    };
+    check(loaded);
+    WriteSettingsFile(native,loaded);
+    check(ReadSettingsFile(native));
+    std::ifstream original(std::filesystem::path(path),std::ios::binary);
+    if (std::string(std::istreambuf_iterator<char>(original),{})!=snapshot) Check(E_FAIL);
 }
 void TestSettingsCompatibility(ID3D11Device* device,PCWSTR base) {
     const auto path=std::wstring(base)+L".settings-compatibility.ini";

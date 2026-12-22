@@ -1,4 +1,6 @@
 #include "motion.hpp"
+#include <mmsystem.h>
+#include "resource.h"
 #include "rust_core.hpp"
 #include "chrome.hpp"
 #include "layered_ui.hpp"
@@ -476,7 +478,7 @@ struct Card {
             ResetHover();
             if (size.cx) Refresh(window);
         }
-        else if (Settings().quickDismiss)
+        else if (Settings().quickDismiss && Settings().quickDismissSeconds)
             SetTimer(window,DismissCardTimer,Settings().quickDismissSeconds*1000,nullptr);
         opacity.Start(hide ? .02 : 1,motion::Quick,hide ? motion::EaseInCubic : motion::EaseOutCubic,
             motion::Time(),motion::Enabled() && size.cx!=0);
@@ -724,7 +726,7 @@ RECT ColorCardBounds(RECT work, UINT dpi) {
     return {right-MulDiv(ColorWidth,dpi,96),bottom-MulDiv(ColorHeight,dpi,96),right,bottom};
 }
 void ArmCardDismiss(HWND window, const NativeSettings& options) {
-    if (options.quickDismiss && !SetTimer(window,DismissCardTimer,options.quickDismissSeconds*1000,nullptr))
+    if (options.quickDismiss && options.quickDismissSeconds && !SetTimer(window,DismissCardTimer,options.quickDismissSeconds*1000,nullptr))
         Check(HRESULT_FROM_WIN32(GetLastError()));
 }
 void ArrangeCaptures(HMONITOR monitor) {
@@ -1517,8 +1519,10 @@ void ApplyCaptureOverride(NativeSettings& options,unsigned then) {
 void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
     auto options=Settings();
     ApplyCaptureOverride(options,then);
-    constexpr UINT sounds[]{MB_ICONASTERISK,MB_ICONEXCLAMATION,MB_OK};
-    if (options.playSounds && options.shutterSound<std::size(sounds)) MessageBeep(sounds[options.shutterSound]);
+    constexpr UINT sounds[]{IDW_SHUTTER_DEFAULT,IDW_SHUTTER_CLASSIC,IDW_SHUTTER_SUBTLE};
+    if (options.playSounds && options.shutterSound<std::size(sounds))
+        PlaySoundW(MAKEINTRESOURCEW(sounds[options.shutterSound]),GetModuleHandleW(nullptr),
+            SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
     bool failed{};
     const auto run=[&](auto&& action) { try { action(); } catch (...) { failed=true; } };
     if (options.screenshot[1]) run([&] { CopyImage(owner,image); });

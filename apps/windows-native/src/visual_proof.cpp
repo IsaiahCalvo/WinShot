@@ -24,6 +24,20 @@ Image VisualFixture(ID3D11Device* device) {
         }
     });
 }
+void RenderParityProof(PCWSTR directory) {
+    ComPtr<ID3D11Device> gpu;
+    Check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&gpu,nullptr,nullptr));
+    const auto save=[&](PCWSTR name,const Image& image) {
+        const auto png=EncodePng(image);
+        WriteLocalFile((std::wstring(directory)+L"\\"+name).c_str(),png.data(),png.size());
+    };
+    save(L"region-loupe.png",SelectorChromeProof(gpu.Get(),0));
+    save(L"window-hover.png",SelectorChromeProof(gpu.Get(),1));
+    save(L"adjustable-selection.png",SelectorChromeProof(gpu.Get(),2));
+    save(L"combined-regions.png",SelectorChromeProof(gpu.Get(),3));
+    save(L"editor-frame-0-4k.png",EditorFrameZeroProof(gpu.Get()));
+}
 void RenderVisualProof(const wchar_t* directory, bool settingsOnly) {
     ComPtr<ID3D11Device> gpu;
     Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,

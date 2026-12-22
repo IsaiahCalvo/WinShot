@@ -59,7 +59,7 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::Measure,L"Measure screen",0},
     {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0},
     {Action::TogglePins,L"Toggle pin visibility",0}, {Action::ClosePins,L"Close all pins",0},
-    {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}};
+    {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}, {Action::PinLast,L"Pin last capture",0}};
 
 constexpr UINT MenuTitle=40;
 constexpr UINT MenuRestoreCapture=41,MenuPinLast=42,MenuPinFile=43,MenuRecentFirst=1000;
@@ -327,6 +327,11 @@ struct Tray {
                 Check(RoInitialize(RO_INIT_MULTITHREADED));
                 apartment = true;
             }
+            if (action==Action::PinLast) {
+                PinLastCapture();
+                busy=false;
+                return;
+            }
             if (action==Action::LoadClipboard) {
                 auto image=ReadClipboardImage(window);
                 if (image.pixels.empty()) Error(L"The clipboard has no image.");
@@ -396,7 +401,19 @@ struct Tray {
             }
             const auto screenshot=[&] {
                 const auto& options=Settings();
-                return desktop->Screenshot(selection.area,options.downscaleHiDpi!=0,options.screenshotCursor!=0);
+                if (selection.regions.empty())
+                    return desktop->Screenshot(selection.area,options.downscaleHiDpi!=0,options.screenshotCursor!=0);
+                Image image{UINT(Width(selection.area)),UINT(Height(selection.area)),{}};
+                image.pixels.resize(size_t(image.width)*image.height*4);
+                for (const auto& region : selection.regions) {
+                    const auto tile=desktop->Screenshot(region,false,options.screenshotCursor!=0);
+                    for (UINT row=0;row<tile.height;++row) {
+                        const auto dest=(size_t(region.top-selection.area.top+row)*image.width+
+                            region.left-selection.area.left)*4;
+                        memcpy(image.pixels.data()+dest,tile.pixels.data()+size_t(row)*tile.width*4,size_t(tile.width)*4);
+                    }
+                }
+                return image;
             };
             switch (selection.action) {
             case Action::None: break;

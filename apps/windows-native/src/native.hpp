@@ -112,13 +112,13 @@ void TestGifPreferences(PCWSTR base,unsigned control);
 void TestEditorPaste(HWND owner);
 void TestEditorTopmostLive(PCWSTR base);
 enum class Action { None, Region, Window, Fullscreen, All, Color, Ocr, Record, Exit, Scroll, History,
-    Copy, Edit, Save, Pin, Settings, Previous, Measure, TogglePins, ClosePins, SelfTimer, LoadClipboard, TimedFullscreen };
+    Copy, Edit, Save, Pin, Settings, Previous, Measure, TogglePins, ClosePins, SelfTimer, LoadClipboard, TimedFullscreen, PinLast };
 enum PostCapture : unsigned { PostCard=1, PostCopy=2, PostSave=4, PostEdit=8, PostPin=16 };
 struct CaptureCommand {
     Action action{};
     unsigned then{}, delay{};
 };
-struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; };
+struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; std::vector<RECT> regions{}; };
 UINT MonitorDpi(HMONITOR monitor,bool physical=false);
 void ShowMeasurement(HWND owner,const Desktop& desktop,POINT start,POINT end);
 struct MeasurementGuide { POINT start,end; std::wstring report; };
@@ -195,6 +195,8 @@ void WriteLocalFile(const wchar_t* path, const std::uint8_t* data, size_t size);
 void TestEditorTools(ID3D11Device* device);
 void TestDrawingPreference(PCWSTR base,unsigned control);
 void TestEditorViewport(unsigned control);
+void TestEditorFrameZero();
+void TestSelectorChrome(ID3D11Device* device);
 void TestEditorHandles();
 void TestEditableProject(ID3D11Device* device);
 void TestEditorComposition(ID3D11Device* device);
@@ -247,6 +249,7 @@ void TestHistorySettings(PCWSTR base, unsigned control);
 void TestCardLayout();
 void TestCardPlacement(ID3D11Device* device, PCWSTR base, bool scale);
 void TestCardDismiss(PCWSTR base, bool varyingDelay);
+void RenderParityProof(PCWSTR directory);
 void RenderVisualProof(const wchar_t* directory, bool settingsOnly=false);
 void TestRedactions(ID3D11Device* device);
 struct ConcealMetrics {

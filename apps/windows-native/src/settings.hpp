@@ -9,7 +9,7 @@ struct Shortcut {
 enum class ImageFormat { Png, Bmp, WebP, Jpeg };
 inline constexpr unsigned AnnotationColors[]{0xFF453A,0x30D158,0x0A84FF,0xFF9F0A,0x1C1C1E,0xFFFFFF};
 struct NativeSettings {
-    std::array<Shortcut,15> shortcuts{};
+    std::array<Shortcut,16> shortcuts{};
     std::wstring folder;
     bool startAtLogin{}, checkUpdates{true}, playSounds{}, showIcon{true}, hideDesktopIcons{};
     unsigned shutterSound{}, selfTimerSeconds{3};
@@ -25,6 +25,7 @@ struct NativeSettings {
     unsigned recordingQuality{}, cameraCorner{3}, recordingCursor{1}, recordingTimer{1};
     std::array<unsigned,5> recordingInputs{};
     unsigned autoExpandCanvas{}, gifQuality{}, gifSize{}, optimizeGif{1};
+    unsigned selectorHintSessions{}, editorSnapping{}, editorZoomMode{}, editorDockRight{};
     unsigned smoothPen{1}, inverseArrow{}, annotateColor{}, annotateStroke{}, redactionStyle{}, sanitizedExport{1};
     std::wstring ocrLanguage;
     std::wstring name{L"WinShot X {kind} {date} {time}"};
@@ -47,6 +48,7 @@ std::wstring PickFolder(HWND owner, PCWSTR title, PCWSTR initialFolder=nullptr);
 bool EditSettings(HWND owner, NativeSettings& candidate);
 void StoreSettings(const NativeSettings& settings);
 void TestSettings();
+void TestShippedSettingsSnapshot(PCWSTR base);
 void TestSettingsPersistence(PCWSTR base);
 void TestSettingsCompatibility(ID3D11Device* device,PCWSTR base);
 void TestSettingsPage(ID3D11Device* device, unsigned page, PCWSTR base);

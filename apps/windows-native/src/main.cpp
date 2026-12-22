@@ -27,12 +27,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         const bool settingsProof = argc == 3 && wcscmp(argv[1], L"--settings-proof") == 0;
         const bool visual = argc == 3 && (settingsProof || wcscmp(argv[1], L"--visual-proof") == 0);
         const auto editUri = argc == 2 ? ws::ParseEditUri(argv[1]) : std::wstring{};
-        if (test || webcam || visual || edit || !editUri.empty()) {
+        const bool parity = argc==3 && wcscmp(argv[1],L"--parity-proof")==0;
+        if (test || webcam || visual || parity || edit || !editUri.empty()) {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             if (SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {
                 struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
                 if (test) code = ws::SelfTest(argv[2], argv[3]);
                 else if (webcam) code = ws::ProbeCamera();
+                else if (parity) { ws::RenderParityProof(argv[2]); code=0; }
                 else if (visual) { ws::RenderVisualProof(argv[2],settingsProof); code = 0; }
                 else code = ws::RunFileEditor(edit ? argv[2] : editUri.c_str());
             }

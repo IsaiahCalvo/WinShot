@@ -2,6 +2,10 @@
 #include "resource.h"
 IDI_APPICON ICON "../../../src/WinShot/Assets/winshot.ico"
 
+IDW_SHUTTER_DEFAULT WAVE "../../../src/WinShot/Assets/sounds/shutter-default.wav"
+IDW_SHUTTER_CLASSIC WAVE "../../../src/WinShot/Assets/sounds/shutter-classic.wav"
+IDW_SHUTTER_SUBTLE WAVE "../../../src/WinShot/Assets/sounds/shutter-subtle.wav"
+
 IDD_OPEN_WITH DIALOGEX 0,0,238,142
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Open with"

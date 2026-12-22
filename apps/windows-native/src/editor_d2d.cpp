@@ -114,7 +114,7 @@ EditorPreferences ReadEditorPreferences() {
         if (!key || ((key&~ShiftKey)>='A' && (key&~ShiftKey)<='Z')) prefs.keys[i]=key;
     }
     prefs.favorites=GetPrivateProfileIntW(L"dock",L"favorites",0,path.c_str());
-    prefs.dockRight=GetPrivateProfileIntW(L"dock",L"right",0,path.c_str())!=0;
+    prefs.dockRight=GetPrivateProfileIntW(L"dock",L"right",Settings().editorDockRight,path.c_str())!=0;
     return prefs;
 }
 void StoreEditorPreferences(const EditorPreferences& prefs) {
@@ -778,6 +778,7 @@ struct Editor {
     D2D1_POINT_2F dragStart{};
     std::optional<float> guideX,guideY;
     float zoom{1}, uiScale{1};
+    UINT fitMode{FitId};
 
     ~Editor() { if (actions) DestroyMenu(actions); }
     Document const& Current() const { return dragDocument ? *dragDocument : history[revision]; }
@@ -805,6 +806,7 @@ struct Editor {
         stroke=2.f*options.annotateStroke;
         defaultRedaction=styles[options.redactionStyle];
         sanitizedExport=options.sanitizedExport!=0;
+        snapping=options.editorSnapping!=0;
         smoothPen=options.smoothPen!=0;
         inverseArrow=options.inverseArrow!=0;
     }
@@ -1734,21 +1736,35 @@ struct Editor {
         return inverse.TransformPoint({(screen.x-offset.x)/zoom,(screen.y-offset.y)/zoom});
     }
     void ZoomTo(float value, D2D1_POINT_2F anchor) {
-        value = std::clamp(value, .05f, 10.0f);
+        value = std::clamp(value, .01f, 40.0f);
+        fitMode = 0;
         offset = {anchor.x - (anchor.x-offset.x)*value/zoom, anchor.y - (anchor.y-offset.y)*value/zoom};
         zoom = value;
     }
     void FitView(float width, float height, UINT mode = FitId) {
         const auto bounds = ViewBounds();
-        const float top = CanvasTopEdge(), w = std::max(1.0f, width-RailWidth-32),
-            h = std::max(1.0f, height-FooterHeight-top-22);
+        const float top = CanvasTopEdge(), w = width-RailWidth, h = height-FooterHeight-top;
+        if (w < 1 || h < 1) return;
         const float imageWidth = std::max(1.0f, bounds.right-bounds.left);
         const float imageHeight = std::max(1.0f, bounds.bottom-bounds.top);
-        const float horizontal = w/imageWidth, vertical = h/imageHeight;
-        zoom = mode == ActualSizeId ? 1.0f/uiScale : mode == FitWidthId ? horizontal :
-            mode == FitHeightId ? vertical : std::min(horizontal, vertical);
-        offset = {(width-RailWidth-imageWidth*zoom)/2-bounds.left*zoom,
-            (height-FooterHeight+top-imageHeight*zoom)/2-bounds.top*zoom};
+        constexpr float MaxFitZoom = 2;
+        const float horizontal = std::max(1.f, w-40)/imageWidth;
+        const float vertical = h/(imageHeight+32);
+        if (mode==FitWidthId && fitMode==FitWidthId) {
+            const float next=std::min(MaxFitZoom,horizontal);
+            const D2D1_POINT_2F anchor{w/2,top+h/2};
+            offset={anchor.x-(anchor.x-offset.x)*next/zoom,anchor.y-(anchor.y-offset.y)*next/zoom};
+            zoom=next;
+        } else {
+            zoom = mode==ActualSizeId ? 1.f/uiScale : std::min(MaxFitZoom,
+                mode==FitWidthId ? horizontal : mode==FitHeightId ? vertical : std::min(horizontal,vertical));
+            offset = {std::nearbyint(w/2-(bounds.left+imageWidth/2)*zoom),
+                top+std::nearbyint(h/2-(bounds.top+imageHeight/2)*zoom)};
+        }
+        fitMode = mode==ActualSizeId ? 0 : mode;
+    }
+    int ZoomPercent() const {
+        return int(std::nearbyint(zoom*100));
     }
     std::vector<Chip> Chips(float width, float height) const {
         const float center = width / 2, rail = width-RailWidth, base = height-FooterHeight;
@@ -1866,7 +1882,7 @@ struct Editor {
                     ui::Glyph(g,Icon::Grip,{box.left+5,box.top,box.left+26,box.bottom},12);
                     ui::Text(g,L"Drag & Drop",{box.left+28,box.top,box.right,box.bottom},chromeText.Get());
                 } else if (chip.id == ZoomPercentId) {
-                    ui::Text(g,std::to_wstring(int(std::lround(zoom*uiScale*100)))+L"%",box,chromeCenter.Get());
+                    ui::Text(g,std::to_wstring(ZoomPercent())+L"%",box,chromeCenter.Get());
                 } else ui::Glyph(g,chip.icon,box,16,chip.enabled ? ui::Ink : ui::Disabled);
             }
             if (keyboardChip==chip.id) ui::Outline(g,box,6,ui::Accent);
@@ -3445,7 +3461,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 popup({{FitId,L"Fit page"},{FitWidthId,L"Fit width"},{FitHeightId,L"Fit height"},{ActualSizeId,L"Actual size"}},
                     {LONG(width-RailWidth-100),LONG(height)-112});
             } else if (id == ZoomPercentId && HIWORD(wp)==0 && !e->zoomEntry) {
-                const auto value=std::to_wstring(int(std::lround(e->zoom*e->uiScale*100)));
+                const auto value=std::to_wstring(e->ZoomPercent());
                 e->zoomEntry=CreateWindowExW(0,L"EDIT",value.c_str(),
                     WS_CHILD|WS_VISIBLE|ES_CENTER|ES_NUMBER|ES_AUTOHSCROLL,
                     physical(width-RailWidth+4),physical(height-170),physical(40),physical(22),hwnd,
@@ -3465,7 +3481,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         wchar_t value[8]{};
                         GetWindowTextW(entry,value,int(std::size(value)));
                         if (const auto percent=_wtoi(value); percent>0)
-                            e->ZoomTo(float(percent)/(100*e->uiScale),{(width-RailWidth)/2,(height-FooterHeight+CanvasTop)/2});
+                            e->ZoomTo(float(percent)/100,{(width-RailWidth)/2,(height-FooterHeight+CanvasTop)/2});
                     }
                     DestroyWindow(entry);
                 }
@@ -3776,6 +3792,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     redraw(); return 0;
                 }
                 if (e->temporaryPan) {
+                    e->fitMode = 0;
                     e->offset.x += screen.x-e->previous.x;
                     e->offset.y += screen.y-e->previous.y;
                     e->previous=screen; redraw(); return 0;
@@ -4017,7 +4034,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (wp == 'D') command(MarkDuplicateId);
                 if (wp == 'G') command(GetKeyState(VK_SHIFT)<0 ? UngroupMarksId : GroupMarksId);
                 if (wp >= '0' && wp <= '3') {
-                    constexpr UINT fit[]{ActualSizeId,FitId,FitWidthId,FitHeightId};
+                    constexpr UINT fit[]{FitId,ActualSizeId,FitWidthId,FitHeightId};
                     command(fit[wp-'0']);
                 }
                 if (wp == VK_OEM_2) SendMessageW(hwnd, WM_COMMAND, ShortcutsId, 0);
@@ -4064,7 +4081,7 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             ScreenToClient(hwnd, &screen);
-            const auto target=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.15f : 1.f/1.15f),.1f,10.f);
+            const auto target=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.15f : 1.f/1.15f),.01f,40.f);
             e->ZoomTo(target,{screen.x/e->uiScale,screen.y/e->uiScale});
             redraw();
             return 0;
@@ -4089,20 +4106,25 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_DPICHANGED:
             if (!e->pinned) {
                 const float scale=LOWORD(wp)/96.f;
-                const auto before=e->uiScale;
                 e->uiScale=scale;
-                e->zoom*=before/scale;
                 const auto* suggested=reinterpret_cast<const RECT*>(lp);
                 SetWindowPos(hwnd,nullptr,suggested->left,suggested->top,Width(*suggested),Height(*suggested),
                     SWP_NOZORDER|SWP_NOACTIVATE);
+                RECT resized{};
+                GetClientRect(hwnd,&resized);
+                if (e->fitMode) e->FitView(resized.right/scale,resized.bottom/scale,e->fitMode);
                 redraw();
                 return 0;
             }
             break;
         case WM_SIZE:
             if (e->pinned) LayoutPin(*e);
+            else if (wp!=SIZE_MINIMIZED && e->fitMode) e->FitView(width,height,e->fitMode);
             if (e->zoomEntry) MoveWindow(e->zoomEntry,physical(width-RailWidth+4),physical(height-170),physical(40),physical(22),TRUE);
-            if (e->swap && wp != SIZE_MINIMIZED) Check(e->swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, 0));
+            if (e->swap && wp!=SIZE_MINIMIZED) {
+                Check(e->swap->ResizeBuffers(0,0,0,DXGI_FORMAT_UNKNOWN,0));
+                InvalidateRect(hwnd,nullptr,FALSE);
+            }
             return 0;
         case WM_WINDOWPOSCHANGED:
             if (e->pinned && e->pinShadow) e->pinShadowWindow.Follow(hwnd);
@@ -4310,7 +4332,12 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     RECT client{};
     GetClientRect(window, &client);
     e->actions = menu;
-    if (!pin) e->FitView(client.right/e->uiScale,client.bottom/e->uiScale);
+    if (!pin) {
+        constexpr UINT modes[]{FitId,FitWidthId,FitHeightId,FitId};
+        const auto mode=modes[Settings().editorZoomMode];
+        e->fitMode=0;
+        e->FitView(client.right/e->uiScale,client.bottom/e->uiScale,mode);
+    }
     auto result = e.release();
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(result));
     try { if (pin) LayoutPin(*result); }
@@ -4875,6 +4902,57 @@ void TestRedactions(ID3D11Device* device) {
     if (!ended || i != png.size()) Check(E_FAIL);
 }
 
+Image EditorFrameZeroProof(ID3D11Device* device) {
+    const auto fixture=VisualFixture(device);
+    Image source{3840,2160,std::vector<BYTE>(3840ull*2160*4)};
+    for (unsigned y=0;y<source.height;++y) for (unsigned x=0;x<source.width;++x) {
+        const size_t from=(size_t(y)*fixture.height/source.height*fixture.width+
+            size_t(x)*fixture.width/source.width)*4;
+        memcpy(source.pixels.data()+(size_t(y)*source.width+x)*4,fixture.pixels.data()+from,4);
+    }
+    const auto editor=OpenEditor(std::move(source),false,false);
+    struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{editor->window};
+    RECT frame{};
+    GetClientRect(editor->window,&frame);
+    return RenderPixels(editor->graphics,editor->device.Get(),UINT(frame.right),UINT(frame.bottom),
+        [&] { editor->View(float(frame.right),float(frame.bottom)); });
+}
+void TestEditorFrameZero() {
+    struct Restore {
+        unsigned mode,snapping;
+        ~Restore() { Settings().editorZoomMode=mode; Settings().editorSnapping=snapping; }
+    } restore{Settings().editorZoomMode,Settings().editorSnapping};
+    Settings().editorZoomMode=3;
+    for (const auto [w,h] : {std::pair{3840u,2160u},std::pair{320u,200u}}) {
+        Settings().editorSnapping=w==320;
+        const auto editor=OpenEditor({w,h,std::vector<BYTE>(size_t(w)*h*4,255)},false,false);
+        const auto window=editor->window;
+        struct Close { HWND window; ~Close() { DestroyWindow(window); } } close{window};
+        if (editor->snapping!=bool(Settings().editorSnapping)) Check(E_FAIL);
+        const auto expect=[&] {
+            RECT client{};
+            GetClientRect(window,&client);
+            const auto width=client.right/editor->uiScale-RailWidth;
+            const auto height=client.bottom/editor->uiScale-editor->CanvasTopEdge()-FooterHeight;
+            const auto fit=std::min({2.f,(width-40)/w,height/(h+32)});
+            const auto x=std::nearbyint(width/2-w*fit/2);
+            const auto y=editor->CanvasTopEdge()+std::nearbyint(height/2-h*fit/2);
+            if (editor->fitMode!=FitId || std::abs(editor->zoom-fit)>.00001f ||
+                editor->ZoomPercent()!=int(std::nearbyint(fit*100)) || editor->offset.x!=x || editor->offset.y!=y)
+                Check(E_FAIL);
+        };
+        expect();
+        RECT resized{0,0,1100,660};
+        SendMessageW(window,WM_DPICHANGED,MAKEWPARAM(144,144),LPARAM(&resized));
+        expect();
+        SendMessageW(window,WM_COMMAND,ZoomInId,0);
+        const auto manual=editor->zoom;
+        SetWindowPos(window,nullptr,0,0,1000,630,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        if (editor->fitMode || editor->zoom!=manual) Check(E_FAIL);
+        SendMessageW(window,WM_COMMAND,FitId,0);
+        expect();
+    }
+}
 void TestEditorViewport(unsigned control) {
     for (const auto wide : {false,true}) {
         const auto w=wide ? 1200u : 200u,h=wide ? 160u : 950u;
@@ -4900,10 +4978,10 @@ void TestEditorViewport(unsigned control) {
         const POINT center{(client.right-LONG(RailWidth))/2,
             (client.bottom-LONG(FooterHeight)+LONG(CanvasTop))/2};
         if (control==61) {
-            const float horizontal=float(client.right-LONG(RailWidth)-32)/w;
-            const float vertical=float(client.bottom-LONG(FooterHeight)-LONG(CanvasTop)-22)/h;
+            const float horizontal=std::min(2.f,float(client.right-LONG(RailWidth)-40)/w);
+            const float vertical=std::min(2.f,float(client.bottom-LONG(FooterHeight)-LONG(CanvasTop))/(h+32));
             const std::pair<UINT,float> modes[]{{ActualSizeId,1.0f},{FitId,std::min(horizontal,vertical)},
-                {FitWidthId,horizontal},{FitHeightId,vertical}};
+                {FitHeightId,vertical},{FitWidthId,horizontal}};
             for (const auto [id,scale] : modes) {
                 SendMessageW(window,WM_COMMAND,id,0);
                 if (abs(editor->zoom-scale)>.001f) Check(E_FAIL);

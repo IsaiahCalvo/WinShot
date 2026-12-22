@@ -91,6 +91,8 @@ Image RenderPixels(Graphics& g, ID3D11Device* device, UINT width, UINT height, P
     return out;
 }
 Image VisualFixture(ID3D11Device* device);
+Image EditorFrameZeroProof(ID3D11Device* device);
+Image SelectorChromeProof(ID3D11Device* device,unsigned state);
 Image EditorVisual(ID3D11Device* device);
 Image Round12EditorProof(ID3D11Device* device,unsigned check);
 Image CardVisual(ID3D11Device* device, bool color);
