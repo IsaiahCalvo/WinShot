@@ -927,7 +927,7 @@ extension ContractParityTests {
         let files = CaptureFileActions.OpenActions(openDefault: { opened.append($0) }, reveal: { revealed.append($0) },
             report: { if let error = $0 as? CocoaError { missing.append(error.code) } })
         XCTAssertNil(editor.outputActions(using: files))
-        try press("Trim & convert", in: root)
+        try press("Convert", in: root)
         let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
         for _ in 0..<200 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(20)) }
         let playable = try await AVURLAsset(url: output).load(.isPlayable)
@@ -2066,7 +2066,7 @@ extension ContractParityTests {
         let allSaved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
         let pinSave = try XCTUnwrap(Set(allSaved).subtracting(saved).first)
         try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: pinSave))), second)
-        try invoke("Edit", in: pinRoot.menu)
+        try invoke("Annotate", in: pinRoot.menu)
         let editor = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "WinShot X — Annotate" })
         let editorCanvas = try XCTUnwrap(views(try XCTUnwrap(editor.contentView), EditorCanvas.self).first)
         try assertPixels(editorCanvas.project.source, second)
@@ -2417,7 +2417,7 @@ extension ContractParityTests {
     }
 
     @MainActor
-    func testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels() throws {
+    func testTallQuickAccessFillsCompactCardAndCopyKeepsOriginalPixels() throws {
         _ = NSApplication.shared
         let source = try bitmap(width: 80, height: 600) { _, y in y < 300 ? [0, 0, 255, 255] : [255, 0, 0, 255] }
         let access = QuickAccess()
@@ -2437,7 +2437,7 @@ extension ContractParityTests {
         XCTAssertEqual(hex(frame, frame.width / 2, frame.height / 8), "#FF0000")
         XCTAssertEqual(hex(frame, frame.width / 2, frame.height * 7 / 8), "#0000FF")
         let redWidth = (0..<frame.width).count { hex(frame, $0, frame.height / 8) == "#FF0000" }
-        XCTAssertEqual(Double(redWidth) / Double(frame.height), 80.0 / 600.0, accuracy: 0.015)
+        XCTAssertEqual(redWidth, frame.width, "Wide crop fills the entire compact card")
         try press("Copy", in: root)
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(clipboard.data(forType: .png)))), source)
     }
@@ -2889,20 +2889,19 @@ extension ContractParityTests {
                                  proofImage: try solid()) { error in XCTFail("Unexpected studio error: \(error)") }
         defer { studio.close() }
         let content = try XCTUnwrap(studio.window?.contentView)
-        let fields = views(content, NSTextField.self)
-        let start = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "In point in seconds" })
-        let end = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Out point in seconds" })
+        let timeline = try XCTUnwrap(views(content, MediaTimeline.self).first)
         let cases: [(Double, Double, Double, Double)] = [
             (-2, 8, 0, 4), (8, -2, 3.99, 4),
             (1.25, 1.24, 1.25, 1.26), (0.125, 0.75, 0.125, 0.75)
         ]
         for (rawStart, rawEnd, expectedStart, expectedEnd) in cases {
-            start.doubleValue = rawStart
-            end.doubleValue = rawEnd
-            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(start.action), to: start.target, from: start))
-            XCTAssertEqual(start.doubleValue, expectedStart, accuracy: 0.000_001)
-            XCTAssertEqual(end.doubleValue, expectedEnd, accuracy: 0.000_001)
-            XCTAssertGreaterThanOrEqual(end.doubleValue - start.doubleValue + 0.000_001, 0.01)
+            timeline.trim?(0, true)
+            timeline.trim?(4, false)
+            timeline.trim?(rawStart, true)
+            timeline.trim?(rawEnd, false)
+            XCTAssertEqual(timeline.lower, expectedStart, accuracy: 0.000_001)
+            XCTAssertEqual(timeline.upper, expectedEnd, accuracy: 0.000_001)
+            XCTAssertGreaterThanOrEqual(timeline.upper - timeline.lower + 0.000_001, 0.01)
         }
     }
 
@@ -3725,17 +3724,22 @@ extension ContractParityTests {
         defer { studio.close() }
         let root = try XCTUnwrap(studio.window?.contentView)
         let fields = views(root, NSTextField.self)
-        let start = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "In point in seconds" })
-        let end = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Out point in seconds" })
+        let timeline = try XCTUnwrap(views(root, MediaTimeline.self).first)
         let summary = try XCTUnwrap(fields.first { $0.accessibilityLabel() == "Export estimate" })
         let quality = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Quality" })
-        start.doubleValue = 1
-        end.doubleValue = 3.5
-        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(start.action), to: start.target, from: start))
-        XCTAssertTrue(summary.stringValue.contains(ByteCountFormatter.string(fromByteCount: 1_250_000, countStyle: .file)))
+        timeline.trim?(1, true)
+        timeline.trim?(3.5, false)
+        let source = try solid()
+        let scale = Double(source.width * source.height) / (1280 * 720)
+        func expected(_ base: Double) throws -> String {
+            let bitrate = UInt32(max(100_000, base * scale))
+            let estimate = try XCTUnwrap(MediaTools.VideoEstimate(start: 1, end: 3.5, videoBitrate: bitrate, audio: false))
+            return ByteCountFormatter.string(fromByteCount: estimate.bytes, countStyle: .file)
+        }
+        XCTAssertTrue(summary.stringValue.contains(try expected(4_000_000)))
         quality.selectItem(at: 1)
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(quality.action), to: quality.target, from: quality))
-        XCTAssertTrue(summary.stringValue.contains(ByteCountFormatter.string(fromByteCount: 625_000, countStyle: .file)))
+        XCTAssertTrue(summary.stringValue.contains(try expected(2_000_000)))
         let withAudio = try XCTUnwrap(MediaTools.VideoEstimate(start: 3, end: 8, videoBitrate: 4_000_000, audio: true))
         XCTAssertEqual(withAudio.seconds, 5)
         XCTAssertEqual(withAudio.bytes, 2_620_000)
@@ -5890,14 +5894,14 @@ extension ContractParityTests {
             XCTAssertTrue(root.bounds.contains(control.convert(control.bounds, to: root)))
         }
         try click(view, 35, 36)
-        XCTAssertTrue(views(root, ChromeMenuButton.self).contains { $0.title.hasPrefix("Stroke") })
+        XCTAssertTrue(views(root, ChromeMenuButton.self).contains { $0.accessibilityLabel() == "Stroke width" })
         try click(view, 105, 45)
-        XCTAssertFalse(views(root, ChromeMenuButton.self).contains { $0.title.hasPrefix("Stroke") })
-        let dimensions = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Canvas size in pixels" })
-        XCTAssertEqual(dimensions.stringValue, "160 × 110 px")
+        XCTAssertFalse(views(root, ChromeMenuButton.self).contains { $0.accessibilityLabel() == "Stroke width" })
+        XCTAssertFalse(views(root, NSTextField.self).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
+        XCTAssertEqual(Renderer.canvasBounds(view.project).size, CGSize(width: 160, height: 110))
         try key(view, "", code: 53)
         try view.transformSelection(.resize(CGSize(width: 200, height: 130)))
-        XCTAssertEqual(dimensions.stringValue, "200 × 130 px")
+        XCTAssertEqual(Renderer.canvasBounds(view.project).size, CGSize(width: 200, height: 130))
         try click(view, 130, 50)
         let opacity = try XCTUnwrap(views(root, ChromeMenuButton.self).first { $0.title.hasPrefix("Opacity") })
         for scale in [1.0, 1.5, 2.0] {
@@ -6260,7 +6264,7 @@ extension ContractParityTests {
             let thumbnail = try XCTUnwrap(ScreenColor.sample(golden, x: Int(50 * scale), y: Int(30 * scale)))
             XCTAssertGreaterThan(thumbnail.red, 160)
             XCTAssertLessThan(thumbnail.blue, 100)
-            XCTAssertEqual(views(first.view, NSImageView.self).filter { !$0.isHidden && $0.image != nil }.count, 2)
+            XCTAssertEqual(views(first.view, NSImageView.self).filter { !$0.isHidden && $0.image != nil }.count, 1)
         }
         let reopened = HistoryWindow(store: store, open: { _ in })
         let reopenedRoot = try XCTUnwrap(reopened.window?.contentView)
@@ -6547,6 +6551,7 @@ extension ContractParityTests {
             let timeline = try XCTUnwrap(views(root, MediaTimeline.self).first)
             for _ in 0..<50 where timeline.duration == 0 { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertGreaterThan(timeline.duration, 0)
+            if !gif { timeline.trim?(0.1, true) }
             let command = gif ? "Save GIF" : "Trim only"
             try press(command, in: root)
             XCTAssertEqual(chosenTypes, [gif ? .gif : .mpeg4Movie])
@@ -6606,7 +6611,7 @@ extension ContractParityTests {
         for _ in 0..<100 where timeline.thumbnails.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(timeline.thumbnails.count, 8)
         XCTAssertEqual(timeline.duration, 2, accuracy: 0.02)
-        let elapsed = try XCTUnwrap(views(root, NSTextField.self).first { $0.stringValue == "00:00 / 00:02" })
+        let elapsed = try XCTUnwrap(views(root, NSTextField.self).first { $0.stringValue == "0:00 / 0:02" })
         for scale in [1.0, 2.0] {
             timeline.seek?(0)
             let golden = try round11Bitmap(timeline, scale: scale)
@@ -6622,9 +6627,9 @@ extension ContractParityTests {
             XCTAssertTrue(nearLastLabel.contains { $0.red > 235 })
         }
         timeline.seek?(2)
-        XCTAssertEqual(elapsed.stringValue, "00:02 / 00:02")
+        XCTAssertEqual(elapsed.stringValue, "0:02 / 0:02")
         timeline.seek?(0)
-        XCTAssertEqual(elapsed.stringValue, "00:00 / 00:02")
+        XCTAssertEqual(elapsed.stringValue, "0:00 / 0:02")
     }
 }
 
@@ -6758,8 +6763,8 @@ extension ContractParityTests {
         let mute = try XCTUnwrap(views(root, NSButton.self).first { $0.title == "Mute" })
         let mono = try XCTUnwrap(views(root, NSButton.self).first { $0.title == "Mono" })
         let quality = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Quality" })
-        let width = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Resolution" })
-        width.integerValue = 160
+        let resolution = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Resolution" })
+        XCTAssertEqual(resolution.titleOfSelectedItem, "Original")
         var sizes: [Int] = []
         for (mode, wanted, qualityName) in [("High", 2, "High"), ("Low", 1, "Low"), ("Muted", 0, "High"), ("Mono", 1, "High")] {
             let path = folder.appendingPathComponent(mode + ".mp4")
@@ -6767,7 +6772,7 @@ extension ContractParityTests {
             quality.selectItem(withTitle: qualityName)
             mute.state = wanted == 0 ? .on : .off
             mono.state = mode == "Mono" ? .on : .off
-            try press("Trim & convert", in: root)
+            try press("Convert", in: root)
             let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
             for _ in 0..<200 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(20)) }
             let result = AVURLAsset(url: path)
@@ -6877,7 +6882,7 @@ extension ContractParityTests {
         try press("Play", in: root)
         for _ in 0..<70 where player.currentTime().seconds < 0.15 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertGreaterThanOrEqual(player.currentTime().seconds, 0.15)
-        try press("Play", in: root)
+        try press("Pause", in: root)
         XCTAssertEqual(player.rate, 0)
         let paused = player.currentTime().seconds
         try await Task.sleep(for: .milliseconds(80))

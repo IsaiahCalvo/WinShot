@@ -10,11 +10,12 @@ enum ConcealEffect: String {
 
 enum ConcealMode: String, CaseIterable {
     case blur = "Blur", blurText = "Blur Text", pixelate = "Pixelate", pixelateText = "Pixelate Text"
+    case secureBlur = "Blur (secure)"
     case blackOut = "Blackout", erase = "Erase", eraseText = "Erase Text"
 
     var effect: ConcealEffect {
         switch self {
-        case .blur, .blurText: return .blur
+        case .blur, .blurText, .secureBlur: return .blur
         case .pixelate, .pixelateText: return .pixelate
         case .blackOut: return .blackOut
         case .erase, .eraseText: return .erase
@@ -23,7 +24,16 @@ enum ConcealMode: String, CaseIterable {
 
     var textOnly: Bool { self == .blurText || self == .pixelateText || self == .eraseText }
 
+    var redactionTitle: String {
+        switch self {
+        case .blur: "Blur (smooth)"
+        case .blackOut: "Black out"
+        default: rawValue
+        }
+    }
+
     init(mark: Mark) {
+        if mark.legacySecureBlur { self = .secureBlur; return }
         self = Self.allCases.first { $0.effect == mark.concealEffect && $0.textOnly == mark.textOnly } ?? .blackOut
     }
 }
@@ -112,6 +122,14 @@ struct Mark {
         let fallback = (1...64).contains(legacy) ? legacy :
             (effect == .pixelate ? max(4, strength / 2) : max(3, strength / 3))
         return Int(min(64, max(1, number(effect == .pixelate ? "pixelateSize" : "blurRadius", default: fallback))))
+    }
+
+    mutating func setConceal(_ mode: ConcealMode) {
+        setConceal(mode.effect, textOnly: mode.textOnly)
+        if mode == .secureBlur {
+            fields["effect"] = nil
+            fields["style"] = "BlurSecure"
+        }
     }
 
     mutating func setConceal(_ effect: ConcealEffect, textOnly: Bool) {

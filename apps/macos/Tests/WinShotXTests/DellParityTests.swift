@@ -80,8 +80,8 @@ final class DellParityTests: XCTestCase {
                                    windows: [], windowOnly: false, preferences: preferences) { accepted = $0 }
         adjust.showProofSelection()
         let buttons = descendants(adjust).compactMap { $0 as? ChromeButton }
-        XCTAssertEqual(Set(buttons.map(\.title)), Set(["Pad", "Cancel", "Done"]))
-        buttons.first { $0.title == "Pad" }?.performClick(nil)
+        XCTAssertEqual(Set(buttons.map(\.title)), Set(["Pad edges", "Cancel", "Done"]))
+        buttons.first { $0.title == "Pad edges" }?.performClick(nil)
         buttons.first { $0.title == "Done" }?.performClick(nil)
         guard case .region(let region, let image, _) = accepted else { return XCTFail("Missing adjusted capture") }
         XCTAssertEqual(region.pixels.size, CGSize(width: 356, height: 236))
@@ -131,7 +131,7 @@ final class DellParityTests: XCTestCase {
         let background = try pixel(loupe, 110, 180)
         XCTAssertGreaterThan(try pixel(loupe, 123, 142).red, background.red)
         XCTAssertLessThan(try pixel(loupe, 174, 147).red, try pixel(loupe, 178, 147).red)
-        let swatch = try pixel(loupe, 129, 268)
+        let swatch = try pixel(loupe, 129, 291)
         XCTAssertGreaterThan(swatch.red, 130)
         XCTAssertLessThan(try pixel(loupe, 118, 268).red, background.red)
     }

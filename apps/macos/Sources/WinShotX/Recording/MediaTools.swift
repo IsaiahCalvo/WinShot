@@ -153,7 +153,8 @@ enum MediaTools {
     }
 
     static func video(_ asset: AVAsset, range: CMTimeRange, fps: Int32, width: Int,
-                      ratio: Double?, audio: Bool, volume: Float = 1, quality: String = AVAssetExportPresetHighestQuality, output: URL) async throws {
+                      ratio: Double?, audio: Bool, volume: Float = 1, quality: String = AVAssetExportPresetHighestQuality,
+                      output: URL, frameDuration: CMTime? = nil) async throws {
         let composition = AVMutableComposition()
         guard let video = try await asset.loadTracks(withMediaType: .video).first,
               let edit = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
@@ -182,7 +183,7 @@ enum MediaTools {
         let videoComposition = AVMutableVideoComposition()
         videoComposition.instructions = [instruction]
         videoComposition.renderSize = CGSize(width: width, height: height)
-        videoComposition.frameDuration = CMTime(value: 1, timescale: fps)
+        videoComposition.frameDuration = frameDuration ?? CMTime(value: 1, timescale: fps)
         guard let session = AVAssetExportSession(asset: composition, presetName: quality) else {
             throw WinShotError.message("Could not prepare the video export.")
         }
@@ -270,6 +271,8 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     private let isGIF: Bool
     private var sourceAspect = 16.0 / 9
     private var sourceWidth = 640
+    private var sourceFPS = 30.0
+    private var outputWidths: [Int] = []
     private var sourceHasAudio = false
     private var duration: Double = 0
     private let start = NSTextField(string: "0")
@@ -281,7 +284,12 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     private let ping = ChromeCheckbox("Ping-pong")
     private let mono = ChromeCheckbox("Mono")
     private let loopPolicy = ChromePopup()
-    private var saveFolder: URL?
+    private let saveFolder: URL?
+    private var selectedFolder: URL?
+    private let destination = ChromePopup()
+    private var lastDestination = 0
+    private let resolution = ChromePopup()
+    private let frameRate = ChromePopup()
     private let mute = ChromeCheckbox("Mute")
     private let quality = ChromePopup()
     private let gifPalette = ChromePopup()
@@ -290,7 +298,10 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     private let report: (Error) -> Void
 
     private let timeline = MediaTimeline()
-    private let elapsed = ShippedChrome.label("00:00 / 00:00", size: 12, color: ShippedChrome.muted, mono: true)
+    private let trimInLabel = ShippedChrome.label("In 0:00", size: 11, color: ShippedChrome.muted, mono: true)
+    private let trimRangeLabel = ShippedChrome.label("0:00", size: 11, color: ShippedChrome.muted, mono: true)
+    private let trimOutLabel = ShippedChrome.label("Out 0:00", size: 11, color: ShippedChrome.muted, mono: true)
+    private let elapsed = ShippedChrome.label("0:00 / 0:00", size: 12, color: ShippedChrome.muted, mono: true)
     private let exportStatus = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
     private let summary = ShippedChrome.label("", size: 12, color: ShippedChrome.muted)
     private var playButton: ChromeButton?
@@ -357,33 +368,61 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             view.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
         ])
 
-        let play = ChromeButton("Play", glyph: "Play", width: 36, glyphOnly: true) { [weak self] in self?.togglePlayback() }
+        let play = ChromeButton("Play", glyph: gif ? "Play" : nil, width: gif ? 36 : 72, glyphOnly: gif) {
+            [weak self] in self?.togglePlayback()
+        }
+        play.radius = 8
+        if !gif {
+            play.face = ShippedChrome.raised
+            play.edge = ShippedChrome.line
+        }
         playButton = play
         var transportViews: [NSView] = [play]
-        if !gif {
-            transportViews.append(ChromeButton("Save frame", glyph: "Download", width: 100) { [weak self] in self?.framePNG() })
-        }
-        transportViews += [elapsed, NSView()]
-        if !gif {
-            let fit = ChromeButton("Fit zoom", glyph: "FitWidth", width: 82) { [weak self] in self?.timeline.zoomBy(0, around: 0) }
-            fit.isHidden = true
-            timeline.zoomChanged = { [weak fit] zoomed in fit?.isHidden = !zoomed }
-            transportViews.append(fit)
+        if gif {
+            transportViews += [elapsed, NSView()]
+        } else {
+            let hint = ShippedChrome.label("Arrows step · I / O trim", size: 11, color: ShippedChrome.muted)
+            hint.toolTip = "Shift + arrow steps ten frames. Scroll to zoom."
+            transportViews += [hint, NSView(), elapsed,
+                               ChromeButton("Save frame", width: 92) { [weak self] in self?.framePNG() }]
         }
         let transport = NSStackView(views: transportViews)
         transport.spacing = 8
         timeline.trim = { [weak self] in self?.setTrim($0, inPoint: $1) }
         timeline.seek = { [weak self] in self?.seek($0) }
-        for field in [start, end] {
-            field.widthAnchor.constraint(equalToConstant: 52).isActive = true
-            field.target = self
-            field.action = #selector(trimFieldsChanged)
+        let times: NSView
+        if gif {
+            for field in [start, end] {
+                field.widthAnchor.constraint(equalToConstant: 52).isActive = true
+                field.target = self
+                field.action = #selector(trimFieldsChanged)
+            }
+            start.setAccessibilityLabel("In point in seconds")
+            end.setAccessibilityLabel("Out point in seconds")
+            let fields = NSStackView(views: [ShippedChrome.label("In", size: 11), start, NSView(), summary,
+                                             NSView(), ShippedChrome.label("Out", size: 11), end])
+            fields.spacing = 6
+            times = fields
+        } else {
+            let fit = ChromeButton("Fit", width: 52, height: 24) { [weak self] in self?.timeline.zoomBy(0, around: 0) }
+            fit.isHidden = true
+            timeline.zoomChanged = { [weak fit] zoomed in fit?.isHidden = !zoomed }
+            let trailing = NSStackView(views: [fit, trimOutLabel])
+            trailing.spacing = 6
+            let readouts = NSView()
+            for control in [trimInLabel, trimRangeLabel, trailing] {
+                control.translatesAutoresizingMaskIntoConstraints = false
+                readouts.addSubview(control)
+                control.centerYAnchor.constraint(equalTo: readouts.centerYAnchor).isActive = true
+            }
+            NSLayoutConstraint.activate([
+                readouts.heightAnchor.constraint(equalToConstant: 24),
+                trimInLabel.leadingAnchor.constraint(equalTo: readouts.leadingAnchor),
+                trimRangeLabel.centerXAnchor.constraint(equalTo: readouts.centerXAnchor),
+                trailing.trailingAnchor.constraint(equalTo: readouts.trailingAnchor)
+            ])
+            times = readouts
         }
-        start.setAccessibilityLabel("In point in seconds")
-        end.setAccessibilityLabel("Out point in seconds")
-        let times = NSStackView(views: [ShippedChrome.label("In", size: 11), start, NSView(), summary,
-                                        NSView(), ShippedChrome.label("Out", size: 11), end])
-        times.spacing = 6
         ratio.addItems(withTitles: [gif ? "Original" : "Source aspect"] + AspectPreset.all.map(\.title))
         quality.addItems(withTitles: ["High", "Medium", "Low"])
         quality.setAccessibilityLabel("Quality")
@@ -427,26 +466,43 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             }
             secondary.addArrangedSubview(gifPalette)
         } else {
-            field("Resolution", width, width: 52)
-            controls.addArrangedSubview(ShippedChrome.label("Quality", size: 11))
-            controls.addArrangedSubview(quality)
-            field("FPS", fps, width: 34)
+            resolution.setAccessibilityLabel("Resolution")
+            updateResolutions()
+            frameRate.addItems(withTitles: ["Source", "60", "30", "15"])
+            frameRate.setAccessibilityLabel("FPS")
+            for (title, popup, controlWidth) in [
+                ("Resolution", resolution, 108.0), ("Quality", quality, 74.0), ("FPS", frameRate, 70.0)
+            ] {
+                controls.addArrangedSubview(ShippedChrome.label(title, size: 11))
+                popup.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
+                popup.heightAnchor.constraint(equalToConstant: 26).isActive = true
+                controls.addArrangedSubview(popup)
+            }
             controls.addArrangedSubview(mute)
             controls.addArrangedSubview(mono)
-            for control in [width, fps, quality, mute] as [NSControl] {
+            for control in [resolution, frameRate, quality, mute, volume] as [NSControl] {
                 control.target = self
                 control.action = #selector(trimFieldsChanged)
             }
             secondary.addArrangedSubview(ShippedChrome.label("Volume", size: 11))
-            volume.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            volume.widthAnchor.constraint(equalToConstant: 82).isActive = true
             secondary.addArrangedSubview(volume)
-            secondary.addArrangedSubview(ChromeButton("Save to…", width: 84) { [weak self] in self?.chooseFolder() })
+            secondary.addArrangedSubview(ShippedChrome.label("Save to", size: 11))
+            destination.addItems(withTitles: ["Beside the original", "Save folder", "Choose folder…"])
+            destination.item(at: 1)?.isEnabled = saveFolder != nil
+            destination.autoenablesItems = false
+            destination.setAccessibilityLabel("Save to")
+            destination.target = self
+            destination.action = #selector(changeDestination)
+            destination.widthAnchor.constraint(equalToConstant: 164).isActive = true
+            destination.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            secondary.addArrangedSubview(destination)
         }
         let cancel = ChromeButton("Cancel", width: 70) { [weak window] in window?.performClose(nil) }
         let cancelTask = ChromeButton("Cancel export", width: 98) { [weak self] in self?.exportTask?.cancel() }
         cancelTask.isHidden = true
         cancelExport = cancelTask
-        let export = ChromeButton(gif ? "Save GIF" : "Trim & convert", width: gif ? 88 : 112) { [weak self] in
+        let export = ChromeButton(gif ? "Save GIF" : "Convert", width: gif ? 88 : 84) { [weak self] in
             self?.export(gif: gif)
         }
         export.makePrimary()
@@ -458,7 +514,9 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         if !gif {
             let trim = ChromeButton("Trim only", width: 78) { [weak self] in self?.export(gif: false, passthrough: true) }
             trim.face = ShippedChrome.color(0xFF2A2A2A)
+            trim.isHidden = true
             trimButton = trim
+            footerViews.insert(summary, at: 0)
             footerViews.append(trim)
         }
         footerViews.append(export)
@@ -479,7 +537,11 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         window.center()
 
         if proofImage != nil {
-            if let proofImage { sourceWidth = proofImage.width }
+            if let proofImage {
+                sourceWidth = proofImage.width
+                sourceAspect = Double(proofImage.width) / Double(proofImage.height)
+                if !gif { updateResolutions() }
+            }
             installDuration(4)
             seek(1.3)
             return
@@ -521,6 +583,9 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
                         sourceAspect = bounds.width / bounds.height
                         sourceWidth = Int(bounds.width)
                     }
+                    let nominal = Double(try await track.load(.nominalFrameRate))
+                    if nominal.isFinite, nominal >= 1 { sourceFPS = nominal }
+                    if !gif { updateResolutions() }
                 }
                 if !gif {
                     sourceHasAudio = try await !asset.loadTracks(withMediaType: .audio).isEmpty
@@ -566,6 +631,25 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         updateTime(0)
     }
 
+    private func updateResolutions() {
+        let height = Double(sourceWidth) / sourceAspect
+        outputWidths = []
+        resolution.removeAllItems()
+        for (title, scale) in [("Original", 1.0), ("75%", 0.75), ("50%", 0.5),
+                               ("1080p", 1080 / height), ("720p", 720 / height)] where scale <= 1 {
+            let width = max(2, Int((Double(sourceWidth) * scale).rounded(.toNearestOrEven)) & ~1)
+            guard !outputWidths.contains(width) else { continue }
+            outputWidths.append(width)
+            resolution.addItem(withTitle: title)
+        }
+    }
+
+    private var videoWidth: Int { outputWidths[max(0, resolution.indexOfSelectedItem)] }
+
+    private var videoFPS: Double {
+        [sourceFPS, 60, 30, 15][max(0, frameRate.indexOfSelectedItem)]
+    }
+
     @objc private func trimFieldsChanged() {
         let minimum = isGIF ? min(duration, 1.0 / 600) : min(duration, 0.01)
         start.doubleValue = min(max(0, start.doubleValue), max(0, duration - minimum))
@@ -573,13 +657,21 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         timeline.lower = start.doubleValue
         timeline.upper = end.doubleValue
         timeline.needsDisplay = true
+        if !isGIF {
+            trimInLabel.stringValue = "In \(Self.clock(start.doubleValue))"
+            trimRangeLabel.stringValue = Self.clock(end.doubleValue - start.doubleValue)
+            trimOutLabel.stringValue = "Out \(Self.clock(end.doubleValue))"
+            trimButton?.isHidden = (start.doubleValue == 0 && end.doubleValue == duration) || exportTask != nil
+            player.isMuted = mute.state == .on
+            player.volume = volume.floatValue
+        }
         if exportTask == nil {
             let seconds = end.doubleValue - start.doubleValue
             summary.stringValue = "Duration  \(Self.clock(seconds))"
-            if !isGIF, (16...3840).contains(width.integerValue), (1...60).contains(fps.integerValue) {
+            if !isGIF {
                 let baseBitrate = [4_000_000.0, 2_000_000, 1_000_000][max(0, quality.indexOfSelectedItem)]
-                let pixels = pow(width.doubleValue, 2) / sourceAspect
-                let scale = pixels / (1280 * 720) * fps.doubleValue / 30
+                let pixels = pow(Double(videoWidth), 2) / sourceAspect
+                let scale = pixels / (1280 * 720) * videoFPS / 30
                 let bitrate = UInt32(min(45_000_000, max(100_000, baseBitrate * scale)))
                 if let estimate = MediaTools.VideoEstimate(start: start.doubleValue, end: end.doubleValue,
                                                           videoBitrate: bitrate, audio: sourceHasAudio && mute.state != .on) {
@@ -639,14 +731,15 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     }
 
     private func updatePlayButton(playing: Bool) {
-        playButton?.glyph = playing ? nil : "Play"
-        playButton?.fallbackSymbol = playing ? "pause.fill" : nil
+        if !isGIF { playButton?.title = playing ? "Pause" : "Play" }
+        playButton?.glyph = isGIF && !playing ? "Play" : nil
+        playButton?.fallbackSymbol = isGIF && playing ? "pause.fill" : nil
         playButton?.setAccessibilityLabel(playing ? "Pause" : "Play")
     }
 
     static func clock(_ time: Double) -> String {
         let seconds = Int(max(0, min(time.isFinite ? time : 0, 864000)))
-        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     private func seek(_ seconds: Double) {
@@ -667,7 +760,9 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         guard time.isFinite else { return }
         timeline.playhead = time
         timeline.needsDisplay = true
-        elapsed.stringValue = "\(Self.clock(time)) / \(Self.clock(duration))"
+        let current = Self.clock(time), total = Self.clock(duration)
+        func pad(_ value: String) -> String { value.count == 4 ? "0" + value : value }
+        elapsed.stringValue = isGIF ? "\(pad(current)) / \(pad(total))" : "\(current) / \(total)"
     }
 
     private func shortcut(_ event: NSEvent, gif: Bool) -> Bool {
@@ -682,7 +777,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             return false
         }
         let now = timeline.playhead
-        let step = (flags.contains(.shift) ? 10.0 : 1.0) / max(1, fps.doubleValue)
+        let step = (flags.contains(.shift) ? 10.0 : 1.0) / max(1, gif ? fps.doubleValue : videoFPS)
         switch event.keyCode {
         case 49: togglePlayback()
         case 123: seek(now - step)
@@ -716,24 +811,37 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
 
     @objc private func changeLoopPolicy() { loops.isHidden = loopPolicy.indexOfSelectedItem != 2 }
 
-    private func chooseFolder() {
+    @objc private func changeDestination() {
+        guard destination.indexOfSelectedItem == 2 else {
+            lastDestination = destination.indexOfSelectedItem
+            return
+        }
         guard let window else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.directoryURL = saveFolder
+        panel.directoryURL = selectedFolder ?? saveFolder ?? asset.url.deletingLastPathComponent()
         panel.prompt = "Choose export folder"
         panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let folder = panel.url else { return }
-            self?.saveFolder = folder
-            self?.exportStatus.stringValue = folder.lastPathComponent
+            guard let self else { return }
+            guard response == .OK, let folder = panel.url else {
+                destination.selectItem(at: lastDestination)
+                return
+            }
+            selectedFolder = folder
+            destination.item(at: 2)?.title = folder.lastPathComponent
+            lastDestination = 2
         }
     }
 
     private func location(_ type: UTType, name: String) -> URL? {
         let panel = NSSavePanel()
-        panel.directoryURL = saveFolder
+        switch isGIF ? 1 : destination.indexOfSelectedItem {
+        case 1: panel.directoryURL = saveFolder
+        case 2: panel.directoryURL = selectedFolder
+        default: panel.directoryURL = asset.url.deletingLastPathComponent()
+        }
         panel.nameFieldStringValue = name
         panel.allowedContentTypes = [type]
         return chooseDestination(panel)
@@ -770,10 +878,10 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         do {
             let range = try range()
             let selectedRatio = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
-            let pixelWidth = gif ? gifExportWidth : width.integerValue
-            let frameRate = fps.doubleValue
-            guard passthrough || ((16...(gif ? 1920 : 3840)).contains(pixelWidth) && (1...(gif ? 50 : 60)).contains(frameRate)) else {
-                throw WinShotError.message("Enter a width of 16–3840 and a frame rate of 1–60.")
+            let pixelWidth = gif ? gifExportWidth : videoWidth
+            let frameRate = gif ? fps.doubleValue : videoFPS
+            if gif, !(16...1920).contains(pixelWidth) || !(1...50).contains(frameRate) {
+                throw WinShotError.message("Enter a width of 16–1920 and a frame rate of 1–50.")
             }
             guard let url = location(gif ? .gif : .mpeg4Movie, name: gif ? "Capture.gif" : "Capture.mp4") else { return }
             guard !FileManager.default.fileExists(atPath: url.path) else {
@@ -818,8 +926,9 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
                         session.timeRange = range
                         try await session.export(to: temp, as: .mp4)
                     } else {
-                        try await MediaTools.video(asset, range: range, fps: Int32(frameRate), width: pixelWidth / 2 * 2,
-                                                   ratio: selectedRatio, audio: includeAudio, volume: volume, quality: quality, output: stereo)
+                        try await MediaTools.video(asset, range: range, fps: Int32(frameRate.rounded()), width: pixelWidth / 2 * 2,
+                                                   ratio: selectedRatio, audio: includeAudio, volume: volume, quality: quality,
+                                                   output: stereo, frameDuration: CMTime(seconds: 1 / frameRate, preferredTimescale: 60_000))
                         if useMono { try await MediaTools.mono(AVURLAsset(url: stereo), output: temp) }
                     }
                     try Task.checkCancellation()

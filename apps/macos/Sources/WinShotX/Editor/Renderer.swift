@@ -524,8 +524,10 @@ enum Renderer {
         do {
             if mark.legacySecureBlur {
                 let level = min(100, max(1, mark.number("strength", default: 50)))
-                let mosaic = try RustCore.effect(image, area: area, .mosaic(cell: UInt32(max(8, level / 2)), seed: 0))
-                return try RustCore.effect(mosaic, area: area, .blur(radius: UInt32(max(3, level / 4))))
+                let radius = mark.fields["blurRadius"] == nil ? UInt32(max(3, level / 4)) : strength
+                let cell = mark.fields["blurRadius"] == nil ? UInt32(max(8, level / 2)) : max(8, strength * 2)
+                let mosaic = try RustCore.effect(image, area: area, .mosaic(cell: cell, seed: 0))
+                return try RustCore.effect(mosaic, area: area, .blur(radius: radius))
             }
             let effect: RustCore.Effect = mark.concealEffect == .blur ? .blur(radius: strength) : .mosaic(cell: strength, seed: Int32(mark.number("seed")))
             return try RustCore.effect(image, area: area, effect)

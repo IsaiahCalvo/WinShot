@@ -156,7 +156,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         }
         if !editable.isEmpty {
             register(project, keepingSelection: true)
-            for index in editable { project.marks[index].setConceal(mode.effect, textOnly: mode.textOnly) }
+            for index in editable { project.marks[index].setConceal(mode) }
             refresh()
         }
         selectionChanged?()
@@ -182,8 +182,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             if beforeStrengthChange == nil { beforeStrengthChange = project }
         } else { register(project, keepingSelection: true) }
         for index in editable {
-            let textOnly = project.marks[index].textOnly
-            project.marks[index].setConceal(effect, textOnly: textOnly)
+            let mode = ConcealMode(mark: project.marks[index])
+            project.marks[index].setConceal(mode)
             project.marks[index].fields[effect == .pixelate ? "pixelateSize" : "blurRadius"] = value
         }
         needsDisplay = true
@@ -895,10 +895,18 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         refresh()
     }
 
+    static func defaultStroke(for tool: EditorTool) -> Int {
+        switch tool {
+        case .highlighter: 20
+        case .arrow, .line: 2
+        default: 4
+        }
+    }
+
     private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool, constrain: Bool) -> Mark? {
         var fields = styleFields
         fields["color"] = Renderer.hex(color)
-        fields["thickness"] = fields["thickness"] ?? 4
+        fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
         var rect = EditorGeometry.area(a, b)
         if constrain && currentTool == .ellipse {
             let side = max(rect.width, rect.height)
@@ -953,7 +961,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 guard !area.isEmpty else { return nil }
                 var mark = Mark(fields: ["type": "redact", "rect": Mark.rectangle(area),
                                          "blurRadius": blurRadius, "pixelateSize": pixelateSize])
-                mark.setConceal(concealMode.effect, textOnly: concealMode.textOnly)
+                mark.setConceal(concealMode)
                 mark.fields["seed"] = Int.random(in: 0..<1_000_000)
                 return mark
             }

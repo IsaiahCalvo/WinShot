@@ -95,7 +95,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         scroll.autohidesScrollers = true
         scroll.documentView = grid
 
-        let select = ChromeButton("Select", glyph: "SelectBox", width: 82) { [weak self] in self?.toggleSelectMode() }
+        let select = ChromeButton("Select", width: 72) { [weak self] in self?.toggleSelectMode() }
         select.makePrimary()
         selectionButton = select
         let sort = ChromePopup()
@@ -119,7 +119,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         style.setAccessibilityLabel("History layout")
         style.target = self
         style.action = #selector(changeLayout(_:))
-        let commands = NSStackView(views: [select, style, NSView(), sortLabel, sort, direction])
+        let commands = NSStackView(views: [select, NSView(), sortLabel, sort, direction])
         commands.spacing = 8
 
         filters = [("All", 48.0), ("Screenshots", 92.0), ("Scrolling", 74.0), ("Videos", 60.0), ("GIFs", 50.0)]
@@ -162,7 +162,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             self?.reload()
         }
         more = load
-        let footer = NSStackView(views: [status, NSView(), load, refresh])
+        let footer = NSStackView(views: [status, NSView(), load, style, refresh])
         let stack = NSStackView(views: [filterBar, commands, selected, scroll, footer])
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 10, right: 16)
         stack.orientation = .vertical
@@ -203,6 +203,30 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         item.filename ?? "\(item.ext.uppercased()) · \(item.date.formatted(date: .abbreviated, time: .shortened))"
     }
 
+    static func relativeTime(_ date: Date, now: Date = .now) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        func ago(_ count: Int, _ unit: String) -> String {
+            "\(count) \(unit)\(count == 1 ? "" : "s") ago"
+        }
+        if seconds < 45 { return "Just now" }
+        if seconds < 3600 { return ago(max(1, Int((seconds / 60).rounded())), "minute") }
+        if seconds < 86400 { return ago(Int(seconds / 3600), "hour") }
+        let calendar = Calendar.current
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        if seconds < 7 * 86400 { return ago(Int(seconds / 86400), "day") }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+
+    static func metadata(bytes: Int?, ext: String) -> String {
+        let type = ext.uppercased()
+        guard let bytes, bytes > 0 else { return type }
+        if bytes < 1024 { return "\(bytes) B · \(type)" }
+        let unit = bytes < 1024 * 1024 ? "KB" : "MB"
+        let size = Double(bytes) / (unit == "KB" ? 1024 : 1024 * 1024)
+        return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit) · \(type)"
+    }
+
     private func updateLayout() {
         guard let layout = grid.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         layout.itemSize = list ? CGSize(width: max(1, layoutWidth - 4), height: 60) : CGSize(width: 260, height: 205)
@@ -238,7 +262,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
 
     @inline(never) private func updateStatus() {
         let count = selection.count
-        let total = "\(matchedCount) captures"
+        let total = "\(matchedCount) items"
         if selectMode { status.stringValue = "\(count) selected · \(total)" }
         else if matchedCount == 0 {
             status.stringValue = search.stringValue.isEmpty && filter == 0 ? "No captures yet" : "No matching captures"
@@ -290,7 +314,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let url = store.url(for: item)
         let still = item.ext == "png" || item.ext == "webp"
         let icon = item.ext == "mp4" ? "Video" : item.ext == "gif" ? "Gif" : "Photo"
-        card.configure(id: item.id, bulk: selectMode, list: list, label: Self.label(item), icon: icon)
+        let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        card.configure(id: item.id, bulk: selectMode, list: list, label: Self.relativeTime(item.date),
+                       details: Self.metadata(bytes: bytes, ext: item.ext), icon: icon)
         card.actions = [
             { [weak self] in self?.open(url) },
             { [weak self] in self?.copy([item]) },
@@ -560,7 +586,7 @@ private final class HistoryCard: NSCollectionViewItem {
     private var hover = false
     private var bulk = false
     private var check: NSImageView?
-    private let sourceIcon = NSImageView()
+    private let metadataLabel = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
     private var list = false
     private(set) var captureID: UUID?
     var actions: [() -> Void] = []
@@ -573,7 +599,7 @@ private final class HistoryCard: NSCollectionViewItem {
         root.addSubview(thumbnail)
         caption.frame = CGRect(x: 12, y: 11, width: 237, height: 18)
         root.addSubview(caption)
-        root.addSubview(sourceIcon)
+        root.addSubview(metadataLabel)
         let overlay = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96))
         overlay.frame = CGRect(x: 0, y: 41, width: 260, height: 56)
         for (index, entry) in [("Open", "Pen"), ("Copy", "Copy"), ("Show in Finder", "Photo"), ("Delete", "Trash")].enumerated() {
@@ -604,21 +630,22 @@ private final class HistoryCard: NSCollectionViewItem {
         let size = view.bounds.size
         thumbnail.frame = list ? CGRect(x: 8, y: 4, width: 82, height: 52) :
             CGRect(x: 0, y: 41, width: size.width, height: max(0, size.height - 41))
-        caption.frame = CGRect(x: list ? 118 : 34, y: list ? 20 : 11,
-                               width: max(0, size.width - (list ? 320 : 46)), height: 18)
-        sourceIcon.frame = CGRect(x: list ? 96 : 12, y: list ? 21 : 13, width: 16, height: 16)
+        let labelX: CGFloat = list ? 100 : 10
+        let labelWidth = max(0, size.width - labelX - (list ? 224 : 10))
+        caption.frame = CGRect(x: labelX, y: list ? 29 : 21, width: labelWidth, height: 16)
+        metadataLabel.frame = CGRect(x: labelX, y: list ? 12 : 5, width: labelWidth, height: 15)
         overlay?.frame = list ? CGRect(x: max(0, size.width - 224), y: 0, width: 224, height: 56) :
             CGRect(x: 0, y: 41, width: size.width, height: 56)
         check?.frame.origin = CGPoint(x: size.width - 30, y: size.height - 30)
     }
 
-    func configure(id: UUID, bulk: Bool, list: Bool, label: String, icon: String) {
+    func configure(id: UUID, bulk: Bool, list: Bool, label: String, details: String, icon: String) {
         captureID = id
         self.bulk = bulk
         self.list = list
         caption.stringValue = label
         thumbnail.image = ShippedGlyph.image(icon, size: 28)
-        sourceIcon.image = ShippedGlyph.image(icon, size: 16)
+        metadataLabel.stringValue = details
         view.needsLayout = true
         hover = false
         updateOverlay()

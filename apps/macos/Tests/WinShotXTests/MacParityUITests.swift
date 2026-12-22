@@ -291,25 +291,29 @@ final class MacParityUITests: XCTestCase {
     @MainActor
     func testQuickAccessThumbnailRendersFixturePixelsAtTwoX() throws {
         _ = NSApplication.shared
-        let input = try XCTUnwrap(Images.context(320, 200))
         let fill = ScreenColor(red: 224, green: 35, blue: 67)
-        input.setFillColor(fill.appKit.cgColor)
-        input.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
-        for light in [true, false] {
-            let quick = QuickAccess()
-            defer { quick.dismiss() }
-            quick.show(try XCTUnwrap(input.makeImage()), present: false, light: light, copy: {}, save: {}, edit: {}, pin: {}, text: {})
-            let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
-            card.setHovered(false, useForcedControls: false)
-            let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? PromiseThumbnail }.first)
-            let theme = light ? "light" : "dark"
-            let pixels = try round17Proof(card, "quick-access-\(theme)")
-            XCTAssertEqual([pixels.width, pixels.height], [384, 240])
-            let center = thumbnail.convert(CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY), to: card)
-            let sample = try XCTUnwrap(ScreenColor.sample(pixels, x: Int(center.x * 2), y: Int((card.bounds.height - center.y) * 2)))
-            XCTAssertEqual(sample, fill)
-            card.setHovered(true)
-            _ = try round17Proof(card, "quick-access-controls-\(theme)")
+        for (width, height) in [(320, 180), (180, 320)] {
+            let input = try XCTUnwrap(Images.context(width, height))
+            input.setFillColor(fill.appKit.cgColor)
+            input.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            for light in [true, false] {
+                let quick = QuickAccess()
+                defer { quick.dismiss() }
+                quick.show(try XCTUnwrap(input.makeImage()), present: false, light: light, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+                let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
+                card.setHovered(false, useForcedControls: false)
+                XCTAssertEqual(card.bounds.width / card.bounds.height, Double(width) / Double(height), accuracy: 0.001)
+                let theme = light ? "light" : "dark"
+                let pixels = try round17Proof(card, "quick-access-\(width)x\(height)-\(theme)")
+                for (x, y) in [(pixels.width / 2, pixels.height / 2), (4, pixels.height / 2),
+                               (pixels.width - 5, pixels.height / 2), (pixels.width / 2, 4),
+                               (pixels.width / 2, pixels.height - 5)] {
+                    XCTAssertEqual(ScreenColor.sample(pixels, x: x, y: y), fill, "Full bleed at \(x), \(y)")
+                }
+                XCTAssertEqual(card.layer?.borderWidth ?? 0, 1 / (card.window?.backingScaleFactor ?? 1), accuracy: 0.01)
+                card.setHovered(true)
+                _ = try round17Proof(card, "quick-access-controls-\(width)x\(height)-\(theme)")
+            }
         }
     }
 
@@ -485,8 +489,54 @@ final class MacParityUITests: XCTestCase {
         let grid = try XCTUnwrap(ScreenColor.sample(bitmap, x: 592, y: 444))
         XCTAssertLessThan(grid.red, source.red, "The grid is visible over the clamped sample")
         XCTAssertEqual(ScreenColor.sample(bitmap, x: 580, y: 444), source)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 541, y: 322), marker, "The swatch sits on the second row")
+        XCTAssertNotEqual(ScreenColor.sample(bitmap, x: 541, y: 270), marker, "The first row has the coordinates")
         try press("\r", flags: [], on: view, code: 36)
         XCTAssertEqual(picked, marker)
+    }
+
+    @MainActor
+    func testSelectorPendingHandlesPadAndAllInOneHUD() throws {
+        _ = NSApplication.shared
+        let size = CGRect(x: 0, y: 0, width: 960, height: 500)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let image = try capture()
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: image)
+        var prefs = SelectorPreferences.standard
+        prefs.adjustSelection = true
+        prefs.showMagnifier = false
+        let pending = SelectorView(frame: size, display: display, color: false, measure: false,
+                                   windows: [], windowOnly: false, preferences: prefs) { _ in }
+        pending.showProofSelection()
+        let buttons = views(pending).compactMap { $0 as? ChromeButton }
+        XCTAssertEqual(buttons.map(\.title), ["Pad edges", "Cancel", "Done"])
+        XCTAssertEqual(buttons.last?.face, ShippedChrome.color(0xFF0060DF))
+        let settled = try round17Proof(pending, "pending-selection")
+        let corner = CGPoint(x: size.midX - 170, y: size.midY - 80)
+        func pixel(_ image: CGImage, dx: Int, dy: Int) -> ScreenColor? {
+            ScreenColor.sample(image, x: Int(corner.x * 2) + dx, y: Int(corner.y * 2) + dy)
+        }
+        XCTAssertEqual(pixel(settled, dx: 0, dy: 0)?.hex, "#FFFFFF")
+        XCTAssertEqual(pixel(settled, dx: -10, dy: 0)?.hex, "#0A84FF")
+        XCTAssertNotEqual(pixel(settled, dx: -9, dy: -9)?.hex, "#FFFFFF")
+        pending.showProofSelection(dragging: true)
+        let dragging = try round17Proof(pending, "dragging-selection")
+        XCTAssertNotEqual(pixel(dragging, dx: 0, dy: 0)?.hex, "#FFFFFF")
+        XCTAssertTrue(buttons.allSatisfy { $0.superview?.isHidden == true })
+        XCTAssertEqual(SelectorView.windowWashAlpha, 40.0 / 255, accuracy: 0.0001)
+
+        let allInOne = SelectorView(frame: size, display: display, color: false, measure: false,
+                                    windows: [], windowOnly: false, allInOne: true) { _ in }
+        let bar = try XCTUnwrap(allInOne.subviews.first)
+        XCTAssertEqual(bar.frame, CGRect(x: 78, y: 18, width: 538, height: 64))
+        let modes = bar.subviews.compactMap { ($0 as? ChromeButton)?.title }
+        XCTAssertEqual(modes, ["Region", "Fullscreen", "Window", "Scrolling", "Timer", "OCR", "Recording", "Measure"])
+        let hud = try XCTUnwrap(allInOne.subviews.dropFirst().first)
+        XCTAssertTrue(hud.isHidden)
+        allInOne.showProofSelection()
+        XCTAssertFalse(hud.isHidden)
+        XCTAssertEqual(hud.frame.minX - bar.frame.maxX, 12)
+        XCTAssertEqual(hud.frame.minY, bar.frame.minY)
     }
 
     @MainActor
@@ -508,20 +558,16 @@ final class MacParityUITests: XCTestCase {
         host.isReleasedWhenClosed = false
         defer { host.close() }
         host.contentView = view
+        view.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 350, y: 333), in: view))
         let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view)))
         XCTAssertEqual([bitmap.width, bitmap.height], [800, 720])
         let inside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 720, y: 664))
         let outside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 645, y: 664))
         XCTAssertGreaterThan(Int(inside.red) - Int(outside.red), 55)
         XCTAssertEqual(ScreenColor.sample(bitmap, x: 660, y: 650)?.hex, "#0A84FF")
-        let hits = stride(from: 552, to: 629, by: 2).flatMap { y in
-            stride(from: 440, to: 800, by: 2).compactMap { x in ScreenColor.sample(bitmap, x: x, y: y)?.red }
-        }
-        XCTAssertGreaterThan(hits.count(where: { $0 > 224 }), 100, "Bright readout above the selection")
-        XCTAssertGreaterThan(hits.count(where: { $0 < 35 }), 500, "Dark label backing")
-        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 440, y: 552, width: 360, height: 76)))
+        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 412, y: 566, width: 200, height: 104)))
         let text = try TextRecognition.words(label).flatMap { $0.map(\.text) }.joined(separator: " ")
-        XCTAssertTrue(text.contains("120") && text.contains("72"), text)
+        XCTAssertTrue(text.contains("700") && text.contains("666"), text)
         try press("\r", flags: [], on: view, code: 36)
         XCTAssertEqual(selected, region)
     }
@@ -583,17 +629,8 @@ final class MacParityUITests: XCTestCase {
         let paused = try XCTUnwrap(Images.decode(VisualProof.bitmap(bar)))
         XCTAssertEqual(pauses, 1)
         XCTAssertEqual(timer.stringValue, "00:24")
-        var amberPixels = 0
-        for y in 24..<60 {
-            for x in 26..<145 {
-                guard let on = ScreenColor.sample(paused, x: x, y: y),
-                      let off = ScreenColor.sample(running, x: x, y: y) else { continue }
-                if on.red > 185, Int(on.red) - Int(on.blue) > 100, abs(Int(off.red) - Int(off.blue)) < 70 {
-                    amberPixels += 1
-                }
-            }
-        }
-        XCTAssertGreaterThan(amberPixels, 80, "Paused timer shows crisp amber digits")
+        XCTAssertEqual(ScreenColor.sample(running, x: 33, y: 40)?.hex, "#FF453A")
+        XCTAssertEqual(ScreenColor.sample(paused, x: 33, y: 40)?.hex, "#FF9F0A")
         pause.performClick(nil)
         XCTAssertEqual(pauses, 2)
         try XCTUnwrap(controls.first { $0.title == "Stop" }).performClick(nil)
@@ -830,10 +867,15 @@ final class MacParityUITests: XCTestCase {
         let panel = try XCTUnwrap(app.windows.first { !baseline.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture" })
         let pin = try XCTUnwrap(panel.contentView as? PinSurface)
         pin.setHovered(true)
+        let toolbar = views(pin).compactMap { $0 as? ContextChromeButton }
+        XCTAssertEqual(toolbar.map(\.title), ["Copy", "Save", "Lock", "Close"])
+        XCTAssertTrue(toolbar.allSatisfy { $0.frame.size == CGSize(width: 28, height: 28) })
+        XCTAssertEqual(toolbar.first?.superview?.frame.height, 34)
+        XCTAssertEqual(try XCTUnwrap(toolbar.first?.superview?.frame.midX), pin.bounds.midX, accuracy: 0.5)
         var calls = 0
         pin.presentContextMenu = { menu, _, view in
             XCTAssertTrue(view === pin)
-            XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, ["Edit", "Copy", "Save…", "Lock", "|", "Close"])
+            XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, ["Annotate", "Copy", "Save…", "Lock", "|", "Close"])
             XCTAssertEqual(menu.item(withTitle: "Lock")?.keyEquivalent, "l")
             calls += 1
         }
@@ -843,6 +885,90 @@ final class MacParityUITests: XCTestCase {
         XCTAssertEqual(calls, 2)
         try doubleClick(pin)
         XCTAssertTrue(editor?.window?.isVisible == true)
+    }
+
+    @MainActor
+    func testEditorZoomRailSelectToolsAndCompactProperties() throws {
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        prefs.set(["Arrow"], forKey: "editorFavorites")
+        let window = AnnotationEditor.makeWindow(prepared: true)
+        let editor = AnnotationEditor(project: Project(source: try capture()), window: window,
+                                      preferences: prefs, pin: { _ in }, report: { XCTFail("\($0)") })
+        defer { editor.close() }
+        let root = try XCTUnwrap(window.contentView)
+        let rail = try XCTUnwrap(root.subviews.first { $0.accessibilityIdentifier() == "editor-zoom-rail" })
+        let dock = try XCTUnwrap(root.subviews.first { $0.accessibilityIdentifier() == "editor-favorites-dock" })
+        for side in [true, false] {
+            editor.setDockLeft(side)
+            root.layoutSubtreeIfNeeded()
+            XCTAssertEqual(rail.frame.maxX, root.bounds.maxX, accuracy: 0.5)
+            XCTAssertEqual(dock.frame.midX < root.bounds.midX, side)
+        }
+        XCTAssertTrue(Set(["SelectBox", "Lasso", "TextSelect"]).isSubset(of:
+            Set(views(root).compactMap { ($0 as? ChromeButton)?.glyph })))
+        XCTAssertFalse(views(root).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
+        editor.canvas.currentTool = .arrow
+        let labels = views(root).compactMap { ($0 as? ChromeMenuButton)?.title }
+        for label in ["2 pt", "→ Filled", "— Solid"] { XCTAssertTrue(labels.contains(label), label) }
+        editor.canvas.currentTool = .text
+        XCTAssertTrue(views(root).contains { ($0 as? ChromeButton)?.title == "Aa" && $0.accessibilityLabel() == "Text formatting" })
+        editor.canvas.currentTool = .redact
+        let redact = try XCTUnwrap(views(root).compactMap { $0 as? ChromeMenuButton }.first {
+            $0.accessibilityLabel() == "Redaction style"
+        })
+        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out"])
+    }
+
+    @MainActor
+    func testHistoryMetadataRecordingAndVideoChrome() throws {
+        _ = NSApplication.shared
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let store = LocalStore(directory: scratch)
+        let image = try capture()
+        try store.addToHistory("png", limit: 10) { url in
+            var data = try Images.png(image)
+            data.append(Data(repeating: 0, count: 341 * 1024 - data.count))
+            try data.write(to: url)
+        }
+        let sample = try XCTUnwrap(store.load("history.json", fallback: [HistoryItem]()).first)
+        try store.write([HistoryItem(id: sample.id, date: Date.now.addingTimeInterval(-3605), ext: "png")], as: "history.json")
+        let history = HistoryWindow(store: store, open: { _ in })
+        defer { history.close() }
+        let historyRoot = try XCTUnwrap(history.window?.contentView)
+        historyRoot.layoutSubtreeIfNeeded()
+        let select = try XCTUnwrap(views(historyRoot).compactMap { $0 as? ChromeButton }.first { $0.title == "Select" })
+        XCTAssertNil(select.glyph)
+        XCTAssertFalse(select.superview?.subviews.contains { $0.accessibilityLabel() == "History layout" } ?? true)
+        XCTAssertTrue(views(historyRoot).contains { ($0 as? NSTextField)?.stringValue == "1 items" })
+        let grid = try XCTUnwrap(views(historyRoot).compactMap { $0 as? HistoryGrid }.first)
+        let card = history.collectionView(grid, itemForRepresentedObjectAt: IndexPath(item: 0, section: 0)).view
+        XCTAssertEqual(views(card).compactMap { ($0 as? NSTextField)?.stringValue }, ["1 hour ago", "341 KB · PNG"])
+
+        let bar = RecordingPanel.controlBar(timer: NSTextField(labelWithString: "00:00"),
+                                            pause: {}, restart: {}, stop: {}, discard: {})
+        defer { bar.close() }
+        let controls = try XCTUnwrap(bar.contentView)
+        let dot = try XCTUnwrap(controls.subviews.first { $0.identifier?.rawValue == "recording-dot" })
+        XCTAssertEqual(dot.frame.size, CGSize(width: 9, height: 9))
+        XCTAssertEqual(dot.layer?.backgroundColor, ShippedChrome.color(0xFFFF453A).cgColor)
+        XCTAssertEqual(controls.bounds.height, 40)
+        XCTAssertEqual(controls.subviews.filter { $0.identifier?.rawValue == "recording-divider" }.count, 3)
+        XCTAssertEqual(controls.subviews.compactMap { $0 as? ChromeButton }.first { $0.title == "Stop" }?.fallbackSymbol, "stop")
+
+        let editor = MediaEditor(url: scratch.appendingPathComponent("Clip.mp4"), gif: false, proofImage: image) { XCTFail("\($0)") }
+        defer { editor.close() }
+        let root = try XCTUnwrap(editor.window?.contentView)
+        let labels = views(root).compactMap { ($0 as? NSTextField)?.stringValue }
+        for label in ["In 0:00", "Out 0:04", "0:04", "0:01 / 0:04"] {
+            XCTAssertTrue(labels.contains(label), label)
+        }
+        XCTAssertFalse(views(root).compactMap { $0 as? NSTextField }.contains(where: \.isEditable))
+        let dropdowns = views(root).compactMap { $0 as? ChromePopup }
+        XCTAssertEqual(dropdowns.compactMap(\.titleOfSelectedItem), ["Original", "High", "Source", "Beside the original"])
+        let visible = views(root).compactMap { $0 as? ChromeButton }.filter { !$0.isHidden }
+        XCTAssertTrue(["Play", "Cancel", "Convert"].allSatisfy { label in visible.contains { $0.title == label } })
+        XCTAssertFalse(visible.contains { $0.title == "Trim only" })
     }
 
     @MainActor
@@ -875,7 +1001,7 @@ final class MacParityUITests: XCTestCase {
             canvas.currentTool = tool
             root.layoutSubtreeIfNeeded()
             XCTAssertFalse(strip.isHidden, tool.rawValue)
-            XCTAssertEqual(window.scroller.frame.height, height - 36, accuracy: 0.5)
+            XCTAssertEqual(window.scroller.frame.height, height, accuracy: 0.5)
             let controls = try XCTUnwrap(strip.subviews.first)
             XCTAssertEqual(controls.frame.midX, strip.bounds.midX, accuracy: 0.5)
         }

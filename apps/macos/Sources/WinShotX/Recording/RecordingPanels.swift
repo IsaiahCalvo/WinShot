@@ -173,16 +173,27 @@ class RecordingPanel: NSPanel {
         let root = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96), radius: 20,
                                          border: ShippedChrome.line)
         root.frame = CGRect(origin: .zero, size: size)
-        timer.frame = CGRect(x: 9, y: 10, width: 68, height: 20)
+        let red = ShippedChrome.color(0xFFFF453A)
+        let dot = ShippedChrome.surface(red, radius: 4.5)
+        dot.identifier = NSUserInterfaceItemIdentifier("recording-dot")
+        dot.frame = CGRect(x: 12, y: 15.5, width: 9, height: 9)
+        root.addSubview(dot)
+        timer.frame = CGRect(x: 26, y: 10, width: 48, height: 20)
         timer.font = NSFont(name: "Consolas", size: 14) ?? .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
         timer.textColor = ShippedChrome.ink
-        timer.alignment = .center
+        timer.alignment = .left
         timer.setAccessibilityLabel("Elapsed time")
         root.addSubview(timer)
+        for x in [77.0, 153.0, 191.0] {
+            let divider = ShippedChrome.surface(ShippedChrome.line)
+            divider.identifier = NSUserInterfaceItemIdentifier("recording-divider")
+            divider.frame = CGRect(x: x, y: 10, width: 1, height: 20)
+            root.addSubview(divider)
+        }
         var paused = false
-        let toggler = ChromeButton("Pause or resume", width: 38, height: 32, glyphOnly: true) { [weak timer] in
+        let toggler = ChromeButton("Pause or resume", width: 38, height: 32, glyphOnly: true) { [weak dot] in
             paused.toggle()
-            timer?.textColor = paused ? ShippedChrome.color(0xFFFF9F0A) : ShippedChrome.ink
+            dot?.layer?.backgroundColor = (paused ? ShippedChrome.color(0xFFFF9F0A) : red).cgColor
             pause()
         }
         toggler.fallbackSymbol = "pause.fill"
@@ -197,7 +208,7 @@ class RecordingPanel: NSPanel {
         for (index, control) in controls.enumerated() {
             let button = ChromeButton(control.0, glyph: control.1, width: 38, height: 32, glyphOnly: true, run: control.2)
             if index == 1 {
-                button.fallbackSymbol = "stop.fill"
+                button.fallbackSymbol = "stop"
                 button.ink = ShippedChrome.color(0xFFFF6B60)
                 button.keyEquivalent = "\u{1b}"
                 button.keyEquivalentModifierMask = []

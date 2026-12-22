@@ -158,6 +158,7 @@ final class SelectorView: NSView {
     private var adjustsSelection = false
     private static let cardColor = ShippedChrome.color(0xF51C1C1E)
     private static let pillColor = ShippedChrome.color(0xEB1C1C1E)
+    static let windowWashAlpha: CGFloat = 40 / 255
     private static let frameColor = ShippedChrome.color(0x33FFFFFF)
     private var instructionsDismissed = false
     private let preferences: SelectorPreferences
@@ -279,7 +280,7 @@ final class SelectorView: NSView {
             ("Recording", "Video", .record), ("Measure", "Sliders", .measure)
         ]
         let barWidth: CGFloat = 538
-        let hudWidth: CGFloat = 274
+        let hudWidth: CGFloat = 254
         let sideBySide = bounds.width >= barWidth + hudWidth + 32
         let barLeft = (bounds.width - barWidth - (sideBySide ? hudWidth + 12 : 0)) / 2
         let bar = ShippedChrome.surface(ShippedChrome.canvas, radius: 14, border: Self.frameColor)
@@ -311,9 +312,16 @@ final class SelectorView: NSView {
                 moveModeChip(to: index)
                 window?.makeFirstResponder(self)
             }
+            if item.2 == .ocr {
+                button.glyph = nil
+                button.fallbackSymbol = "textformat"
+            } else if item.2 == .regionTimer {
+                button.glyph = nil
+                button.fallbackSymbol = "timer"
+            }
             button.glyphSize = 24
             button.iconAbove = true
-            button.font = ShippedChrome.font(10)
+            button.font = ShippedChrome.font(11)
             button.selectedFace = .clear
             button.selectedEdge = .clear
             button.frame.origin = CGPoint(x: 6 + CGFloat(index) * 66, y: 6)
@@ -351,7 +359,7 @@ final class SelectorView: NSView {
         let times = ShippedChrome.label("×", color: ShippedChrome.muted)
         times.frame = CGRect(x: 64, y: 24, width: 12, height: 18)
         dimensions.addSubview(times)
-        let ratio = ChromeMenuButton("Freeform", choices: ["Freeform"] + AspectPreset.all.map(\.title), width: 68) { [weak self] index in
+        let ratio = ChromeMenuButton("Aspect ratio", choices: ["Freeform"] + AspectPreset.all.map(\.title), width: 34) { [weak self] index in
             guard let self else { return }
             aspect = index > 0 ? AspectPreset.all[index - 1].ratio : nil
             if selection != nil { updateSize() }
@@ -359,19 +367,22 @@ final class SelectorView: NSView {
         }
         ratio.font = ShippedChrome.font(11)
         ratio.trailingHint = nil
-        ratio.face = ShippedChrome.field
-        ratio.frame.origin = CGPoint(x: 132, y: 19)
+        ratio.glyph = "CropAspect"
+        ratio.fallbackSymbol = "aspectratio"
+        ratio.glyphOnly = true
+        ratio.face = .clear
+        ratio.frame.origin = CGPoint(x: 132, y: 17)
         ratio.setAccessibilityLabel("Aspect ratio")
         dimensions.addSubview(ratio)
-        let expand = ChromeButton("Expand", glyph: "FitScreen", width: 38, glyphOnly: true) { [weak self] in
+        let expand = ChromeButton("Expand", glyph: "FitScreen", width: 34, glyphOnly: true) { [weak self] in
             guard let self else { return }
             glideSelection(to: bounds)
             window?.makeFirstResponder(self)
         }
-        expand.frame.origin = CGPoint(x: 199, y: 17)
+        expand.frame.origin = CGPoint(x: 170, y: 17)
         dimensions.addSubview(expand)
-        let crop = ChromeButton("Capture selection", glyph: "Crop", width: 38, glyphOnly: true) { [weak self] in self?.confirm() }
-        crop.frame.origin = CGPoint(x: 232, y: 17)
+        let crop = ChromeButton("Capture selection", glyph: "Crop", width: 34, glyphOnly: true) { [weak self] in self?.confirm() }
+        crop.frame.origin = CGPoint(x: 208, y: 17)
         dimensions.addSubview(crop)
     }
 
@@ -447,11 +458,11 @@ final class SelectorView: NSView {
         }
         if actionBar == nil {
             let bar = ShippedChrome.surface(Self.cardColor, radius: 10, border: Self.frameColor)
-            bar.frame.size = CGSize(width: 206, height: 42)
-            let pad = selectorButton("Pad", width: 52) { [weak self] in self?.padSelection(by: 8) }
+            bar.frame.size = CGSize(width: 238, height: 42)
+            let pad = selectorButton("Pad edges", width: 84) { [weak self] in self?.padSelection(by: 8) }
             let cancel = selectorButton("Cancel", width: 63) { [weak self] in self?.finish(.cancelled) }
             let done = selectorButton("Done", width: 63, primary: true) { [weak self] in self?.confirm() }
-            for (button, x) in [(pad, 6.0), (cancel, 66.0), (done, 137.0)] {
+            for (button, x) in [(pad, 6.0), (cancel, 98.0), (done, 169.0)] {
                 button.frame.origin = CGPoint(x: x, y: 6)
                 bar.addSubview(button)
             }
@@ -505,9 +516,10 @@ final class SelectorView: NSView {
 
     override func rightMouseDown(with event: NSEvent) { finish(.cancelled) }
 
-    func showProofSelection() {
+    func showProofSelection(dragging: Bool = false) {
         selection = CGRect(x: bounds.midX - 170, y: bounds.midY - 80, width: 340, height: 220)
         cursor = CGPoint(x: bounds.midX + 104, y: bounds.midY - 58)
+        if dragging { anchor = selection?.origin }
         refreshSize()
         selectionHUD?.isHidden = false
         if selectionHUD?.alphaValue == 0 { selectionHUD?.frame.origin.y -= 8 }
@@ -932,7 +944,7 @@ final class SelectorView: NSView {
             let isHover = self.selection == nil
             let path = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
             if isHover, windowOnly || (allInOne && mode == .window), hovered != nil {
-                ShippedChrome.accent.withAlphaComponent(highlight * 40 / 255).setFill()
+                ShippedChrome.accent.withAlphaComponent(highlight * Self.windowWashAlpha).setFill()
                 NSBezierPath(rect: selection).fill()
                 if let name = hovered?.appName, !name.isEmpty {
                     let size = pillSize(name, monospace: false)
@@ -971,34 +983,19 @@ final class SelectorView: NSView {
                 ShippedChrome.accent.withAlphaComponent(edgeAmount).setStroke()
                 path.stroke()
             }
-            let rect = physicalRect(selection)
-            NSColor.white.setFill()
-            if self.selection != nil {
+            if self.selection != nil, anchor == nil {
                 for handle in handles(selection) {
-                    let corner = handle.point
-                    let radius = 3 * handleAmount
-                    NSBezierPath(roundedRect: CGRect(x: corner.x - radius, y: corner.y - radius,
-                                                     width: 2 * radius, height: 2 * radius),
-                                 xRadius: 1, yRadius: 1).fill()
-                }
-            }
-            if self.selection != nil {
-                let text = "\(Int(rect.width)) × \(Int(rect.height))"
-                let size = pillSize(text)
-                let x = selection.midX - size.width / 2
-                let candidates = [selection.minY - size.height - 6, selection.maxY + 6,
-                                  selection.minY + 6, selection.maxY - size.height - 6]
-                var occupied = (dockSurfaces + [actionBar, combinedBar].compactMap { $0 })
-                    .filter { !$0.isHidden }.map(\.frame)
-                if let cursor, preferences.showMagnifier != false {
-                    let lens = loupeFrame(at: cursor)
-                    occupied.append(lens.insetBy(dx: -6, dy: -38))
-                }
-                for y in candidates {
-                    let box = CGRect(x: clamp(x, upper: bounds.width - size.width), y: y, width: size.width, height: size.height)
-                    guard bounds.contains(box), !occupied.contains(where: { $0.intersects(box) }) else { continue }
-                    label(text, at: box.origin)
-                    break
+                    let radius = max(1, 5 * handleAmount)
+                    let dot = CGRect(x: handle.point.x - radius, y: handle.point.y - radius,
+                                     width: 2 * radius, height: 2 * radius)
+                    NSColor.black.withAlphaComponent(60 / 255).setFill()
+                    NSBezierPath(ovalIn: dot.offsetBy(dx: 0, dy: 1)).fill()
+                    let path = NSBezierPath(ovalIn: dot)
+                    NSColor.white.setFill()
+                    path.fill()
+                    ShippedChrome.accent.setStroke()
+                    path.lineWidth = 1.5
+                    path.stroke()
                 }
             }
         }
@@ -1141,12 +1138,36 @@ final class SelectorView: NSView {
         NSColor.white.withAlphaComponent(60 / 255).setStroke()
         NSBezierPath(roundedRect: lens.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1).stroke()
         if let value = ScreenColor.sample(image, x: x, y: y) {
-            let text = "\(value.hex)   \(detail)"
-            let size = pillSize(text, swatch: true)
-            let below = lens.maxY + 6
-            label(text, at: CGPoint(x: lens.minX, y: below + size.height <= bounds.height ? below : lens.minY - 6 - size.height),
-                  swatch: value)
+            drawLoupeReadout(detail: detail, color: value, lens: lens)
         }
+    }
+
+    private func drawLoupeReadout(detail: String, color: ScreenColor, lens: CGRect) {
+        let detailAttributes: [NSAttributedString.Key: Any] = [
+            .font: ShippedChrome.font(11), .foregroundColor: ShippedChrome.muted
+        ]
+        let hexAttributes = pillAttributes(monospace: true)
+        let detailSize = (detail as NSString).size(withAttributes: detailAttributes)
+        let hexSize = (color.hex as NSString).size(withAttributes: hexAttributes)
+        let size = CGSize(width: max(100, ceil(max(detailSize.width + 12, hexSize.width + 40))), height: 52)
+        let below = lens.maxY + 6
+        let x = clamp(lens.minX, upper: bounds.width - size.width)
+        let y = clamp(below + size.height <= bounds.height ? below : lens.minY - 6 - size.height,
+                      upper: bounds.height - size.height)
+        let pill = NSBezierPath(roundedRect: CGRect(origin: CGPoint(x: x, y: y), size: size),
+                                xRadius: 8, yRadius: 8)
+        Self.pillColor.setFill()
+        pill.fill()
+        Self.frameColor.setStroke()
+        pill.stroke()
+        (detail as NSString).draw(at: CGPoint(x: x + 6, y: y + 4), withAttributes: detailAttributes)
+        let swatch = NSBezierPath(roundedRect: CGRect(x: x + 6, y: y + 24, width: 22, height: 22),
+                                  xRadius: 5, yRadius: 5)
+        color.appKit.setFill()
+        swatch.fill()
+        swatch.stroke()
+        (color.hex as NSString).draw(at: CGPoint(x: x + 34, y: y + 35 - hexSize.height / 2),
+                                     withAttributes: hexAttributes)
     }
 
     private func pillAttributes(monospace: Bool) -> [NSAttributedString.Key: Any] {

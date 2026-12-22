@@ -153,8 +153,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                           media: MediaActions?, editSession: ((CGImage, @escaping (CGImage) -> Void, @escaping () -> Void) -> Void)?,
                           backing: CaptureBacking) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
-        let width = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
-        let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
+        let longSide = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
+        let scale = longSide / CGFloat(max(image.width, image.height))
+        let rect = CGRect(x: 0, y: 0, width: max(80, (CGFloat(image.width) * scale).rounded()),
+                          height: max(80, (CGFloat(image.height) * scale).rounded()))
+        let width = rect.width
         let panel = QuickAccessPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "Quick Access"
         panel.animationBehavior = .none
@@ -493,8 +496,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let end = card.corner.isLeft ? card.screen.minX - panel.frame.width - overshoot : card.screen.maxX + overshoot
         let alpha = panel.alphaValue
         panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel] t in
-            panel?.setFrameOrigin(CGPoint(x: WinShotMotion.mix(start.x, end, WinShotMotion.easeInOutSine(t)), y: start.y))
-            panel?.alphaValue = max(0.02, alpha * (1 - t))
+            guard let panel else { return }
+            let position = CGPoint(x: WinShotMotion.mix(start.x, end, WinShotMotion.easeInOutSine(t)), y: start.y)
+            if panel.frame.origin != position { panel.setFrameOrigin(position) }
+            let opacity = max(0.02, alpha * (1 - t))
+            if panel.alphaValue != opacity { panel.alphaValue = opacity }
         } done: { [weak self, weak panel] in
             guard let panel else { return }
             if let self { finishDismiss(panel) } else { panel.dismissSurface() }
@@ -590,8 +596,10 @@ private final class QuickAccessPanel: NSPanel {
         self.entering = entering
         travel.run(entering ? WinShotMotion.quickAccessEnter : WinShotMotion.restack, on: screen,
                    ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic) { [weak self] t in
-            self?.setFrameOrigin(CGPoint(x: WinShotMotion.mix(from.x, target.x, t),
-                                         y: WinShotMotion.mix(from.y, target.y, t)))
+            guard let self else { return }
+            let origin = CGPoint(x: WinShotMotion.mix(from.x, target.x, t),
+                                 y: WinShotMotion.mix(from.y, target.y, t))
+            if frame.origin != origin { setFrameOrigin(origin) }
         } done: { [weak self] in self?.entering = false }
     }
 
@@ -935,10 +943,14 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         source = image
         original = nil
         frosted = nil
-        let scale = min(1, previewSize.width * 2 / CGFloat(image.width), previewSize.height * 2 / CGFloat(image.height))
-        if let context = Images.context(max(1, Int(CGFloat(image.width) * scale)), max(1, Int(CGFloat(image.height) * scale))) {
+        let width = Int(previewSize.width * 2)
+        let height = Int(previewSize.height * 2)
+        if let context = Images.context(width, height) {
+            let scale = max(CGFloat(width) / CGFloat(image.width), CGFloat(height) / CGFloat(image.height))
+            let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
             context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: context.width, height: context.height))
+            context.draw(image, in: CGRect(x: (CGFloat(width) - size.width) / 2, y: (CGFloat(height) - size.height) / 2,
+                                           width: size.width, height: size.height))
             original = context.makeImage().map(Images.appKit)
         }
         self.image = original
@@ -971,15 +983,12 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     func setFrosted(_ amount: CGFloat) {
-        if amount > 0, frosted == nil, let source = source {
-            let scale = min(previewSize.width / CGFloat(source.width), previewSize.height / CGFloat(source.height))
-            let width = max(1, Int(CGFloat(source.width) * scale * 2))
-            let height = max(1, Int(CGFloat(source.height) * scale * 2))
+        if amount > 0, frosted == nil, let preview = original?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let width = preview.width, height = preview.height
             if let small = Images.context(max(1, width / 12), max(1, height / 12)),
                let large = Images.context(width, height) {
-                // Resample within the thumbnail extent so opaque edges stay opaque.
                 small.interpolationQuality = .medium
-                small.draw(source, in: CGRect(x: 0, y: 0, width: small.width, height: small.height))
+                small.draw(preview, in: CGRect(x: 0, y: 0, width: small.width, height: small.height))
                 if let reduced = small.makeImage() {
                     large.interpolationQuality = .medium
                     large.draw(reduced, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -1247,24 +1256,24 @@ final class PinSurface: ContextSurface {
     override func rightMouseDown(with event: NSEvent) { super.rightMouseDown(with: event) }
 
     func installToolbar() {
-        toolbar.frame = CGRect(x: bounds.midX - 91, y: max(0, bounds.maxY - 40), width: 182, height: 34)
+        toolbar.frame = CGRect(x: bounds.midX - 63, y: max(0, bounds.maxY - 38), width: 126, height: 34)
         toolbar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
         toolbar.alphaValue = 0
         toolbar.isHidden = true
         let entries: [(String, String, () -> Void)] = [
-            ("Edit", "quick-access-edit", { [weak self] in self?.edit?() }),
             ("Copy", "quick-access-copy", { [weak self] in self?.copy?() }),
             ("Save", "quick-access-save", { [weak self] in self?.save?() }),
             ("Lock", "Lock", { [weak self] in self?.lock?() }),
             ("Close", "quick-access-close", { [weak self] in self?.close?() })
         ]
         let menu = NSMenu()
+        menu.addItem(PropertyMenuItem(title: "Annotate") { [weak self] in self?.edit?() })
         for (index, entry) in entries.enumerated() {
-            let button = ContextChromeButton(entry.0, glyph: entry.1, width: 32, height: 28, glyphOnly: true, run: entry.2)
+            let button = ContextChromeButton(entry.0, glyph: entry.1, width: 28, height: 28, glyphOnly: true, run: entry.2)
             button.contextOwner = self
-            button.frame.origin = CGPoint(x: 7 + CGFloat(index) * 34, y: 3)
+            button.frame.origin = CGPoint(x: 4 + CGFloat(index) * 30, y: 3)
             toolbar.addSubview(button)
-            if index == 4 { menu.addItem(.separator()) }
+            if entry.0 == "Close" { menu.addItem(.separator()) }
             let item = PropertyMenuItem(title: entry.0 == "Save" ? "Save…" : entry.0, run: entry.2)
             if entry.0 == "Lock" { item.keyEquivalent = "l" }
             menu.addItem(item)

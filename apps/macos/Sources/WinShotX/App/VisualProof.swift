@@ -63,7 +63,7 @@ enum VisualProof {
             }
         }
         let samples = historyStore.load("history.json", fallback: [HistoryItem]()).enumerated().map { offset, item in
-            HistoryItem(id: item.id, date: Date(timeIntervalSince1970: 1_800_000_000 - Double(offset) * 600), ext: item.ext, kind: item.kind)
+            HistoryItem(id: item.id, date: Date.now.addingTimeInterval(-3600 - Double(offset) * 3600), ext: item.ext, kind: item.kind)
         }
         try historyStore.write(samples, as: "history.json")
         let history = HistoryWindow(store: historyStore, open: { _ in })
@@ -110,6 +110,14 @@ enum VisualProof {
             preview.addSubview(thumbnail)
             try bitmap(preview).write(to: folder.appendingPathComponent("QuickAccessMenu.png"), options: .atomic)
         }
+        let portrait = QuickAccess()
+        portrait.show(try fixture(width: 360, height: 640), present: false, light: false,
+                      copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        if let card = portrait.panel?.contentView as? QuickAccessCard {
+            card.setHovered(false, useForcedControls: false)
+            try bitmap(card).write(to: folder.appendingPathComponent("QuickAccessPortrait.png"), options: .atomic)
+        }
+        portrait.dismiss()
         if let content = editorWindow.contentView {
             let root = content.superview ?? content
             for (name, tool) in [("Arrow", EditorTool.arrow), ("Text", .text), ("Cloud", .cloud),
@@ -180,9 +188,12 @@ enum VisualProof {
                                        color: false, measure: false, windows: [], windowOnly: false, allInOne: true) { _ in }
             overlay.showProofSelection()
             try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
+            let idle = SelectorView(frame: overlay.frame, display: display, color: false, measure: false,
+                                    windows: [], windowOnly: false, allInOne: true) { _ in }
+            try bitmap(idle).write(to: folder.appendingPathComponent("AllInOneIdle.png"), options: .atomic)
             let size = CGRect(x: 0, y: 0, width: 840, height: 502)
             let region = SelectorView(frame: size, display: display, color: false, measure: false, windows: [], windowOnly: false) { _ in }
-            region.showProofSelection()
+            region.showProofSelection(dragging: true)
             try bitmap(region).write(to: folder.appendingPathComponent("RegionSelection.png"), options: .atomic)
             var preferences = SelectorPreferences.standard
             preferences.adjustSelection = true
