@@ -596,7 +596,7 @@ extension ContractParityTests {
                 defer { withExtendedLifetime(original) {} }
                 var delivered: [String] = []
                 let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard,
-                                      systemNotification: { delivered.append($0) })
+                                      systemNotification: { delivered.append($0); return true })
                 clipboard.clearContents()
                 if actions.isEmpty {
                     try await app.copyRecognizedText(text)
@@ -621,6 +621,33 @@ extension ContractParityTests {
                 XCTAssertFalse(notices.contains(where: \.isVisible))
             }
         }
+    }
+
+    @MainActor
+    func testDeniedRecordingNotificationFallsBackAndKeepsPublishedMedia() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.recordingAfter = [.copy]
+        settings.notifySave = .off
+        settings.notifyCopy = .system
+        try store.write(settings, as: "settings.json")
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        var attempted: [String] = []
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard,
+                             systemNotification: { attempted.append($0); return false })
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer { app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+        let media = store.directory.appendingPathComponent("completed.mp4")
+        let fixture = Data([0, 1, 2, 3])
+        try fixture.write(to: media)
+        try await app.deliverRecording(media, gif: false)
+        XCTAssertEqual(attempted, ["Recording Copied"])
+        XCTAssertEqual(clipboard.readObjects(forClasses: [NSURL.self])?.first as? URL, media)
+        XCTAssertEqual(try Data(contentsOf: media), fixture)
+        XCTAssertEqual(newVisibleWindows(since: before).filter { $0.title == "Recording Copied" }.count, 1)
     }
 
     @MainActor

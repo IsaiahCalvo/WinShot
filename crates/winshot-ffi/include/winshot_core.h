@@ -159,6 +159,8 @@ WINSHOT_API int32_t winshot_scroll_feed(winshot_scroll_handle *session, winshot_
 /* Consumes the session when session and out are valid pointers.
    An unresolved ambiguous match or size limit returns an error and leaves out untouched. */
 WINSHOT_API int32_t winshot_scroll_finish(winshot_scroll_handle *session, winshot_raster *out);
+/* Consumes the session and returns only pixels stitched before any rejected feed. */
+WINSHOT_API int32_t winshot_scroll_finish_partial(winshot_scroll_handle *session, winshot_raster *out);
 WINSHOT_API void winshot_scroll_free(winshot_scroll_handle *session);
 
 /* Text is UTF-8 with a byte length and no terminating NUL. */

@@ -12,7 +12,7 @@ import UserNotifications
 final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDelegate {
     private let store: LocalStore
     private let pasteboardOverride: NSPasteboard?
-    private let systemNotification: ((String) -> Void)?
+    private let systemNotification: ((String) -> Bool)?
     private var pasteboard: NSPasteboard { pasteboardOverride ?? .general }
     private lazy var settings = store.load("settings.json", fallback: Settings())
     private let startup: StartupContext
@@ -42,7 +42,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         RecordingFiles(directory: store.directory.appendingPathComponent("Recordings", isDirectory: true))
     }
     init(startup: StartupContext, store: LocalStore = LocalStore(), pasteboard: NSPasteboard? = nil,
-         systemNotification: ((String) -> Void)? = nil) {
+         systemNotification: ((String) -> Bool)? = nil) {
         self.startup = startup
         self.store = store
         self.pasteboardOverride = pasteboard
@@ -783,6 +783,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             } catch { report(error) }
         }
         menuNeedsItems = true
+        notify("Recording Saved", style: settings.notifySave ?? .off)
         let actions = settings.recordingAfter ?? Settings.defaultRecordingActions
         if actions.contains(.copy) { copyRecording(url) }
         if actions.contains(.edit), !quitPending {
@@ -817,7 +818,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     private func copyRecording(_ url: URL) {
         pasteboard.clearContents()
-        pasteboard.writeObjects([url as NSURL])
+        if pasteboard.writeObjects([url as NSURL]) {
+            notify("Recording Copied", style: settings.notifyCopy ?? .off)
+        }
     }
 
     private func saveRecording(_ url: URL) {
@@ -828,7 +831,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         panel.directoryURL = settings.saveFolder
         NSApp.activate()
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do { try FileManager.default.copyItem(at: url, to: destination) }
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+            notify("Recording Saved", style: settings.notifySave ?? .off)
+        }
         catch { report(error) }
     }
 
@@ -876,6 +882,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quitPending = true
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         desktopIconCover.close()
         quickAccess?.shutDown()
@@ -883,6 +890,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         dismissNotice?.cancel()
         noticeMotion.cancel()
         notice?.dismissSurface()
+        if Bundle.main.bundleIdentifier == "com.kalvoe.winshotx" {
+            let center = UNUserNotificationCenter.current()
+            if center.delegate === self { center.delegate = nil }
+        }
         colorPicker?.close()
         recordingDimming?.close()
         for controller in windows { controller.close() }
@@ -1098,18 +1109,33 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     private func notify(_ title: String, style: CaptureNotificationStyle) {
+        guard !quitPending else { return }
         switch style {
         case .off: break
         case .system:
-            if let systemNotification { systemNotification(title); return }
-            guard Bundle.main.bundleIdentifier == "com.kalvoe.winshotx" else { return }
+            if let systemNotification {
+                if !systemNotification(title) { notify(title, style: .inApp) }
+                return
+            }
+            guard Bundle.main.bundleIdentifier == "com.kalvoe.winshotx" else {
+                notify(title, style: .inApp)
+                return
+            }
             let center = UNUserNotificationCenter.current()
             center.delegate = self
-            Task {
-                guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-                let content = UNMutableNotificationContent()
-                content.title = title
-                try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            Task { [weak self] in
+                do {
+                    if try await center.requestAuthorization(options: [.alert]) {
+                        guard self?.quitPending == false else { return }
+                        let content = UNMutableNotificationContent()
+                        content.title = title
+                        try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+                        return
+                    }
+                } catch {
+                    // A system delivery failure still gets in-app feedback.
+                }
+                self?.notify(title, style: .inApp)
             }
         case .inApp:
             dismissNotice?.cancel()
