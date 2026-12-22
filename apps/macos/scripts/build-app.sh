@@ -3,12 +3,22 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist
 app="$PWD/dist/WinShot X.app"
+adhoc=false
+if [[ "${1:-}" == "--ad-hoc-eval" ]]; then
+    adhoc=true
+    mkdir -p dist/ad-hoc-eval
+    app="$PWD/dist/ad-hoc-eval/WinShot X.app"
+fi
 stage="$(mktemp -d "$PWD/dist/.app-build.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/WinShot X.app"
-identity="$(scripts/signing-identity.sh)"
+if $adhoc; then
+    identity=-
+else
+    identity="$(scripts/signing-identity.sh)"
+fi
 sign_flags=(--timestamp=none)
-if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
+if ! $adhoc && [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     sign_flags=(--options runtime --timestamp)
 fi
 repo="$(cd ../.. && pwd)"
@@ -39,9 +49,11 @@ for library in "$bundle/Contents/Frameworks/"*.dylib; do
 done
 codesign --force --sign "$identity" "${sign_flags[@]}" --entitlements Entitlements.plist "$bundle" >&2
 codesign --verify --deep --strict --verbose=2 "$bundle" >&2
-scripts/signing-identity.sh --check-app "$bundle" >&2
+if ! $adhoc; then
+    scripts/signing-identity.sh --check-app "$bundle" >&2
+fi
 # Do not silently replace a certificate-signed app with a different identity.
-if [[ -z "${DEVELOPER_ID_APP:-${WINSHOT_SIGN_IDENTITY:-}}" ]]; then
+if ! $adhoc && [[ -z "${DEVELOPER_ID_APP:-${WINSHOT_SIGN_IDENTITY:-}}" ]]; then
     for previous in "$HOME/Applications/WinShot X.app" "/Applications/WinShot X.app" "$app"; do
         [[ -d "$previous" ]] || continue
         requirement="$(codesign -dr - "$previous" 2>&1 | sed -n 's/^designated => //p')"

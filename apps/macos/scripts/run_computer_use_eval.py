@@ -32,7 +32,7 @@ def output(*args):
     return run(*args, stdout=subprocess.PIPE).stdout.strip()
 
 
-def inspect_app(path, declared_commit, baseline):
+def inspect_app(path, declared_commit, baseline, allow_ad_hoc=False):
     info = {"path": str(path), "declared_source_commit": declared_commit}
     if not path.is_dir():
         return info, [f"No app bundle at {path}"]
@@ -49,10 +49,13 @@ def inspect_app(path, declared_commit, baseline):
                       capture_output=True, check=False)
     info["strict_signature_verified"] = verified.returncode == 0
     info["certificate_signature_verified"] = certificate.returncode == 0
+    info["ad_hoc_signature_accepted_for_eval"] = (
+        allow_ad_hoc and info.get("Signature") == ["adhoc"] and verified.returncode == 0
+    )
     blockers = []
     if verified.returncode:
         blockers.append(f"Strict bundle signature verification failed: {verified.stderr.strip()}")
-    if certificate.returncode:
+    if certificate.returncode and not info["ad_hoc_signature_accepted_for_eval"]:
         detail = (certificate.stderr or certificate.stdout).strip()
         blockers.append(f"App bundle did not pass the WinShot certificate-signature check: {detail}")
     if info.get("Identifier") != ["com.kalvoe.winshotx"]:
@@ -107,7 +110,7 @@ def evaluate(options):
     now = datetime.now(timezone.utc)
     evidence = options.evidence.resolve() / now.strftime("%Y%m%dT%H%M%S.%fZ")
     app = options.app.resolve()
-    bundle_info, signature_blockers = inspect_app(app, declared_commit, baseline)
+    bundle_info, signature_blockers = inspect_app(app, declared_commit, baseline, options.allow_ad_hoc)
     blockers.extend(signature_blockers)
     app_verified = not blockers
     report = {
@@ -195,6 +198,8 @@ def main():
                         help="Certificate-signed WinShot X.app built from the baseline")
     parser.add_argument("--app-commit",
                         help="Build provenance from the operator or build record, required for a live run")
+    parser.add_argument("--allow-ad-hoc", action="store_true",
+                        help="Accept a strictly verified ad hoc test bundle. macOS permissions still apply.")
     parser.add_argument("--baseline", default=BASELINE,
                         help="Exact app source commit to evaluate (defaults to the original baseline)")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)

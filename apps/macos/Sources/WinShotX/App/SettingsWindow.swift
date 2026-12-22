@@ -454,7 +454,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 options.microphone ? "Microphone" : nil
             ].compactMap { $0 }.joined(separator: " + ")
             let quality = options.quality ?? .full
-            let camera = options.camera ? (options.cameraCorner ?? .bottomRight).title : "Camera off"
+            let camera = options.camera ? (options.cameraFullscreen == true ? "Full screen" : (options.cameraCorner ?? .bottomRight).title) : "Camera off"
             videoSummary?.stringValue = "\(quality.rawValue) · \(options.fps) FPS · \(audio.isEmpty ? "No audio" : audio) · \(camera)"
         }
         updateVideoSummary(initial)
@@ -518,6 +518,37 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             switchRow(ToggleButton(title, isOn: initial[keyPath: key]) { [weak self] enabled in
                 self?.changeRecording { $0[keyPath: key] = enabled; updateVideoSummary($0) }
             }, in: index < 3 ? recordingInputs : recordingOverlay)
+        }
+        var microphones = [("System default", "")] + RecordingDevices.microphones().map { ($0.localizedName, $0.uniqueID) }
+        var cameras = [("System default", "")] + RecordingDevices.cameras().map { ($0.localizedName, $0.uniqueID) }
+        if let id = initial.microphoneID, !microphones.contains(where: { $0.1 == id }) {
+            microphones.append(("Unavailable · using system default", id))
+        }
+        if let id = initial.cameraID, !cameras.contains(where: { $0.1 == id }) {
+            cameras.append(("Unavailable · using system default", id))
+        }
+        choices("Microphone device", microphones, selected: initial.microphoneID ?? "", in: recordingInputs) { [weak self] id in
+            self?.changeRecording { $0.microphoneID = id.isEmpty ? nil : id }
+        }
+        choices("Camera device", cameras, selected: initial.cameraID ?? "", in: recordingInputs) { [weak self] id in
+            self?.changeRecording { $0.cameraID = id.isEmpty ? nil : id }
+        }
+        switchRow(ToggleButton("Record microphone in mono", isOn: initial.microphoneMono ?? true) { [weak self] enabled in
+            self?.changeRecording { $0.microphoneMono = enabled }
+        }, in: recordingInputs)
+        switchRow(ToggleButton("Full screen camera", isOn: initial.cameraFullscreen ?? false) { [weak self] enabled in
+            self?.changeRecording { $0.cameraFullscreen = enabled; updateVideoSummary($0) }
+        }, in: recordingInputs)
+        choices("Webcam size", [10, 15, 20, 25, 30, 40, 50, 60].map { ("\($0)%", $0) },
+                selected: initial.cameraSize ?? 20, in: recordingInputs) { [weak self] percent in
+            self?.changeRecording { $0.cameraSize = percent }
+        }
+        switchRow(ToggleButton("Show only keyboard shortcuts", isOn: initial.commandOnly ?? true) { [weak self] enabled in
+            self?.changeRecording { $0.commandOnly = enabled }
+        }, in: recordingOverlay)
+        choices("Keystroke position", KeystrokePosition.allCases.map { ($0.rawValue, $0) },
+                selected: initial.keystrokePosition ?? .bottomCenter, in: recordingOverlay) { [weak self] position in
+            self?.changeRecording { $0.keystrokePosition = position }
         }
         switchRow(toggle("Keep editors above other windows", \.editorAlwaysOnTop), in: annotate)
         switchRow(toggle("Draw arrows toward the start of the drag", \.inverseArrow), in: annotate)

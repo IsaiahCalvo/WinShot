@@ -309,6 +309,143 @@ final class ContractParityTests: XCTestCase {
 
 extension ContractParityTests {
     @MainActor
+    func testRecordingFinalizerProtectsExistingFilesAndRecoversOwnedTakes() async throws {
+        let root = try scratch()
+        let recordings = RecordingFiles(directory: root)
+        let live = try recordings.newTake()
+        let pending = live.deletingLastPathComponent()
+        let deadOwner = Int32.max
+        let name = "\(deadOwner)-\(UUID().uuidString).mp4"
+        let take = pending.appendingPathComponent(name)
+        let occupied = root.appendingPathComponent(name)
+        let unrelated = pending.appendingPathComponent("external.mp4")
+        let corrupt = pending.appendingPathComponent("\(deadOwner)-\(UUID().uuidString).mp4")
+        let marker = Data("retain older recording".utf8)
+        let existing = try await makeVideo(occupied)
+        let expected = try Data(contentsOf: existing.url)
+        try marker.write(to: unrelated)
+        try marker.write(to: corrupt)
+        try marker.write(to: live)
+        let fixture = try await makeVideo(take, textured: true)
+        let fixtureBytes = try Data(contentsOf: fixture.url)
+        let recovered = await recordings.recover()
+        let output = try XCTUnwrap(recovered.first)
+        XCTAssertEqual(recovered.count, 1)
+        XCTAssertNotEqual(output, occupied)
+        XCTAssertEqual(try Data(contentsOf: output), fixtureBytes)
+        XCTAssertEqual(try Data(contentsOf: occupied), expected)
+        XCTAssertEqual(try Data(contentsOf: live), marker)
+        XCTAssertEqual(try Data(contentsOf: unrelated), marker)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: take.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: corrupt.path))
+        let playable = try await AVURLAsset(url: output).load(.isPlayable)
+        XCTAssertTrue(playable)
+        let secondRecovery = await recordings.recover()
+        XCTAssertTrue(secondRecovery.isEmpty)
+    }
+
+    @MainActor
+    func testRecordingGIFFinalizationProducesSizedTimedPaletteAndPreservesExistingOutput() async throws {
+        let root = try scratch()
+        let recordings = RecordingFiles(directory: root)
+        let movie = try await makeVideo(root.appendingPathComponent("Capture.mp4"), textured: true)
+        let existing = root.appendingPathComponent("Capture.gif")
+        let marker = Data("existing capture".utf8)
+        try marker.write(to: existing)
+        let output = try await recordings.exportGIF(movie.url, width: 80, fps: 20, palette: 64)
+        XCTAssertEqual(try Data(contentsOf: existing), marker)
+        XCTAssertEqual(output.pathExtension, "gif")
+        let image = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        XCTAssertEqual(CGImageSourceGetCount(image), 40)
+        XCTAssertEqual(try GIFSource(url: output).duration, 2, accuracy: 0.01)
+        let first = try XCTUnwrap(CGImageSourceCreateImageAtIndex(image, 0, nil))
+        XCTAssertEqual(first.width, 80)
+        XCTAssertEqual(first.height, 48)
+        let crop = try XCTUnwrap(Images.context(first.width, first.height))
+        crop.draw(first, in: CGRect(x: 0, y: 0, width: first.width, height: first.height))
+        let words = try XCTUnwrap(crop.data).assumingMemoryBound(to: UInt32.self)
+        let colors = Set((0..<first.height).flatMap { y in
+            (0..<first.width).map { x in words[y * (crop.bytesPerRow / 4) + x] }
+        })
+        XCTAssertGreaterThan(colors.count, 1)
+        XCTAssertLessThanOrEqual(colors.count, 64)
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertFalse(files.contains { $0.hasPrefix(".winshot-gif-") })
+    }
+
+    @MainActor
+    func testEmptyAndUnavailableOCRPreserveClipboard() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("keep this selection", forType: .string)
+        let before = board.changeCount
+        let blank = try solid()
+        let readable = TextRecognition.fixture(lines: ["Readable when language is available"])
+        for (language, image, expected) in [(nil, blank, "No text or QR code was found."),
+                                            ("zz-ZZ", readable, "OCR language zz-ZZ is unavailable.")] {
+            var settings = Settings()
+            settings.ocrLanguage = language
+            try store.write(settings, as: "settings.json")
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
+            do {
+                try await app.copyRecognizedText(image)
+                XCTFail("Expected OCR feedback")
+            } catch { XCTAssertTrue(error.localizedDescription.hasPrefix(expected), error.localizedDescription) }
+            XCTAssertEqual(board.changeCount, before)
+            XCTAssertEqual(board.string(forType: .string), "keep this selection")
+        }
+    }
+
+    @MainActor
+    func testMultiRegionSelectorRetainsDisjointPixelsAcrossDisplayPanes() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let source = try pattern(width: 120, height: 90)
+        let picks = RegionPicks()
+        var selection: Selection?
+        let base = CGRect(x: 0, y: 0, width: 120, height: 90)
+        let panes = [CGDirectDisplayID(80), CGDirectDisplayID(81)].map { id in
+            SelectorView(frame: base, display: FrozenDisplay(screen: screen, id: id, image: source),
+                         color: false, measure: false, windows: [], windowOnly: false, picks: picks) { selection = $0 }
+        }
+        let windows = panes.map { pane in
+            let window = NSWindow(contentRect: base, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = pane
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        let boxes = [CGRect(x: 5, y: 8, width: 12, height: 9), CGRect(x: 65, y: 42, width: 17, height: 13)]
+        for (pane, box) in zip(panes, boxes) {
+            for (type, point) in [(NSEvent.EventType.leftMouseDown, box.origin), (.leftMouseDragged, CGPoint(x: box.maxX, y: box.maxY)),
+                                  (.leftMouseUp, CGPoint(x: box.maxX, y: box.maxY))] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: pane.convert(point, to: nil), modifierFlags: .shift,
+                    timestamp: 0, windowNumber: try XCTUnwrap(pane.window).windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                switch type {
+                case .leftMouseDown: pane.mouseDown(with: event)
+                case .leftMouseDragged: pane.mouseDragged(with: event)
+                default: pane.mouseUp(with: event)
+                }
+            }
+            XCTAssertNil(selection)
+        }
+        panes[1].keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: windows[1].windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+        guard case .regions(let output) = selection else { return XCTFail("Expected both selected regions") }
+        XCTAssertEqual(output.map(\.region.displayID), [80, 81])
+        XCTAssertEqual(output.map(\.region.pixels), boxes)
+        for (item, box) in zip(output, boxes) { try assertPixels(item.image, XCTUnwrap(source.cropping(to: box))) }
+        let combined = try ScreenCapture.compositeTiles([(output[0].image, CGRect(x: 0, y: 0, width: 12, height: 9)),
+                                                        (output[1].image, CGRect(x: 24, y: 0, width: 17, height: 13))], scale: 1)
+        XCTAssertEqual(combined.width, 41)
+        XCTAssertEqual(combined.height, 13)
+        try assertPixels(XCTUnwrap(combined.cropping(to: CGRect(x: 0, y: 4, width: 12, height: 9))), output[0].image)
+        try assertPixels(XCTUnwrap(combined.cropping(to: CGRect(x: 24, y: 0, width: 17, height: 13))), output[1].image)
+    }
+
+    @MainActor
     func testQuickAccessReopenedDisplayPreferencePositionsCaptureCards() throws {
         _ = NSApplication.shared
         let store = LocalStore(directory: try scratch())
@@ -5839,7 +5976,7 @@ extension ContractParityTests {
         }
         surface.scrollWheel(with: try scroll(5))
         XCTAssertGreaterThan(panel.frame.width, initial.width)
-        XCTAssertTrue(screen.contains(panel.frame))
+        XCTAssertTrue(screen.contains(panel.frame), "\(panel.frame) extends beyond \(screen)")
         surface.scrollWheel(with: try scroll(-10, flags: .maskCommand))
         XCTAssertLessThan(panel.alphaValue, 1)
         XCTAssertGreaterThanOrEqual(panel.alphaValue, 0.15)

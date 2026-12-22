@@ -18,7 +18,8 @@
   <key>NSAudioCaptureUsageDescription</key><string>WinShot X records system audio when enabled.</string>
   <key>NSMicrophoneUsageDescription</key><string>WinShot X records your microphone when enabled.</string>
   <key>NSCameraUsageDescription</key><string>WinShot X adds your camera to recordings when enabled.</string>
-  <key>NSAccessibilityUsageDescription</key><string>WinShot X sends scroll events when you start automatic scrolling capture.</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+  <key>NSAccessibilityUsageDescription</key><string>WinShot X snaps to UI elements and sends scroll events when automatic scrolling capture is active.</string>
   <key>CFBundleURLTypes</key><array><dict>
     <key>CFBundleURLName</key><string>com.kalvoe.winshotx.commands</string>
     <key>CFBundleURLSchemes</key><array><string>winshot</string></array>

@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import ScreenCaptureKit
 import VideoToolbox
 import Metal
@@ -9,6 +10,23 @@ enum RecordingQuality: String, CaseIterable, Codable {
     case compact = "Up to 1080p", full = "Up to 4K"
 
     var maximumPixels: CGFloat { self == .compact ? 1920 : 3840 }
+}
+
+enum KeystrokePosition: String, CaseIterable, Codable {
+    case topLeft = "Top left", topCenter = "Top center", topRight = "Top right"
+    case bottomLeft = "Bottom left", bottomCenter = "Bottom center", bottomRight = "Bottom right"
+
+    func origin(in bounds: CGRect, size: CGSize) -> CGPoint {
+        let inset = min(bounds.width, bounds.height) * 0.06
+        switch self {
+        case .topLeft: return ScreenCorner.topLeft.origin(in: bounds, size: size, inset: inset)
+        case .topCenter: return CGPoint(x: bounds.midX - size.width / 2, y: bounds.maxY - size.height - inset)
+        case .topRight: return ScreenCorner.topRight.origin(in: bounds, size: size, inset: inset)
+        case .bottomLeft: return ScreenCorner.bottomLeft.origin(in: bounds, size: size, inset: inset)
+        case .bottomCenter: return CGPoint(x: bounds.midX - size.width / 2, y: bounds.minY + inset)
+        case .bottomRight: return ScreenCorner.bottomRight.origin(in: bounds, size: size, inset: inset)
+        }
+    }
 }
 
 struct RecordingOptions: Codable {
@@ -23,9 +41,27 @@ struct RecordingOptions: Codable {
     var quality: RecordingQuality?
     var cameraCorner: ScreenCorner?
     var scaleHiDPI: Bool?
+    var microphoneID: String?
+    var cameraID: String?
+    var microphoneMono: Bool?
+    var cameraFullscreen: Bool?
+    var cameraSize: Int?
+    var commandOnly: Bool?
+    var keystrokePosition: KeystrokePosition?
 
     static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
+}
+
+enum RecordingDevices {
+    static func microphones() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
+    }
+
+    static func cameras() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
+                                         mediaType: .video, position: .unspecified).devices
+    }
 }
 
 // Screen and camera callbacks, writer updates and pause state share one serial queue.
@@ -52,13 +88,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var failure: Error?
     private let interval: CMTime
     private let renderBounds: CGRect
-    private let cameraCorner: ScreenCorner
+    private let options: RecordingOptions
     private let interrupted: (Error) -> Void
     let url: URL
 
     init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL, interrupted: @escaping (Error) -> Void) throws {
         self.url = url
-        cameraCorner = options.cameraCorner ?? .bottomRight
+        self.options = options
         self.interrupted = interrupted
         let scale = options.scaleHiDPI == true ? 1 : CGFloat(filter.pointPixelScale)
         let crop = AspectPreset.crop(rect, ratio: options.ratio)
@@ -69,9 +105,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         renderBounds = CGRect(x: 0, y: 0, width: width, height: height)
         let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
+            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true],
             AVVideoCompressionPropertiesKey: [
                 AVVideoExpectedSourceFrameRateKey: options.fps,
                 AVVideoAllowFrameReorderingKey: false,
@@ -102,13 +139,18 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.showMouseClicks = options.clicks
         config.capturesAudio = options.systemAudio
         config.captureMicrophone = options.microphone
+        if options.microphone, let id = options.microphoneID,
+           RecordingDevices.microphones().contains(where: { $0.uniqueID == id }) {
+            config.microphoneCaptureDeviceID = id
+        }
         config.excludesCurrentProcessAudio = true
         stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         for (enabled, type) in [(options.systemAudio, SCStreamOutputType.audio), (options.microphone, .microphone)] where enabled {
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000,
-                AVNumberOfChannelsKey: type == .microphone ? 1 : 2, AVEncoderBitRateKey: 128_000
+                AVNumberOfChannelsKey: type == .microphone && options.microphoneMono != false ? 1 : 2,
+                AVEncoderBitRateKey: 128_000
             ])
             input.expectsMediaDataInRealTime = true
             guard writer.canAdd(input) else { throw WinShotError.message("Could not add an audio track.") }
@@ -117,7 +159,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue)
         }
         if options.camera {
-            guard let device = AVCaptureDevice.default(for: .video) else { throw WinShotError.message("No camera is available.") }
+            let chosen = RecordingDevices.cameras().first { $0.uniqueID == options.cameraID }
+            guard let device = chosen ?? AVCaptureDevice.default(for: .video) else {
+                throw WinShotError.message("No camera is available.")
+            }
             let capture = AVCaptureSession()
             let input = try AVCaptureDeviceInput(device: device)
             let output = AVCaptureVideoDataOutput()
@@ -160,7 +205,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let flags = event.modifierFlags
-            guard flags.contains(.command) || flags.contains(.control) else { return }
+            guard self?.options.commandOnly == false || flags.contains(.command) || flags.contains(.control) else { return }
             let modifiers = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
                 .filter { flags.contains($0.0) }.map(\.1).joined()
             let key = (event.charactersIgnoringModifiers ?? "").uppercased()
@@ -244,20 +289,14 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                 CVBufferSetAttachment(target, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
                 var frame = CIImage(cvPixelBuffer: buffer)
                 if let camera = cameraImage {
-                    let width = renderBounds.width / 5
-                    let scale = width / camera.extent.width
-                    let inset = width * 0.08
-                    let size = CGSize(width: width, height: camera.extent.height * scale)
-                    let origin = cameraCorner.origin(in: renderBounds, size: size, inset: inset)
-                    frame = camera.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                        .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
-                        .composited(over: frame)
+                    frame = compositeCamera(camera, over: frame)
                 }
                 if let shortcut {
-                    let scale = max(0.25, min(1.5, renderBounds.width / 1200))
+                    let scale = min(1.5, renderBounds.width / 1200)
+                    let size = CGSize(width: shortcut.extent.width * scale, height: shortcut.extent.height * scale)
+                    let origin = (options.keystrokePosition ?? .bottomCenter).origin(in: renderBounds, size: size)
                     frame = shortcut.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-                        .transformed(by: CGAffineTransform(translationX: (renderBounds.width - shortcut.extent.width * scale) / 2,
-                                                          y: renderBounds.height * 0.06))
+                        .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
                         .composited(over: frame)
                 }
                 if imageContext == nil {
@@ -290,6 +329,32 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                   let adjusted else { return }
             if !input.append(adjusted) { failure = writer.error ?? WinShotError.message("Could not encode an audio sample.") }
         }
+    }
+
+    private func compositeCamera(_ camera: CIImage, over frame: CIImage) -> CIImage {
+        guard !camera.extent.isEmpty else { return frame }
+        let fullscreen = options.cameraFullscreen == true
+        let fraction = CGFloat(min(60, max(10, options.cameraSize ?? 20))) / 100
+        let inset = min(renderBounds.width, renderBounds.height) * 0.025
+        let maxWidth = renderBounds.width * fraction
+        let maxHeight = max(1, renderBounds.height - 2 * inset)
+        let scale = fullscreen ? max(renderBounds.width / camera.extent.width, renderBounds.height / camera.extent.height)
+            : min(maxWidth / camera.extent.width, maxHeight / camera.extent.height)
+        let size = CGSize(width: camera.extent.width * scale, height: camera.extent.height * scale)
+        let corner = options.cameraCorner ?? .bottomRight
+        let origin = fullscreen ? CGPoint(x: renderBounds.midX - size.width / 2, y: renderBounds.midY - size.height / 2)
+            : corner.origin(in: renderBounds, size: size, inset: inset)
+        let preview = camera.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
+        if fullscreen { return preview.cropped(to: renderBounds) }
+        let mask = CIFilter.roundedRectangleGenerator()
+        mask.extent = preview.extent
+        mask.radius = Float(min(size.width, size.height) * 0.12)
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = preview
+        blend.backgroundImage = frame
+        blend.maskImage = mask.outputImage
+        return blend.outputImage ?? preview.composited(over: frame)
     }
 
     private func releaseFrameResources() {
