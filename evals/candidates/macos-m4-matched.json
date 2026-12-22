@@ -7692,70 +7692,85 @@
     "architecture": "arm64",
     "os_build": "25D125",
     "base_commit": "e3d0a13caaafe77454cfd9df0be9ce1f2c7f725e",
-    "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+    "tested_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
     "bundle": {
-      "logical_bytes": 2805056,
-      "allocated_bytes": 2813952,
-      "executable_bytes": 92144,
+      "logical_bytes": 2810487,
+      "allocated_bytes": 2818048,
+      "executable_bytes": 92896,
       "signature": "ad hoc"
     },
-    "idle": {
-      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
-      "launch": {
-        "elapsed_ms": 144.640792,
-        "registered_hotkeys": 11,
-        "hotkey_conflicts": 0,
-        "request_to_swift_entry_ms": 66.8385,
-        "swift_entry_to_appkit_delegate_ms": 43.113458,
-        "status_item_menu_and_services_ms": 26.068209,
-        "hotkey_registration_ms": 0.869458,
-        "after_hotkey_registration_ms": 7.751167,
-        "menu_icon_assigned": true
-      },
-      "idle": [
-        {
-          "window": "initial",
-          "seconds": 60.009201958,
-          "cpu_percent_one_core": 0.0010116698442763851,
-          "footprint_peak_sample_mib": 10.953742980957031,
-          "footprint_end_mib": 10.250617980957031
+    "idle": [
+      {
+        "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+        "launch": {
+          "elapsed_ms": 152.559125,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 68.72975,
+          "swift_entry_to_appkit_delegate_ms": 44.672167,
+          "status_item_menu_and_services_ms": 28.322958,
+          "hotkey_registration_ms": 0.8945,
+          "after_hotkey_registration_ms": 9.93975,
+          "menu_icon_assigned": true
         },
-        {
-          "window": "settled",
-          "seconds": 60.009479459,
-          "cpu_percent_one_core": 0.0,
-          "footprint_peak_sample_mib": 10.250617980957031,
-          "footprint_end_mib": 10.250617980957031
-        }
-      ]
-    },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.008065208,
+            "cpu_percent_one_core": 0.0007411820368784452,
+            "footprint_peak_sample_mib": 10.797492980957031,
+            "footprint_end_mib": 10.094367980957031
+          },
+          {
+            "window": "settled",
+            "seconds": 60.002874834,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.094367980957031,
+            "footprint_end_mib": 10.094367980957031
+          }
+        ]
+      },
+      {
+        "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+        "launch": {
+          "elapsed_ms": 157.297125,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 66.162917,
+          "swift_entry_to_appkit_delegate_ms": 45.504458,
+          "status_item_menu_and_services_ms": 31.907792,
+          "hotkey_registration_ms": 0.692208,
+          "after_hotkey_registration_ms": 13.02975,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.010153125,
+            "cpu_percent_one_core": 0.0013189518086236345,
+            "footprint_peak_sample_mib": 10.828742980957031,
+            "footprint_end_mib": 10.125617980957031
+          },
+          {
+            "window": "settled",
+            "seconds": 60.002630666,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.125617980957031,
+            "footprint_end_mib": 10.125617980957031
+          }
+        ]
+      }
+    ],
     "round16_resource_comparison": {
       "reference": "round_16_verification",
       "bundle_deltas": {
-        "logical_bytes_delta": -33454,
-        "allocated_bytes_delta": -32768,
-        "executable_bytes_delta": 368
+        "logical_bytes_delta": -28023,
+        "allocated_bytes_delta": -28672,
+        "executable_bytes_delta": 1120
       },
-      "idle_windows": [
-        {
-          "window": "initial",
-          "footprint_peak_sample_bytes": 11485832,
-          "footprint_end_bytes": 10748552,
-          "footprint_peak_sample_bytes_delta": 98304,
-          "footprint_end_bytes_delta": 131072
-        },
-        {
-          "window": "settled",
-          "footprint_peak_sample_bytes": 10748552,
-          "footprint_end_bytes": 10748552,
-          "footprint_peak_sample_bytes_delta": 131072,
-          "footprint_end_bytes_delta": 131072
-        }
-      ],
       "bundle_no_regression": true,
       "idle_no_regression": false,
-      "zero_resource_regression": false,
-      "idle_no_regression_in_both_full_runs": false
+      "zero_resource_regression": false
     },
     "bundle_hygiene": {
       "strict_codesign_verified": true,
@@ -7989,6 +8004,379 @@
         "decision": "Both 60-second endpoints still exceeded the accepted Round 16 figure by 32768 bytes. The experiment was discarded and the signed tested build restored."
       }
     },
-    "push_gate": "The retained candidate exceeded the accepted Round 16 idle footprint in both full trials."
+    "push_gate": "Blocked: the follow-up did not clear both idle-footprint targets at zero settled CPU in both fresh launches.",
+    "initial_push_gate": "The retained candidate exceeded the accepted Round 16 idle footprint in both full trials.",
+    "follow_up": {
+      "tested_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+      "bundle": {
+        "logical_bytes": 2810487,
+        "allocated_bytes": 2818048,
+        "executable_bytes": 92896,
+        "signature": "ad hoc"
+      },
+      "bundle_deltas_vs_round16": {
+        "logical_bytes": -28023,
+        "allocated_bytes": -28672
+      },
+      "settled_footprint_profiles": {
+        "round16_physical_bytes": 10535560,
+        "initial_round17_physical_bytes": 10781320,
+        "round16_dirty_malloc_small_bytes": 5488640,
+        "initial_round17_dirty_malloc_small_bytes": 5734400,
+        "round16_live_heap_kib": 2380,
+        "initial_round17_live_heap_kib": 2364,
+        "finding": "The 245760-byte growth was entirely in dirty MALLOC_SMALL. The initial Round 17 heap had fewer live allocations and more fragmentation. No individual allocator call was proven responsible."
+      },
+      "bundle_icon": {
+        "before_indexing_bytes": 46677,
+        "after_indexing_bytes": 34684,
+        "native_icon_representations_exact_rgba": 10
+      },
+      "idle_targets": {
+        "accepted_round16_idle_bytes": 10617480,
+        "fresh_round16_idle_bytes": 10551944
+      },
+      "fresh_trials": [
+        {
+          "launch": {
+            "elapsed_ms": 152.559125,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 68.72975,
+            "swift_entry_to_appkit_delegate_ms": 44.672167,
+            "status_item_menu_and_services_ms": 28.322958,
+            "hotkey_registration_ms": 0.8945,
+            "after_hotkey_registration_ms": 9.93975,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 60.008065208,
+              "cpu_percent_one_core": 0.0007411820368784452,
+              "physical_footprint_end_bytes": 10584712,
+              "sampled_physical_footprint_peak_bytes": 11321992
+            },
+            {
+              "label": "settled",
+              "seconds": 60.002874834,
+              "cpu_percent_one_core": 0.0,
+              "physical_footprint_end_bytes": 10584712,
+              "sampled_physical_footprint_peak_bytes": 10584712
+            }
+          ]
+        },
+        {
+          "launch": {
+            "elapsed_ms": 157.297125,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 66.162917,
+            "swift_entry_to_appkit_delegate_ms": 45.504458,
+            "status_item_menu_and_services_ms": 31.907792,
+            "hotkey_registration_ms": 0.692208,
+            "after_hotkey_registration_ms": 13.02975,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 60.010153125,
+              "cpu_percent_one_core": 0.0013189518086236345,
+              "physical_footprint_end_bytes": 10617480,
+              "sampled_physical_footprint_peak_bytes": 11354760
+            },
+            {
+              "label": "settled",
+              "seconds": 60.002630666,
+              "cpu_percent_one_core": 0.0,
+              "physical_footprint_end_bytes": 10617480,
+              "sampled_physical_footprint_peak_bytes": 10617480
+            }
+          ]
+        }
+      ],
+      "idle_gate_passed": false,
+      "bundle_gate_passed": true,
+      "before_preferences_change_full_trials": [
+        {
+          "launch": {
+            "elapsed_ms": 362.84525,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 269.152292,
+            "swift_entry_to_appkit_delegate_ms": 55.385708,
+            "status_item_menu_and_services_ms": 27.6265,
+            "hotkey_registration_ms": 0.517125,
+            "after_hotkey_registration_ms": 10.163625,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 60.005882917,
+              "cpu_percent_one_core": 0.0009984954322374544,
+              "physical_footprint_end_bytes": 10601096,
+              "sampled_physical_footprint_peak_bytes": 11354760
+            },
+            {
+              "label": "settled",
+              "seconds": 60.010135583,
+              "cpu_percent_one_core": 0.0,
+              "physical_footprint_end_bytes": 10601096,
+              "sampled_physical_footprint_peak_bytes": 10601096
+            }
+          ]
+        },
+        {
+          "launch": {
+            "elapsed_ms": 159.502917,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 62.553625,
+            "swift_entry_to_appkit_delegate_ms": 52.126,
+            "status_item_menu_and_services_ms": 31.665542,
+            "hotkey_registration_ms": 0.561625,
+            "after_hotkey_registration_ms": 12.596125,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 60.001227125,
+              "cpu_percent_one_core": 0.0012560693107657838,
+              "physical_footprint_end_bytes": 10633864,
+              "sampled_physical_footprint_peak_bytes": 11338376
+            },
+            {
+              "label": "settled",
+              "seconds": 60.007937625,
+              "cpu_percent_one_core": 0.0,
+              "physical_footprint_end_bytes": 10633864,
+              "sampled_physical_footprint_peak_bytes": 10633864
+            }
+          ]
+        }
+      ],
+      "rejected_cache_experiment": {
+        "change": "Disable status image caching and drain service setup in a separate autorelease pool.",
+        "retained": false,
+        "comparison": "The 40-second endpoint was 16384 bytes higher than the same short probe for the retained build.",
+        "measurements": {
+          "launch": {
+            "elapsed_ms": 374.132958,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 292.835458,
+            "swift_entry_to_appkit_delegate_ms": 43.245083,
+            "status_item_menu_and_services_ms": 28.910917,
+            "hotkey_registration_ms": 0.627417,
+            "after_hotkey_registration_ms": 8.514083,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 20.008141833,
+              "cpu_percent_one_core": 0.003953965373711973,
+              "physical_footprint_end_bytes": 10732168,
+              "sampled_physical_footprint_peak_bytes": 11321992
+            },
+            {
+              "label": "settled",
+              "seconds": 20.005624417,
+              "cpu_percent_one_core": 1.3151301579791125e-05,
+              "physical_footprint_end_bytes": 10535560,
+              "sampled_physical_footprint_peak_bytes": 10732168
+            }
+          ]
+        }
+      },
+      "short_trials": {
+        "context_tray_icon": {
+          "launch": {
+            "elapsed_ms": 143.62375,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 60.638625,
+            "swift_entry_to_appkit_delegate_ms": 50.578459,
+            "status_item_menu_and_services_ms": 24.115416,
+            "hotkey_registration_ms": 0.779959,
+            "after_hotkey_registration_ms": 7.511291,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 15.005386625,
+              "cpu_percent_one_core": 0.00458605311011105,
+              "physical_footprint_end_bytes": 10830472,
+              "sampled_physical_footprint_peak_bytes": 11403912
+            },
+            {
+              "label": "settled",
+              "seconds": 15.006331583,
+              "cpu_percent_one_core": 2.098447567003891e-05,
+              "physical_footprint_end_bytes": 10748552,
+              "sampled_physical_footprint_peak_bytes": 10830472
+            }
+          ]
+        },
+        "bitmap_tray_icon": {
+          "launch": {
+            "elapsed_ms": 384.954667,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 282.752167,
+            "swift_entry_to_appkit_delegate_ms": 59.616542,
+            "status_item_menu_and_services_ms": 31.449458,
+            "hotkey_registration_ms": 0.726583,
+            "after_hotkey_registration_ms": 10.409917,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 15.006423333,
+              "cpu_percent_one_core": 0.004715560692226142,
+              "physical_footprint_end_bytes": 10797704,
+              "sampled_physical_footprint_peak_bytes": 11354760
+            },
+            {
+              "label": "settled",
+              "seconds": 15.009894208,
+              "cpu_percent_one_core": 1.3604359709022141e-05,
+              "physical_footprint_end_bytes": 10715784,
+              "sampled_physical_footprint_peak_bytes": 10797704
+            }
+          ]
+        },
+        "bitmap_tray_icon_with_second_idle_trim": {
+          "launch": {
+            "elapsed_ms": 473.367125,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 317.039917,
+            "swift_entry_to_appkit_delegate_ms": 98.87625,
+            "status_item_menu_and_services_ms": 45.003,
+            "hotkey_registration_ms": 0.864042,
+            "after_hotkey_registration_ms": 11.583916,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 20.003738833,
+              "cpu_percent_one_core": 0.003196812382618453,
+              "physical_footprint_end_bytes": 10764936,
+              "sampled_physical_footprint_peak_bytes": 11321992
+            },
+            {
+              "label": "settled",
+              "seconds": 20.005041791,
+              "cpu_percent_one_core": 1.4286398548218858e-05,
+              "physical_footprint_end_bytes": 10568328,
+              "sampled_physical_footprint_peak_bytes": 10764936
+            }
+          ]
+        },
+        "skip_missing_preferences": {
+          "launch": {
+            "elapsed_ms": 368.286208,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 277.4295,
+            "swift_entry_to_appkit_delegate_ms": 55.04925,
+            "status_item_menu_and_services_ms": 26.442875,
+            "hotkey_registration_ms": 0.680291,
+            "after_hotkey_registration_ms": 8.684292,
+            "menu_icon_assigned": true
+          },
+          "windows": [
+            {
+              "label": "initial",
+              "seconds": 20.007637459,
+              "cpu_percent_one_core": 0.0033854172007465703,
+              "physical_footprint_end_bytes": 10814088,
+              "sampled_physical_footprint_peak_bytes": 11305608
+            },
+            {
+              "label": "settled",
+              "seconds": 20.001254417,
+              "cpu_percent_one_core": 1.5294040744764553e-05,
+              "physical_footprint_end_bytes": 10519176,
+              "sampled_physical_footprint_peak_bytes": 10814088
+            }
+          ]
+        }
+      }
+    },
+    "initial_measurement": {
+      "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+      "bundle": {
+        "logical_bytes": 2805056,
+        "allocated_bytes": 2813952,
+        "executable_bytes": 92144,
+        "signature": "ad hoc"
+      },
+      "idle": {
+        "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+        "launch": {
+          "elapsed_ms": 144.640792,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 66.8385,
+          "swift_entry_to_appkit_delegate_ms": 43.113458,
+          "status_item_menu_and_services_ms": 26.068209,
+          "hotkey_registration_ms": 0.869458,
+          "after_hotkey_registration_ms": 7.751167,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.009201958,
+            "cpu_percent_one_core": 0.0010116698442763851,
+            "footprint_peak_sample_mib": 10.953742980957031,
+            "footprint_end_mib": 10.250617980957031
+          },
+          {
+            "window": "settled",
+            "seconds": 60.009479459,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.250617980957031,
+            "footprint_end_mib": 10.250617980957031
+          }
+        ]
+      },
+      "round16_resource_comparison": {
+        "reference": "round_16_verification",
+        "bundle_deltas": {
+          "logical_bytes_delta": -33454,
+          "allocated_bytes_delta": -32768,
+          "executable_bytes_delta": 368
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "footprint_peak_sample_bytes": 11485832,
+            "footprint_end_bytes": 10748552,
+            "footprint_peak_sample_bytes_delta": 98304,
+            "footprint_end_bytes_delta": 131072
+          },
+          {
+            "window": "settled",
+            "footprint_peak_sample_bytes": 10748552,
+            "footprint_end_bytes": 10748552,
+            "footprint_peak_sample_bytes_delta": 131072,
+            "footprint_end_bytes_delta": 131072
+          }
+        ],
+        "bundle_no_regression": true,
+        "idle_no_regression": false,
+        "zero_resource_regression": false,
+        "idle_no_regression_in_both_full_runs": false
+      }
+    }
   }
 }

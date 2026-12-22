@@ -222,7 +222,7 @@
     "CLR-002": {
       "status": "pass",
       "eval_type": "visual-golden",
-      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testScreenColorPreviewAtTwoXMatchesCenterAndNeighborPixels. The native overlay renders exact center and adjacent fixture pixels in the loupe, crosshair and swatch views at 2×. The test cycles the views with Tab and Shift-Tab and confirms the selected pixel."
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testScreenColorPreviewAtTwoXMatchesCenterAndNeighborPixels. The native overlay renders exact center and adjacent fixture pixels in the loupe, crosshair and swatch views at 2\u00d7. The test cycles the views with Tab and Shift-Tab and confirms the selected pixel."
     },
     "OS-004": {
       "status": "pass",
@@ -232,7 +232,7 @@
     "PIN-001": {
       "status": "pass",
       "eval_type": "live-os-harness",
-      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testPinCreationUsesCardEditorLastCaptureAndFilePixels. AppKit Quick Access and editor actions, the pin-last command, and the file picker’s selected-file handler create actual floating panels. The test compares the pixels in each and checks its level against a normal window."
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testPinCreationUsesCardEditorLastCaptureAndFilePixels. AppKit Quick Access and editor actions, the pin-last command, and the file picker\u2019s selected-file handler create actual floating panels. The test compares the pixels in each and checks its level against a normal window."
     },
     "QAC-010": {
       "status": "pass",
@@ -686,7 +686,7 @@
     },
     "EDT-051": {
       "eval_type": "visual-golden",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15° snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testSingleAndGroupedRotationSnapAtFifteenDegreesAndUndoPixels. Rotated a single mark and a group through native handles with Shift. Verified the exact 15\u00b0 snap, transformed centers, rendered mark pixels and full pixel restoration on undo.",
       "status": "pass"
     },
     "EDT-052": {
@@ -751,7 +751,7 @@
     },
     "GIF-003": {
       "eval_type": "deterministic-fixture",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 × 101 center-crop vector and its scaled 50 × 50 dimensions using the GIF encoder’s frame path. Checked both sides of the new frame to exclude cropped border colors.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testGIFCenteredOddCropAndScaleUseSharedReference. Matched the shared 203 \u00d7 101 center-crop vector and its scaled 50 \u00d7 50 dimensions using the GIF encoder\u2019s frame path. Checked both sides of the new frame to exclude cropped border colors.",
       "status": "pass"
     },
     "GIF-004": {
@@ -881,12 +881,12 @@
     },
     "QAC-003": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files’ original pixels.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked the native Save control on each of two stacked screenshots and checked one distinct export per click and both files\u2019 original pixels.",
       "status": "pass"
     },
     "QAC-005": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin’s pixels with that screenshot.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessAndPinActionsUsePickedCaptureAndRecording. Clicked Pin on the selected Quick Access card from a stack and compared the new native pin\u2019s pixels with that screenshot.",
       "status": "pass"
     },
     "QAC-018": {
@@ -896,7 +896,7 @@
     },
     "QAC-021": {
       "eval_type": "live-os-harness",
-      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 × 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
+      "evidence": "M3 live-enabled XCTest, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testTallQuickAccessFitsBothEndsAndCopyKeepsOriginalPixels. Rendered the native thumbnail for an 80 \u00d7 600 capture, measured the centered letterbox ratio and matched both end markers. Copied and matched every original pixel.",
       "status": "pass"
     },
     "REC-001": {
@@ -1572,7 +1572,7 @@
     "REC-005": {
       "status": "pass",
       "eval_type": "live-os-harness",
-      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingGIFFinalizationProducesSizedTimedPaletteAndPreservesExistingOutput. Ran the production recording GIF finalizer on an encoded source. ImageIO decoded 40 frames at 80×48 and the GIF held 2 seconds of playback at 20 FPS with at most 64 colors in the sampled frame."
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingGIFFinalizationProducesSizedTimedPaletteAndPreservesExistingOutput. Ran the production recording GIF finalizer on an encoded source. ImageIO decoded 40 frames at 80\u00d748 and the GIF held 2 seconds of playback at 20 FPS with at most 64 colors in the sampled frame."
     },
     "REC-023": {
       "status": "pass",
@@ -1637,7 +1637,7 @@
     "REC-019": {
       "status": "pass",
       "eval_type": "live-os-harness",
-      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testEncodedRecordingDimensionsAndCadenceMatrix. Encoded and decoded 20 H.264 cases covering 30 and 60 FPS, both quality caps, landscape and portrait, 1× and 2× sources, explicit Retina downscale, and native no-upscale. Each case verified dimensions, codec, nominal rate and all eight presentation timestamps."
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testEncodedRecordingDimensionsAndCadenceMatrix. Encoded and decoded 20 H.264 cases covering 30 and 60 FPS, both quality caps, landscape and portrait, 1\u00d7 and 2\u00d7 sources, explicit Retina downscale, and native no-upscale. Each case verified dimensions, codec, nominal rate and all eight presentation timestamps."
     },
     "REC-022": {
       "status": "pass",
@@ -2487,7 +2487,7 @@
     "architecture": "arm64",
     "os_build": "25D125",
     "base_commit": "e3d0a13caaafe77454cfd9df0be9ce1f2c7f725e",
-    "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+    "tested_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
     "macos_version": "26.3",
     "old_pass_count": 286,
     "new_pass_count": 286,
@@ -2673,9 +2673,187 @@
       "OS-012": "All 27 routes parsed as bare CLI names, flagged names and URLs. A packaged test used an actual --history invocation, settings and exit URLs, and preserved the running process across relaunch and file dispatch. Remaining live native actions were not exercised through both launch paths.",
       "OS-016": "AppKit rendered and displayed the in-app fallback. Native Notification Center authorization, delivery and denial remain unverified.",
       "OS-017": "The native shutter selection/off test passed. Native readback of an encoded audio track while the WinShot shutter plays remains unverified.",
-      "OS-021": "The packaged app quit during a countdown and preserved saved history. Quick Access temporary cleanup passed in process. Quit while a recording is active remains unverified.",
       "CFG-096": "The native pin command hides and restores real AppKit panels. Physical hotkey dispatch, conflict, restart and unbind checks require the runner console.",
-      "CFG-097": "The native pin command closes real AppKit panels. Physical hotkey dispatch, conflict, restart and unbind checks require the runner console."
-    }
+      "CFG-097": "The native pin command closes real AppKit panels. Physical hotkey dispatch, conflict, restart and unbind checks require the runner console.",
+      "OS-019": "The public release feed returned only the unprefixed v1.6.2 release during the follow-up. There was no macOS release to exercise the published update handoff.",
+      "OS-003 / CFG-020": "Settings uses the platform login-item registration. The effective next-login launch requires a login session and was not exercised."
+    },
+    "initial_verification": {
+      "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+      "test_results": {
+        "swift_debug": {
+          "executed": 338,
+          "passed": 320,
+          "skipped": 18,
+          "failures": 0,
+          "compiler_warnings": 0,
+          "appkit_layout_warnings": 0,
+          "suite_status": "passed",
+          "skipped_tests": [
+            "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+            "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+            "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+            "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+            "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+            "testRecordingFPSSettingsChangeActualCaptureCadence",
+            "testRecordingSettingsRouteFinalizedMediaAfterReload",
+            "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+            "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+            "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+            "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+            "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+            "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+            "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+            "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+            "testMatchedLiveCapturePNG",
+            "testLiveWindowCornersOverThreeWallpapers",
+            "testLiveScreenScroll"
+          ]
+        },
+        "swift_release": {
+          "executed": 338,
+          "passed": 320,
+          "skipped": 18,
+          "failures": 0,
+          "compiler_warnings": 0,
+          "appkit_layout_warnings": 0,
+          "suite_status": "passed",
+          "skipped_tests": [
+            "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+            "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+            "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+            "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+            "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+            "testRecordingFPSSettingsChangeActualCaptureCadence",
+            "testRecordingSettingsRouteFinalizedMediaAfterReload",
+            "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+            "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+            "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+            "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+            "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+            "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+            "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+            "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+            "testMatchedLiveCapturePNG",
+            "testLiveWindowCornersOverThreeWallpapers",
+            "testLiveScreenScroll"
+          ]
+        },
+        "rust_release": {
+          "passed": 127,
+          "failed": 0,
+          "ignored": 0,
+          "compiler_warnings": 0
+        },
+        "fixtures": {
+          "passed": 86,
+          "total": 86,
+          "files": 66
+        }
+      },
+      "visual_checks": {
+        "scale": 2,
+        "method": "AppKit content rendered at 2 pixels per point. Exact dimensions and native layout tested. Visually inspected light and dark UI for clipping and overlap. Contrast records the luminance ratio between dark and light pixels in the rendered text region.",
+        "renders": [
+          {
+            "height": 84,
+            "image": "notice-dark.png",
+            "rendered_text_region_contrast": 12.68,
+            "width": 360,
+            "sha256": "aec682ae959dff08442cef3ce50130a37a0f091c7bd2c9c266cf6523a22d3a03"
+          },
+          {
+            "height": 84,
+            "image": "notice-light.png",
+            "rendered_text_region_contrast": 19.23,
+            "width": 360,
+            "sha256": "73f75321a922b95bb9f8a0e68ad45d42d8b38cc407b4dbeaf4ebeffd8b8acfc8"
+          },
+          {
+            "height": 240,
+            "image": "quick-access-controls-dark.png",
+            "rendered_text_region_contrast": 10.23,
+            "width": 384,
+            "sha256": "5b142a2124043520e3d8bdefed6c34bd07cfb8cbe8eb5675b094c05f79c24ff6"
+          },
+          {
+            "height": 240,
+            "image": "quick-access-controls-light.png",
+            "rendered_text_region_contrast": 16.35,
+            "width": 384,
+            "sha256": "e097cad62dc1658903d658a47e41cbfe83bdad526e1872037cb9ec157cc62293"
+          },
+          {
+            "height": 240,
+            "image": "quick-access-dark.png",
+            "width": 384,
+            "sha256": "53851b62e27f60122b0af0b64801d06dd958efcc32d62fa7ea39b4e38b1ff6a1"
+          },
+          {
+            "height": 240,
+            "image": "quick-access-light.png",
+            "width": 384,
+            "sha256": "1431d3d904cfa26d682d8d884cccd089532f04e0454fc7e231002c74ca46fcbf"
+          },
+          {
+            "height": 164,
+            "image": "scroll-progress-dark.png",
+            "rendered_text_region_contrast": 14.25,
+            "width": 720,
+            "sha256": "dcd8488ebbcf530d2d9a89c08330d760be177055c12ed2b8739ac9532b892997"
+          },
+          {
+            "height": 164,
+            "image": "scroll-progress-light.png",
+            "rendered_text_region_contrast": 20.4,
+            "width": 720,
+            "sha256": "0d27f1c222c590e640040efbbd0d71f7036e00b15fc20c669268d8fe42794ff8"
+          },
+          {
+            "height": 164,
+            "image": "scroll-recovery-dark.png",
+            "rendered_text_region_contrast": 14.25,
+            "width": 720,
+            "sha256": "8fcc56e958240a9877a11ebaef287bc1b801ad29c753ebb052ba05fbe9f04c75"
+          },
+          {
+            "height": 164,
+            "image": "scroll-recovery-light.png",
+            "rendered_text_region_contrast": 20.4,
+            "width": 720,
+            "sha256": "b34306beac9d9cb472b6dbe8d3e8a07b21abf768dff3e7c42f44baad981b9b8d"
+          }
+        ]
+      },
+      "computer_use": {
+        "report": "evals/macos-computer-use/round17-m4.json",
+        "counts": {
+          "PASS": 0,
+          "FAIL": 0,
+          "BLOCKED": 65
+        },
+        "preflight": {
+          "accessibility": true,
+          "blockers": [
+            "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+          ],
+          "canPostEvents": true,
+          "consoleReady": false,
+          "consoleUID": 501,
+          "loginDone": true,
+          "runnerUID": 502,
+          "screenRecording": true,
+          "sessionOnConsole": false
+        }
+      }
+    },
+    "verified_pending_scorecard": {
+      "OS-021": {
+        "eval_type": "live-os-harness",
+        "evidence": "Mac mini M4, Swift debug and release, MacParityUITests.testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. Launch Services issued winshot://exit to the real packaged app during its visible countdown. The process and overlay disappeared. The app removed the zero-byte take marked with its own PID and retained the nonempty take, unrelated pending file, and exact completed history PNG. A fresh process re-registered all 11 hotkeys without conflicts. No active screen recording was used.",
+        "verification": "passed"
+      }
+    },
+    "publication_note": "OS-021 passed the packaged quit test in both configurations. The shared hill-climb suite pins the published macOS count to 286 and is owned by the scorecard publisher."
   }
 }

@@ -1,19 +1,19 @@
 {
   "schema": 1,
-  "baseline_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
-  "checkout_head": "fb0d3a5a67e419dba5b49582d04637102699ec29",
-  "started_utc": "2026-12-22T11:07:37.863763+00:00",
+  "baseline_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+  "checkout_head": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+  "started_utc": "2026-12-22T11:41:08.658693+00:00",
   "host": "Dariuss-Mac-mini-M4.local",
   "architecture": "arm64",
   "macos": "26.3",
   "app_bundle": {
     "path": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
-    "declared_source_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+    "declared_source_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
     "Identifier": [
       "com.kalvoe.winshotx"
     ],
     "CDHash": [
-      "ddf696fe6021eeb22f15562ecdc102b1908b79c5"
+      "75b97d983d58c381c24a234de085e9bd92c079cb"
     ],
     "Signature": [
       "adhoc"
@@ -25,7 +25,7 @@
     "certificate_signature_verified": false,
     "ad_hoc_signature_accepted_for_eval": true
   },
-  "evidence_root": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/round17-computer-use/20261222T110737.863763Z",
+  "evidence_root": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/round17-follow-up-computer-use/20261222T114108.658693Z",
   "input": "CGEvent HID mouse and keyboard events",
   "window_evidence": "PID-owned on-screen CGWindowID mapped from AX or capture overlay",
   "swift_build": {
@@ -513,5 +513,5 @@
       "evidence": []
     }
   ],
-  "completed_utc": "2026-12-22T11:07:44.057568+00:00"
+  "completed_utc": "2026-12-22T11:41:15.200004+00:00"
 }
