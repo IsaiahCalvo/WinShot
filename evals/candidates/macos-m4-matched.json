@@ -7686,5 +7686,309 @@
       "regressions": 0,
       "missing_evidence": 29
     }
+  },
+  "round_17_verification": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "os_build": "25D125",
+    "base_commit": "e3d0a13caaafe77454cfd9df0be9ce1f2c7f725e",
+    "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+    "bundle": {
+      "logical_bytes": 2805056,
+      "allocated_bytes": 2813952,
+      "executable_bytes": 92144,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 144.640792,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 66.8385,
+        "swift_entry_to_appkit_delegate_ms": 43.113458,
+        "status_item_menu_and_services_ms": 26.068209,
+        "hotkey_registration_ms": 0.869458,
+        "after_hotkey_registration_ms": 7.751167,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.009201958,
+          "cpu_percent_one_core": 0.0010116698442763851,
+          "footprint_peak_sample_mib": 10.953742980957031,
+          "footprint_end_mib": 10.250617980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.009479459,
+          "cpu_percent_one_core": 0.0,
+          "footprint_peak_sample_mib": 10.250617980957031,
+          "footprint_end_mib": 10.250617980957031
+        }
+      ]
+    },
+    "round16_resource_comparison": {
+      "reference": "round_16_verification",
+      "bundle_deltas": {
+        "logical_bytes_delta": -33454,
+        "allocated_bytes_delta": -32768,
+        "executable_bytes_delta": 368
+      },
+      "idle_windows": [
+        {
+          "window": "initial",
+          "footprint_peak_sample_bytes": 11485832,
+          "footprint_end_bytes": 10748552,
+          "footprint_peak_sample_bytes_delta": 98304,
+          "footprint_end_bytes_delta": 131072
+        },
+        {
+          "window": "settled",
+          "footprint_peak_sample_bytes": 10748552,
+          "footprint_end_bytes": 10748552,
+          "footprint_peak_sample_bytes_delta": 131072,
+          "footprint_end_bytes_delta": 131072
+        }
+      ],
+      "bundle_no_regression": true,
+      "idle_no_regression": false,
+      "zero_resource_regression": false,
+      "idle_no_regression_in_both_full_runs": false
+    },
+    "bundle_hygiene": {
+      "strict_codesign_verified": true,
+      "icon_before_bytes": 80675,
+      "icon_after_bytes": 46677,
+      "icon_proof": "Recompressed eight PNG IDAT streams. Verified identical decompressed scanlines and all other PNG metadata. Other ICNS chunks were copied byte for byte. macOS sips decoded the 1024\u00d71024 image.",
+      "pre_compression_trial": "The initial packaged trial measured 2857150 logical bytes and 2863104 allocated bytes. It exceeded the Round 16 bundle gate."
+    },
+    "protocol": "Ad hoc arm64 release bundle. Fresh launch with normal global hotkeys. Two consecutive 60-second physical footprint windows. Console in another user session.",
+    "resource_recheck": {
+      "baseline_source": "e3d0a13caaafe77454cfd9df0be9ce1f2c7f725e",
+      "short_recheck": {
+        "seconds_after_ready": 8,
+        "runs": [
+          {
+            "variant": "round16",
+            "launch": {
+              "elapsed_ms": 383.153875,
+              "registered_hotkeys": 11,
+              "hotkey_conflicts": 0,
+              "request_to_swift_entry_ms": 304.99375,
+              "swift_entry_to_appkit_delegate_ms": 40.866291,
+              "status_item_menu_and_services_ms": 26.90175,
+              "hotkey_registration_ms": 0.776667,
+              "after_hotkey_registration_ms": 9.615417,
+              "menu_icon_assigned": true
+            },
+            "logical_allocated_bytes": [
+              2838510,
+              2846720
+            ],
+            "footprint_at_ready_bytes": 12239472,
+            "footprint_after_eight_seconds_bytes": 13681288
+          },
+          {
+            "variant": "round17",
+            "launch": {
+              "elapsed_ms": 147.6255,
+              "registered_hotkeys": 11,
+              "hotkey_conflicts": 0,
+              "request_to_swift_entry_ms": 64.698125,
+              "swift_entry_to_appkit_delegate_ms": 47.606333,
+              "status_item_menu_and_services_ms": 24.333292,
+              "hotkey_registration_ms": 0.470792,
+              "after_hotkey_registration_ms": 10.516958,
+              "menu_icon_assigned": true
+            },
+            "logical_allocated_bytes": [
+              2805056,
+              2813952
+            ],
+            "footprint_at_ready_bytes": 12681840,
+            "footprint_after_eight_seconds_bytes": 10879624
+          },
+          {
+            "variant": "round17",
+            "launch": {
+              "elapsed_ms": 137.339292,
+              "registered_hotkeys": 11,
+              "hotkey_conflicts": 0,
+              "request_to_swift_entry_ms": 49.148958,
+              "swift_entry_to_appkit_delegate_ms": 53.698917,
+              "status_item_menu_and_services_ms": 25.758,
+              "hotkey_registration_ms": 1.154,
+              "after_hotkey_registration_ms": 7.579417,
+              "menu_icon_assigned": true
+            },
+            "logical_allocated_bytes": [
+              2805056,
+              2813952
+            ],
+            "footprint_at_ready_bytes": 9749104,
+            "footprint_after_eight_seconds_bytes": 10928776
+          },
+          {
+            "variant": "round16",
+            "launch": {
+              "elapsed_ms": 149.113375,
+              "registered_hotkeys": 11,
+              "hotkey_conflicts": 0,
+              "request_to_swift_entry_ms": 59.316167,
+              "swift_entry_to_appkit_delegate_ms": 54.707166,
+              "status_item_menu_and_services_ms": 24.914292,
+              "hotkey_registration_ms": 0.548292,
+              "after_hotkey_registration_ms": 9.627458,
+              "menu_icon_assigned": true
+            },
+            "logical_allocated_bytes": [
+              2838510,
+              2846720
+            ],
+            "footprint_at_ready_bytes": 10158704,
+            "footprint_after_eight_seconds_bytes": 11059848
+          }
+        ]
+      },
+      "full_recheck": {
+        "protocol": "Fresh sequential launches at the same app path. Two consecutive 60-second windows per build with global hotkeys enabled.",
+        "round16": {
+          "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+          "launch": {
+            "elapsed_ms": 138.382875,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 61.520208,
+            "swift_entry_to_appkit_delegate_ms": 44.93425,
+            "status_item_menu_and_services_ms": 23.579167,
+            "hotkey_registration_ms": 0.779666,
+            "after_hotkey_registration_ms": 7.569584,
+            "menu_icon_assigned": true
+          },
+          "idle": [
+            {
+              "window": "initial",
+              "seconds": 60.0095225,
+              "cpu_percent_one_core": 0.0011096955487356194,
+              "footprint_peak_sample_mib": 10.703742980957031,
+              "footprint_end_mib": 10.063117980957031
+            },
+            {
+              "window": "settled",
+              "seconds": 60.004281333,
+              "cpu_percent_one_core": 0.0,
+              "footprint_peak_sample_mib": 10.063117980957031,
+              "footprint_end_mib": 10.063117980957031
+            }
+          ]
+        },
+        "round17": {
+          "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+          "launch": {
+            "elapsed_ms": 140.796208,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 55.54175,
+            "swift_entry_to_appkit_delegate_ms": 47.244875,
+            "status_item_menu_and_services_ms": 25.997542,
+            "hotkey_registration_ms": 0.719625,
+            "after_hotkey_registration_ms": 11.292416,
+            "menu_icon_assigned": true
+          },
+          "idle": [
+            {
+              "window": "initial",
+              "seconds": 60.00442575,
+              "cpu_percent_one_core": 0.0010676279157625303,
+              "footprint_peak_sample_mib": 11.016242980957031,
+              "footprint_end_mib": 10.297492980957031
+            },
+            {
+              "window": "settled",
+              "seconds": 60.004437458,
+              "cpu_percent_one_core": 0.0,
+              "footprint_peak_sample_mib": 10.297492980957031,
+              "footprint_end_mib": 10.297492980957031
+            }
+          ]
+        },
+        "round16_bytes": [
+          {
+            "window": "initial",
+            "peak_bytes": 11223688,
+            "end_bytes": 10551944
+          },
+          {
+            "window": "settled",
+            "peak_bytes": 10551944,
+            "end_bytes": 10551944
+          }
+        ],
+        "round17_bytes": [
+          {
+            "window": "initial",
+            "peak_bytes": 11551368,
+            "end_bytes": 10797704
+          },
+          {
+            "window": "settled",
+            "peak_bytes": 10797704,
+            "end_bytes": 10797704
+          }
+        ],
+        "round17_meets_historical_footprint_gate": false,
+        "round17_at_or_below_fresh_round16_footprint": false
+      },
+      "startup_autorelease_experiment": {
+        "change": "Wrap NSApplication and shell delegate setup in an explicit autorelease pool before app.run().",
+        "idle": {
+          "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+          "launch": {
+            "elapsed_ms": 424.465834,
+            "registered_hotkeys": 11,
+            "hotkey_conflicts": 0,
+            "request_to_swift_entry_ms": 337.763959,
+            "swift_entry_to_appkit_delegate_ms": 45.122166,
+            "status_item_menu_and_services_ms": 30.701084,
+            "hotkey_registration_ms": 0.581083,
+            "after_hotkey_registration_ms": 10.297542,
+            "menu_icon_assigned": true
+          },
+          "idle": [
+            {
+              "window": "initial",
+              "seconds": 60.010158291,
+              "cpu_percent_one_core": 0.0012893667039635905,
+              "footprint_peak_sample_mib": 10.875617980957031,
+              "footprint_end_mib": 10.156867980957031
+            },
+            {
+              "window": "settled",
+              "seconds": 60.010173,
+              "cpu_percent_one_core": 0.0,
+              "footprint_peak_sample_mib": 10.156867980957031,
+              "footprint_end_mib": 10.156867980957031
+            }
+          ]
+        },
+        "footprint_bytes": [
+          {
+            "window": "initial",
+            "peak_bytes": 11403912,
+            "end_bytes": 10650248
+          },
+          {
+            "window": "settled",
+            "peak_bytes": 10650248,
+            "end_bytes": 10650248
+          }
+        ],
+        "retained": false,
+        "decision": "Both 60-second endpoints still exceeded the accepted Round 16 figure by 32768 bytes. The experiment was discarded and the signed tested build restored."
+      }
+    },
+    "push_gate": "The retained candidate exceeded the accepted Round 16 idle footprint in both full trials."
   }
 }

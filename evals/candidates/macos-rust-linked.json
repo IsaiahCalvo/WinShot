@@ -2481,5 +2481,201 @@
       "OS-017": "Selected native shutter sound and the off setting passed. System audio exclusion is set in ScreenCaptureKit but has no encoded track readback here.",
       "OS-021": "Packaged exit interrupted an active countdown and preserved history. An in-process Quick Access test removed owned temporary files. Exit during active capture or recording remains unverified."
     }
+  },
+  "round17_m4_conformance": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "os_build": "25D125",
+    "base_commit": "e3d0a13caaafe77454cfd9df0be9ce1f2c7f725e",
+    "tested_commit": "fb0d3a5a67e419dba5b49582d04637102699ec29",
+    "macos_version": "26.3",
+    "old_pass_count": 286,
+    "new_pass_count": 286,
+    "required": 380,
+    "desktop_required": 350,
+    "promoted": [],
+    "test_results": {
+      "swift_debug": {
+        "executed": 338,
+        "passed": 320,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "passed",
+        "skipped_tests": [
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testMatchedLiveCapturePNG",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testLiveScreenScroll"
+        ]
+      },
+      "swift_release": {
+        "executed": 338,
+        "passed": 320,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "passed",
+        "skipped_tests": [
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testMatchedLiveCapturePNG",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testLiveScreenScroll"
+        ]
+      },
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      }
+    },
+    "visual_checks": {
+      "scale": 2,
+      "method": "AppKit content rendered at 2 pixels per point. Exact dimensions and native layout tested. Visually inspected light and dark UI for clipping and overlap. Contrast records the luminance ratio between dark and light pixels in the rendered text region.",
+      "renders": [
+        {
+          "height": 84,
+          "image": "notice-dark.png",
+          "rendered_text_region_contrast": 12.68,
+          "width": 360,
+          "sha256": "aec682ae959dff08442cef3ce50130a37a0f091c7bd2c9c266cf6523a22d3a03"
+        },
+        {
+          "height": 84,
+          "image": "notice-light.png",
+          "rendered_text_region_contrast": 19.23,
+          "width": 360,
+          "sha256": "73f75321a922b95bb9f8a0e68ad45d42d8b38cc407b4dbeaf4ebeffd8b8acfc8"
+        },
+        {
+          "height": 240,
+          "image": "quick-access-controls-dark.png",
+          "rendered_text_region_contrast": 10.23,
+          "width": 384,
+          "sha256": "5b142a2124043520e3d8bdefed6c34bd07cfb8cbe8eb5675b094c05f79c24ff6"
+        },
+        {
+          "height": 240,
+          "image": "quick-access-controls-light.png",
+          "rendered_text_region_contrast": 16.35,
+          "width": 384,
+          "sha256": "e097cad62dc1658903d658a47e41cbfe83bdad526e1872037cb9ec157cc62293"
+        },
+        {
+          "height": 240,
+          "image": "quick-access-dark.png",
+          "width": 384,
+          "sha256": "53851b62e27f60122b0af0b64801d06dd958efcc32d62fa7ea39b4e38b1ff6a1"
+        },
+        {
+          "height": 240,
+          "image": "quick-access-light.png",
+          "width": 384,
+          "sha256": "1431d3d904cfa26d682d8d884cccd089532f04e0454fc7e231002c74ca46fcbf"
+        },
+        {
+          "height": 164,
+          "image": "scroll-progress-dark.png",
+          "rendered_text_region_contrast": 14.25,
+          "width": 720,
+          "sha256": "dcd8488ebbcf530d2d9a89c08330d760be177055c12ed2b8739ac9532b892997"
+        },
+        {
+          "height": 164,
+          "image": "scroll-progress-light.png",
+          "rendered_text_region_contrast": 20.4,
+          "width": 720,
+          "sha256": "0d27f1c222c590e640040efbbd0d71f7036e00b15fc20c669268d8fe42794ff8"
+        },
+        {
+          "height": 164,
+          "image": "scroll-recovery-dark.png",
+          "rendered_text_region_contrast": 14.25,
+          "width": 720,
+          "sha256": "8fcc56e958240a9877a11ebaef287bc1b801ad29c753ebb052ba05fbe9f04c75"
+        },
+        {
+          "height": 164,
+          "image": "scroll-recovery-light.png",
+          "rendered_text_region_contrast": 20.4,
+          "width": 720,
+          "sha256": "b34306beac9d9cb472b6dbe8d3e8a07b21abf768dff3e7c42f44baad981b9b8d"
+        }
+      ]
+    },
+    "computer_use": {
+      "report": "evals/macos-computer-use/round17-m4.json",
+      "counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "BLOCKED": 65
+      },
+      "preflight": {
+        "accessibility": true,
+        "blockers": [
+          "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+        ],
+        "canPostEvents": true,
+        "consoleReady": false,
+        "consoleUID": 501,
+        "loginDone": true,
+        "runnerUID": 502,
+        "screenRecording": true,
+        "sessionOnConsole": false
+      }
+    },
+    "resource_evidence": "evals/candidates/macos-m4-matched.json#/round_17_verification",
+    "open_checks": {
+      "SCR-008": "The scroll compositor includes only the original selected window. Visible-frame tests reject partial occlusion, motion and replacement. Native scroll input into a nested pane and a live overlapping-window case need the runner console.",
+      "SCR-009": "AppKit controls and their 2\u00d7 progress/recovery renders passed in light and dark. Starting, finishing and cancelling a live scrolling capture from the HUD remain unverified.",
+      "SCR-010": "Swift exercised fast/slow calibration and the three-step extent check. Real scroll response and stopping at extent on two native pane types remain unverified.",
+      "SCR-011": "The Swift-to-Rust fixture covers stationary, lost and resumed tracking and exact partial output. Manual recovery in a live capture still needs an unlocked console.",
+      "SCR-014": "A stitched fixture produced exact clipboard, saved PNG, Quick Access and editor pixels plus a scrolling history record. A native scrolling session has to exercise those destinations end to end.",
+      "OCR-009": "Vision blank and missing-language cases and an injected native permission denial preserved the pasteboard. Actual Screen Recording denial from the OCR command remains unverified.",
+      "QAC-017": "The native PNG promise wrote exact fixture pixels. The media writer published a file URL with the original path. A native drag to a separate receiving app remains unverified.",
+      "CFG-080": "Both stored settings passed on the AppKit completion path, including cancelled drops and the Option keep-open override. A native drop to a receiver remains unverified.",
+      "OS-012": "All 27 routes parsed as bare CLI names, flagged names and URLs. A packaged test used an actual --history invocation, settings and exit URLs, and preserved the running process across relaunch and file dispatch. Remaining live native actions were not exercised through both launch paths.",
+      "OS-016": "AppKit rendered and displayed the in-app fallback. Native Notification Center authorization, delivery and denial remain unverified.",
+      "OS-017": "The native shutter selection/off test passed. Native readback of an encoded audio track while the WinShot shutter plays remains unverified.",
+      "OS-021": "The packaged app quit during a countdown and preserved saved history. Quick Access temporary cleanup passed in process. Quit while a recording is active remains unverified.",
+      "CFG-096": "The native pin command hides and restores real AppKit panels. Physical hotkey dispatch, conflict, restart and unbind checks require the runner console.",
+      "CFG-097": "The native pin command closes real AppKit panels. Physical hotkey dispatch, conflict, restart and unbind checks require the runner console."
+    }
   }
 }
