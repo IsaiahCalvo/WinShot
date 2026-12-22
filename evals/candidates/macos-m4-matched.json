@@ -4626,5 +4626,344 @@
       "replaced_accepted_observations": false,
       "reason": "More strips improved 1080p encode median but regressed full-display p95 and both region latency figures in the matched runs. The candidate missed the 10× p95 targets and the 30-second idle footprint rose by 16,384 bytes. The 19 historical observations were kept. OCR and H.264 were outside the Round 12 benchmark."
     }
+  },
+  "round_13_verification": {
+    "base_commit": "519605c7d101d20a0b3f165230632aac9287133d",
+    "candidate_patch": {
+      "changes_capture_pipeline": false,
+      "changes_png_encoder": false
+    },
+    "date": "2026-12-21",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "hardware": {
+      "model": "Mac mini Mac16,10",
+      "chip": "Apple M4",
+      "memory_gib": 16
+    },
+    "os_build": "25D125",
+    "macos_version": "26.3",
+    "display": {
+      "width_pixels": 1920,
+      "height_pixels": 1080,
+      "scale": 1,
+      "crop": [
+        100,
+        100,
+        800,
+        600
+      ],
+      "attached_displays": 2,
+      "refresh_hz": [
+        75,
+        60
+      ]
+    },
+    "capture_protocol": {
+      "trials_per_tool_per_size_per_build": 50,
+      "warmups_per_tool_per_size_per_build": 4,
+      "pair_order": "One Round 13 build. Alternated WinShot first and Apple first, 25 pairs each per size.",
+      "file_system": "APFS",
+      "timing": "WinShot uses fresh direct ScreenCaptureKit acquisition, in-process PNG encoding and atomic file write. Apple screencapture includes process launch and exit. P95 uses nearest rank.",
+      "verification_per_build": "All 216 outputs including warmups decoded in ImageIO at the expected size. All 108 WinShot files matched their own fresh source capture pixel for pixel in the source color space. Apple screencapture exposes only its encoded file.",
+      "session": "Isaiah's background Aqua session, while Darius owned the unlocked console. Both displays reported 1920×1080 at 1×."
+    },
+    "changes": [
+      "Native pin file route errors, color preview modes and Quick Access file handoff.",
+      "AppKit feature checks and a 2× color preview visual golden."
+    ],
+    "capture": {
+      "fresh_base": null,
+      "round_13_candidate": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 21.308771,
+                "p95": 51.6235
+              },
+              "bytes": {
+                "median": 759924.0,
+                "p95": 760551
+              },
+              "acquire_ms": {
+                "median": 14.6568125,
+                "p95": 45.400167
+              },
+              "encode_ms": {
+                "median": 6.1258125,
+                "p95": 6.781125
+              },
+              "atomic_write_ms": {
+                "median": 0.4609795,
+                "p95": 0.509667
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 210.622813,
+                "p95": 284.72125
+              },
+              "bytes": {
+                "median": 883151.5,
+                "p95": 883360
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 15.899708,
+                "p95": 62.635917
+              },
+              "bytes": {
+                "median": 159958.0,
+                "p95": 159958
+              },
+              "acquire_ms": {
+                "median": 14.204,
+                "p95": 60.818833
+              },
+              "encode_ms": {
+                "median": 0.882458,
+                "p95": 1.498792
+              },
+              "atomic_write_ms": {
+                "median": 0.2624375,
+                "p95": 0.3835
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 209.8678125,
+                "p95": 272.577166
+              },
+              "bytes": {
+                "median": 185440.0,
+                "p95": 185440
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 9.884324769363753,
+            "p95": 5.515341850126396
+          },
+          "800": {
+            "median": 13.199475896035324,
+            "p95": 4.351770981496127
+          }
+        }
+      },
+      "pair_order_breakdown": {
+        "fresh_base": null,
+        "round_13_candidate": {
+          "1920": {
+            "winshot": {
+              "winshot_first": {
+                "median": 19.637584,
+                "p95": 23.804709
+              },
+              "apple_first": {
+                "median": 29.616625,
+                "p95": 52.009292
+              }
+            },
+            "apple": {
+              "winshot_first": {
+                "median": 209.73225,
+                "p95": 213.64875
+              },
+              "apple_first": {
+                "median": 272.874375,
+                "p95": 285.359917
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "winshot_first": {
+                "median": 13.05475,
+                "p95": 15.906833
+              },
+              "apple_first": {
+                "median": 35.179959,
+                "p95": 73.753584
+              }
+            },
+            "apple": {
+              "winshot_first": {
+                "median": 207.709875,
+                "p95": 214.786334
+              },
+              "apple_first": {
+                "median": 213.226417,
+                "p95": 282.566291
+              }
+            }
+          }
+        }
+      },
+      "interpretation": "The new paired readings use a different console and desktop scene than Round 12. Compare WinShot and Apple within this run."
+    },
+    "encoder_probes": null,
+    "package": {
+      "fresh_base": null,
+      "round_13_candidate": {
+        "bundle": {
+          "logical_bytes": 2720907,
+          "allocated_bytes": 2727936,
+          "executable_bytes": 91824
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.003402125,
+            "cpu_percent_one_core": 0.0027885004390981213,
+            "footprint_peak_sample_mib": 10.953742980957031,
+            "footprint_end_mib": 10.266242980957031,
+            "footprint_end_bytes": 10764936,
+            "footprint_peak_sample_bytes": 11485832
+          },
+          {
+            "window": "settled",
+            "seconds": 30.010040125,
+            "cpu_percent_one_core": 1.912359988888885e-05,
+            "footprint_peak_sample_mib": 10.266242980957031,
+            "footprint_end_mib": 10.141242980957031,
+            "footprint_end_bytes": 10633864,
+            "footprint_peak_sample_bytes": 10764936
+          }
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bundle": 2.670695102772715,
+          "allocated_bundle": 2.704204204204204,
+          "executable": 64.77365394668061,
+          "idle_end_30s": 15.239674439309253,
+          "idle_end_60s": 15.427517222337995
+        }
+      },
+      "shottr": {
+        "version": "1.10.0",
+        "pid": 2284,
+        "uid": 502,
+        "bundle": {
+          "logical_bytes": 7266713,
+          "allocated_bytes": 7376896,
+          "executable_bytes": 5947776
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.006008667,
+            "cpu_percent_one_core": 0.005427422947428025,
+            "footprint_end_bytes": 164054120,
+            "footprint_peak_sample_bytes": 164070504
+          },
+          {
+            "window": "settled",
+            "seconds": 30.00453825,
+            "cpu_percent_one_core": 0.005092113023935638,
+            "footprint_end_bytes": 164054120,
+            "footprint_peak_sample_bytes": 164054120
+          }
+        ]
+      },
+      "method": "Matched Round 12 ad hoc package build flags and verified strict deep code signing. WinShot is a fresh diagnostic launch with hotkeys disabled. Shottr is the existing process owned by the runner. Each app was sampled in two consecutive 30-second windows."
+    },
+    "verification": {
+      "test_build": "Round 13 checkout based on 519605c7. macOS 26.3, Apple Silicon arm64.",
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "passed": 271,
+        "skipped_by_test": 16,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release": {
+        "passed": 271,
+        "skipped_by_test": 16,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release_live": {
+        "passed": 281,
+        "skipped_by_test": 3,
+        "failed": 1,
+        "warnings": 0,
+        "excluded": [
+          "Global hotkey dispatch requires Isaiah's own unlocked console session.",
+          "Live Retina capture and recording require a display with backing scale greater than 1."
+        ]
+      },
+      "visual_golden_2x": {
+        "passed": 1,
+        "modes": [
+          "loupe",
+          "crosshair",
+          "swatch"
+        ],
+        "visual_proof_png_dimensions": [
+          840,
+          720
+        ],
+        "physical_retina": false
+      },
+      "matched_release_xctest_base": null,
+      "matched_release_xctest_candidate": {
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fast_png_unit_tests_release": {
+        "passed": 6,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "discarded_candidate": null,
+      "earlier_live_release_attempt": {
+        "failed": 2,
+        "warnings": 0,
+        "notes": [
+          "A History editor window assertion was intermittent. Keep baseline AppKit windows alive during identity checks and allow the new editor to order onscreen.",
+          "The recorder fixture reported 54.679802 fps on the first live suite and 55.372944 fps on the second against 60 ± 3. An isolated compositor-driven fixture probe reached 56.02837 fps and was reverted. The original cadence assertion and recorder code remain in place."
+        ]
+      }
+    },
+    "acceptance": {
+      "capture_at_least_as_fast_as_fresh_base": null,
+      "capture_10x_vs_live_apple": {
+        "1920": {
+          "median": false,
+          "p95": false
+        },
+        "800": {
+          "median": true,
+          "p95": false
+        }
+      },
+      "full_display_absolute_target": {
+        "median": false,
+        "p95": false
+      },
+      "median_png_smaller_than_live_apple": true,
+      "bundle_no_regression": false,
+      "idle_end_no_regression": true,
+      "retained_candidate_code": true,
+      "replaced_accepted_observations": false,
+      "reason": "Round 13 adds native parity work. No capture optimizer was tested. The prior observation set remains the accepted baseline, and Round 13 used a different console and capture scene."
+    }
   }
 }

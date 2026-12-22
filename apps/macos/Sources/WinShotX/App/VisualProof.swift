@@ -175,6 +175,24 @@ enum VisualProof {
                                        color: false, measure: false, windows: [], windowOnly: false, allInOne: true) { _ in }
             overlay.showProofSelection()
             try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
+            let picker = SelectorView(frame: CGRect(x: 0, y: 0, width: 420, height: 360), display: display,
+                                       color: true, measure: false, windows: [], windowOnly: false) { _ in }
+            let host = NSWindow(contentRect: picker.frame, styleMask: .borderless, backing: .buffered, defer: true)
+            host.isReleasedWhenClosed = false
+            defer { host.close() }
+            host.contentView = picker
+            if let motion = NSEvent.mouseEvent(with: .mouseMoved, location: picker.convert(CGPoint(x: 120, y: 100), to: nil),
+                                               modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber,
+                                               context: nil, eventNumber: 0, clickCount: 0, pressure: 0),
+               let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                         windowNumber: host.windowNumber, context: nil, characters: "\t",
+                                         charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48) {
+                picker.mouseMoved(with: motion)
+                for mode in ["Loupe", "Crosshair", "Swatch"] {
+                    try bitmap(picker).write(to: folder.appendingPathComponent("ScreenColor\(mode).png"), options: .atomic)
+                    picker.keyDown(with: tab)
+                }
+            }
         }
         withExtendedLifetime([editor, quick, color, settings, history, gif, video, choice] as [AnyObject]) {}
     }
@@ -214,7 +232,7 @@ enum VisualProof {
         return panel
     }
 
-    private static func bitmap(_ view: NSView) throws -> Data {
+    static func bitmap(_ view: NSView) throws -> Data {
         let size = view.bounds.size
         guard size.width > 0, size.height > 0,
               let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * 2).rounded()),

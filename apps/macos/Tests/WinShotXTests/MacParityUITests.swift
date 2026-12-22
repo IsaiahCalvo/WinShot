@@ -1,8 +1,139 @@
 import AppKit
+import ApplicationServices
 import XCTest
 @testable import WinShotX
 
 final class MacParityUITests: XCTestCase {
+    @MainActor
+    func testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess() async throws {
+        guard let path = ProcessInfo.processInfo.environment["WINSHOT_TEST_LAUNCH_BUNDLE"] else {
+            throw XCTSkip("Set WINSHOT_TEST_LAUNCH_BUNDLE to the isolated diagnostic bundle.")
+        }
+        let bundle = URL(fileURLWithPath: path, isDirectory: true)
+        try XCTSkipUnless(AXIsProcessTrusted(), "Window readback requires Accessibility access.")
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let project = scratch.appendingPathComponent("WinShot Launch Fixture.winshot")
+        try Project(source: capture()).write(to: project)
+        let ready = scratch.appendingPathComponent("ready")
+        let firstOpen = NSWorkspace.OpenConfiguration()
+        firstOpen.createsNewApplicationInstance = true
+        firstOpen.activates = false
+        firstOpen.arguments = ["--benchmark-no-hotkeys", "--ready-file", ready.path]
+        let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: firstOpen)
+        defer { if !running.isTerminated { _ = running.terminate() } }
+        let pid = running.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        func titles() throws -> [String] {
+            var result: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &result)
+            if status == .noValue { return [] }
+            XCTAssertEqual(status, .success)
+            return (try XCTUnwrap(result as? [AXUIElement])).compactMap { window in
+                var title: CFTypeRef?
+                AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &title)
+                return title as? String
+            }
+        }
+        func waitFor(_ condition: () throws -> Bool) async throws {
+            for _ in 0..<60 {
+                if try condition() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTFail("The packaged app did not reach the expected state.")
+        }
+        try await waitFor { FileManager.default.fileExists(atPath: ready.path) }
+        XCTAssertTrue(try titles().isEmpty)
+        let reuse = NSWorkspace.OpenConfiguration()
+        reuse.activates = false
+        let second = try await NSWorkspace.shared.openApplication(at: bundle, configuration: reuse)
+        XCTAssertEqual(second.processIdentifier, pid)
+        let file = try await NSWorkspace.shared.open([project], withApplicationAt: bundle, configuration: reuse)
+        XCTAssertEqual(file.processIdentifier, pid)
+        try await waitFor { try titles().contains(project.lastPathComponent) }
+        let settings = try XCTUnwrap(URL(string: "winshot://settings"))
+        let url = try await NSWorkspace.shared.open([settings], withApplicationAt: bundle, configuration: reuse)
+        XCTAssertEqual(url.processIdentifier, pid)
+        try await waitFor { try titles().contains { $0.hasSuffix("Settings") } }
+        try await Task.sleep(for: .milliseconds(450))
+        let observed = try titles()
+        XCTAssertEqual(observed.filter { $0 == project.lastPathComponent }.count, 1)
+        XCTAssertEqual(observed.filter { $0.hasSuffix("Settings") }.count, 1)
+        let exit = try XCTUnwrap(URL(string: "winshot://exit"))
+        let quitting = try await NSWorkspace.shared.open([exit], withApplicationAt: bundle, configuration: reuse)
+        XCTAssertEqual(quitting.processIdentifier, pid)
+        try await waitFor { running.isTerminated }
+    }
+
+    @MainActor
+    func testScreenColorPreviewAtTwoXMatchesCenterAndNeighborPixels() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 360)
+        let context = try XCTUnwrap(Images.context(800, 720))
+        let background = ScreenColor(red: 25, green: 26, blue: 35)
+        let center = ScreenColor(red: 242, green: 45, blue: 71)
+        let left = ScreenColor(red: 31, green: 211, blue: 96)
+        let above = ScreenColor(red: 44, green: 103, blue: 231)
+        for (rect, color) in [(CGRect(x: 0, y: 0, width: 800, height: 720), background),
+                              (CGRect(x: 200, y: 519, width: 1, height: 1), center),
+                              (CGRect(x: 199, y: 519, width: 1, height: 1), left),
+                              (CGRect(x: 200, y: 520, width: 1, height: 1), above)] {
+            context.setFillColor(color.appKit.cgColor)
+            context.fill(rect)
+        }
+        let screen = try XCTUnwrap(NSScreen.main)
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try XCTUnwrap(context.makeImage()))
+        var selection: ScreenColor?
+        let picker = SelectorView(frame: frame, display: display, color: true,
+                                  measure: false, windows: [], windowOnly: false) {
+            if case .color(let color) = $0 { selection = color }
+        }
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = picker
+        let point = picker.convert(CGPoint(x: 100.25, y: 100.25), to: nil)
+        picker.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 0, pressure: 0)))
+        func pixels() throws -> CGImage {
+            let image = try XCTUnwrap(Images.decode(VisualProof.bitmap(picker)))
+            XCTAssertEqual([image.width, image.height], [800, 720])
+            return image
+        }
+        func check(_ image: CGImage, atX x: Int, y: Int, color: ScreenColor,
+                   file: StaticString = #filePath, line: UInt = #line) throws {
+            let actual = try XCTUnwrap(ScreenColor.sample(image, x: x, y: y), file: file, line: line)
+            XCTAssertEqual(actual, color, file: file, line: line)
+        }
+        let loupe = try pixels()
+        try check(loupe, atX: 368, y: 424, color: center)
+        try check(loupe, atX: 352, y: 424, color: left)
+        try check(loupe, atX: 368, y: 408, color: above)
+        try press("\r", flags: [], on: picker, code: 36)
+        XCTAssertEqual(selection, center)
+
+        try press("\t", flags: [], on: picker, code: 48)
+        let crosshair = try pixels()
+        let stroke = try XCTUnwrap(ScreenColor.sample(crosshair, x: 80, y: 201))
+        XCTAssertGreaterThan(stroke.red, 130)
+        try check(crosshair, atX: 200, y: 200, color: center)
+        try check(crosshair, atX: 199, y: 200, color: left)
+        try check(crosshair, atX: 268, y: 265, color: center)
+
+        try press("\t", flags: [], on: picker, code: 48)
+        let swatch = try pixels()
+        try check(swatch, atX: 80, y: 201, color: background)
+        try check(swatch, atX: 200, y: 200, color: center)
+        try check(swatch, atX: 200, y: 199, color: above)
+        try check(swatch, atX: 268, y: 265, color: center)
+        try press("\t", flags: [.shift], on: picker, code: 48)
+        try check(pixels(), atX: 268, y: 265, color: center)
+        try press("\r", flags: [], on: picker, code: 36)
+        XCTAssertEqual(selection, center)
+    }
+
     @MainActor
     func testQuickAccessRightClickOnAllSurfacesUsesInboardMenu() throws {
         _ = NSApplication.shared
@@ -15,7 +146,7 @@ final class MacParityUITests: XCTestCase {
         XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, [
             "Open Annotate tool", "Pin to the screen", "Extract text", "Add background", "|",
             "Rotate left", "Rotate right", "Flip horizontal", "Flip vertical", "Resize…", "|",
-            "Print…", "Save", "Save as…", "|", "Open with…", "Show in Finder", "Move to Trash",
+            "Print…", "Save", "Save as…", "|", "Open", "Open with…", "Show in Finder", "Move to Trash",
             "|", "Share…", "|", "Save all…", "Close all", "Temporarily hide", "Close"
         ])
         XCTAssertEqual(menu.items.filter { $0.image != nil }.map(\.title),

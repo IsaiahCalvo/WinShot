@@ -2844,7 +2844,15 @@ extension ContractParityTests {
 
         var actions: [Command] = []
         let afterKeys = StartupContext(enabled: true)
-        afterKeys.startHotkeys(settingsDirectory: store.directory) { actions.append($0) }
+        let pinApp = WinShotApp(startup: afterKeys, store: store)
+        let pinBaseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        pinApp.deliver(try solid(40), actions: [.pin])
+        let pin = try XCTUnwrap(newVisibleWindows(since: pinBaseline).first { $0.title == "Pinned Capture" })
+        defer { pin.close() }
+        afterKeys.startHotkeys(settingsDirectory: store.directory) { [weak pinApp] command in
+            actions.append(command)
+            if command == .togglePins || command == .closePins { pinApp?.runCommand(command.rawValue) }
+        }
         let reload = store.load("settings.json", fallback: Settings())
         XCTAssertEqual(afterKeys.install(reload.shortcuts), [])
         XCTAssertEqual(afterKeys.registeredHotkeyCount, commands.count)
@@ -2883,6 +2891,17 @@ extension ContractParityTests {
             XCTAssertNotEqual(button.title, "Unbound")
             try await post(key)
             XCTAssertEqual(actions.last, command)
+            await pinApp.commandTask?.value
+            if command == .togglePins {
+                XCTAssertFalse(pin.isVisible)
+                XCTAssertNotNil(pin.contentView)
+                pinApp.runCommand(Command.togglePins.rawValue)
+                await pinApp.commandTask?.value
+                XCTAssertTrue(pin.isVisible)
+            } else if command == .closePins {
+                XCTAssertFalse(pin.isVisible)
+                XCTAssertNil(pin.contentView)
+            }
             let label = try XCTUnwrap(button.accessibilityLabel())
             let clear = try XCTUnwrap(views(reopenedRoot, NSButton.self).first {
                 $0.accessibilityLabel() == label.replacingOccurrences(of: "Change ", with: "Clear ")
@@ -3621,6 +3640,142 @@ extension ContractParityTests {
     }
 
     @MainActor
+    private func withCursorCaptureFixture(
+        _ run: (SCContentFilter, CGRect, CGRect) async throws -> Void
+    ) async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_CURSOR"] == "1",
+                          "Depends on the runner's own unlocked console and moves its pointer over a fixture.")
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        try XCTSkipUnless(session?[kCGSessionOnConsoleKey as String] as? Bool == true &&
+                          session?["CGSSessionScreenIsLocked"] as? Bool != true,
+                          "The runner does not own the unlocked console.")
+        XCTAssertTrue(CGPreflightScreenCaptureAccess())
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let panel = NSPanel(contentRect: CGRect(x: screen.frame.midX - 150, y: screen.frame.midY - 110,
+                                               width: 300, height: 220),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.hasShadow = false
+        panel.backgroundColor = NSColor(srgbRed: 0.35, green: 0.4, blue: 0.45, alpha: 1)
+        let marker = NSView(frame: CGRect(x: 4, y: 4, width: 12, height: 12))
+        marker.wantsLayer = true
+        panel.contentView?.addSubview(marker)
+        panel.orderFrontRegardless()
+        let originalPointer = try XCTUnwrap(CGEvent(source: nil)).location
+        let animation = Task { @MainActor in
+            var light = false
+            while !Task.isCancelled {
+                marker.layer?.backgroundColor = (light ? NSColor.white : NSColor.black).cgColor
+                light.toggle()
+                try? await Task.sleep(for: .milliseconds(65))
+            }
+        }
+        defer {
+            animation.cancel()
+            CGWarpMouseCursorPosition(originalPointer)
+            panel.close()
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        let content = try await ScreenCapture.shareable()
+        let display = try XCTUnwrap(content.displays.first { $0.displayID == CGMainDisplayID() })
+        let window = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(panel.windowNumber) })
+        let filter = SCContentFilter(display: display, including: [window])
+        let rect = window.frame.insetBy(dx: 60, dy: 50)
+        try await run(filter, rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY), rect)
+    }
+
+    @MainActor
+    func testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels() async throws {
+        let store = LocalStore(directory: try scratch())
+        try await withCursorCaptureFixture { filter, rect, desktopRect in
+            try roundTripToggle("Include the pointer in screenshots", enabled: false, tab: "Screenshots", store: store)
+            let off = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let background = try await off.screenshot(filter, rect: rect)
+            try roundTripToggle("Include the pointer in screenshots", enabled: true, tab: "Screenshots", store: store)
+            let on = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let scale = CGFloat(filter.pointPixelScale)
+            let pointer = CGPoint(x: 50, y: 36)
+            XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: desktopRect.minX + pointer.x,
+                                                          y: desktopRect.minY + pointer.y)), .success)
+            try await Task.sleep(for: .milliseconds(160))
+            try assertPixels(try await off.screenshot(filter, rect: rect), background)
+            let withPointer = try await on.screenshot(filter, rect: rect)
+            var changed = [CGPoint]()
+            for y in 0..<background.height {
+                for x in 0..<background.width where hex(withPointer, x, y) != hex(background, x, y) {
+                    changed.append(CGPoint(x: x, y: y))
+                }
+            }
+            XCTAssertGreaterThan(changed.count, 20)
+            let firstX = try XCTUnwrap(changed.map(\.x).min())
+            let firstY = try XCTUnwrap(changed.map(\.y).min())
+            XCTAssertEqual(firstX, pointer.x * scale, accuracy: 5 * scale)
+            XCTAssertEqual(firstY, pointer.y * scale, accuracy: 5 * scale)
+            XCTAssertGreaterThan(try XCTUnwrap(changed.map(\.x).max()), (pointer.x + 4) * scale)
+            XCTAssertGreaterThan(try XCTUnwrap(changed.map(\.y).max()), (pointer.y + 4) * scale)
+            let clipping = CGRect(x: 0, y: 0, width: (pointer.x + 5) * scale, height: (pointer.y + 5) * scale)
+            let region = CaptureRegion(displayID: CGMainDisplayID(), pixels: clipping)
+            let screen = try XCTUnwrap(NSScreen.main)
+            let cropped = try region.repeated(in: FrozenDisplay(screen: screen, id: region.displayID, image: withPointer))
+            XCTAssertEqual(CGSize(width: cropped.width, height: cropped.height), clipping.size)
+            try assertPixels(cropped, XCTUnwrap(withPointer.cropping(to: clipping)))
+            let surviving = try XCTUnwrap(changed.first { clipping.contains($0) })
+            XCTAssertNotEqual(hex(cropped, Int(surviving.x), Int(surviving.y)),
+                              hex(background, Int(surviving.x), Int(surviving.y)))
+        }
+    }
+
+    @MainActor
+    func testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels() async throws {
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.showRecordingControls = false
+        settings.recordingAfter = []
+        try store.write(settings, as: "settings.json")
+        try await withCursorCaptureFixture { filter, rect, desktopRect in
+            let pointer = CGPoint(x: 50, y: 36)
+            XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: desktopRect.minX + pointer.x,
+                                                          y: desktopRect.minY + pointer.y)), .success)
+            try await Task.sleep(for: .milliseconds(160))
+            @MainActor func record(cursor: Bool) async throws -> CGImage {
+                try roundTripToggle("Show cursor", enabled: cursor, tab: "Recording", store: store)
+                let options = store.load("settings.json", fallback: Settings()).recording ?? .standard
+                XCTAssertEqual(options.cursor, cursor)
+                let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+                try await app.startRecord(filter: filter, rect: rect, options: options, gif: false)
+                try await Task.sleep(for: .milliseconds(550))
+                try await app.endRecord(discard: false, gif: false)
+                let directory = store.directory.appendingPathComponent("Recordings")
+                let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                XCTAssertEqual(files.count, 1)
+                let file = try XCTUnwrap(files.first)
+                defer { try? FileManager.default.removeItem(at: file) }
+                return try await AVAssetImageGenerator(asset: AVURLAsset(url: file)).image(at: .zero).image
+            }
+            let without = try await record(cursor: false)
+            let with = try await record(cursor: true)
+            XCTAssertEqual([without.width, without.height], [with.width, with.height])
+            let scaleX = CGFloat(with.width) / rect.width
+            let scaleY = CGFloat(with.height) / rect.height
+            let x = Int(pointer.x * scaleX), y = Int(pointer.y * scaleY)
+            var changed = 0
+            for row in (y - 4)..<(y + Int(24 * scaleY)) {
+                for column in (x - 4)..<(x + Int(24 * scaleX)) {
+                    let first = try XCTUnwrap(ScreenColor.sample(without, x: column, y: row))
+                    let second = try XCTUnwrap(ScreenColor.sample(with, x: column, y: row))
+                    if abs(Int(first.red) - Int(second.red)) > 30 { changed += 1 }
+                }
+            }
+            XCTAssertGreaterThan(changed, 20, "The completed recording must show the pointer near its hotspot.")
+            XCTAssertEqual(hex(without, 8, 8), hex(with, 8, 8))
+        }
+    }
+
+    @MainActor
     func testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1")
         _ = NSApplication.shared
@@ -4063,6 +4218,43 @@ extension ContractParityTests {
         XCTAssertLessThanOrEqual(frame.width, info.imageablePageBounds.width)
         XCTAssertLessThanOrEqual(frame.height, info.imageablePageBounds.height)
         XCTAssertEqual(frame.width / frame.height, 4, accuracy: 0.05)
+    }
+
+    @MainActor
+    func testQuickAccessPrintOpensNativePanelWithTheSelectedCapture() throws {
+        _ = NSApplication.shared
+        let image = try solid(154, width: 800, height: 200)
+        let card = QuickAccess()
+        defer { card.dismiss() }
+        card.show(image, preferences: QuickAccessPreferences(timeout: 0), present: false,
+                  copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        let root = try XCTUnwrap(card.panel?.contentView)
+        let source = try XCTUnwrap(views(root, PromiseThumbnail.self).first?.source)
+        try assertPixels(source, image)
+        let operation = CaptureFileActions.printOperation(source, info: .shared)
+        let frame = try XCTUnwrap(operation.view?.frame)
+        let area = operation.printInfo.imageablePageBounds
+        XCTAssertGreaterThan(frame.height, 0)
+        XCTAssertLessThanOrEqual(frame.width, area.width)
+        XCTAssertLessThanOrEqual(frame.height, area.height)
+        XCTAssertEqual(frame.width / frame.height, 4, accuracy: 0.05)
+        var sawPrintPanel = false
+        let cancel = Timer(timeInterval: 0.1, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let panel = NSApp.modalWindow, panel.isVisible, panel.title == "Print" else { return }
+                sawPrintPanel = true
+                NSApp.stopModal(withCode: .cancel)
+                timer.invalidate()
+            }
+        }
+        let timeout = Timer(timeInterval: 5, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.stopModal(withCode: .cancel) }
+        }
+        RunLoop.current.add(cancel, forMode: .modalPanel)
+        RunLoop.current.add(timeout, forMode: .modalPanel)
+        defer { cancel.invalidate(); timeout.invalidate() }
+        try invoke("Print…", in: root.menu)
+        XCTAssertTrue(sawPrintPanel)
     }
 
     @MainActor
@@ -4558,6 +4750,69 @@ extension ContractParityTests {
         await app.commandTask?.value
         XCTAssertFalse(pin.isVisible)
         XCTAssertNil(pin.contentView)
+    }
+
+    @MainActor
+    func testPinCreationUsesCardEditorLastCaptureAndFilePixels() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.quickAccess = QuickAccessPreferences(timeout: 0)
+        try store.write(settings, as: "settings.json")
+        let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+        let ordinary = NSWindow(contentRect: CGRect(x: 180, y: 180, width: 500, height: 400),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+        ordinary.isReleasedWhenClosed = false
+        ordinary.orderFrontRegardless()
+        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        defer {
+            newVisibleWindows(since: baseline).forEach { $0.close() }
+            ordinary.close()
+        }
+        var seen = baseline
+        func checkPin(_ expected: CGImage) throws {
+            let panel = try XCTUnwrap(newVisibleWindows(since: seen).first { $0.title == "Pinned Capture" })
+            seen.insert(ObjectIdentifier(panel))
+            XCTAssertEqual(panel.level, .floating)
+            XCTAssertGreaterThan(panel.level.rawValue, ordinary.level.rawValue)
+            let surface = try XCTUnwrap(panel.contentView)
+            let preview = try XCTUnwrap(views(surface, NSImageView.self).first?.image)
+            try assertPixels(XCTUnwrap(preview.cgImage(forProposedRect: nil, context: nil, hints: nil)), expected)
+        }
+
+        let capture = try solid(92)
+        app.deliver(capture, actions: [.thumbnail])
+        let card = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "Quick Access" })
+        try press("Pin", in: XCTUnwrap(card.contentView))
+        try checkPin(capture)
+
+        let second = try solid(160)
+        app.deliver(second, actions: [.edit])
+        let editor = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0 is AnnotationEditor.EditorWindow })
+        let root = try XCTUnwrap(editor.contentView)
+        let canvas = try XCTUnwrap(views(root, EditorCanvas.self).first)
+        canvas.currentTool = .ellipse
+        try drag(canvas, CGPoint(x: 20, y: 20), CGPoint(x: 80, y: 68))
+        XCTAssertEqual(canvas.project.marks.count, 1)
+        let expected = try Renderer.flattened(canvas.project)
+        for _ in 0..<30 where !views(root, ChromeButton.self).contains(where: { $0.title == "Pin to screen" }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try press("Pin to screen", in: root)
+        try checkPin(expected)
+
+        app.runCommand(Command.pin.rawValue)
+        await app.commandTask?.value
+        try checkPin(second)
+
+        let file = try pattern(width: 120, height: 70)
+        let url = store.directory.appendingPathComponent("Pin Fixture.png")
+        try Images.png(file).write(to: url)
+        try app.pinFile(url)
+        try checkPin(file)
+        XCTAssertThrowsError(try app.pinFile(store.directory.appendingPathComponent("missing.png")))
+        XCTAssertFalse(newVisibleWindows(since: seen).contains { $0.title == "Pinned Capture" })
     }
 }
 
@@ -5091,7 +5346,10 @@ extension ContractParityTests {
         let recent = store.load("settings.json", fallback: Settings()).recentColors
         XCTAssertEqual(recent, [sample] + colors[2...].reversed().filter { $0 != sample })
         XCTAssertEqual(views(panel, ChromeButton.self).filter { $0.title.hasPrefix("Recent color ") }.count, 8)
-        let beforePicker = Set(NSApp.windows.map(ObjectIdentifier.init))
+        // Keep the old windows alive so a new selector cannot reuse their addresses.
+        let existingWindows = NSApp.windows
+        defer { withExtendedLifetime(existingWindows) {} }
+        let beforePicker = Set(existingWindows.map(ObjectIdentifier.init))
         let screen = try XCTUnwrap(NSScreen.main)
         let frame = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try solid())
         let overlay = FrozenOverlay()
@@ -5332,7 +5590,9 @@ extension ContractParityTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let existingWindows = NSApp.windows
+        defer { withExtendedLifetime(existingWindows) {} }
+        let before = Set(existingWindows.map(ObjectIdentifier.init))
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         app.runCommand("history")
         await app.commandTask?.value
@@ -5346,6 +5606,9 @@ extension ContractParityTests {
         try invoke("Copy capture", in: screenshot.view.menu)
         try assertPixels(XCTUnwrap(Images.clipboard(from: board)), image)
         try invoke("Edit in WinShot", in: screenshot.view.menu)
+        for _ in 0..<25 where !newVisibleWindows(since: before).contains(where: { $0 is AnnotationEditor.EditorWindow }) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(newVisibleWindows(since: before).contains { $0 is AnnotationEditor.EditorWindow })
         try invoke("Pin to the screen", in: screenshot.view.menu)
         XCTAssertTrue(newVisibleWindows(since: before).contains { $0.level == .floating && $0 !== preview })

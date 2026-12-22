@@ -79,6 +79,12 @@ enum CaptureFileActions {
         }
     }
 
+    static func openInDefaultApplication(_ url: URL) {
+        if !NSWorkspace.shared.open(url) {
+            NSApp.presentError(WinShotError.message("Could not open \(url.lastPathComponent) in its default application."))
+        }
+    }
+
     static func addOpenActions(for url: URL, to menu: NSMenu) {
         func available(_ action: @escaping () -> Void) -> () -> Void {
             {
@@ -90,7 +96,7 @@ enum CaptureFileActions {
             }
         }
         menu.addItem(PropertyMenuItem(title: "Open", run: available {
-            NSWorkspace.shared.open(url)
+            openInDefaultApplication(url)
         }))
         let apps = NSMenu()
         for app in NSWorkspace.shared.urlsForApplications(toOpen: url) {

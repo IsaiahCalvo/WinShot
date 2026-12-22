@@ -152,6 +152,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let imageView = PromiseThumbnail(image: image, displaySize: rect.size, mediaURL: mediaURL)
         imageView.onImageChanged = { image in
             backing.clearTemporaryFile()
+            backing.savedURL = nil
             if backing.file != nil {
                 backing.file = try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))
             }
@@ -260,15 +261,16 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                         url = folder.appendingPathComponent("WinShot Capture.png")
-                        try Images.png(image).write(to: url, options: .atomic)
                         backing.temporaryURL = url
+                        do { try Images.png(image).write(to: url, options: .atomic) }
+                        catch { backing.clearTemporaryFile(); throw error }
                     } else { throw CocoaError(.fileNoSuchFile) }
                     action(url)
                 } catch { NSApp.presentError(error) }
             }
         }
         if mediaURL != nil {
-            row("Open", run: fileAction { NSWorkspace.shared.open($0) })
+            row("Open", run: fileAction(CaptureFileActions.openInDefaultApplication))
             if media != nil { row("Edit video", "e", run: editImage) }
             menu.addItem(.separator())
             row("Save a copy…", "s", run: saveAsImage)
@@ -296,6 +298,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             row("Save as…", run: saveAsImage)
         }
         menu.addItem(.separator())
+        if mediaURL == nil { row("Open", run: fileAction(CaptureFileActions.openInDefaultApplication)) }
         row("Open with…", run: fileAction { CaptureFileActions.chooseApplication(for: $0) })
         row("Show in Finder", run: fileAction { NSWorkspace.shared.activateFileViewerSelecting([$0]) })
         row("Move to Trash") { [weak self, weak panel] in

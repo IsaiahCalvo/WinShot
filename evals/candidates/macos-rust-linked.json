@@ -219,6 +219,26 @@
     }
   },
   "features": {
+    "CLR-002": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testScreenColorPreviewAtTwoXMatchesCenterAndNeighborPixels. The native overlay renders exact center and adjacent fixture pixels in the loupe, crosshair and swatch views at 2×. The test cycles the views with Tab and Shift-Tab and confirms the selected pixel."
+    },
+    "OS-004": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. LaunchServices reused the same isolated bundled process on the second launch, WinShot document open, Settings URL and Exit URL. Accessibility observed one editor window and one Settings window on that PID. The Exit URL terminated that process."
+    },
+    "PIN-001": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testPinCreationUsesCardEditorLastCaptureAndFilePixels. AppKit Quick Access and editor actions, the pin-last command, and the file picker’s selected-file handler create actual floating panels. The test compares the pixels in each and checks its level against a normal window."
+    },
+    "QAC-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 13), apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessPrintOpensNativePanelWithTheSelectedCapture. The Quick Access Print menu opened an AppKit print panel. The operation view fit the native imageable bounds, kept the fixture aspect ratio, and used the selected image. The test cancelled the panel."
+    },
     "CAP-022": {
       "eval_type": "deterministic-fixture",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMixedDPILocalMappingAndNegativeDesktopOrigin (Round 6, Apple M3)",
@@ -1579,5 +1599,97 @@
       "logical_bytes": 76937596,
       "allocated_bytes": 77340672
     }
+  },
+  "round13_m4_conformance": {
+    "base_commit": "519605c7d101d20a0b3f165230632aac9287133d",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "hardware": "Apple M4, Mac16,10, arm64",
+    "os_build": "25D125",
+    "old_pass_count": 249,
+    "new_pass_count": 253,
+    "required": 380,
+    "promoted": [
+      "CLR-002",
+      "OS-004",
+      "PIN-001",
+      "QAC-010"
+    ],
+    "verification": {
+      "test_build": "Round 13 checkout based on 519605c7. macOS 26.3, Apple Silicon arm64.",
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "passed": 271,
+        "skipped_by_test": 16,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release": {
+        "passed": 271,
+        "skipped_by_test": 16,
+        "failed": 0,
+        "warnings": 0
+      },
+      "swift_release_live": {
+        "passed": 281,
+        "skipped_by_test": 3,
+        "failed": 1,
+        "warnings": 0,
+        "excluded": [
+          "Global hotkey dispatch requires Isaiah's own unlocked console session.",
+          "Live Retina capture and recording require a display with backing scale greater than 1."
+        ]
+      },
+      "visual_golden_2x": {
+        "passed": 1,
+        "modes": [
+          "loupe",
+          "crosshair",
+          "swatch"
+        ],
+        "visual_proof_png_dimensions": [
+          840,
+          720
+        ],
+        "physical_retina": false
+      },
+      "matched_release_xctest_base": null,
+      "matched_release_xctest_candidate": {
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fast_png_unit_tests_release": {
+        "passed": 6,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0
+      },
+      "discarded_candidate": null,
+      "earlier_live_release_attempt": {
+        "failed": 2,
+        "warnings": 0,
+        "notes": [
+          "A History editor window assertion was intermittent. Keep baseline AppKit windows alive during identity checks and allow the new editor to order onscreen.",
+          "The recorder fixture reported 54.679802 fps on the first live suite and 55.372944 fps on the second against 60 ± 3. An isolated compositor-driven fixture probe reached 56.02837 fps and was reverted. The original cadence assertion and recorder code remain in place."
+        ]
+      }
+    },
+    "limitations": [
+      "The installed computer-use evaluator was blocked before launch. Isaiah (UID 502) was off console while Darius (UID 501) owned it. Accessibility, event posting and Screen Recording preflights returned true. Strict ad hoc signing verified, but no valid certificate signing identity was available.",
+      "The live screenshot and recording cursor tests require the runner's own unlocked console. Pin shortcut registration and event delivery remain unverified on the console. The scored preview used an offscreen 2× render. Both attached physical display modes were 1×.",
+      "The standard Release suite passed. The live release suite missed the recording-rate assertion in testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4.",
+      "The 65-case signed computer-use report and all previous M3 observations stay as checked in."
+    ]
   }
 }
