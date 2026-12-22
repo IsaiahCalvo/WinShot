@@ -184,6 +184,9 @@ class ChromeButton: NSButton {
     private let run: () -> Void
     private let size: CGSize
     private var hover = false
+    private var hoverAmount: CGFloat = 0
+    private var pressAmount: CGFloat = 0
+    private lazy var fillMotion = WinShotMotion.Tween()
     private var tracking: NSTrackingArea?
     var glyph: String? { didSet { needsDisplay = true } }
     var glyphSize: CGFloat = 16
@@ -194,6 +197,7 @@ class ChromeButton: NSButton {
     var checkbox = false
     var textLeft = false
     var trailingHint: String?
+    var displayTitle: String? { didSet { needsDisplay = true } }
     var selectedFace = ShippedChrome.color(0xFF3A3A40)
     var selectedEdge = ShippedChrome.color(0xFF85858F)
     var face = NSColor.clear { didSet { needsDisplay = true } }
@@ -234,8 +238,25 @@ class ChromeButton: NSButton {
         addTrackingArea(area)
         tracking = area
     }
-    override func mouseEntered(with event: NSEvent) { hover = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hover = false; needsDisplay = true }
+    override func mouseEntered(with event: NSEvent) { hover = true; animateFill(pressed: isHighlighted) }
+    override func mouseExited(with event: NSEvent) { hover = false; animateFill(pressed: isHighlighted) }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        animateFill(pressed: flag)
+    }
+
+    private func animateFill(pressed: Bool) {
+        let hoverFrom = hoverAmount
+        let pressFrom = pressAmount
+        let hoverTo: CGFloat = hover && !pressed ? 1 : 0
+        let pressTo: CGFloat = pressed ? 1 : 0
+        fillMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.hoverAmount = WinShotMotion.mix(hoverFrom, hoverTo, t)
+            self?.pressAmount = WinShotMotion.mix(pressFrom, pressTo, t)
+            self?.needsDisplay = true
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         needsDisplay = true
@@ -252,8 +273,12 @@ class ChromeButton: NSButton {
         let background = selected ? selectedFace : (state == .on ? onFace ?? face : face)
         background.setFill()
         shape.fill()
-        if isEnabled, isHighlighted || hover {
-            (isHighlighted ? pressFace : hoverFace).setFill()
+        if isEnabled, hoverAmount > 0 {
+            hoverFace.withAlphaComponent(hoverFace.alphaComponent * hoverAmount).setFill()
+            shape.fill()
+        }
+        if isEnabled, pressAmount > 0 {
+            pressFace.withAlphaComponent(pressFace.alphaComponent * pressAmount).setFill()
             shape.fill()
         }
         (selected ? selectedEdge : edge).setStroke()
@@ -269,7 +294,7 @@ class ChromeButton: NSButton {
                 NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                     .withSymbolConfiguration(.init(pointSize: glyphSize, weight: .regular).applying(.init(paletteColors: [color])))
             }
-        let text = glyphOnly ? "" : title
+        let text = glyphOnly ? "" : (displayTitle ?? title)
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? ShippedChrome.font(13), .foregroundColor: color]
         let textSize = (text as NSString).size(withAttributes: attrs)
         let iconSpace = image.map { $0.size.width + (text.isEmpty ? 0 : 6) } ?? 0
@@ -313,6 +338,7 @@ final class ChromeMenuButton: ChromeButton {
     private var choices: [String]
     private let changed: (Int) -> Void
     private(set) var indexOfSelectedItem: Int
+    private(set) var isMenuOpen = false
 
     init(_ title: String, choices: [String], selected: Int = 0, width: CGFloat = 120,
          changed: @escaping (Int) -> Void = { _ in }) {
@@ -339,6 +365,8 @@ final class ChromeMenuButton: ChromeButton {
     }
 
     @objc private func showChoices() {
+        isMenuOpen = true
+        defer { isMenuOpen = false }
         let menu = NSMenu()
         for (index, label) in choices.enumerated() {
             let item = PropertyMenuItem(title: label) { [weak self] in

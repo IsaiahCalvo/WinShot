@@ -106,7 +106,7 @@ final class MediaTimeline: NSView {
     }
 }
 
-final class MediaStudioWindow: NSWindow {
+final class MediaStudioWindow: MotionWindow {
     var shortcut: ((NSEvent) -> Bool)?
 
     override func keyDown(with event: NSEvent) {

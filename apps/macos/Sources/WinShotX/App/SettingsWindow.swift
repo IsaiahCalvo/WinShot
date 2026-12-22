@@ -12,6 +12,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private let tabs = NSTabView(frame: .zero)
     private var monitor: Any?
     private var navigation: [ChromeButton] = []
+    private weak var navigationBar: NSStackView?
+    private let tabPill = CALayer()
+    private let tabMotion = WinShotMotion.Tween()
     private var commitFields: [String: () -> Void] = [:]
     private var restoreButton: ChromeButton?
     private var updateCheck: (() -> Void)?
@@ -19,7 +22,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
         value = settings
         self.update = update
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 740),
+        let window = MotionWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 740),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.delegate = self
@@ -653,7 +656,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             chip.focusRingType = .default
             chip.glyphSize = 17
             chip.font = ShippedChrome.font(11, weight: .semibold)
-            chip.selectedFace = ShippedChrome.color(0xFF25384F)
+            chip.selectedFace = .clear
             chip.radius = 9
             chip.selectedEdge = .clear
             return chip
@@ -661,6 +664,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         navigation.first?.selected = true
         let bar = NSStackView(views: navigation)
         bar.spacing = 3
+        bar.wantsLayer = true
+        tabPill.backgroundColor = ShippedChrome.color(0xFF25384F).cgColor
+        tabPill.cornerRadius = 9
+        bar.layer?.insertSublayer(tabPill, at: 0)
+        navigationBar = bar
         let separator = ShippedChrome.surface(ShippedChrome.line)
         let bottomRule = ShippedChrome.surface(ShippedChrome.line)
         let restore = ChromeButton("Restore defaults", width: 120) { [weak self] in self?.restoreDefaults() }
@@ -699,6 +707,22 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let background = windowMaterial(content: root)
         background.frame = root.frame
         window.contentView = background
+        moveTabPill(to: 0, animated: false)
+    }
+
+    private func moveTabPill(to index: Int, animated: Bool) {
+        guard let bar = navigationBar, navigation.indices.contains(index) else { return }
+        bar.superview?.layoutSubtreeIfNeeded()
+        let target = bar.convert(navigation[index].bounds, from: navigation[index])
+        let from = tabPill.frame
+        let scale = window?.backingScaleFactor ?? 1
+        tabMotion.run(animated ? WinShotMotion.quick : 0, on: window?.screen,
+                      ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            self?.tabPill.frame = WinShotMotion.rect(from, target, t, scale: scale)
+            CATransaction.commit()
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -752,6 +776,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         apply()
         tabs.selectTabViewItem(at: index)
         for (offset, button) in navigation.enumerated() { button.selected = offset == index }
+        moveTabPill(to: index, animated: window?.isVisible == true)
         restoreButton?.isEnabled = selectedPage != "Advanced" && selectedPage != "About"
     }
 
@@ -842,6 +867,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         configure(window, settings: value, conflicts: conflicts)
         tabs.selectTabViewItem(at: index)
         for (offset, button) in navigation.enumerated() { button.selected = offset == index }
+        moveTabPill(to: index, animated: false)
         restoreButton?.isEnabled = selectedPage != "Advanced" && selectedPage != "About"
     }
 
@@ -917,9 +943,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
 
 private final class ToggleButton: ChromeButton {
     private let changed: (Bool) -> Void
+    private let thumbMotion = WinShotMotion.Tween()
+    private var thumb: CGFloat
 
     init(_ title: String, isOn: Bool, changed: @escaping (Bool) -> Void) {
         self.changed = changed
+        thumb = isOn ? 1 : 0
         let font = ShippedChrome.font(12)
         let width = title.isEmpty ? 36 : ceil((title as NSString).size(withAttributes: [.font: font]).width) + 58
         super.init(title, width: width, height: 23, run: {})
@@ -938,15 +967,22 @@ private final class ToggleButton: ChromeButton {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let track = CGRect(x: bounds.maxX - 36, y: bounds.midY - 10, width: 36, height: 20)
-        let enabled = state == .on
-        (enabled ? ShippedChrome.accent : ShippedChrome.field).setFill()
+        (ShippedChrome.field.blended(withFraction: thumb, of: ShippedChrome.accent) ?? ShippedChrome.field).setFill()
         NSBezierPath(roundedRect: track, xRadius: 10, yRadius: 10).fill()
         NSColor.white.setFill()
-        NSBezierPath(ovalIn: CGRect(x: enabled ? track.maxX - 18 : track.minX + 2, y: track.minY + 2,
+        NSBezierPath(ovalIn: CGRect(x: track.minX + 2 + 16 * thumb, y: track.minY + 2,
                                    width: 16, height: 16)).fill()
     }
 
-    @objc private func changeToggle() { needsDisplay = true; changed(state == .on) }
+    @objc private func changeToggle() {
+        let on = state == .on
+        let from = thumb
+        thumbMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.thumb = WinShotMotion.mix(from, on ? 1 : 0, t)
+            self?.needsDisplay = true
+        }
+        changed(on)
+    }
 }
 
 private final class SettingsPage: NSScrollView {

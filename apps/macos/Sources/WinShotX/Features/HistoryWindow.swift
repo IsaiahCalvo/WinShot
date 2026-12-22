@@ -46,7 +46,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         list = store.load("history-list.json", fallback: false)
         self.open = open
         self.pin = pin
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
+        let window = MotionWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.delegate = self

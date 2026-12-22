@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 
 struct RecordingTimer {
     private var started: ContinuousClock.Instant?
@@ -25,9 +26,10 @@ struct RecordingTimer {
 final class RecordingDimming {
     private var panels: [NSPanel] = []
     private var observer: NSObjectProtocol?
+    private let dimMotion = WinShotMotion.Tween()
 
     func show(outside area: CGRect) {
-        close()
+        close(immediate: true)
         for screen in NSScreen.screens {
             let bounds = screen.frame
             let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
@@ -49,18 +51,65 @@ final class RecordingDimming {
             view.layer?.addSublayer(shade)
             panel.installSurface(view)
             panels.append(panel)
+            panel.alphaValue = WinShotMotion.enabled ? 0 : 1
             panel.orderFrontRegardless()
+        }
+        dimMotion.run(WinShotMotion.quick, ease: WinShotMotion.easeOutCubic) { [weak self] amount in
+            self?.panels.forEach { $0.alphaValue = amount }
         }
         observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                            object: NSApp, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+            MainActor.assumeIsolated { self?.close(immediate: true) }
         }
     }
 
-    func close() {
+    func close(immediate: Bool = false) {
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
-        panels.forEach { $0.dismissSurface() }
-        panels.removeAll()
+        guard !panels.isEmpty else { return }
+        let from = panels[0].alphaValue
+        dimMotion.run(immediate ? 0 : WinShotMotion.quick, ease: WinShotMotion.easeInCubic) { [self] t in
+            panels.forEach { $0.alphaValue = from * (1 - t) }
+        } done: { [self] in
+            panels.forEach { $0.dismissSurface() }
+            panels.removeAll()
+        }
+    }
+}
+
+enum RecordingOverlayMotion {
+    static let ringLife = 0.450
+    static let keyRamp = 0.140
+    static let keyHold = 1.500
+    static let keyFade = 0.350
+
+    static func ring(at elapsed: Double) -> (diameter: CGFloat, opacity: CGFloat) {
+        let t = min(1, max(0, elapsed / ringLife))
+        let eased = 1 - (1 - t) * (1 - t)
+        return (44 * (0.25 + 0.75 * eased), (242 / 255) * (1 - t))
+    }
+
+    static func keyOpacity(at elapsed: Double, animated: Bool) -> CGFloat {
+        guard elapsed >= 0 else { return 0 }
+        if elapsed > keyHold { return max(0, 1 - (elapsed - keyHold) / keyFade) }
+        guard animated, elapsed < keyRamp else { return 1 }
+        let remaining = 1 - elapsed / keyRamp
+        return 1 - remaining * remaining * remaining
+    }
+
+    static func clickFrame(at elapsed: Double, center: CGPoint, scale: CGFloat) -> CIImage? {
+        let sample = ring(at: elapsed)
+        guard elapsed >= 0, sample.opacity > 0 else { return nil }
+        let side = Int(ceil((44 + 8) * scale))
+        guard let context = Images.context(side, side) else { return nil }
+        let diameter = sample.diameter * scale
+        let inset = (CGFloat(side) - diameter) / 2
+        context.setStrokeColor(ShippedChrome.accent.withAlphaComponent(sample.opacity).cgColor)
+        context.setLineWidth(max(3, 3 * scale))
+        context.strokeEllipse(in: CGRect(x: inset, y: inset, width: diameter, height: diameter))
+        return context.makeImage().map {
+            CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: center.x - CGFloat(side) / 2,
+                                                                    y: center.y - CGFloat(side) / 2))
+        }
     }
 }
 

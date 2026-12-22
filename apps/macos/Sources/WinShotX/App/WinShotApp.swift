@@ -32,6 +32,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private var hud: NSPanel?
     private var recordingDimming: RecordingDimming?
     private var notice: NSPanel?
+    private lazy var noticeMotion = WinShotMotion.Tween()
     private var dismissNotice: Task<Void, Never>?
     private var quitPending = false
     private var stoppingRecord = false
@@ -668,7 +669,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         if seconds > 0 { try await countdown(seconds) }
         try Task.checkCancellation()
         let output = try recordingFiles.newTake()
-        let recorder = try ScreenRecorder(filter: filter, rect: rect, options: options, url: output) { [weak self] error in
+        let recorder = try ScreenRecorder(filter: filter, rect: rect, options: options, url: output, screenRegion: screenRegion) { [weak self] error in
             Task { @MainActor in
                 guard let self, !self.stoppingRecord, self.recorder != nil else { return }
                 try? await self.endRecord(discard: false, gif: gif)
@@ -880,6 +881,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         quickAccess?.shutDown()
         pins?.closeAll()
         dismissNotice?.cancel()
+        noticeMotion.cancel()
         notice?.dismissSurface()
         colorPicker?.close()
         recordingDimming?.close()
@@ -889,19 +891,25 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func deliverScreenshot(_ image: CGImage, scale: CGFloat, actions: Set<AfterCapture>,
                            kind: String? = nil, foreground: CaptureForeground = .desktop) throws {
+        playShutter()
         let output = settings.downscaleHiDPI == true ? try CaptureGeometry.downscale(image, scale: scale) : image
         let styled = try (settings.screenshotBackground ?? .none)
             .render(output, color: settings.screenshotBackgroundColor ?? "#0A84FF",
                     shadow: settings.screenshotBackgroundShadow == true)
-        deliver(styled, actions: actions, kind: kind, foreground: foreground)
+        deliver(styled, actions: actions, kind: kind, foreground: foreground, playSound: false)
     }
 
-    func deliver(_ image: CGImage, actions override: Set<AfterCapture>? = nil, kind: String? = nil, foreground: CaptureForeground = .desktop) {
+    private func playShutter() {
+        if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
+    }
+
+    func deliver(_ image: CGImage, actions override: Set<AfterCapture>? = nil, kind: String? = nil,
+                 foreground: CaptureForeground = .desktop, playSound: Bool = true) {
+        if playSound { playShutter() }
         let actions = override ?? settings.after
         let savePNG = actions.contains(.save) && (settings.imageExportFormat ?? .png) == .png
         lastCapture = nil
         var savedURL: URL?
-        if settings.playSounds == true { (settings.shutterSound ?? .default).play() }
         menuNeedsItems = true
         do {
             let png = try FastPNGEncoder.capturePNG(image)
@@ -930,8 +938,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                            guard let self else { return nil }
                            return saveAs ? saveQuickAccessAs(source) : save(source, kind: kind, foreground: foreground)
                        },
-                       editCard: { [weak self] image, apply in self?.showEditor(Project(source: image), applyToCard: apply) },
-                       backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) })
+                       backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) },
+                       editSession: { [weak self] image, apply, finished in
+                           guard let self else { finished(); return }
+                           showEditor(Project(source: image), applyToCard: apply, onClose: finished)
+                       })
         }
         IdleMemory.schedule()
     }
@@ -1102,6 +1113,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             }
         case .inApp:
             dismissNotice?.cancel()
+            noticeMotion.cancel()
             notice?.dismissSurface()
             let label = NSTextField(labelWithString: title)
             label.alignment = .center
@@ -1121,12 +1133,22 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 panel.setFrameOrigin(CGPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 22))
             }
             notice = panel
+            let finalOrigin = panel.frame.origin
+            if WinShotMotion.enabled { panel.setFrameOrigin(CGPoint(x: finalOrigin.x, y: finalOrigin.y - 8)) }
             panel.orderFrontRegardless()
-            dismissNotice = Task { [weak self] in
+            noticeMotion.run(WinShotMotion.enter, on: panel.screen, ease: WinShotMotion.easeOutCubic) { [weak panel] t in
+                panel?.setFrameOrigin(CGPoint(x: finalOrigin.x, y: finalOrigin.y - 8 * (1 - t)))
+            }
+            dismissNotice = Task { [weak self, weak panel] in
                 do { try await Task.sleep(for: .seconds(2)) }
                 catch { return }
-                self?.notice?.dismissSurface()
-                self?.notice = nil
+                guard let self, let panel, notice === panel else { return }
+                noticeMotion.run(WinShotMotion.enter, on: panel.screen, ease: WinShotMotion.easeInCubic) { [weak panel] t in
+                    panel?.setFrameOrigin(CGPoint(x: finalOrigin.x, y: finalOrigin.y - 8 * t))
+                } done: { [weak self, weak panel] in
+                    panel?.dismissSurface()
+                    self?.notice = nil
+                }
             }
         }
     }
@@ -1220,7 +1242,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     @inline(never) private func showEditor(_ project: Project, url: URL? = nil,
-                            profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil) {
+                            profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil,
+                            onClose: (() -> Void)? = nil) {
         var project = project
         if url == nil { project.documentFields["macPaddedCanvas"] = true }
         let window: AnnotationEditor.EditorWindow
@@ -1240,6 +1263,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                       saveFolder: settings.saveFolder, clipboard: pasteboard,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         editor.applyToCard = applyToCard
+        window.onClose = onClose
         editor.captureRegion = { [weak self, weak editor] receive in
             guard let self, let editor, let window = editor.window else { return }
             window.orderOut(nil)

@@ -5,6 +5,7 @@ import AppKit
 final class SelectorSession<Value> {
     private var continuation: CheckedContinuation<Value, Never>?
     private var panels: [NSWindow] = []
+    private let freezeMotion = WinShotMotion.Tween()
     private var monitors: [Any] = []
     private var timeout: Task<Void, Never>?
     private var activationCheck: Task<Void, Never>?
@@ -51,6 +52,13 @@ final class SelectorSession<Value> {
         }
     }
 
+    func fadeIn(_ windows: [NSWindow], screen: NSScreen?) {
+        windows.forEach { $0.displayIfNeeded() }
+        freezeMotion.run(WinShotMotion.selectorFreezeFade, on: screen, ease: WinShotMotion.easeInOutSine) { amount in
+            windows.forEach { $0.alphaValue = amount }
+        }
+    }
+
     private func installMonitors(keepOnFocusLoss: Bool) {
         if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return event }
@@ -82,6 +90,7 @@ final class SelectorSession<Value> {
     func finish(_ value: Value) {
         guard let continuation else { return }
         self.continuation = nil
+        freezeMotion.cancel()
         timeout?.cancel()
         timeout = nil
         activationCheck?.cancel()
