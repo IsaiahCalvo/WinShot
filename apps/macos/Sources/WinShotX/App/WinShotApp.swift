@@ -240,6 +240,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     func run(_ request: CommandRequest) {
+        guard !quitPending else { return }
         if request.command == .exit { NSApp.terminate(nil); return }
         if recorder != nil && [.record, .recordDisplay, .gif].contains(request.command) {
             finishRecord(discard: false, gif: recordingGIF)
@@ -356,7 +357,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         try await CapturePermissions.ScreenAccess.perform(
             preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
             capture: { try await captureScreen(request, actions: actions, delay: delay, receiveImage: receiveImage) },
-            recover: { Task { CapturePermissions.showScreenRecovery() } }
+            recover: { Task { CapturePermissions.showScreenRecovery(forTextCapture: command == .ocr) } }
         )
     }
 
@@ -577,12 +578,18 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                     let mode: ScrollDirection = command == .scrollUp ? .up : (command == .scrollHorizontal ? .horizontal : .down)
                     let point = CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY)
                     guard let target = targets.first(where: { $0.frame.contains(point) }),
-                          ScrollingCapture.window(at: point) == target.id else {
+                          ScrollingCapture.window(at: point) == target.id,
+                          let window = content.windows.first(where: { $0.windowID == target.id }) else {
                         throw WinShotError.message("Select an area over a visible window to start scrolling capture.")
                     }
-                    let session = try await ScrollingCapture(filter: filter, pixels: region.pixels, rect: rect,
+                    // Restrict the compositor input to the chosen window even if another window
+                    // briefly crosses the selection between the visibility checks.
+                    let isolated = SCContentFilter(display: display, including: [window])
+                    isolated.includeMenuBar = false
+                    let session = try await ScrollingCapture(filter: isolated, pixels: region.pixels, rect: rect,
                                                              pointer: point, direction: mode, target: target.id)
                     if let stitched = try await session.run() {
+                        try Task.checkCancellation()
                         try deliverScreenshot(stitched, scale: frame.pixelScale, actions: actions, kind: "scrolling", foreground: foreground)
                     }
                 default: break
@@ -883,6 +890,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func applicationWillTerminate(_ notification: Notification) {
         quitPending = true
+        startup.stopHotkeys()
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         desktopIconCover.close()
         quickAccess?.shutDown()
@@ -896,7 +904,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
         colorPicker?.close()
         recordingDimming?.close()
+        recordingFiles.removeEmptyTakes(ownedBy: getpid())
         for controller in windows { controller.close() }
+        spareEditorWindow?.dismissSurface()
+        spareEditorWindow = nil
         lastCapture = nil
     }
 
@@ -1125,7 +1136,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             center.delegate = self
             Task { [weak self] in
                 do {
-                    if try await center.requestAuthorization(options: [.alert]) {
+                    if try await center.requestAuthorization(options: [.alert]),
+                       await center.notificationSettings().alertSetting != .disabled {
                         guard self?.quitPending == false else { return }
                         let content = UNMutableNotificationContent()
                         content.title = title
@@ -1144,12 +1156,13 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             let label = NSTextField(labelWithString: title)
             label.alignment = .center
             label.font = .systemFont(ofSize: 13, weight: .semibold)
-            label.textColor = .white
             let size = CGSize(width: 180, height: 42)
             let panel = RecordingPanel.floating(size: size, canActivate: false)
             panel.title = title
             panel.ignoresMouseEvents = true
-            let root = ShippedChrome.surface(ShippedChrome.chrome, radius: 16)
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            label.textColor = dark ? .white : .black
+            let root = ShippedChrome.surface(dark ? ShippedChrome.chrome : ShippedChrome.color(0xFFF2F2F4), radius: 16)
             root.frame = CGRect(origin: .zero, size: size)
             label.frame = root.bounds.insetBy(dx: 8, dy: 11)
             root.addSubview(label)

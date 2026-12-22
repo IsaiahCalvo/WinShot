@@ -81,9 +81,13 @@ enum CapturePermissions {
         """
     }
 
-    static func showScreenRecovery() {
+    static func screenRecoveryTitle(forTextCapture: Bool) -> String {
+        forTextCapture ? "Text capture needs screen access" : "Allow Screen & System Audio Recording"
+    }
+
+    static func showScreenRecovery(forTextCapture: Bool = false) {
         let card = NSAlert()
-        card.messageText = "Allow Screen & System Audio Recording"
+        card.messageText = screenRecoveryTitle(forTextCapture: forTextCapture)
         card.informativeText = screenRecoveryMessage(appURL: Bundle.main.bundleURL)
         card.addButton(withTitle: "Open System Settings")
         card.addButton(withTitle: "Cancel")

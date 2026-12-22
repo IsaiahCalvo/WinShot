@@ -31,12 +31,15 @@ public final class StartupContext {
     public init(enabled: Bool) { self.enabled = enabled }
 
     public func claimFirstRun(in directory: URL = StartupContext.settingsDirectory) -> Bool {
-        guard enabled, !FileManager.default.fileExists(atPath: directory.appendingPathComponent("settings.json").path) else {
+        let marker = directory.appendingPathComponent("welcome-shown")
+        let manager = FileManager.default
+        guard enabled, !manager.fileExists(atPath: directory.appendingPathComponent("settings.json").path),
+              !manager.fileExists(atPath: marker.path) else {
             return false
         }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try Data().write(to: directory.appendingPathComponent("welcome-shown"), options: .withoutOverwriting)
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: marker, options: .withoutOverwriting)
             return true
         } catch { return false }
     }
@@ -44,7 +47,12 @@ public final class StartupContext {
     public func startHotkeys(settingsDirectory: URL = StartupContext.settingsDirectory, _ action: @escaping (Command) -> Void) {
         guard enabled else { return }
         let url = settingsDirectory.appendingPathComponent("settings.json")
-        let preferences = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
+        let preferences: Preferences?
+        if FileManager.default.fileExists(atPath: url.path), let data = try? Data(contentsOf: url) {
+            preferences = try? JSONDecoder().decode(Preferences.self, from: data)
+        } else {
+            preferences = nil
+        }
         if let visible = preferences?.showMenuBar { setMenuBarVisible?(visible) }
         checkForUpdates = preferences?.checkForUpdates ?? false
         hotkeys = Hotkeys(dispatch: action)

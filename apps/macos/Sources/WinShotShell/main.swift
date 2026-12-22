@@ -57,10 +57,13 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // AppKit can allocate while it finishes launch. Trim those pages after
-        // the status item and global shortcuts are ready to use.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            if NSApp.windows.allSatisfy({ !$0.isVisible }) { _ = malloc_zone_pressure_relief(nil, 0) }
+        // AppKit and the status server can finish launch work on different
+        // turns. Release unused pages on both cold-idle passes.
+        for seconds in [2, 12] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
+                guard let self, features == nil, NSApp.modalWindow == nil else { return }
+                _ = malloc_zone_pressure_relief(nil, 0)
+            }
         }
         if startup.checkForUpdates {
             Task { await Self.checkForUpdate() }
@@ -145,16 +148,41 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private static func statusIcon() -> NSImage {
-        let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
-            // The region bracket and thumbnail from the Windows mark, without
-            // the blue plate so macOS can tint the template for the menu bar.
-            NSColor.black.setFill()
-            NSBezierPath.fill(CGRect(x: 2, y: 13, width: 7, height: 2))
-            NSBezierPath.fill(CGRect(x: 2, y: 8, width: 2, height: 7))
-            NSBezierPath(roundedRect: CGRect(x: 7, y: 4, width: 9, height: 7),
-                         xRadius: 1.5, yRadius: 1.5).fill()
-            return true
+        let size = CGSize(width: 18, height: 18)
+        // The 2× bracket and thumbnail need only an alpha mask. Build the
+        // image without starting an AppKit path drawing pass.
+        let width = 36
+        let bytesPerRow = width * 2
+        var pixels = Data(count: width * bytesPerRow)
+        pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            func fill(_ columns: Range<Int>, _ rows: Range<Int>, alpha: UInt8 = 255) {
+                for y in rows {
+                    for x in columns { buffer[y * bytesPerRow + x * 2 + 1] = alpha }
+                }
+            }
+            fill(4..<18, 6..<10)
+            fill(4..<8, 10..<20)
+            fill(14..<32, 14..<28)
+            for (offset, alpha) in [UInt8(6), 144, 238].enumerated() {
+                fill((14 + offset)..<(15 + offset), 14..<15, alpha: alpha)
+                fill((31 - offset)..<(32 - offset), 14..<15, alpha: alpha)
+                fill((14 + offset)..<(15 + offset), 27..<28, alpha: alpha)
+                fill((31 - offset)..<(32 - offset), 27..<28, alpha: alpha)
+            }
+            for column in [14, 31] {
+                fill(column..<(column + 1), 15..<16, alpha: 144)
+                fill(column..<(column + 1), 26..<27, alpha: 144)
+                fill(column..<(column + 1), 16..<17, alpha: 238)
+                fill(column..<(column + 1), 25..<26, alpha: 238)
+            }
         }
+        guard let provider = CGDataProvider(data: pixels as CFData),
+              let image = CGImage(width: width, height: width, bitsPerComponent: 8, bitsPerPixel: 16,
+                                  bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent) else { return NSImage(size: size) }
+        let icon = NSImage(cgImage: image, size: size)
         icon.isTemplate = true
         icon.accessibilityDescription = "WinShot X"
         return icon
@@ -164,7 +192,19 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 let processStart = DispatchTime.now().uptimeNanoseconds
 let arguments = CommandLine.arguments
 let projectProbe = arguments.count == 3 && arguments[1] == "--benchmark-project"
-if arguments.count == 3, arguments[1] == "--visual-proof" {
+if arguments.count == 2, let url = CommandRequest.commandLineURL(arguments[1]),
+   Bundle.main.bundleURL.pathExtension == "app" {
+    // Send the same Open URL event as Launch Services. The shell exits after
+    // delivery, whether this opens or reuses the packaged app.
+    let open = "/usr/bin/open"
+    let argv = [open, "-g", "-a", Bundle.main.bundleURL.path, "-u", url.absoluteString]
+    var pointers = argv.map { strdup($0) }
+    guard !pointers.contains(nil) else { exit(1) }
+    pointers.append(nil)
+    _ = execv(open, &pointers)
+    perror(open)
+    exit(1)
+} else if arguments.count == 3, arguments[1] == "--visual-proof" {
     guard let symbol = FeatureLibrary.symbol("winshot_write_visual_proof") else { exit(1) }
     let write = unsafeBitCast(symbol, to: (@convention(c) (UnsafePointer<CChar>) -> Int32).self)
     exit(arguments[2].withCString { write($0) })
@@ -178,11 +218,15 @@ if arguments.count == 3, arguments[1] == "--visual-proof" {
         return arguments[index + 1]
     }
     MainActor.assumeIsolated {
-        let app = NSApplication.shared
-        if Bundle.main.bundleIdentifier != "com.kalvoe.winshotx" { app.setActivationPolicy(.accessory) }
-        let delegate = WinShotShell(benchmark: arguments.contains("--benchmark-no-hotkeys"), readyPath: argument(after: "--ready-file"),
-                                     editorTrace: argument(after: "--editor-profile"), processStart: processStart)
-        app.delegate = delegate
+        let (app, delegate) = autoreleasepool {
+            let app = NSApplication.shared
+            if Bundle.main.bundleIdentifier != "com.kalvoe.winshotx" { app.setActivationPolicy(.accessory) }
+            let delegate = WinShotShell(benchmark: arguments.contains("--benchmark-no-hotkeys"),
+                                         readyPath: argument(after: "--ready-file"),
+                                         editorTrace: argument(after: "--editor-profile"), processStart: processStart)
+            app.delegate = delegate
+            return (app, delegate)
+        }
         app.run()
         withExtendedLifetime(delegate) {}
     }

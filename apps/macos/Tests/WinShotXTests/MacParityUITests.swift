@@ -7,6 +7,18 @@ import XCTest
 
 final class MacParityUITests: XCTestCase {
     @MainActor
+    private func round17Proof(_ view: NSView, _ name: String) throws -> CGImage {
+        let data = try VisualProof.bitmap(view, scale: 2)
+        if let path = ProcessInfo.processInfo.environment["WINSHOT_TEST_ROUND17_PROOF_DIR"] {
+            try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("\(name).png"))
+        }
+        let image = try XCTUnwrap(Images.decode(data))
+        XCTAssertEqual(image.width, Int((view.bounds.width * 2).rounded()))
+        XCTAssertEqual(image.height, Int((view.bounds.height * 2).rounded()))
+        return image
+    }
+
+    @MainActor
     func testPackagedAppShowsWelcomeOnceAndDisplaysAbout() async throws {
         guard let path = ProcessInfo.processInfo.environment["WINSHOT_TEST_LAUNCH_BUNDLE"] else {
             throw XCTSkip("Set WINSHOT_TEST_LAUNCH_BUNDLE to the isolated diagnostic bundle.")
@@ -158,8 +170,8 @@ final class MacParityUITests: XCTestCase {
             (attribute($0, kAXValueAttribute) as? String)?.contains("Fixture Export") == true
         }, "Packaged Settings must read the isolated user preferences.")
         let cli = Process()
-        cli.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        cli.arguments = ["-g", "-a", bundle.path, "winshot://history"]
+        cli.executableURL = try XCTUnwrap(Bundle(url: bundle)?.executableURL)
+        cli.arguments = ["--history"]
         try cli.run()
         cli.waitUntilExit()
         XCTAssertEqual(cli.terminationStatus, 0)
@@ -204,11 +216,34 @@ final class MacParityUITests: XCTestCase {
             }
         }
         try await waitFor { countdownIsVisible() }
+        let pending = folder.appendingPathComponent("Recordings/Pending", isDirectory: true)
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        let emptyTake = pending.appendingPathComponent("\(pid)-\(UUID().uuidString).mp4")
+        let nonemptyTake = pending.appendingPathComponent("\(pid)-\(UUID().uuidString).mp4")
+        let externalFile = pending.appendingPathComponent("external.mp4")
+        let nonemptyBytes = Data("retained for recovery".utf8)
+        try Data().write(to: emptyTake)
+        try nonemptyBytes.write(to: nonemptyTake)
+        try Data().write(to: externalFile)
         let exit = try XCTUnwrap(URL(string: "winshot://exit"))
         let quitting = try await NSWorkspace.shared.open([exit], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(quitting.processIdentifier, pid)
         try await waitFor { running.isTerminated && !countdownIsVisible() }
         XCTAssertEqual(try Data(contentsOf: store.url(for: item)), fixture)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyTake.path))
+        XCTAssertEqual(try Data(contentsOf: nonemptyTake), nonemptyBytes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalFile.path))
+        try FileManager.default.removeItem(at: ready)
+        let relaunched = try await NSWorkspace.shared.openApplication(at: bundle, configuration: firstOpen)
+        defer { if !relaunched.isTerminated { _ = relaunched.terminate() } }
+        try await waitFor { FileManager.default.fileExists(atPath: ready.path) }
+        let rebound = try String(contentsOf: ready, encoding: .utf8).split(separator: " ").compactMap { Int($0) }
+        XCTAssertEqual(rebound.first, Int(relaunched.processIdentifier))
+        XCTAssertNotEqual(relaunched.processIdentifier, pid)
+        XCTAssertEqual(rebound.dropFirst(2).first, preferences.shortcuts.count)
+        XCTAssertEqual(rebound.dropFirst(3).first, 0, "The fresh process can bind every shortcut after exit.")
+        XCTAssertTrue(relaunched.terminate())
+        try await waitFor { relaunched.isTerminated }
     }
 
     @MainActor
@@ -216,15 +251,25 @@ final class MacParityUITests: XCTestCase {
         _ = NSApplication.shared
         let status = NSTextField(labelWithString: "Could not read the selected area. Scroll to retry or save the matched part.")
         var actions: [String] = []
-        let buttons = [("Pause Auto-scroll", 128), ("Save Partial", 112), ("Cancel", 78)].map { label, width in
-            ChromeButton(label, width: CGFloat(width), height: 26) { actions.append(label) }
+        let buttons = [("Start Auto-scroll", 128), ("Save Partial", 112), ("Cancel", 78)].enumerated().map { index, item in
+            ChromeButton(item.0, width: CGFloat(item.1), height: 26) { actions.append(String(index)) }
         }
         let panel = ScrollingCapture.makeHUD(status: status, buttons: buttons)
         defer { panel.close() }
         let content = try XCTUnwrap(panel.contentView)
         content.layoutSubtreeIfNeeded()
-        let pixels = try XCTUnwrap(Images.decode(VisualProof.bitmap(content, scale: 2)))
-        XCTAssertEqual([pixels.width, pixels.height], [720, 164])
+        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            panel.appearance = NSAppearance(named: appearance)
+            let pixels = try round17Proof(content, "scroll-recovery-\(theme)")
+            XCTAssertEqual([pixels.width, pixels.height], [720, 164])
+            status.stringValue = "Auto-scrolling the selected area."
+            buttons[0].title = "Pause Auto-scroll"
+            buttons[1].title = "Done"
+            _ = try round17Proof(content, "scroll-progress-\(theme)")
+            status.stringValue = "Could not read the selected area. Scroll to retry or save the matched part."
+            buttons[0].title = "Start Auto-scroll"
+            buttons[1].title = "Save Partial"
+        }
         let textFrame = status.convert(status.bounds, to: content)
         XCTAssertTrue(content.bounds.contains(textFrame))
         let font = try XCTUnwrap(status.font)
@@ -233,13 +278,14 @@ final class MacParityUITests: XCTestCase {
                                            options: [.usesLineFragmentOrigin]).size
         XCTAssertGreaterThan(size.height, 18, "The recovery message needs a second line.")
         XCTAssertLessThanOrEqual(size.height.rounded(.up), textFrame.height)
-        for button in buttons {
-            let frame = button.convert(button.bounds, to: content)
+        let buttonFrames = buttons.map { $0.convert($0.bounds, to: content) }
+        for (index, frame) in buttonFrames.enumerated() {
             XCTAssertTrue(content.bounds.contains(frame))
             XCTAssertFalse(frame.intersects(textFrame))
-            button.performClick(nil)
+            XCTAssertFalse(buttonFrames.prefix(index).contains { $0.intersects(frame) })
+            buttons[index].performClick(nil)
         }
-        XCTAssertEqual(actions, buttons.map(\.title))
+        XCTAssertEqual(actions, ["0", "1", "2"])
     }
 
     @MainActor
@@ -249,18 +295,58 @@ final class MacParityUITests: XCTestCase {
         let fill = ScreenColor(red: 224, green: 35, blue: 67)
         input.setFillColor(fill.appKit.cgColor)
         input.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
-        let quick = QuickAccess()
-        defer { quick.dismiss() }
-        quick.show(try XCTUnwrap(input.makeImage()), present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
-        let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
-        card.setHovered(false, useForcedControls: false)
-        let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? PromiseThumbnail }.first)
-        let pixels = try XCTUnwrap(Images.decode(VisualProof.bitmap(card, scale: 2)))
-        XCTAssertEqual(pixels.width, Int(card.bounds.width * 2))
-        XCTAssertEqual(pixels.height, Int(card.bounds.height * 2))
-        let center = thumbnail.convert(CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY), to: card)
-        let sample = try XCTUnwrap(ScreenColor.sample(pixels, x: Int(center.x * 2), y: Int((card.bounds.height - center.y) * 2)))
-        XCTAssertEqual(sample, fill)
+        for light in [true, false] {
+            let quick = QuickAccess()
+            defer { quick.dismiss() }
+            quick.show(try XCTUnwrap(input.makeImage()), present: false, light: light, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+            let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
+            card.setHovered(false, useForcedControls: false)
+            let thumbnail = try XCTUnwrap(card.subviews.compactMap { $0 as? PromiseThumbnail }.first)
+            let theme = light ? "light" : "dark"
+            let pixels = try round17Proof(card, "quick-access-\(theme)")
+            XCTAssertEqual([pixels.width, pixels.height], [384, 240])
+            let center = thumbnail.convert(CGPoint(x: thumbnail.bounds.midX, y: thumbnail.bounds.midY), to: card)
+            let sample = try XCTUnwrap(ScreenColor.sample(pixels, x: Int(center.x * 2), y: Int((card.bounds.height - center.y) * 2)))
+            XCTAssertEqual(sample, fill)
+            card.setHovered(true)
+            _ = try round17Proof(card, "quick-access-controls-\(theme)")
+        }
+    }
+
+    @MainActor
+    func testNotificationFallbackRendersCompleteTitleInLightAndDarkAtTwoX() throws {
+        _ = NSApplication.shared
+        let appearance = NSApp.appearance
+        defer { NSApp.appearance = appearance }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LocalStore(directory: folder)
+        var settings = Settings()
+        settings.keepHistory = false
+        settings.notifyCopy = .system
+        try store.write(settings, as: "settings.json")
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let image = try XCTUnwrap(Images.context(24, 24)?.makeImage())
+        for (theme, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: name)
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board,
+                                 systemNotification: { _ in false })
+            defer { app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+            app.deliver(image, actions: [.copy])
+            let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == "Capture Copied" })
+            let root = try XCTUnwrap(panel.contentView)
+            let label = try XCTUnwrap(root.subviews.compactMap { $0 as? NSTextField }.first)
+            XCTAssertEqual(label.stringValue, "Capture Copied")
+            XCTAssertTrue(root.bounds.contains(label.frame))
+            XCTAssertGreaterThanOrEqual(label.frame.width, label.intrinsicContentSize.width)
+            XCTAssertGreaterThanOrEqual(label.frame.height, label.intrinsicContentSize.height)
+            let pixels = try round17Proof(root, "notice-\(theme)")
+            XCTAssertEqual([pixels.width, pixels.height], [360, 84])
+            let sample = try XCTUnwrap(ScreenColor.sample(pixels, x: 180, y: 12))
+            XCTAssertEqual(sample.hex, theme == "light" ? "#F2F2F4" : "#262628")
+        }
     }
 
     @MainActor

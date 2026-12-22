@@ -7,10 +7,24 @@ struct RecordingFiles {
     let directory: URL
 
     private var pending: URL { directory.appendingPathComponent("Pending", isDirectory: true) }
+    private var pendingTakes: [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: pending, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+    }
 
     func newTake() throws -> URL {
         try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
         return pending.appendingPathComponent("\(getpid())-\(UUID().uuidString).mp4")
+    }
+
+    func removeEmptyTakes(ownedBy pid: pid_t) {
+        for take in pendingTakes where take.pathExtension == "mp4" && Self.owner(of: take.deletingPathExtension().lastPathComponent) == pid {
+            take.withUnsafeFileSystemRepresentation { path in
+                var info = stat()
+                if let path, lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == 0 {
+                    _ = unlink(path)
+                }
+            }
+        }
     }
 
     func publish(_ take: URL) throws -> URL {
@@ -56,9 +70,8 @@ struct RecordingFiles {
     @MainActor
     func recover() async -> [URL] {
         let manager = FileManager.default
-        guard let takes = try? manager.contentsOfDirectory(at: pending, includingPropertiesForKeys: [.isRegularFileKey]) else { return [] }
         var recovered = [URL]()
-        for take in takes {
+        for take in pendingTakes {
             guard !Task.isCancelled, take.pathExtension == "mp4",
                   let owner = Self.owner(of: take.deletingPathExtension().lastPathComponent),
                   kill(owner, 0) == -1, errno == ESRCH,

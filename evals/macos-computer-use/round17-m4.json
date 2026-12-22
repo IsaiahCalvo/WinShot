@@ -1,0 +1,517 @@
+{
+  "schema": 1,
+  "baseline_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+  "checkout_head": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+  "started_utc": "2026-12-22T11:41:08.658693+00:00",
+  "host": "Dariuss-Mac-mini-M4.local",
+  "architecture": "arm64",
+  "macos": "26.3",
+  "app_bundle": {
+    "path": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+    "declared_source_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
+    "Identifier": [
+      "com.kalvoe.winshotx"
+    ],
+    "CDHash": [
+      "75b97d983d58c381c24a234de085e9bd92c079cb"
+    ],
+    "Signature": [
+      "adhoc"
+    ],
+    "TeamIdentifier": [
+      "not set"
+    ],
+    "strict_signature_verified": true,
+    "certificate_signature_verified": false,
+    "ad_hoc_signature_accepted_for_eval": true
+  },
+  "evidence_root": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/round17-follow-up-computer-use/20261222T114108.658693Z",
+  "input": "CGEvent HID mouse and keyboard events",
+  "window_evidence": "PID-owned on-screen CGWindowID mapped from AX or capture overlay",
+  "swift_build": {
+    "command": "swiftc -O -warnings-as-errors",
+    "exit_code": 0,
+    "diagnostics": ""
+  },
+  "preflight": {
+    "accessibility": true,
+    "blockers": [
+      "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+    ],
+    "canPostEvents": true,
+    "consoleReady": false,
+    "consoleUID": 501,
+    "loginDone": true,
+    "runnerUID": 502,
+    "screenRecording": true,
+    "sessionOnConsole": false
+  },
+  "isolated_profile_removed": true,
+  "blockers": [
+    "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+  ],
+  "counts": {
+    "PASS": 0,
+    "FAIL": 0,
+    "BLOCKED": 65
+  },
+  "live_app_launched": false,
+  "results": [
+    {
+      "feature": "Menu bar icon, rows, groups, and separators",
+      "id": "tray",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Real Carbon hotkey registration with isolated Option-W mapping",
+      "id": "hotkey-registration",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for region",
+      "id": "hotkey-region",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for fullscreen",
+      "id": "hotkey-fullscreen",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for record",
+      "id": "hotkey-record",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for ocr",
+      "id": "hotkey-ocr",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for scrolling",
+      "id": "hotkey-scrolling",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for previous",
+      "id": "hotkey-previous",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for all-in-one",
+      "id": "hotkey-all-in-one",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for option-w",
+      "id": "hotkey-option-w",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for measure",
+      "id": "hotkey-measure",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for history",
+      "id": "hotkey-history",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "OS global shortcut dispatch for color",
+      "id": "hotkey-color",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Bottom-right Quick Access hover and controls",
+      "id": "card-hover",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access right-click opens an adjacent context menu",
+      "id": "card-context-placement",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access right-click menu has all 20 rows in Windows order",
+      "id": "card-context-parity",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access right-click menu action opens Annotate",
+      "id": "card-context-action",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access body double-click opens Annotate",
+      "id": "card-double-click",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access real drag delivers a PNG file promise",
+      "id": "card-drag-promise",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key ⌘E",
+      "id": "card-key-edit",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key P",
+      "id": "card-key-pin",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key O",
+      "id": "card-key-ocr",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key B",
+      "id": "card-key-background",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key ⌘S",
+      "id": "card-key-save",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Quick Access focused key ⌘W",
+      "id": "card-key-close",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Annotation Editor titlebar, toolbar gap, canvas and AX roles",
+      "id": "editor-layout",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Real arrow drag, blue swatch, width 8, midpoint bend and dark centered properties",
+      "id": "editor-arrow",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Pen creates a mark through real input",
+      "id": "editor-pen",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Highlighter creates a mark through real input",
+      "id": "editor-highlighter",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Rectangle creates a mark through real input",
+      "id": "editor-rectangle",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Ellipse creates a mark through real input",
+      "id": "editor-ellipse",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Polygon creates a mark through real input",
+      "id": "editor-polygon",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Revision Cloud creates a mark through real input",
+      "id": "editor-cloud",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Text creates a mark through real input",
+      "id": "editor-text",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Callout creates a mark through real input",
+      "id": "editor-callout",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Step Counter creates a mark through real input",
+      "id": "editor-counter",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Spotlight creates a mark through real input",
+      "id": "editor-spotlight",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Magnifier creates a mark through real input",
+      "id": "editor-magnifier",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Blackout, .winshot v1 save/reopen, sanitized PNG pixels and EXIF",
+      "id": "editor-redact-blackout",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Blur mark",
+      "id": "editor-redact-blur",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Mosaic (Pixelate) mark",
+      "id": "editor-redact-mosaic",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Undo and Redo change canvas pixels and saved marks",
+      "id": "editor-undo-redo",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Background Composer controls",
+      "id": "editor-composer",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Shortcut Sheet controls",
+      "id": "editor-shortcuts",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Editor Copy and Done produce a PNG and Done closes the window",
+      "id": "editor-copy-done",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Pinned capture hover and OS context menu, including Copy dispatch",
+      "id": "pin-context",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Pinned capture OS double-click opens Annotate",
+      "id": "pin-double-click",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Pinned capture hover, scroll zoom, opacity, lock, unlock and close",
+      "id": "pin-controls",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Region capture overlay and delivered thumbnail",
+      "id": "capture-region",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Window capture overlay and delivered thumbnail",
+      "id": "capture-window",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Display chooser and capture",
+      "id": "capture-display",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Measurement overlay guide and confirmation",
+      "id": "capture-measure",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Live scroll stitch with 1,320 exact rows",
+      "id": "capture-scroll",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Live Vision OCR and Rust QR recognition",
+      "id": "capture-ocr-qr",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Live four-format Color Picker and clipboard values",
+      "id": "capture-color",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Live 1080p60 H.264 recording and Video Trimmer",
+      "id": "record-trimmer",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Live recording and GIF Editor 2N−2 output",
+      "id": "record-gif",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "History filter, search, bulk Select and Copy",
+      "id": "history-copy",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "History filter, search, bulk Select and Pin",
+      "id": "history-pin",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "History filter, search, bulk Select and Share",
+      "id": "history-share",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "History filter, search, bulk Select and Delete",
+      "id": "history-delete",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Settings v2 eight tabs and persistent placement",
+      "id": "settings",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Finder Services dispatch through the real service",
+      "id": "finder-service",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "winshot://settings Launch Services dispatch",
+      "id": "url",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    },
+    {
+      "feature": "Restore and verify clipboard, isolated settings and isolated process cleanup",
+      "id": "cleanup",
+      "status": "BLOCKED",
+      "detail": "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)",
+      "evidence": []
+    }
+  ],
+  "completed_utc": "2026-12-22T11:41:15.200004+00:00"
+}
