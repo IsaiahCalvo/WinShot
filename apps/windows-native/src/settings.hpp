@@ -20,7 +20,8 @@ struct NativeSettings {
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
     unsigned measureTolerance{}, historyEnabled{1}, ocrJoin{}, ocrDetectLinks{}, editorTopmost{}, screenshotPin{};
     unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
-    unsigned quickSaveImmediately{}, quickDismissAction{}, quickActiveDisplay{1};
+    unsigned quickSaveImmediately{}, quickDismissAction{}, quickActiveDisplay{1}, quickCloseAfterDrag{};
+    unsigned pinCorners{}, pinShadow{}, pinBorder{};
     unsigned recordingQuality{}, cameraCorner{3}, recordingCursor{1}, recordingTimer{1};
     std::array<unsigned,5> recordingInputs{};
     unsigned autoExpandCanvas{}, gifQuality{}, gifSize{}, optimizeGif{1};
@@ -47,6 +48,7 @@ bool EditSettings(HWND owner, NativeSettings& candidate);
 void StoreSettings(const NativeSettings& settings);
 void TestSettings();
 void TestSettingsPersistence(PCWSTR base);
+void TestSettingsCompatibility(ID3D11Device* device,PCWSTR base);
 void TestSettingsPage(ID3D11Device* device, unsigned page, PCWSTR base);
 PCWSTR ScreenshotExtension(unsigned format);
 bool WebPExportAvailable();

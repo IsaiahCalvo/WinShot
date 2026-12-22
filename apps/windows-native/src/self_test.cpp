@@ -601,9 +601,9 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
     settingsVisual.Run([&] {
         requireDevice();
         const auto image=SettingsVisual(gpu.Get());
-        proof(image,936,724);
-        expectPixel(image,170,119,0x0A84FF);
-        expectPixel(image,205,350,0x1C1C1E);
+        proof(image,760,740);
+        expectPixel(image,32,32,0x25384F);
+        expectPixel(image,12,350,0x1C1C1E);
     });
     historyVisual.Run([&] {
         requireDevice();
@@ -733,7 +733,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"QAC-011",[](ID3D11Device*,PCWSTR report){ OnTestDesktop([&]{ TestCardSaveAs(report); },true); }},
         {"QAC-005",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardPin); }},
         {"QAC-013",[](ID3D11Device*,PCWSTR report){ TestCardOpenWith(report); }},
-        {"QAC-015",[](ID3D11Device*,PCWSTR report){ TestSharePayload(report); }},
+        {"windows_share_storage_payload",[](ID3D11Device*,PCWSTR report){ TestSharePayload(report); }},
+        {"SET-003",TestSettingsCompatibility},
         {"QAC-016",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCardRestore); }},
         {"QAC-007",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestCardEditorReturn(QuickEdit::Backdrop);}); }},
         {"QAC-009",[](ID3D11Device*,PCWSTR){ OnTestDesktop([]{TestCardEditorReturn(QuickEdit::Resize);}); }},

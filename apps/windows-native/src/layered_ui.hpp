@@ -15,6 +15,7 @@ int ShadowMargin(UINT dpi);
 bool PanelHit(POINT point, std::span<const RoundedPanel> panels);
 RoundedFrame RoundFrame(const Image& content, std::span<const RoundedPanel> panels, int margin);
 Image CompositeFrame(const RoundedFrame& frame, DWORD rgb);
+Image PanelShadow(const RoundedPanel& panel, int margin);
 
 class LayeredWindow {
 public:
@@ -23,9 +24,11 @@ public:
     LayeredWindow(const LayeredWindow&) = delete;
     LayeredWindow& operator=(const LayeredWindow&) = delete;
     void Present(HWND window, const RoundedFrame& frame, const POINT* position = nullptr);
+    void PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture=true);
     void Follow(HWND window) const;
 private:
     HWND shadow_{};
+    int margin_{};
 };
 
 void TestCardCorners(ID3D11Device* device, PCWSTR report);

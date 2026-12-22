@@ -3,12 +3,14 @@
 param(
     [string]$Executable = 'apps/windows-native/out/round14/verified/MT-Size-Rust/WinShotX.Native.exe',
     [string]$VideoFixture,
-    [switch]$NoComparisons
+    [switch]$NoComparisons,
+    [string[]]$Only,
+    [string]$ReportPath = (Join-Path $PSScriptRoot 'windows-e2e-results.json')
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 if (![IO.Path]::IsPathRooted($Executable)) { $Executable = Join-Path $repo $Executable }
-$report = Join-Path $PSScriptRoot 'windows-e2e-results.json'
+$report = $ReportPath
 $work = (New-Item -ItemType Directory -Force (Join-Path $repo ('apps/windows-native/out/windows-e2e/' + [guid]::NewGuid().ToString('N')))).FullName
 $evidenceDir = (New-Item -ItemType Directory -Force (Join-Path $work 'evidence')).FullName
 $comparisonDir = Join-Path $repo 'artifacts/evals/windows-native-visual'
@@ -67,6 +69,7 @@ function Record($Name,$Status,$Evidence) {
 function Block([string]$Reason) { throw [System.OperationCanceledException]::new($Reason) }
 function Check($Condition,[string]$Reason) { if (!$Condition) { throw $Reason } }
 function Case($Name,[scriptblock]$Test,[string[]]$Requires=@()) {
+    if ($Only -and $Name -notin $Only) { return }
     foreach ($required in $Requires) {
         if (!$results.Contains($required) -or $results[$required].status -ne 'PASS') {
             Record $Name 'BLOCKED' "Requires $required."
@@ -91,6 +94,12 @@ function Wait-Live([scriptblock]$Query,[string]$Description,[int]$Millis=6500) {
         Start-Sleep -Milliseconds 45
     } while ($watch.ElapsedMilliseconds -lt $Millis)
     throw "Timed out waiting for $Description."
+}
+function Clipboard-Text {
+    try { [Windows.Forms.Clipboard]::GetText() }
+    catch {
+        if ($_.Exception.GetBaseException() -isnot [Runtime.InteropServices.ExternalException]) { throw }
+    }
 }
 function Start-Native([string]$arguments='') {
     $start = [Diagnostics.ProcessStartInfo]::new()
@@ -198,6 +207,24 @@ function Card-Body([IntPtr]$Window) {
     Focus-Surface $Window
 }
 function Menu([int]$Owner) { Surface '#32768' '' $Owner }
+function Drop-CardFile([IntPtr]$Window,[string]$ExpectedPath) {
+    $fixture.Activate()
+    [Windows.Forms.Application]::DoEvents()
+    $bounds=[WindowsInput]::Bounds($Window,$true)
+    $dropProbe.Reset()
+    $startX=$bounds.X+[int]($bounds.Width*.44); $startY=$bounds.Y+[int]($bounds.Height*.31)
+    $endX=$sample.X+180; $endY=$sample.Y+125
+    Check ([WindowsInput]::IsWindowAt($Window,$startX,$startY)) 'The drag start is outside the Quick Access card.'
+    Check ([WindowsInput]::IsWindowAt($fixture.Handle,$endX,$endY)) 'The receiver is covered by another window.'
+    $drag=[WindowsInput]::DropFile($startX,$startY,$endX,$endY)
+    Wait-Live { $drag.IsCompleted } 'the file drag to finish' 8000 | Out-Null
+    $drag.GetAwaiter().GetResult()
+    $received=@($dropProbe.Paths)
+    Check ($received.Count -eq 1 -and $received[0]) "The receiver did not get one real shell file. DragEnter events: $($dropProbe.Entered)."
+    Check ($received[0] -eq $ExpectedPath) "The receiver got a different file: $($received[0])"
+    Check ([IO.File]::Exists($received[0])) 'The received file does not exist.'
+    $received[0]
+}
 function Menu-Equals([IntPtr]$Popup,[string[]]$Expected) {
     $actual=[WindowsInput]::MenuRows($Popup)
     Check (($actual -join '|') -ceq ($Expected -join '|')) ("Menu rows differ. Expected: "+($Expected -join ' | ')+"; actual: "+($actual -join ' | '))
@@ -253,14 +280,15 @@ function Has-AutomationName([IntPtr]$Window,[string[]]$Names) {
     }
 }
 function New-ShellSurface([IntPtr[]]$Before,[scriptblock]$MatchSurface,[string]$Description) {
-    Wait-Live {
+    $seen=[System.Collections.Generic.HashSet[string]]::new()
+    try { Wait-Live {
         foreach ($window in [WindowsInput]::Windows(0,$null,$null) | Where-Object { $_ -notin $Before }) {
             if (![WindowsInput]::IsPresented($window)) { continue }
             $process=Get-Process -Id ([WindowsInput]::ProcessId($window)) -ErrorAction SilentlyContinue
             $class=[WindowsInput]::Class($window)
+            [void]$seen.Add("$($process.Name) [$class] '$([WindowsInput]::Title($window))'")
             if ($process.Name -ne 'OpenWith' -and
-                ($process.Name -notin @('ShellExperienceHost','ApplicationFrameHost','ShellHost','ShareHost','explorer','WinShotX.Native') -or
-                $class -notmatch 'ApplicationFrameWindow|CoreWindow|Shell_Dialog|Xaml_WindowedPopupClass|^#32770$')) { continue }
+                $process.Name -notmatch '^(ShellExperienceHost|ApplicationFrameHost|ShellHost|ShareHost|Windows\.Share|explorer|WinShotX\.Native)$') { continue }
             if ([WindowsInput]::Bounds($window,$false).Width -lt 100) { continue }
             try { if (& $MatchSurface $window) { return $window } }
             catch {
@@ -269,7 +297,11 @@ function New-ShellSurface([IntPtr[]]$Before,[scriptblock]$MatchSurface,[string]$
                     $cause -isnot [TimeoutException] -and $cause.HResult -ne -2146233083) { throw }
             }
         }
-    } $Description 12000
+    } $Description 12000 }
+    catch {
+        $surfaces=if ($seen.Count) { $seen -join '; ' } else { 'none' }
+        throw "$($_.Exception.Message) Newly visible windows: $surfaces."
+    }
 }
 function Dismiss-ShellSurface([IntPtr]$Window,[switch]$Share) {
     if (![WindowsInput]::IsPresented($Window)) { return }
@@ -323,7 +355,7 @@ function Draw-Mark([IntPtr]$Window,[int]$Index) {
 
 try {
     Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-    Add-Type -Path (Join-Path $PSScriptRoot 'WindowsInput.cs') -ReferencedAssemblies System.Drawing
+    Add-Type -Path (Join-Path $PSScriptRoot 'WindowsInput.cs') -ReferencedAssemblies System.Drawing,System.Windows.Forms
     [void][WindowsInput]::SetProcessDpiAwarenessContext([IntPtr](-4))
     $baselineForeground=[WindowsInput]::GetForegroundWindow()
     Case 'isolated-app' {
@@ -350,6 +382,7 @@ try {
         $fixture.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
         $fixture.BackColor=[Drawing.Color]::FromArgb(228,234,241)
         $script:fixtureClicks=0
+        $script:dropProbe=[FileDropProbe]::new($fixture)
         $fixture.Add_MouseDown({ $script:fixtureClicks++ })
         $fixture.Add_Paint({
             param($sender,$e)
@@ -387,6 +420,30 @@ try {
         $shot=Capture 'hotkey-first-region' $card
         Check (!$color.IsEmpty) "The first capture lacks the known fixture background. Evidence: $shot"
         @{ handle=$card.ToInt64(); shortcut='Ctrl+Alt+Shift+F8'; input='SendInput keyboard and region drag'; screenshot=$shot }
+    } 'isolated-app'
+    Case 'region-frozen-exact-pixels' {
+        Focus-Surface $fixture.Handle
+        $fixture.Refresh()
+        $before=Capture 'region-source-pixels' $fixture.Handle -Rectangle $sample
+        $known=@([WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access'))
+        $background=$fixture.BackColor
+        try {
+            Open-Selector 'region'
+            $fixture.BackColor=[Drawing.Color]::Magenta
+            $fixture.Refresh()
+            [WindowsInput]::Drag($sample.Left,$sample.Top,($sample.Right-1),($sample.Bottom-1))
+            $capture=Wait-Live {
+                [WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Quick Access') |
+                    Where-Object { $_ -notin $known } | Select-Object -First 1
+            } 'the frozen region card'
+            try {
+                $file=New-CardFile $capture
+                Check ([WindowsInput]::SameImagePixels($before,$file.FullName)) 'The export differs from the exact selected physical pixels before the desktop changed.'
+                $changed=Capture 'region-changed-desktop' $fixture.Handle -Rectangle $sample
+                Different $before $changed 'Live fixture changed during selection'
+                @{ before=$before; after=$changed; output=$file.FullName; physicalWidth=$sample.Width; physicalHeight=$sample.Height }
+            } finally { Owned-Close $capture }
+        } finally { $fixture.BackColor=$background; $fixture.Refresh() }
     } 'isolated-app'
     Case 'quick-access-fixture-card' {
         if ($card) {
@@ -765,6 +822,21 @@ try {
     Case 'pin-zoom-opacity-lock-close' {
         Click-Point $pin .52 .46
         $r=[WindowsInput]::Bounds($pin,$true)
+        [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+        $original=Wait-Live { [Windows.Forms.Clipboard]::GetImage() } 'the pinned source pixels on the clipboard'
+        $originalFile=Join-Path $evidenceDir 'pin-source-before.png'
+        try { $original.Save($originalFile,[Drawing.Imaging.ImageFormat]::Png) }
+        finally { $original.Dispose() }
+        $area=[Windows.Forms.Screen]::FromHandle($pin).WorkingArea
+        [WindowsInput]::Drag(($r.X+[int]($r.Width/2)),($r.Y+[int]($r.Height/2)),($area.Left+10),($area.Top+10))
+        $moved=Wait-Live {
+            $bounds=[WindowsInput]::Bounds($pin,$true)
+            if ($bounds.X -eq $area.Left -and $bounds.Y -eq $area.Top) { $bounds }
+        } 'the moved pin clamped inside the work area'
+        [WindowsInput]::Drag(($moved.X+[int]($moved.Width/2)),($moved.Y+[int]($moved.Height/2)),
+            ($r.X+[int]($r.Width/2)),($r.Y+[int]($r.Height/2)))
+        $r=[WindowsInput]::Bounds($pin,$true)
+        Click-Point $pin .52 .46
         [WindowsInput]::Wheel(120,$false)
         Start-Sleep -Milliseconds 170
         $zoom=[WindowsInput]::Bounds($pin,$true)
@@ -790,10 +862,74 @@ try {
         [WindowsInput]::Wheel(120,$false)
         Start-Sleep -Milliseconds 170
         Check ([WindowsInput]::Bounds($pin,$true).Width -gt $zoom.Width) 'The unlocked pin did not zoom.'
+        [Windows.Forms.Clipboard]::Clear()
+        [WindowsInput]::Press([uint16[]]@(0x11,0x43))
+        $ownedImage=Wait-Live { [Windows.Forms.Clipboard]::GetImage() } 'the resized pin source on the clipboard'
+        $afterFile=Join-Path $evidenceDir 'pin-source-after.png'
+        try { $ownedImage.Save($afterFile,[Drawing.Imaging.ImageFormat]::Png) }
+        finally { $ownedImage.Dispose() }
+        Check ([WindowsInput]::SameImagePixels($originalFile,$afterFile)) 'Moving, zooming or changing opacity altered the source pixels.'
         [WindowsInput]::Press([uint16[]]@(0x1B))
         Wait-Live { ![WindowsInput]::IsWindow($pin) } 'pin to close on Escape' | Out-Null
-        @{ widthBefore=$r.Width; widthAfter=$zoom.Width; opacityByte=$alpha; lockAndUnlock='verified by wheel, body click-through and the unlock chip' }
+        @{ widthBefore=$r.Width; widthAfter=$zoom.Width; opacityByte=$alpha; movedBounds=$moved.ToString(); unchangedSource=$afterFile; lockAndUnlock='verified by wheel, body click-through and the unlock chip' }
     } 'quick-access-keyboard-pin'
+    Case 'pin-appearance-settings' {
+        $toggles='PinnedRoundedCorners','PinnedShadow','PinnedBorder'
+        $screens=@(foreach ($enabled in @($false,$true)) {
+            if ($enabled) {
+                Invoke-Action 'settings'
+                $settings=Surface ($prefix+'Settings')
+                foreach ($y in @(481,508,535)) { Click-Point $settings (695/760) ($y/740) }
+                Click-Point $settings (690/760) (710/740)
+                Wait-Live { ![WindowsInput]::IsWindow($settings) } 'the pin settings to save' | Out-Null
+                $saved=Get-Content -LiteralPath $nativeIni -Raw
+                foreach ($option in $toggles) { Check ($saved -match "(?m)^$option=1\r?$") "$option did not persist." }
+                Invoke-Action 'settings'
+                $reopened=Surface ($prefix+'Settings')
+                try {
+                    $bounds=[WindowsInput]::Bounds($reopened,$true)
+                    foreach ($y in @(481,508,535)) {
+                        $x=$bounds.X+[int]($bounds.Width*685/760)
+                        $cy=$bounds.Y+[int]($bounds.Height*$y/740)
+                        $sampleToggle=[Drawing.Rectangle]::new(($x-3),($cy-3),7,7)
+                        Wait-Live { ![WindowsInput]::FindColor($sampleToggle,0x0A84FF).IsEmpty } "reopened pin option at row $y" | Out-Null
+                    }
+                } finally { Owned-Close $reopened }
+            }
+            $source=New-Card
+            Card-Body $source
+            [WindowsInput]::Press([uint16[]]@(0x50))
+            $styledPin=Surface ($prefix+'Editor') 'Pinned capture'
+            try {
+                $client=[WindowsInput]::Bounds($styledPin,$true)
+                [WindowsInput]::Move(($client.Right+30),($client.Y-30))
+                $outside=$client
+                $outside.Inflate(15,15)
+                Start-Sleep -Milliseconds 200
+                Capture ('pin-appearance-'+[int]$enabled) $styledPin -Rectangle $outside
+                Click-Point $styledPin .5 .54
+                [WindowsInput]::Wheel(120,$false)
+                $zoom=Wait-Live {
+                    $bounds=[WindowsInput]::Bounds($styledPin,$true)
+                    if ($bounds.Width -gt $client.Width) { $bounds }
+                } 'the second pin scale'
+                [WindowsInput]::Move(($zoom.Right+30),($zoom.Y-30))
+                $zoom.Inflate(15,15)
+                Start-Sleep -Milliseconds 200
+                Capture ('pin-appearance-zoom-'+[int]$enabled) $styledPin -Rectangle $zoom
+            } finally { Owned-Close $styledPin }
+        })
+        for ($i=0;$i -lt 2;$i++) {
+            $before=[Drawing.Bitmap]::new($screens[$i]); $after=[Drawing.Bitmap]::new($screens[$i+2])
+            try {
+                $center=[int]($after.Width/2)
+                Check ($before.GetPixel(16,16) -ne $after.GetPixel(16,16)) 'The pin corner stays square when rounded corners are on.'
+                Check ($before.GetPixel($center,12) -ne $after.GetPixel($center,12)) 'The area outside the pin shows no shadow change.'
+                Check ($after.GetPixel($center,15).R -eq 190) 'The new pin border is absent.'
+            } finally { $before.Dispose(); $after.Dispose() }
+        }
+        $screens
+    } 'isolated-app'
     Case 'quick-access-keyboard-close' {
         $a=New-Card
         Card-Body $a
@@ -963,6 +1099,54 @@ try {
         Check (($values -join '|') -ceq ($expectedColors -join '|')) ('Color formats: '+($values -join ' | '))
         @{ screenshot=$file; clipboardRows=$values }
     } 'isolated-app'
+    Case 'color-history-and-cancel' {
+        $palette=@('1E3348','234768','2A6190','1E847F','238448','A09028','A56332','A54468','7747A3')
+        $swatches=@(for ($i=0;$i -lt $palette.Count;$i++) {
+            $panel=[Windows.Forms.Panel]::new()
+            $panel.SetBounds(($sample.X+35*$i),($sample.Bottom+36),28,28)
+            $panel.BackColor=[Drawing.ColorTranslator]::FromHtml('#'+$palette[$i])
+            $fixture.Controls.Add($panel)
+            $panel
+        })
+        $colorWindow=[IntPtr]::Zero
+        try {
+            foreach ($index in @(0,1,2,3,4,5,6,7,8,3)) {
+                if ([WindowsInput]::IsWindow($colorWindow)) { Owned-Close $colorWindow }
+                Open-Selector 'color'
+                $tile=$swatches[$index]
+                [WindowsInput]::Click(($fixture.Left+$tile.Left+10),($fixture.Top+$tile.Top+10),$false)
+                $colorWindow=Surface ($prefix+'CaptureCard') 'Screen color'
+                $expected='#'+$palette[$index]
+                Wait-Live { (Clipboard-Text) -match [regex]::Escape($expected) } "picked color $expected" | Out-Null
+            }
+            $dpi=[WindowsInput]::GetDpiForWindow($colorWindow)
+            $bounds=[WindowsInput]::Bounds($colorWindow,$true)
+            $scale=$dpi/96
+            $inset=($bounds.Width-440*$scale)/2
+            $history=@(foreach ($index in 0..7) {
+                [Windows.Forms.Clipboard]::SetText('recent color sentinel')
+                [WindowsInput]::Click(($bounds.X+[int]($inset+(107+29*$index)*$scale)),($bounds.Y+[int]($inset+21*$scale)),$false)
+                Wait-Live {
+                    $value=Clipboard-Text
+                    if ($value -match '#[0-9A-F]{6}') { $Matches[0].Substring(1).ToUpperInvariant() }
+                } "the recent color in slot $($index+1)"
+            })
+            $expected=@(3,8,7,6,5,4,2,1) | ForEach-Object { $palette[$_] }
+            Check (($history -join ',') -eq ($expected -join ',')) 'Recent colors did not move the duplicate to the front and retain exactly eight different samples in order.'
+            $screenshot=Capture 'color-history' $colorWindow
+            Owned-Close $colorWindow
+            [Windows.Forms.Clipboard]::SetText('cancel keeps this clipboard text')
+            Open-Selector 'color'
+            [WindowsInput]::Press([uint16[]]@(0x1B))
+            Wait-Live { ![WindowsInput]::Windows($hostProcess.Id,$prefix+'Selector',$null).Count } 'the canceled color selector to close' | Out-Null
+            Wait-Live { (Clipboard-Text) -eq 'cancel keeps this clipboard text' } 'the original clipboard text after canceling' | Out-Null
+            Check (![WindowsInput]::Windows($hostProcess.Id,$prefix+'CaptureCard','Screen color').Count) 'Canceling the eyedropper opened a results card.'
+            @{ recentColors=$history; clipboardPreservedOnCancel=$true; screenshot=$screenshot }
+        } finally {
+            if ([WindowsInput]::IsWindow($colorWindow)) { Owned-Close $colorWindow }
+            foreach ($tile in $swatches) { $fixture.Controls.Remove($tile); $tile.Dispose() }
+        }
+    } 'isolated-app'
     Case 'recording-hud-ratios' {
         Open-Selector 'record'
         [WindowsInput]::Drag($sample.X,$sample.Y,$sample.Right,$sample.Bottom)
@@ -1049,15 +1233,15 @@ try {
         $settings=Surface ($prefix+'Settings')
         $tabs=@('general','shortcuts','quick-access','recording','screenshots','annotate','advanced','about')
         $images=for ($j=0;$j -lt $tabs.Count;$j++) {
-            Click-Point $settings (85/936) ((119+44*$j)/724)
+            Click-Point $settings ((67.1875+89.375*$j)/760) (34/740)
             Capture ('settings-'+$tabs[$j]) $settings -Client
         }
         $unique=@($images | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash } | Select-Object -Unique)
         Check ($unique.Count -eq 8) 'Settings did not render eight distinct tab views.'
         Write-Comparison 'settings' 'settings-general.png' $images[0]
-        Click-Point $settings (85/936) (119/724)
-        Click-Point $settings (840/936) (252/724)
-        Click-Point $settings (860/936) (694/724)
+        Click-Point $settings (67/760) (34/740)
+        Click-Point $settings (690/760) (252/740)
+        Click-Point $settings (690/760) (710/740)
         Wait-Live { ![WindowsInput]::IsWindow($settings) } 'Settings Done to close' | Out-Null
         $settingsText=Get-Content -LiteralPath $nativeIni -Raw
         Check ($settingsText -match '(?m)^PlaySounds=1\r?$') 'Play capture sounds did not persist in the isolated settings file.'
@@ -1067,6 +1251,37 @@ try {
         Different $images[0] $persisted 'Reopened General setting'
         Owned-Close $reopened
         @($images)+@($persisted,$nativeIni)
+    } 'isolated-app'
+    Case 'quick-access-file-drag' {
+        $setOption={
+            Invoke-Action 'settings'
+            $settings=Surface ($prefix+'Settings')
+            Click-Point $settings (246/760) (34/740)
+            Click-Point $settings (690/760) (636/740)
+            Click-Point $settings (690/760) (710/740)
+            Wait-Live { ![WindowsInput]::IsWindow($settings) } 'the drag option to save' | Out-Null
+        }
+        $items=@(foreach ($close in @($false,$true)) {
+            if ($close) {
+                & $setOption
+                Check ((Get-Content -LiteralPath $nativeIni -Raw) -match '(?m)^OverlayCloseAfterDragging=1\r?$') 'The drag option did not persist.'
+            }
+            $dragCard=New-Card
+            try {
+                $file=New-CardFile $dragCard
+                $arrived=Drop-CardFile $dragCard $file.FullName
+                $received=[Drawing.Bitmap]::new($arrived)
+                try { Check ($received.Width -gt 0 -and $received.Height -gt 0) 'The received PNG is unreadable.' }
+                finally { $received.Dispose() }
+                if ($close) { Wait-Live { ![WindowsInput]::IsWindow($dragCard) } 'the card to close after the drop' | Out-Null }
+                else { Check ([WindowsInput]::IsWindow($dragCard)) 'The card closed with the dismiss option off.' }
+                @{ path=$arrived; dismissed=$close }
+            } finally {
+                if ([WindowsInput]::IsWindow($dragCard)) { Owned-Close $dragCard }
+                if ($close) { & $setOption }
+            }
+        })
+        $items
     } 'isolated-app'
     Case 'video-editor' {
         if (!$VideoFixture) {
@@ -1334,11 +1549,13 @@ try {
                     Choose-CardAction $openWith "Open with$ellipsis"
                     $chooser=Card-Dialog $openWith 'Open with'
                     try {
-                        $root=[Windows.Automation.AutomationElement]::FromHandle($chooser)
-                        $paint=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Paint'))
-                        Check ($null -ne $paint) 'Paint is missing from the registered apps for PNG files.'
-                        $paint.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+                        $list=[WindowsInput]::GetDlgItem($chooser,1016)
+                        $apps=[WindowsInput]::ListBoxItems($list)
+                        $paint=[Array]::IndexOf($apps,'Paint')
+                        Check ($paint -ge 0) 'Paint is missing from the registered apps for PNG files.'
+                        Click-Point $list .25 .08
+                        [WindowsInput]::Press([uint16[]]@(0x24))
+                        for ($i=0;$i -lt $paint;$i++) { [WindowsInput]::Press([uint16[]]@(0x28)) }
                         Click-Point ([WindowsInput]::GetDlgItem($chooser,1)) .5 .5
                         Wait-Live { ![WindowsInput]::IsWindow($chooser) } 'Open with to accept Paint' | Out-Null
                         $opened=Wait-Live {
@@ -1451,6 +1668,11 @@ try {
             } catch { throw "WinShot saved the MP4 ($($recorded.Length) bytes) but did not show a media card or open the saved recording in the Video Trimmer. File: $file" }
             throw "The saved MP4 opened in the Video Trimmer, but no recording Quick Access card appeared. File: $file. Evidence: $proof"
         }
+        if ($results['quick-access-file-drag'].status -eq 'PASS') {
+            Case 'quick-access-recording-file-drag' {
+                @{ received=(Drop-CardFile $mediaCard $file); original=$file }
+            }
+        }
         Click-Point $mediaCard .42 .34 -Right
         $popup=Menu $hostProcess.Id
         try {
@@ -1503,7 +1725,7 @@ try {
         features=$results
         comparisonFiles=$comparisons
         visualReview=@(
-            'Native Settings uses a vertical sidebar. The shipped Settings reference uses top tabs and different controls.'
+            'Native Settings uses eight top tabs. Some controls and their save behavior still differ from the Settings v2 contract.'
             'The native Background Composer has a live preview, gradients, solid colors, wallpaper selection and layout controls. The shipped view also has a preset picker and blurred backgrounds.'
             'The editor comparison shows the centered Arrow controls. The palettes, control shapes and window chrome still differ.'
             'The native Color Picker adds CMYK and Display-P3 controls beyond the shown shipped results reference.'

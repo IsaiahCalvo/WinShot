@@ -105,21 +105,43 @@ Image CompositeFrame(const RoundedFrame& frame, DWORD rgb) {
     return result;
 }
 
+Image PanelShadow(const RoundedPanel& panel, int margin) {
+    auto shadow=Surface(Width(panel.box)+2*margin,Height(panel.box)+2*margin);
+    for (int y=-margin;y<Height(panel.box)+margin;++y) {
+        const int inset=int(std::ceil(panel.radius));
+        for (int x=-margin;x<Width(panel.box)+margin;++x) {
+            if (y>=inset && y<Height(panel.box)-inset && x>=inset && x<Width(panel.box)-inset) {
+                x=Width(panel.box)-inset-1;
+                continue;
+            }
+            const float distance=Distance(x+.5f,y+.5f,panel);
+            const float falloff=std::clamp(1-distance/margin,0.f,1.f);
+            if (distance>=0) shadow.pixels[Offset(shadow,x+margin,y+margin)+3]=Quantize(105*falloff*falloff);
+        }
+    }
+    return shadow;
+}
+
 LayeredWindow::~LayeredWindow() { if (shadow_) DestroyWindow(shadow_); }
 
 void LayeredWindow::Present(HWND window, const RoundedFrame& frame, const POINT* position) {
+    PresentImage(window,frame.face,position);
+    PresentShadow(window,frame.shadow,0);
+}
+
+void LayeredWindow::PresentShadow(HWND window, const Image& shadow, int margin, bool excludeFromCapture) {
     // A separate, mouse-transparent window lets shadow pixels pass clicks to other processes.
     if (!shadow_) {
         shadow_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
             L"STATIC",L"",WS_POPUP,0,0,0,0,GetWindow(window,GW_OWNER),nullptr,GetModuleHandleW(nullptr),nullptr);
         if (!shadow_) Check(HRESULT_FROM_WIN32(GetLastError()));
-        SetWindowDisplayAffinity(shadow_,WDA_EXCLUDEFROMCAPTURE);
+        if (excludeFromCapture) SetWindowDisplayAffinity(shadow_,WDA_EXCLUDEFROMCAPTURE);
     }
-    PresentImage(window,frame.face,position);
+    margin_=margin;
     RECT bounds{};
     GetWindowRect(window,&bounds);
-    const POINT origin{bounds.left,bounds.top};
-    PresentImage(shadow_,frame.shadow,&origin);
+    const POINT origin{bounds.left-margin_,bounds.top-margin_};
+    PresentImage(shadow_,shadow,&origin);
     Follow(window);
 }
 
@@ -127,7 +149,7 @@ void LayeredWindow::Follow(HWND window) const {
     if (!shadow_) return;
     RECT bounds{};
     if (GetWindowRect(window,&bounds))
-        SetWindowPos(shadow_,window,bounds.left,bounds.top,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOOWNERZORDER|
+        SetWindowPos(shadow_,window,bounds.left-margin_,bounds.top-margin_,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOOWNERZORDER|
             (IsWindowVisible(window) ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
 }
 

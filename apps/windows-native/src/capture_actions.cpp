@@ -58,6 +58,7 @@ std::optional<ClosedCapture> closedCapture;
 using ShareManager=winrt::Windows::ApplicationModel::DataTransfer::DataTransferManager;
 constexpr UINT ShareReadyMessage=WM_APP+1;
 constexpr UINT CardShellCommand=WM_APP+2;
+constexpr UINT CardDragComplete=WM_APP+3;
 using ShareFile=winrt::Windows::Storage::StorageFile;
 struct PendingShare {
     UINT_PTR id{};
@@ -429,6 +430,7 @@ struct Card {
     std::shared_ptr<std::atomic_bool> systemDialog;
     HMONITOR monitor{};
     bool dragReady{}, firstBodyClick{}, doublePress{}, pressArmed{};
+    UINT_PTR pendingDrag{};
     POINT dragStart{};
     int active{}, pressed{};
     int scale{100};
@@ -800,6 +802,15 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (!card) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case CardDragComplete:
+            if (card->pendingDrag==wp) {
+                card->pendingDrag=0;
+                const auto result=FileDragResult(lp);
+                if (result==FileDragResult::Copied && Settings().quickCloseAfterDrag) card->Invoke(window,CloseId);
+                if (result==FileDragResult::Failed) MessageBoxW(window,L"Windows could not start dragging this capture.",
+                    L"WinShot X",MB_ICONWARNING);
+            }
+            return 0;
         case CardShellCommand:
             SetForegroundWindow(window);
             card->Invoke(window,int(wp));
@@ -808,7 +819,10 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             if (card->pendingShare && card->pendingShare->id==wp &&
                 card->pendingShare->ready.load(std::memory_order_acquire)) {
                 const auto pending=std::move(card->pendingShare);
-                if (*pending) ShareCapture(window,pending->file,card->shareManager,card->shareToken);
+                if (*pending) {
+                    SetForegroundWindow(window);
+                    ShareCapture(window,pending->file,card->shareManager,card->shareToken);
+                }
                 else MessageBoxW(window,L"WinShot X could not read the capture for sharing.",
                     L"WinShot X",MB_ICONWARNING);
             }
@@ -855,7 +869,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->interacting &&
+            if (wp==DismissCardTimer && !card->hover && !card->dragReady && !card->pendingDrag && !card->interacting &&
                 (!card->systemDialog || !*card->systemDialog) &&
                 (!card->imageEditor || !IsWindow(card->imageEditor))) {
                 KillTimer(window,DismissCardTimer);
@@ -890,7 +904,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             card->dragStart={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
             card->doublePress=message==WM_LBUTTONDBLCLK;
             card->pressArmed=true;
-            card->dragReady=!card->color && card->recording.empty() && !card->pressed;
+            card->dragReady=!card->color && !card->pressed && !card->pendingDrag;
             if (!card->color && !card->pressed) {
                 SetForegroundWindow(window);
                 SetFocus(window);
@@ -919,12 +933,11 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 card->firstBodyClick=card->pressArmed=card->dragReady=false;
                 ReleaseCapture();
                 if (!drag) return 0;
-                SYSTEMTIME time{};
-                GetLocalTime(&time);
-                card->interacting=true;
-                try { BeginPngDrag(card->image,CaptureFilename(Settings().name,L"capture",L".png",time)); }
-                catch (...) { if (IsWindow(window)) card->interacting=false; throw; }
-                if (IsWindow(window)) card->interacting=false;
+                static UINT_PTR nextDrag{};
+                const auto file=card->ShellFile();
+                const auto dragId=++nextDrag;
+                BeginShellFileDrag(file,window,CardDragComplete,dragId);
+                card->pendingDrag=dragId;
             }
             return 0;
         }

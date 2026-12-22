@@ -6,6 +6,23 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+public sealed class FileDropProbe
+{
+    public int Entered { get; private set; }
+    public string[] Paths { get; private set; }
+    public void Reset() { Entered=0; Paths=null; }
+    public FileDropProbe(Form target) {
+        target.AllowDrop=true;
+        target.DragEnter+=(sender,e) => {
+            Entered++;
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect=DragDropEffects.Copy;
+        };
+        target.DragDrop+=(sender,e) => { Paths=e.Data.GetData(DataFormats.FileDrop) as string[]; };
+    }
+}
 
 public static class WindowsInput
 {
@@ -33,6 +50,8 @@ public static class WindowsInput
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32", SetLastError=true)] static extern uint SendInput(uint count, Input[] input, int size);
     [DllImport("user32")] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint msg,IntPtr wp,IntPtr lp,uint flags,uint ms,out IntPtr result);
+    [DllImport("user32", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW", ExactSpelling=true)]
+    static extern IntPtr SendListText(IntPtr hwnd,uint msg,IntPtr index,StringBuilder text,uint flags,uint ms,out IntPtr result);
     [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,StringBuilder text,int size,uint flags);
@@ -60,6 +79,21 @@ public static class WindowsInput
         IntPtr result;
         return SendMessageTimeout(hwnd,0x18B,IntPtr.Zero,IntPtr.Zero,2,500,out result)!=IntPtr.Zero ?
             result.ToInt32() : 0; // LB_GETCOUNT
+    }
+    public static string[] ListBoxItems(IntPtr hwnd) {
+        int count=ListBoxCount(hwnd);
+        var items=new string[count];
+        for (int i=0;i<count;i++) {
+            IntPtr length;
+            if (SendMessageTimeout(hwnd,0x18A,new IntPtr(i),IntPtr.Zero,2,500,out length)==IntPtr.Zero || length.ToInt32()<0)
+                throw new InvalidOperationException("Could not read the registered-app list item length.");
+            var text=new StringBuilder(length.ToInt32()+1);
+            IntPtr copied;
+            if (SendListText(hwnd,0x189,new IntPtr(i),text,2,500,out copied)==IntPtr.Zero || copied.ToInt32()<0)
+                throw new InvalidOperationException("Could not read the registered-app list item.");
+            items[i]=text.ToString();
+        }
+        return items;
     }
     public static int ProcessId(IntPtr hwnd) { int id; GetWindowThreadProcessId(hwnd,out id); return id; }
     public static IntPtr NativeHost() { return FindWindow("WinShotX.Native.Host",null); }
@@ -196,6 +230,17 @@ public static class WindowsInput
         Move(x,y); Thread.Sleep(90); Send(MouseInput(2));
         try { for (int i=1;i<=8;i++) { Move(x+(endX-x)*i/8,y+(endY-y)*i/8); Thread.Sleep(20); } }
         finally { Send(MouseInput(4)); }
+    }
+    public static Task DropFile(int x,int y,int endX,int endY) {
+        return Task.Run(() => {
+            Move(x,y); Thread.Sleep(100); Send(MouseInput(2));
+            try {
+                Move(x-8,y-8);
+                Thread.Sleep(400);
+                for (int i=1;i<=8;i++) { Move(x+(endX-x)*i/8,y+(endY-y)*i/8); Thread.Sleep(40); }
+                Thread.Sleep(400);
+            } finally { Send(MouseInput(4)); }
+        });
     }
     public static void Wheel(int delta,bool ctrl) {
         if (ctrl) Send(KeyInput(0x11,0));

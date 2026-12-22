@@ -8,6 +8,7 @@
 #include <mfapi.h>
 #include <algorithm>
 #include <cwctype>
+#include <cmath>
 #include <optional>
 #include <windowsx.h>
 
@@ -55,18 +56,18 @@ struct Option {
 };
 const Option Options[]{
     {Screenshots,L"ImageFormat",L"Image format",&NativeSettings::imageFormat,{L"PNG",L"BMP",L"WebP",L"JPEG"},0},
-    {Screenshots,L"ScreenshotPin",L"Pin after capture",&NativeSettings::screenshotPin,{L"Off",L"On"},1},
+    {General,L"ScreenshotPin",L"Pin after capture",&NativeSettings::screenshotPin,{L"Off",L"On"},1},
     {Advanced,L"CrosshairMode",L"Crosshair mode",&NativeSettings::crosshairMode,{L"Hold Ctrl",L"Always",L"Never"},2},
     {Advanced,L"ShowCrosshair",L"Show crosshair",&NativeSettings::showCrosshair,{L"Off",L"On"},3},
     {Advanced,L"ShowMagnifier",L"Magnifier",&NativeSettings::showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"},4},
     {Advanced,L"AdjustSelection",L"Adjust region before capture",&NativeSettings::adjustSelection,{L"Off",L"On"},5},
     {Advanced,L"RememberAllInOne",L"Reuse region in All-in-one",&NativeSettings::rememberAllInOne,{L"Off",L"On"},6},
-    {QuickAccessPage,L"HistoryEnabled",L"Keep capture history",&NativeSettings::historyEnabled,{L"Off",L"On"},0},
-    {QuickAccessPage,L"HistoryAge",L"History retention",&NativeSettings::historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"},1},
+    {Screenshots,L"HistoryEnabled",L"Keep capture history",&NativeSettings::historyEnabled,{L"Off",L"On"},0},
+    {Screenshots,L"HistoryAge",L"History retention",&NativeSettings::historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"},1},
     {RecordingPage,L"RecordingRate",L"Video frame rate",&NativeSettings::recordingRate,{L"60 fps",L"30 fps",L"24 fps"},0},
     {RecordingPage,L"GifRate",L"GIF frame rate",&NativeSettings::gifRate,{L"12 fps",L"6 fps",L"24 fps"},1},
     {Annotate,L"EditorTopmost",L"Keep editor above other windows",&NativeSettings::editorTopmost,{L"Off",L"On"},0},
-    {Advanced,L"OcrJoin",L"Join OCR text into one line",&NativeSettings::ocrJoin,{L"Off",L"On"},1},
+    {General,L"OcrJoin",L"Join OCR text into one line",&NativeSettings::ocrJoin,{L"Off",L"On"},1},
 };
 struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
 constexpr NumberSetting NewSettings[]{
@@ -90,6 +91,10 @@ constexpr NumberSetting NewSettings[]{
     {L"QuickDismiss",&NativeSettings::quickDismiss,0,1},
     {L"QuickDismissSeconds",&NativeSettings::quickDismissSeconds,3,15},
     {L"QuickSaveImmediately",&NativeSettings::quickSaveImmediately,0,1},
+    {L"OverlayCloseAfterDragging",&NativeSettings::quickCloseAfterDrag,0,1},
+    {L"PinnedRoundedCorners",&NativeSettings::pinCorners,0,1},
+    {L"PinnedShadow",&NativeSettings::pinShadow,0,1},
+    {L"PinnedBorder",&NativeSettings::pinBorder,0,1},
     {L"RecordingQuality",&NativeSettings::recordingQuality,0,2},
     {L"CameraCorner",&NativeSettings::cameraCorner,0,3},
     {L"AnnotateColor",&NativeSettings::annotateColor,0,5},
@@ -270,6 +275,46 @@ std::wstring CaptureFilenameForSave(std::wstring_view pattern,std::wstring_view 
     if (auto ext=wcsrchr(name,L'.')) *ext=L'\0';
     return CaptureFilename(pattern,kind,extension,time,&counter,name,title);
 }
+namespace {
+std::vector<wchar_t> ReadProfileList(const auto& read) {
+    std::vector<wchar_t> data(1024);
+    for (;;) {
+        if (read(data.data(),DWORD(data.size()))<data.size()-2) return data;
+        if (data.size()>=1024*1024) Check(HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW));
+        data.resize(data.size()*2);
+    }
+}
+void PreserveCompatibilityValues(const std::wstring& path,std::wstring& settings) {
+    const auto sections=ReadProfileList([&](wchar_t* data,DWORD size) {
+        return GetPrivateProfileSectionNamesW(data,size,path.c_str());
+    });
+    const auto known=settings;
+    auto append=[&](PCWSTR section,bool native) {
+        const auto entries=ReadProfileList([&](wchar_t* data,DWORD size) {
+            return GetPrivateProfileSectionW(section,data,size,path.c_str());
+        });
+        if (!native) settings+=L"\r\n["+std::wstring(section)+L"]\r\n";
+        for (const auto* entry=entries.data();*entry;entry+=wcslen(entry)+1) {
+            const auto* equal=wcschr(entry,L'=');
+            const auto size=equal ? size_t(equal-entry)+1 : 0;
+            bool alreadySaved{};
+            if (native && size) for (size_t begin=known.find(L'\n')+1;begin<known.size();) {
+                const auto end=known.find(L'\n',begin);
+                if (end-begin>=size && !_wcsnicmp(known.data()+begin,entry,size)) {
+                    alreadySaved=true;
+                    break;
+                }
+                if (end==std::wstring::npos) break;
+                begin=end+1;
+            }
+            if (!alreadySaved) { settings+=entry; settings+=L"\r\n"; }
+        }
+    };
+    append(L"Native",true);
+    for (const auto* name=sections.data();*name;name+=wcslen(name)+1)
+        if (_wcsicmp(name,L"Native")) append(name,false);
+}
+}
 void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings) {
     auto text = std::wstring(L"\uFEFF[Native]\r\nFolder=")+settings.folder+L"\r\nName="+settings.name+L"\r\n";
     for (size_t i = 0; i < settings.shortcuts.size(); ++i)
@@ -287,6 +332,7 @@ void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings)
         append(L"Screenshot"+std::to_wstring(i),settings.screenshot[i]);
         if (i!=2) append(L"Recording"+std::to_wstring(i),settings.recording[i]);
     }
+    PreserveCompatibilityValues(path,text);
     WriteLocalFile(path.c_str(),reinterpret_cast<const BYTE*>(text.data()),text.size()*sizeof(wchar_t));
 }
 void StoreSettings(const NativeSettings& settings) {
@@ -426,23 +472,25 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     OpenSettingsGraphics(d,device);
     SettingsWindow window(d,nullptr,false);
     Refresh(d);
-    const auto click=[&](int x,int y) {
+    const auto clickAt=[&](int x,int y) {
         RECT r{};
         GetClientRect(d.window,&r);
         const auto point=MAKELPARAM(MulDiv(x,Width(r),SettingsWidth),MulDiv(y,Height(r),SettingsHeight));
         SendMessageW(d.window,WM_LBUTTONDOWN,MK_LBUTTON,point);
         SendMessageW(d.window,WM_LBUTTONUP,0,point);
     };
-    click(83,119+44*int(page));
+    const auto click=[&](int x,int y){clickAt(int(std::lround(PageX(float(x)))),y);};
+    const auto tab=TabBox(page);
+    clickAt(int((tab.left+tab.right)/2),35);
     if (d.page!=page || d.surface.width!=SettingsWidth || d.surface.height!=SettingsHeight) Check(E_FAIL);
     const auto pixel=[&](unsigned x,unsigned y) {
         const auto i=(size_t(y)*d.surface.width+x)*4;
         const auto& b=d.surface.pixels;
         return unsigned(b[i]) | (unsigned(b[i+1])<<8) | (unsigned(b[i+2])<<16);
     };
-    if (pixel(170,119+44*page)!=0x0A84FF || pixel(205,350)!=0x1C1C1E) Check(E_FAIL);
+    if (pixel(unsigned(tab.left+8),32)!=0x25384F || pixel(12,350)!=0x1C1C1E) Check(E_FAIL);
     switch (page) {
-    case General: click(861,176); click(679,507); break;
+    case General: click(861,176); click(485,500); click(864,615); break;
     case Shortcuts:
         click(655,152);
         if (d.editing!=0) Check(E_FAIL);
@@ -460,7 +508,7 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
             const float scale=float(d.values.quickScale)/100;
             const unsigned glowX=i&1 ? 479 : 301;
             const unsigned glowY=i&2 ? unsigned(344-35*scale+2) : 213;
-            if (pixel(glowX,glowY)!=0x0A84FF) Check(E_FAIL);
+            if (pixel(unsigned(PageX(float(glowX))),glowY)!=0x0A84FF) Check(E_FAIL);
         }
         click(625,227); click(841,400); click(862,468); click(690,498);
         break;
@@ -481,17 +529,17 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     case Advanced: click(861,483); click(861,334); break;
     case About:
         if (!SendMessageW(d.window,WM_GETICON,ICON_SMALL,0) ||
-            !SendMessageW(d.window,WM_GETICON,ICON_BIG,0) || pixel(568,218)==0x262628) Check(E_FAIL);
+            !SendMessageW(d.window,WM_GETICON,ICON_BIG,0) || pixel(unsigned(PageX(568)),218)==0x262628) Check(E_FAIL);
         break;
     }
-    click(861,692);
+    click(861,710);
     if (!d.accept) Check(E_FAIL);
     const auto path=std::wstring(base)+L".settings-tab.ini";
     struct Cleanup { PCWSTR path; ~Cleanup() { DeleteFileW(path); } } cleanup{path.c_str()};
     WriteSettingsFile(path,d.values);
     const auto v=ReadSettingsFile(path);
     switch (page) {
-    case General: if (!v.startAtLogin || v.screenshot[0]) Check(E_FAIL); break;
+    case General: if (!v.startAtLogin || v.screenshot[0] || !v.ocrJoin) Check(E_FAIL); break;
     case Shortcuts: if (v.shortcuts[0]!=Shortcut{MOD_CONTROL|MOD_SHIFT,VK_F8}) Check(E_FAIL); break;
     case QuickAccessPage:
         if (v.quickCorner!=0 || v.quickScale!=150 || !v.quickDismiss || v.quickDismissSeconds!=5) Check(E_FAIL);
@@ -506,7 +554,7 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     case Annotate:
         if (v.annotateColor!=2 || v.annotateStroke!=2 || v.redactionStyle!=1 || v.sanitizedExport) Check(E_FAIL);
         break;
-    case Advanced: if (!v.ocrJoin || !v.rememberAllInOne) Check(E_FAIL); break;
+    case Advanced: if (!v.downscaleHiDpi || !v.rememberAllInOne) Check(E_FAIL); break;
     }
 }
 void TestSettingsPersistence(PCWSTR base) {
@@ -532,6 +580,33 @@ void TestSettingsPersistence(PCWSTR base) {
         reopened.showIcon!=legacy.showIcon || reopened.screenshot!=legacy.screenshot ||
         reopened.recording!=legacy.recording || reopened.shutterSound!=2 || !reopened.playSounds ||
         tray.shortcuts!=legacy.shortcuts || tray.showIcon!=legacy.showIcon) Check(E_FAIL);
+}
+void TestSettingsCompatibility(ID3D11Device* device,PCWSTR base) {
+    const auto path=std::wstring(base)+L".settings-compatibility.ini";
+    struct Cleanup { PCWSTR path; ~Cleanup(){DeleteFileW(path);} } cleanup{path.c_str()};
+    constexpr wchar_t seed[]=L"\uFEFF[Native]\r\nQuickCorner=2\r\nLegacyPreviewMode=Custom\r\n"
+        L"LegacyRecordingFlag=\r\n\r\n[Future]\r\nResolutionProfile=Native\r\n";
+    WriteLocalFile(path.c_str(),reinterpret_cast<const BYTE*>(seed),sizeof(seed)-sizeof(wchar_t));
+    auto saved=ReadSettingsFile(path);
+    if (saved.quickCorner!=2) Check(E_FAIL);
+    saved.quickCorner=1;
+    WriteSettingsFile(path,saved);
+    const auto read=[&](PCWSTR section,PCWSTR key) {
+        wchar_t value[64]{};
+        GetPrivateProfileStringW(section,key,L"missing",value,DWORD(std::size(value)),path.c_str());
+        return std::wstring(value);
+    };
+    if (ReadSettingsFile(path).quickCorner!=1 || read(L"Native",L"LegacyPreviewMode")!=L"Custom" ||
+        !read(L"Native",L"LegacyRecordingFlag").empty() || read(L"Future",L"ResolutionProfile")!=L"Native") Check(E_FAIL);
+    for (unsigned page=0;page<std::size(Tabs);++page) {
+        Dialog before,after;
+        before.page=after.page=page;
+        before.SetValues(saved);
+        after.SetValues(ReadSettingsFile(path));
+        OpenSettingsGraphics(before,device);
+        OpenSettingsGraphics(after,device);
+        if (SettingsPixels(before).pixels!=SettingsPixels(after).pixels) Check(E_FAIL);
+    }
 }
 void TestSettings() {
     if (ParseShortcut(L"ctrl+alt+F8") != Shortcut{MOD_CONTROL|MOD_ALT,VK_F8} ||

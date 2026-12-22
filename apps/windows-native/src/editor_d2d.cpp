@@ -1,6 +1,7 @@
 #include <unknwn.h>
 #include <initguid.h>
 #include "chrome.hpp"
+#include "layered_ui.hpp"
 #include "background_fill.hpp"
 #include "rust_core.hpp"
 #include "settings.hpp"
@@ -708,6 +709,10 @@ struct Editor {
     int font{20}, radius{12}, head{1}, counter{1}, concealDegree{12};
     bool pixelateText{}, smoothPen{true}, inverseArrow{}, filled{};
     unsigned pattern{}, fillPattern{};
+    bool pinCorners{}, pinBorder{}, pinShadow{};
+    ui::LayeredWindow pinShadowWindow;
+    SIZE pinLayoutSize{};
+    UINT pinLayoutDpi{};
     unsigned counterSeries{};
     TextStyle textStyle;
     EditorPreferences preferences;
@@ -2821,6 +2826,36 @@ LRESULT CALLBACK ZoomEntryProc(HWND control,UINT msg,WPARAM wp,LPARAM lp) {
 }
 
 constexpr UINT PinCommands[]{EditPinnedId,CopyId,SaveId,LockId,ClosePinId};
+int PinRadius(HWND window,RECT client) {
+    return std::min({MulDiv(10,GetDpiForWindow(window),96),int(Width(client))/2,int(Height(client))/2});
+}
+HRGN PinRegion(RECT client,int radius) {
+    if (!radius) return CreateRectRgnIndirect(&client);
+    return CreateRoundRectRgn(client.left,client.top,client.right,client.bottom,radius*2,radius*2);
+}
+void LayoutPin(Editor& pin) {
+    RECT client{};
+    if (!GetClientRect(pin.window,&client) || !Width(client) || !Height(client)) return;
+    const UINT dpi=GetDpiForWindow(pin.window);
+    if (pin.pinLayoutSize.cx==Width(client) && pin.pinLayoutSize.cy==Height(client) && pin.pinLayoutDpi==dpi) return;
+    pin.pinLayoutSize={Width(client),Height(client)};
+    pin.pinLayoutDpi=dpi;
+    const auto radius=pin.pinCorners ? PinRadius(pin.window,client) : 0;
+    if (radius) {
+        const auto region=PinRegion(client,radius);
+        if (region && !SetWindowRgn(pin.window,region,TRUE)) DeleteObject(region);
+    }
+    if (pin.pinShadow) {
+        const int margin=std::max(1,ui::ShadowMargin(dpi));
+        pin.pinShadowWindow.PresentShadow(pin.window,ui::PanelShadow({client,float(radius)},margin),margin,false);
+    }
+}
+RECT PinBounds(RECT proposed, RECT work) {
+    const int w=Width(proposed), h=Height(proposed);
+    const int x=std::clamp(int(proposed.left),int(work.left),int(work.right)-std::min(w,int(Width(work))));
+    const int y=std::clamp(int(proposed.top),int(work.top),int(work.bottom)-std::min(h,int(Height(work))));
+    return {x,y,x+w,y+h};
+}
 constexpr wchar_t PinGlyphs[]{L'\uE70F',L'\uE8C8',L'\uE74E',L'\uE72E',L'\uE711'};
 constexpr UINT_PTR PinLockTimer=20;
 
@@ -3524,7 +3559,12 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     const auto dx=cursor.x-e->pinStart.x,dy=cursor.y-e->pinStart.y;
                     if (e->pinMoved || abs(dx)>=GetSystemMetrics(SM_CXDRAG) || abs(dy)>=GetSystemMetrics(SM_CYDRAG)) {
                         e->pinMoved=true;
-                        SetWindowPos(hwnd,nullptr,e->pinOrigin.x+dx,e->pinOrigin.y+dy,0,0,
+                        RECT target{e->pinOrigin.x+dx,e->pinOrigin.y+dy,
+                            e->pinOrigin.x+dx+Width(client),e->pinOrigin.y+dy+Height(client)};
+                        MONITORINFO monitor{sizeof(monitor)};
+                        if (GetMonitorInfoW(MonitorFromPoint(cursor,MONITOR_DEFAULTTONEAREST),&monitor))
+                            target=PinBounds(target,monitor.rcWork);
+                        SetWindowPos(hwnd,nullptr,target.left,target.top,0,0,
                             SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
                     }
                 }
@@ -3783,14 +3823,19 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (e->pinned) {
                 RECT frame{};
                 GetWindowRect(hwnd,&frame);
+                MONITORINFO monitor{sizeof(monitor)};
+                if (!GetMonitorInfoW(MonitorFromPoint(screen,MONITOR_DEFAULTTONEAREST),&monitor)) return 0;
+                const auto maximum=std::min({3.f,float(Width(monitor.rcWork))/e->image.width,
+                    float(Height(monitor.rcWork))/e->image.height});
                 const auto next=std::clamp(e->zoom*(GET_WHEEL_DELTA_WPARAM(wp)>0 ? 1.1f : 1.f/1.1f),
-                    std::min(.2f,e->zoom),3.f);
+                    std::min({.2f,e->zoom,maximum}),maximum);
                 const auto ratio=next/e->zoom;
                 e->zoom=next;
-                SetWindowPos(hwnd,nullptr,screen.x-int(std::lround((screen.x-frame.left)*ratio)),
-                    screen.y-int(std::lround((screen.y-frame.top)*ratio)),
-                    std::max(1,int(std::lround(e->image.width*next))),
-                    std::max(1,int(std::lround(e->image.height*next))),SWP_NOZORDER|SWP_NOACTIVATE);
+                const int x=screen.x-int(std::lround((screen.x-frame.left)*ratio));
+                const int y=screen.y-int(std::lround((screen.y-frame.top)*ratio));
+                const auto bounds=PinBounds({x,y,x+std::max(1,int(std::lround(e->image.width*next))),
+                    y+std::max(1,int(std::lround(e->image.height*next)))},monitor.rcWork);
+                SetWindowPos(hwnd,nullptr,bounds.left,bounds.top,Width(bounds),Height(bounds),SWP_NOZORDER|SWP_NOACTIVATE);
                 redraw();
                 return 0;
             }
@@ -3830,9 +3875,13 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_SIZE:
+            if (e->pinned) LayoutPin(*e);
             if (e->zoomEntry) MoveWindow(e->zoomEntry,physical(width-RailWidth+4),physical(height-170),physical(40),physical(22),TRUE);
             if (e->swap && wp != SIZE_MINIMIZED) Check(e->swap->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, 0));
             return 0;
+        case WM_WINDOWPOSCHANGED:
+            if (e->pinned && e->pinShadow) e->pinShadowWindow.Follow(hwnd);
+            break;
         case WM_GETMINMAXINFO:
             if (!e->pinned) {
                 auto minmax = reinterpret_cast<MINMAXINFO*>(lp);
@@ -3848,9 +3897,15 @@ LRESULT CALLBACK EditorProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 BITMAPINFO bitmap{};
                 bitmap.bmiHeader = {sizeof(BITMAPINFOHEADER),LONG(e->image.width),-LONG(e->image.height),1,32,BI_RGB};
                 SetStretchBltMode(dc,HALFTONE);
-                StretchDIBits(dc,int(e->offset.x),int(e->offset.y),int(e->image.width*e->zoom),
-                    int(e->image.height*e->zoom),0,0,e->image.width,e->image.height,e->image.pixels.data(),&bitmap,
+                StretchDIBits(dc,0,0,Width(client),Height(client),0,0,e->image.width,e->image.height,e->image.pixels.data(),&bitmap,
                     DIB_RGB_COLORS,SRCCOPY);
+                if (e->pinBorder) {
+                    const auto region=PinRegion(client,e->pinCorners ? PinRadius(hwnd,client) : 0);
+                    const auto brush=CreateSolidBrush(RGB(190,190,194));
+                    if (region && brush) FrameRgn(dc,region,brush,1,1);
+                    if (brush) DeleteObject(brush);
+                    if (region) DeleteObject(region);
+                }
                 if (e->pinHover) PaintPinToolbar(hwnd,dc,client.right,e->locked);
             }
             EndPaint(hwnd, &paint);
@@ -3875,6 +3930,10 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(GetLastError()));
     auto e = std::make_unique<Editor>(std::move(image));
     e->pinned = pin;
+    if (pin) {
+        const auto& appearance=Settings();
+        e->pinCorners=appearance.pinCorners; e->pinBorder=appearance.pinBorder; e->pinShadow=appearance.pinShadow;
+    }
     if (!pin) {
         e->Preferences(Settings());
         e->preferences=ReadEditorPreferences();
@@ -4005,6 +4064,12 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
                 SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
     }
     ui::DarkTitle(window);
+    if (pin) {
+        const auto corners=DWMWCP_DONOTROUND;
+        constexpr COLORREF noBorder=DWMWA_COLOR_NONE;
+        DwmSetWindowAttribute(window,DWMWA_WINDOW_CORNER_PREFERENCE,&corners,sizeof(corners));
+        DwmSetWindowAttribute(window,DWMWA_BORDER_COLOR,&noBorder,sizeof(noBorder));
+    }
     try { if (!pin) e->WindowSurface(); }
     catch (...) { DestroyWindow(window); throw; }
     RECT client{};
@@ -4013,6 +4078,8 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
     if (!pin) e->FitView(client.right/e->uiScale,client.bottom/e->uiScale);
     auto result = e.release();
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(result));
+    try { if (pin) LayoutPin(*result); }
+    catch (...) { DestroyWindow(window); throw; }
     if (show && pin) {
         if (!SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW)) {
             const auto error=GetLastError();

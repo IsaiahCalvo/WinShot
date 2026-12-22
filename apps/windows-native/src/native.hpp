@@ -148,6 +148,7 @@ void RestoreCapture(HWND owner);
 void TestCardRestore();
 void TestSharePayload(PCWSTR base);
 void OpenWithRegisteredApp(HWND owner,PCWSTR path);
+ComPtr<IDataObject> ShellFileData(PCWSTR path);
 void TestOpenWithFile(PCWSTR path);
 void TestCardOpenWith(PCWSTR base);
 HWND OpenImageFile(const wchar_t* path, bool show=true);
@@ -210,6 +211,8 @@ void FinishScreenshot(HWND owner,Image image,unsigned then=0,HWND foreground=nul
 void ApplyCaptureOverride(struct NativeSettings& settings,unsigned then);
 void RecordingCard(Image preview,const std::wstring& path);
 void BeginPngDrag(const Image& image, std::wstring name);
+enum class FileDragResult { Canceled, Copied, Failed };
+void BeginShellFileDrag(std::wstring path, HWND window, UINT done, UINT_PTR id);
 void TestPngDrag(const Image& image,const std::wstring& name);
 inline constexpr UINT TrayActionMessage = WM_APP + 3;
 void PresentColor(Image image, HWND owner);

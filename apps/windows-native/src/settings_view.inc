@@ -1,8 +1,14 @@
-constexpr int SettingsWidth=936, SettingsHeight=724;
+constexpr int SettingsWidth=760, SettingsHeight=740;
+constexpr float SettingsPageScale=712.f/672.f;
+constexpr float TabWidth=(712.f-21.f)/8.f;
+constexpr float PageX(float x) { return 24+(x-232)*SettingsPageScale; }
+constexpr D2D1_RECT_F TabBox(unsigned index) {
+    const float left=24+index*(TabWidth+3);
+    return {left,10,left+TabWidth,59};
+}
 constexpr D2D1_RECT_F SliderBox{558,385,842,418};
 constexpr PCWSTR Corners[]{L"Top left",L"Top right",L"Bottom left",L"Bottom right"};
 constexpr PCWSTR Tokens[]{L"{kind}",L"{date}",L"{time}",L"{n}",L"{app}",L"{title}"};
-constexpr PCWSTR Actions[]{L"Show Quick Access",L"Copy to clipboard",L"Save to export folder",L"Open editor"};
 struct Tab { PCWSTR name, subtitle, file; ui::Icon icon; };
 constexpr Tab Tabs[]{
     {L"General",L"Startup, sounds, and what happens after a capture",L"general",ui::Icon::Gear},
@@ -59,7 +65,7 @@ void EditField(Dialog& d, int id, D2D1_RECT_F box, bool selectAll=true) {
     EndEdit(d);
     RECT r{};
     GetClientRect(d.window,&r);
-    const auto x=[&](float v){return LONG(v*Width(r)/SettingsWidth);};
+    const auto x=[&](float v){return LONG(PageX(v)*Width(r)/SettingsWidth);};
     const auto y=[&](float v){return LONG(v*Height(r)/SettingsHeight);};
     MoveWindow(d.field,x(box.left+8),y(box.top+6),x(box.right-8)-x(box.left+8),y(box.bottom-4)-y(box.top+6),TRUE);
     SendMessageW(d.field,EM_SETLIMITTEXT,id==EditName ? 180 : id==EditFolder ? 32767 : 48,0);
@@ -83,18 +89,20 @@ Image SettingsPixels(Dialog& d) {
     auto& v=d.values;
     d.hits.clear();
     g.draw->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    const auto headline=ui::Format(g,32,false,true), brand=ui::Format(g,18,false,true);
+    const auto headline=ui::Format(g,25,false,true);
     const auto heading=ui::Format(g,16,false,true), label=ui::Format(g,14);
     const auto caption=ui::Format(g,12), middle=ui::Format(g,13,true,true);
     const auto bigCenter=ui::Format(g,31,true,true), center=ui::Format(g,14,true);
     const auto mono=ui::Format(g,13,false,false,L"Consolas");
-    const auto overline=ui::Format(g,11,false,true);
+    const auto tabLabel=ui::Format(g,11,true,true);
     return RenderPixels(g,d.device.Get(),SettingsWidth,SettingsHeight,[&] {
         auto text=[&](std::wstring_view value,D2D1_RECT_F box,IDWriteTextFormat* f=nullptr,D2D1_COLOR_F color=ui::Ink) {
             ui::Text(g,value,box,f ? f : label.Get(),color);
         };
+        bool inPage{};
         auto click=[&](D2D1_RECT_F box,std::function<void()> action) {
             if (d.focus==int(d.hits.size())) ui::Outline(g,box,7,ui::Ink);
+            if (inPage) { box.left=PageX(box.left); box.right=PageX(box.right); }
             d.hits.push_back({box,std::move(action)});
         };
         auto pill=[&](std::wstring_view title,D2D1_RECT_F box,std::function<void()> action,
@@ -139,26 +147,21 @@ Image SettingsPixels(Dialog& d) {
         auto icon=[&](D2D1_RECT_F box) {g.draw->DrawBitmap(d.icon.Get(),box,1,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);};
 
         g.draw->Clear(ui::Canvas);
-        g.Fill({0,0,200,SettingsHeight},ui::Color(0x202022));
-        g.Fill({199,0,200,SettingsHeight},ui::Hairline);
-        icon({21,24,61,64});
-        text(L"WinShot X",{72,24,180,64},brand.Get());
+        g.Fill({0,67,SettingsWidth,68},ui::Hairline);
         for (unsigned i=0;i<std::size(Tabs);++i) {
-            const auto y=100+44.f*i;
-            const auto item=rect(12,y,176,38);
+            const auto item=TabBox(i);
             const auto active=d.page==i;
-            if (active) g.Round(item,8,ui::Accent);
-            ui::Glyph(g,Tabs[i].icon,rect(22,y,26,38),17,active ? ui::Ink : ui::Muted);
-            text(Tabs[i].name,rect(56,y,128,38),label.Get(),active ? ui::Ink : ui::Muted);
+            if (active) g.Round(item,9,ui::Color(0x25384F));
+            ui::Glyph(g,Tabs[i].icon,{item.left,15,item.right,39},17,active ? ui::Ink : ui::Muted);
+            text(Tabs[i].name,{item.left,36,item.right,55},tabLabel.Get(),active ? ui::Ink : ui::Muted);
             click(item,[&d,i]{Navigate(d,i);});
         }
-        if (d.page!=About) {
-            text(Tabs[d.page].name,{232,22,904,69},headline.Get());
-            text(Tabs[d.page].subtitle,{234,72,904,96},label.Get(),ui::Muted);
-        }
+        inPage=true;
+        g.draw->SetTransform(D2D1::Matrix3x2F(SettingsPageScale,0,0,1,PageX(0),0));
+        text(Tabs[d.page].name,{232,75,904,109},headline.Get());
         if (d.page==General) {
-            card(116,385,L"App behavior");
-            constexpr PCWSTR names[]{L"Start at login",L"Check for updates on startup",L"Play capture sounds",
+            card(116,421,L"App behavior");
+            constexpr PCWSTR names[]{L"Start WinShot at login",L"Check for updates on startup",L"Play a capture sound",
                 L"Show the system tray icon",L"Hide desktop icons while capturing"};
             for (unsigned i=0;i<std::size(BehaviorFlags);++i) {
                 const float y=176+38.f*i+(i>=3 ? 38.f : 0.f);
@@ -168,18 +171,51 @@ Image SettingsPixels(Dialog& d) {
             }
             choices(L"Shutter sound",290,510,89,v.shutterSound,{L"Default",L"Classic",L"Subtle",L"Silent"});
             line(309);
-            card(399,644,L"After capture",L"Choose any combination of actions for screenshots and recordings.");
-            text(L"ACTION",rect(252,461,350,27),overline.Get(),ui::Muted);
-            text(L"Screenshot",rect(630,461,105,27),center.Get(),ui::Muted);
-            text(L"Recording",rect(755,461,105,27),center.Get(),ui::Muted);
-            for (unsigned i=0;i<std::size(Actions);++i) {
-                const float y=507+35.f*i;
-                line(y-18);
-                text(i==3 ? L"Open the screenshot or recording editor" : Actions[i],rect(252,y-15,375,30));
-                toggle(662,y,v.screenshot[i],[&v,i]{v.screenshot[i]=!v.screenshot[i];});
-                if (i!=2) toggle(787,y,v.recording[i],[&v,i]{v.recording[i]=!v.recording[i];});
-                else text(L"Always saves",rect(746,y-12,120,24),middle.Get(),ui::Muted);
+            line(388);
+            text(L"Export location",rect(252,388,140,30));
+            const auto folderBox=rect(390,391,402,26);
+            pill(v.folder.empty()? L"Default capture folder" : v.folder,folderBox,
+                [&d,folderBox]{EditField(d,EditFolder,folderBox);});
+            pill(L"Browse…",rect(799,391,85,26),[&d,&v] {
+                if (!d.window) return;
+                const auto folder=PickFolder(d.window,L"Choose an export folder",v.folder.c_str());
+                if (!folder.empty()) v.folder=folder;
+            });
+            const auto group=[&](float x,float top,float width,float height,PCWSTR title) {
+                const auto box=rect(x,top,width,height);
+                g.Round(box,14,ui::Chrome);
+                ui::Outline(g,box,14);
+                text(title,rect(x+16,top+8,width-32,29),heading.Get());
+            };
+            group(232,434,407,230,L"After capture");
+            group(651,434,253,121,L"Pinned images");
+            group(651,568,253,96,L"Text capture");
+            text(L"Screenshot",rect(448,465,76,23),middle.Get(),ui::Muted);
+            text(L"Recording",rect(546,465,76,23),middle.Get(),ui::Muted);
+            constexpr PCWSTR labels[]{L"Show Quick Access",L"Copy to clipboard",L"Save to export folder",
+                L"Annotate",L"Pin",L"Open recording editor"};
+            for (unsigned i=0;i<std::size(labels);++i) {
+                const float y=500+28.f*i;
+                g.Fill({248,y-14,623,y-13},ui::Hairline);
+                text(labels[i],rect(248,y-13,192,26));
+                if (i<4) toggle(466,y,v.screenshot[i],[&v,i]{v.screenshot[i]=!v.screenshot[i];});
+                else if (i==4) toggle(466,y,v.screenshotPin,[&v]{v.screenshotPin^=1;});
+                else text(L"—",rect(466,y-13,40,26),middle.Get(),ui::Muted);
+                if (i<2 || i==5) {
+                    const unsigned output=i==5 ? 3 : i;
+                    toggle(564,y,v.recording[output],[&v,output]{v.recording[output]=!v.recording[output];});
+                } else text(i==2 ? L"Always" : L"—",rect(564,y-13,40,26),middle.Get(),ui::Muted);
             }
+            text(L"Round pin corners",rect(666,468,165,26));
+            toggle(848,481,v.pinCorners,[&v]{v.pinCorners^=1;});
+            text(L"Show pin shadow",rect(666,495,165,26));
+            toggle(848,508,v.pinShadow,[&v]{v.pinShadow^=1;});
+            text(L"Show pin border",rect(666,522,165,26));
+            toggle(848,535,v.pinBorder,[&v]{v.pinBorder^=1;});
+            text(L"Join recognized lines",rect(666,602,165,26));
+            toggle(848,615,v.ocrJoin,[&v]{v.ocrJoin^=1;});
+            text(L"Detect links",rect(666,629,165,26));
+            toggle(848,642,v.ocrDetectLinks,[&v]{v.ocrDetectLinks^=1;});
         } else if (d.page==Shortcuts) {
             constexpr unsigned order[]{0,1,7,5,6,9,13,2,3,4,8,10,11,12,14};
             constexpr PCWSTR titles[]{L"Capture",L"Recording",L"Tools"};
@@ -258,9 +294,8 @@ Image SettingsPixels(Dialog& d) {
             choices(L"Dismiss after",498,580,72,v.quickDismissSeconds,{L"3 sec",L"5 sec",L"8 sec",L"15 sec"},{3,5,8,15});
             choices(L"On auto-dismiss",528,596,92,v.quickDismissAction,{L"Close",L"Save",L"Copy"});
             row(L"Save images directly to the capture folder",558,v.quickSaveImmediately!=0,[&v]{v.quickSaveImmediately^=1;});
-            card(580,656,L"Capture history");
-            toggle(844,605,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
-            choices(L"History retention",637,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
+            card(580,666,L"Drag out");
+            row(L"Close card after a successful drop",636,v.quickCloseAfterDrag!=0,[&v]{v.quickCloseAfterDrag^=1;});
         } else if (d.page==RecordingPage) {
             card(116,294,L"Video and GIF");
             const auto badge=rect(689,128,195,29);
@@ -317,23 +352,10 @@ Image SettingsPixels(Dialog& d) {
             text(L"Filename preview",rect(253,369,156,30),caption.Get(),ui::Muted);
             const auto sample=CaptureFilename(v.name,L"capture",ScreenshotExtension(v.imageFormat),{2026,12,0,20,14,32,8,0});
             text(sample,rect(410,369,473,30),mono.Get());
-            line(412);
-            text(L"Save folder",rect(252,428,380,20));
-            const auto folder=rect(252,455,535,32);
-            g.Round(folder,7,ui::Field);
-            text(v.folder.empty() ? L"Default capture folder" : v.folder,rect(261,455,516,32),caption.Get(),v.folder.empty() ? ui::Muted : ui::Ink);
-            click(folder,[&d,folder]{EditField(d,EditFolder,folder);});
-            pill(L"Browse…",rect(797,455,87,32),[&d,&v] {
-                if (!d.window) return;
-                const auto folder=PickFolder(d.window,L"Choose an export folder");
-                if (!folder.empty()) v.folder=folder;
-            });
-            card(517,656,L"After capture");
-            row(L"Pin screenshots to the screen",569,v.screenshotPin!=0,[&v]{v.screenshotPin^=1;});
-            line(581);
-            row(L"Save high-DPI captures at 1x",594,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
-            row(L"Include the cursor",618,v.screenshotCursor!=0,[&v]{v.screenshotCursor^=1;});
-            choices(L"Self-timer delay",643,580,72,v.selfTimerSeconds,
+            card(517,666,L"Capture timer and history");
+            row(L"Keep local history",567,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
+            choices(L"Keep history for days",602,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
+            choices(L"Capture timer",641,580,72,v.selfTimerSeconds,
                 {L"1 sec",L"3 sec",L"5 sec",L"10 sec"},{1,3,5,10});
         } else if (d.page==Annotate) {
             card(116,319,L"Drawing");
@@ -383,23 +405,23 @@ Image SettingsPixels(Dialog& d) {
                         i+1,d.languages[i].empty() ? L"Auto" : d.languages[i].c_str());
                 RECT client{};
                 GetClientRect(d.window,&client);
-                POINT point{MulDiv(658,Width(client),SettingsWidth),MulDiv(450,Height(client),SettingsHeight)};
+                POINT point{MulDiv(LONG(PageX(658)),Width(client),SettingsWidth),MulDiv(450,Height(client),SettingsHeight)};
                 ClientToScreen(d.window,&point);
                 const auto result=TrackPopupMenu(menu,TPM_RETURNCMD,point.x,point.y,0,d.window,nullptr);
                 DestroyMenu(menu);
                 if (result) v.ocrLanguage=d.languages[result-1];
             });
             line(458);
-            row(L"Join OCR text into one line",483,v.ocrJoin!=0,[&v]{v.ocrJoin^=1;});
+            row(L"Save high-DPI captures at 1x",483,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
             line(505);
-            row(L"Offer links from OCR text",527,v.ocrDetectLinks!=0,[&v]{v.ocrDetectLinks^=1;});
+            row(L"Include the cursor in screenshots",527,v.screenshotCursor!=0,[&v]{v.screenshotCursor^=1;});
             card(566,654,L"Measurement");
             choices(L"Snap guides to edges",629,516,88,v.measureTolerance,{L"Off",L"Strong",L"Medium",L"Soft"});
         } else {
             const auto box=rect(232,116,672,456);
             g.Round(box,13,ui::Chrome);
             ui::Outline(g,box,13);
-            icon(rect(504,150,128,128));
+            icon(rect(526,174,84,84));
             text(L"WinShot X",rect(252,290,632,48),bigCenter.Get());
             text(L"Version " WINSHOT_NATIVE_VERSION,rect(252,348,632,24),center.Get(),ui::Muted);
             text(L"Free & MIT Open Source by Kal Voe",rect(252,382,632,27),center.Get());
@@ -418,9 +440,11 @@ Image SettingsPixels(Dialog& d) {
             });
         }
 
-        g.Fill({232,662,904,663},ui::Hairline);
-        if (d.page!=About) pill(L"Restore defaults",rect(232,676,139,32),[&d,&v]{
+        g.Fill({232,679,904,680},ui::Hairline);
+        if (d.page!=About && d.page!=Advanced) pill(L"Restore defaults",rect(232,694,139,32),[&d,&v]{
             EndEdit(d);
+            if (d.window && MessageBoxW(d.window,L"Restore defaults for this page?",L"WinShot X Settings",
+                MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES) return;
             const auto defaults=DefaultSettings();
             for (const auto& option:Options) if (option.page==d.page) v.*option.value=defaults.*option.value;
             switch (d.page) {
@@ -428,6 +452,9 @@ Image SettingsPixels(Dialog& d) {
                 for (const auto member:BehaviorFlags) v.*member=defaults.*member;
                 v.shutterSound=defaults.shutterSound;
                 v.screenshot=defaults.screenshot; v.recording=defaults.recording;
+                v.folder=defaults.folder; v.screenshotPin=defaults.screenshotPin;
+                v.pinCorners=defaults.pinCorners; v.pinShadow=defaults.pinShadow; v.pinBorder=defaults.pinBorder;
+                v.ocrJoin=defaults.ocrJoin; v.ocrDetectLinks=defaults.ocrDetectLinks;
                 break;
             case Shortcuts:
                 v.shortcuts=defaults.shortcuts;
@@ -437,6 +464,7 @@ Image SettingsPixels(Dialog& d) {
                 v.quickCorner=defaults.quickCorner; v.quickScale=defaults.quickScale; v.quickDismiss=defaults.quickDismiss;
                 v.quickDismissSeconds=defaults.quickDismissSeconds;
                 v.quickSaveImmediately=defaults.quickSaveImmediately;
+                v.quickCloseAfterDrag=defaults.quickCloseAfterDrag;
                 break;
             case RecordingPage:
                 v.recordingInputs=defaults.recordingInputs; v.cameraCorner=defaults.cameraCorner;
@@ -452,8 +480,7 @@ Image SettingsPixels(Dialog& d) {
             case Advanced: v.ocrLanguage=defaults.ocrLanguage; break;
             }
         });
-        pill(L"Cancel",rect(733,676,78,32),[&d]{if (d.window) DestroyWindow(d.window);});
-        pill(L"Done",rect(821,676,83,32),[&d,&v]{
+        pill(L"Done",rect(821,694,83,32),[&d,&v]{
             EndEdit(d);
             for (size_t i=0;i<d.keys.size();++i) {
                 if (d.Conflict(i)) {
@@ -466,7 +493,7 @@ Image SettingsPixels(Dialog& d) {
                 const auto attrs=GetFileAttributesW(v.folder.c_str());
                 if (v.folder.find_first_of(L"\r\n")!=std::wstring::npos ||
                     attrs==INVALID_FILE_ATTRIBUTES || !(attrs&FILE_ATTRIBUTE_DIRECTORY)) {
-                    Navigate(d,Screenshots);
+                    Navigate(d,General);
                     if (d.window) MessageBoxW(d.window,L"Enter an existing save folder or clear the field.",L"Save folder",MB_ICONWARNING);
                     return;
                 }
@@ -480,6 +507,7 @@ Image SettingsPixels(Dialog& d) {
             d.accept=true;
             if (d.window) DestroyWindow(d.window);
         },true);
+        g.draw->SetTransform(D2D1::Matrix3x2F::Identity());
     });
 }
 
@@ -528,21 +556,21 @@ LRESULT CALLBACK SettingsProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
             }
             return 0;
         case WM_LBUTTONDOWN:
-            if (d->page==QuickAccessPage && ui::Contains(SliderBox,point())) {
+            if (d->page==QuickAccessPage && ui::Contains(SliderBox,{(point().x-24)/SettingsPageScale+232,point().y})) {
                 d->dragging=true;
                 SetCapture(window);
-                SetScale(*d,point().x);
+                SetScale(*d,(point().x-24)/SettingsPageScale+232);
                 Refresh(*d);
             }
             return 0;
         case WM_MOUSEMOVE:
-            if (d->dragging) { SetScale(*d,point().x); Refresh(*d); }
+            if (d->dragging) { SetScale(*d,(point().x-24)/SettingsPageScale+232); Refresh(*d); }
             return 0;
         case WM_CAPTURECHANGED: d->dragging=false; return 0;
         case WM_LBUTTONUP:
             if (d->dragging) {
                 d->dragging=false;
-                SetScale(*d,point().x);
+                SetScale(*d,(point().x-24)/SettingsPageScale+232);
                 ReleaseCapture();
             }
             else {
@@ -565,7 +593,7 @@ LRESULT CALLBACK SettingsProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
                     const auto act=hit.act;
                     act();
                     if (IsWindow(window)) Refresh(*d);
-                } else if ((wp==VK_LEFT || wp==VK_RIGHT) && hit.box.left==SliderBox.left && hit.box.top==SliderBox.top) {
+                } else if ((wp==VK_LEFT || wp==VK_RIGHT) && hit.box.left==PageX(SliderBox.left) && hit.box.top==SliderBox.top) {
                     d->values.quickScale=unsigned(std::clamp(int(d->values.quickScale)+(wp==VK_LEFT ? -1 : 1),75,150));
                     Refresh(*d);
                 }

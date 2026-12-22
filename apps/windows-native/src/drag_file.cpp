@@ -12,10 +12,25 @@ using Microsoft::WRL::RuntimeClass;
 using Microsoft::WRL::RuntimeClassFlags;
 using Microsoft::WRL::Make;
 struct DragSource final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDropSource> {
-    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape,DWORD keys) override {
-        return escape ? DRAGDROP_S_CANCEL : keys & MK_LBUTTON ? S_OK : DRAGDROP_S_DROP;
+    HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape,DWORD) override {
+        // The button is pressed on the card's thread before the OLE thread exists.
+        if (escape || GetAsyncKeyState(VK_ESCAPE)<0) return DRAGDROP_S_CANCEL;
+        return GetAsyncKeyState(VK_LBUTTON)<0 ? S_OK : DRAGDROP_S_DROP;
     }
     HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
+};
+struct DragInput {
+    DWORD current=GetCurrentThreadId(), owner{};
+    bool attached{};
+    explicit DragInput(HWND card) {
+        if (!card) return;
+        owner=GetWindowThreadProcessId(card,nullptr);
+        if (!owner || owner==current) return;
+        MSG message{};
+        PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE);
+        attached=AttachThreadInput(current,owner,TRUE)!=FALSE;
+    }
+    ~DragInput() { if (attached) AttachThreadInput(current,owner,FALSE); }
 };
 struct PngFile final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDataObject> {
     FORMATETC descriptor{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW)),
@@ -85,6 +100,9 @@ struct PngFile final : RuntimeClass<RuntimeClassFlags<ClassicCom>,IDataObject> {
 struct Transfer {
     std::vector<BYTE> png;
     std::wstring name;
+    HWND window{};
+    UINT done{};
+    UINT_PTR id{};
     ComPtr<PngFile> File() {
         auto file=Make<PngFile>();
         if (!file) Check(E_OUTOFMEMORY);
@@ -94,29 +112,45 @@ struct Transfer {
     }
     static DWORD WINAPI Run(void* data) {
         std::unique_ptr<Transfer> transfer(static_cast<Transfer*>(data));
-        if (FAILED(OleInitialize(nullptr))) return 1;
-        try {
-            auto file=transfer->File();
-            auto source = Make<DragSource>();
-            if (source && GetAsyncKeyState(VK_LBUTTON)<0) {
-                DWORD effect{};
-                DoDragDrop(file.Get(),source.Get(),DROPEFFECT_COPY,&effect);
-            }
-        } catch (...) {}
-        OleUninitialize();
+        auto result=FileDragResult::Failed;
+        const auto initialized=OleInitialize(nullptr);
+        if (SUCCEEDED(initialized)) {
+            try {
+                ComPtr<IDataObject> file;
+                if (transfer->window) file=ShellFileData(transfer->name.c_str());
+                else file=transfer->File();
+                auto source=Make<DragSource>();
+                if (!source) Check(E_OUTOFMEMORY);
+                result=FileDragResult::Canceled;
+                if (GetAsyncKeyState(VK_LBUTTON)<0) {
+                    const DragInput input(transfer->window);
+                    DWORD effect{};
+                    const auto status=DoDragDrop(file.Get(),source.Get(),DROPEFFECT_COPY,&effect);
+                    if (FAILED(status)) result=FileDragResult::Failed;
+                    if (status==DRAGDROP_S_DROP && (effect&DROPEFFECT_COPY)) result=FileDragResult::Copied;
+                }
+            } catch (...) {}
+            OleUninitialize();
+        }
+        if (transfer->done) PostMessageW(transfer->window,transfer->done,transfer->id,LPARAM(result));
         return 0;
     }
 };
-}
-void BeginPngDrag(const Image& image, std::wstring name) {
-    auto transfer = std::make_unique<Transfer>(Transfer{EncodePng(image),std::move(name)});
+void StartTransfer(Transfer transfer) {
     // The capture thread uses WinRT in the MTA. OLE drag and drop requires an STA.
-    auto data = transfer.release();
+    auto data = new Transfer(std::move(transfer));
     Handle thread(CreateThread(nullptr,0,Transfer::Run,data,0,nullptr));
     if (!thread) {
         delete data;
         Check(HRESULT_FROM_WIN32(GetLastError()));
     }
+}
+}
+void BeginPngDrag(const Image& image, std::wstring name) {
+    StartTransfer({EncodePng(image),std::move(name)});
+}
+void BeginShellFileDrag(std::wstring path, HWND window, UINT done, UINT_PTR id) {
+    StartTransfer({{},std::move(path),window,done,id});
 }
 void TestPngDrag(const Image& image,const std::wstring& name) {
     const auto encoded=EncodePng(image);
