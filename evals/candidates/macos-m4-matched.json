@@ -5389,5 +5389,105 @@
       "idle_end_no_regression_vs_accepted": true,
       "replaced_accepted_observations": false
     }
+  },
+  "round_15_verification": {
+    "base_commit": "a8a4691f06c7d9097a838d1244b4f9ec89fd6dbe",
+    "tested_commit": "89b41ce4efc5db2d1501d2769958f12934cf39af",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "os_build": "25D125",
+    "bundle": {
+      "logical_bytes": 2737470,
+      "allocated_bytes": 2744320,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "global_hotkeys_disabled": true,
+      "session": "Isaiah's inactive Aqua session on the Mac mini",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 151.367083,
+        "registered_hotkeys": 0,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 67.625333,
+        "swift_entry_to_appkit_delegate_ms": 46.787333,
+        "status_item_menu_and_services_ms": 30.016542,
+        "hotkey_registration_ms": 0.298042,
+        "after_hotkey_registration_ms": 6.639833,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 30.006590792,
+          "cpu_percent_one_core": 0.0016432756503996517,
+          "footprint_peak_sample_mib": 11.078742980957031,
+          "footprint_end_mib": 10.406867980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 30.010159916,
+          "cpu_percent_one_core": 9.27352605847407e-06,
+          "footprint_peak_sample_mib": 10.406867980957031,
+          "footprint_end_mib": 10.219367980957031
+        }
+      ]
+    },
+    "owned_window_capture": {
+      "protocol": "ScreenCaptureKit prepared filter restricted to a synthetic native window owned by the benchmark. 50 timed trials plus four warmups per size. Fresh alternating marker and decoded PNG equality checked on every trial. Timing covers fresh capture, in-process PNG encoding and atomic APFS write. Nearest-rank p95.",
+      "results": {
+        "1920×1080": {
+          "trials": 50,
+          "acquire_ms": {
+            "median": 97.29325,
+            "p95": 105.543583
+          },
+          "encode_ms": {
+            "median": 1.321958,
+            "p95": 1.591625
+          },
+          "atomic_write_ms": {
+            "median": 0.398979,
+            "p95": 0.543083
+          },
+          "elapsed_ms": {
+            "median": 98.890875,
+            "p95": 107.563208
+          },
+          "bytes": {
+            "median": 32146.0,
+            "p95": 32150.0
+          }
+        },
+        "800×600": {
+          "trials": 50,
+          "acquire_ms": {
+            "median": 93.4526465,
+            "p95": 99.320875
+          },
+          "encode_ms": {
+            "median": 0.31527099999999997,
+            "p95": 0.335209
+          },
+          "atomic_write_ms": {
+            "median": 0.2953125,
+            "p95": 0.493458
+          },
+          "elapsed_ms": {
+            "median": 94.48572899999999,
+            "p95": 99.995041
+          },
+          "bytes": {
+            "median": 10176.0,
+            "p95": 10184.0
+          }
+        }
+      },
+      "raw_trials": "/Users/isaiahcalvo/winshot-evals/m4-r15-proof/owned-window-png.csv",
+      "benchmark_source": "/Users/isaiahcalvo/winshot-evals/m4-r15-proof/owned-window-bench.swift"
+    },
+    "matched_capture_against_apple": {
+      "trials": 0,
+      "reason": "The test runner was outside Darius's active console. No same-scene Apple comparison was run."
+    }
   }
 }
