@@ -4965,5 +4965,429 @@
       "replaced_accepted_observations": false,
       "reason": "Round 13 adds native parity work. No capture optimizer was tested. The prior observation set remains the accepted baseline, and Round 13 used a different console and capture scene."
     }
+  },
+  "round_14_verification": {
+    "base_commit": "9eb1647630b116351f3d50c2404aa679091ac672",
+    "tested_commit": "afa12f96368423a265abbcb487c3cf8df6676a66",
+    "candidate_patch": {
+      "changes_png_encoder": false,
+      "changes_recorder_pacing": false
+    },
+    "date": "2026-12-21",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "hardware": {
+      "model": "Mac mini Mac16,10",
+      "chip": "Apple M4",
+      "memory_gib": 16
+    },
+    "os_build": "25D125",
+    "macos_version": "26.3",
+    "display": {
+      "width_pixels": 1920,
+      "height_pixels": 1080,
+      "scale": 1,
+      "crop": [
+        100,
+        100,
+        800,
+        600
+      ],
+      "attached_displays": 2
+    },
+    "capture_protocol": {
+      "trials_per_tool_per_size": 50,
+      "warmups_per_tool_per_size": 4,
+      "pair_order": "Alternating tool order with 25 timed pairs in each order per size.",
+      "file_system": "APFS",
+      "timing": "Fresh in-process ScreenCaptureKit acquisition, PNG encode and atomic write versus Apple screencapture process launch through exit. Nearest-rank p95.",
+      "verification": "All 216 outputs including warmups decoded to expected dimensions. All 108 WinShot outputs matched the fresh source pixels exactly in its source color space.",
+      "session": "Isaiah background Aqua session, UID 502. The active console belonged to Darius, UID 501."
+    },
+    "capture": {
+      "round_14_candidate": {
+        "measurements": {
+          "1920": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 19.901542,
+                "p95": 51.802208
+              },
+              "bytes": {
+                "median": 734096.5,
+                "p95": 734736
+              },
+              "acquire_ms": {
+                "median": 14.6452085,
+                "p95": 44.162917
+              },
+              "encode_ms": {
+                "median": 5.1524375,
+                "p95": 7.496417
+              },
+              "atomic_write_ms": {
+                "median": 0.4681045,
+                "p95": 0.749542
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 263.24316650000003,
+                "p95": 330.233625
+              },
+              "bytes": {
+                "median": 853967.0,
+                "p95": 854251
+              }
+            }
+          },
+          "800": {
+            "winshot": {
+              "elapsed_ms": {
+                "median": 14.2719165,
+                "p95": 50.962209
+              },
+              "bytes": {
+                "median": 159755.0,
+                "p95": 159757
+              },
+              "acquire_ms": {
+                "median": 13.1242085,
+                "p95": 49.895084
+              },
+              "encode_ms": {
+                "median": 0.9404995,
+                "p95": 1.148584
+              },
+              "atomic_write_ms": {
+                "median": 0.2829165,
+                "p95": 0.493333
+              }
+            },
+            "apple": {
+              "elapsed_ms": {
+                "median": 199.505521,
+                "p95": 268.358625
+              },
+              "bytes": {
+                "median": 185100.5,
+                "p95": 185119
+              }
+            }
+          }
+        },
+        "apple_to_winshot_ratio": {
+          "1920": {
+            "median": 13.227274876489473,
+            "p95": 6.374894772825128
+          },
+          "800": {
+            "median": 13.97888790899246,
+            "p95": 5.265835807863039
+          }
+        }
+      },
+      "pair_order_breakdown": {
+        "1920": {
+          "winshot": {
+            "winshot_first": {
+              "median": 18.676583,
+              "p95": 23.675
+            },
+            "apple_first": {
+              "median": 28.046667,
+              "p95": 55.731083
+            }
+          },
+          "apple": {
+            "winshot_first": {
+              "median": 200.613125,
+              "p95": 267.383458
+            },
+            "apple_first": {
+              "median": 265.061,
+              "p95": 331.137167
+            }
+          }
+        },
+        "800": {
+          "winshot": {
+            "winshot_first": {
+              "median": 13.324875,
+              "p95": 16.262042
+            },
+            "apple_first": {
+              "median": 36.57625,
+              "p95": 53.117042
+            }
+          },
+          "apple": {
+            "winshot_first": {
+              "median": 199.9,
+              "p95": 203.411
+            },
+            "apple_first": {
+              "median": 199.051042,
+              "p95": 330.63875
+            }
+          }
+        }
+      }
+    },
+    "encoder_probe": {
+      "method": "50 alternating in-memory encodes per zlib setting and size after four warmups. Each size used the same fresh captured image for both settings. All 216 outputs decoded exactly to source pixels.",
+      "results": [
+        "1920x1080 memLevel 8 median 3.783437 p95 4.436959 bytes 733600",
+        "1920x1080 memLevel 7 median 3.8483335 p95 4.399291 bytes 733110",
+        "800x600 memLevel 8 median 0.6739584999999999 p95 0.822917 bytes 159591",
+        "800x600 memLevel 7 median 0.6691670000000001 p95 0.817083 bytes 159592"
+      ],
+      "retained": false,
+      "reason": "Smaller dictionary was slower at the 1080p median, with effectively unchanged output sizes and mixed p95."
+    },
+    "recorder_investigation": {
+      "round_13_reported_fps": 55.372944,
+      "debug_baseline_fps": 53.52863,
+      "debug_appended_frames": 67,
+      "debug_complete_frames_received": 98,
+      "debug_writer_backpressure_frames": 0,
+      "debug_observed_gaps_ms": [
+        145,
+        201
+      ],
+      "debug_150ms_credit_probe_fps": 54.683544,
+      "debug_150ms_credit_probe_longest_append_ms": 0.11416664347052574,
+      "debug_150ms_credit_probe_writer_backpressure_frames": 0,
+      "notes": "The 4-frame and 150 ms pacing probes did not satisfy the existing 60 ± 3 FPS gate. A 201 ms gap was already present in source timestamps; the writer remained ready. Restored the original recorder and retained the original assertion.",
+      "round_14_live_fps": 52.989132
+    },
+    "package": {
+      "round_14_candidate": {
+        "bundle": {
+          "logical_bytes": 2754763,
+          "allocated_bytes": 2760704,
+          "executable_bytes": 92064
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.005185167,
+            "cpu_percent_one_core": 0.0018143530758768206,
+            "footprint_peak_sample_mib": 10.469367980957031,
+            "footprint_end_mib": 10.234992980957031,
+            "footprint_end_bytes": 10732168,
+            "footprint_peak_sample_bytes": 10977928
+          },
+          {
+            "window": "settled",
+            "seconds": 30.000424542,
+            "cpu_percent_one_core": 8.489879856314201e-06,
+            "footprint_peak_sample_mib": 10.234992980957031,
+            "footprint_end_mib": 10.109992980957031,
+            "footprint_end_bytes": 10601096,
+            "footprint_peak_sample_bytes": 10732168
+          }
+        ],
+        "idle_end_bytes": [
+          10732168,
+          10601096
+        ],
+        "shottr_to_winshot_ratio": {
+          "logical_bytes": 2.637872296092259,
+          "allocated_bytes": 2.672106824925816,
+          "executable_bytes": 64.60479666319083,
+          "idle_end_30s": 15.286204986727752,
+          "idle_end_60s": 15.475203695919742
+        }
+      },
+      "shottr": {
+        "version": "1.10.0",
+        "pid": 2284,
+        "uid": 502,
+        "bundle": {
+          "logical_bytes": 7266713,
+          "allocated_bytes": 7376896,
+          "executable_bytes": 5947776
+        },
+        "idle_windows": [
+          {
+            "window": "initial",
+            "seconds": 30.005209666,
+            "cpu_percent_one_core": 0.005138454345636766,
+            "footprint_end_bytes": 164054120,
+            "footprint_peak_sample_bytes": 164054120
+          },
+          {
+            "window": "settled",
+            "seconds": 30.0002935,
+            "cpu_percent_one_core": 0.005207012391395437,
+            "footprint_end_bytes": 164054120,
+            "footprint_peak_sample_bytes": 164103272
+          }
+        ]
+      },
+      "method": "Same cross-module release build flags as Round 13. Strict deep signature check on separate ad hoc diagnostic bundle. Fresh WinShot launch with hotkeys disabled versus existing Shottr owned by the same UID. Two consecutive 30-second samples per app."
+    },
+    "verification": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "executed": 302,
+        "passed": 283,
+        "skipped_by_test": 19,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "WinShotXTests.ContractParityTests testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "WinShotXTests.ContractParityTests testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "WinShotXTests.ContractParityTests testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testRecordingFPSSettingsChangeActualCaptureCadence",
+          "WinShotXTests.ContractParityTests testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "WinShotXTests.ContractParityTests testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "WinShotXTests.ContractParityTests testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.ContractParityTests testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "WinShotXTests.ContractParityTests testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "WinShotXTests.ContractParityTests testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "WinShotXTests.ContractParityTests testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG",
+          "WinShotXTests.MacParityUITests testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "WinShotXTests.RoundedCornersCleanlinessTests testLiveWindowCornersOverThreeWallpapers",
+          "WinShotXTests.RustCoreTests testLiveScreenScroll"
+        ]
+      },
+      "swift_release": {
+        "executed": 302,
+        "passed": 283,
+        "skipped_by_test": 19,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "WinShotXTests.ContractParityTests testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "WinShotXTests.ContractParityTests testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "WinShotXTests.ContractParityTests testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testRecordingFPSSettingsChangeActualCaptureCadence",
+          "WinShotXTests.ContractParityTests testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "WinShotXTests.ContractParityTests testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "WinShotXTests.ContractParityTests testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.ContractParityTests testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "WinShotXTests.ContractParityTests testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "WinShotXTests.ContractParityTests testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "WinShotXTests.ContractParityTests testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG",
+          "WinShotXTests.MacParityUITests testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "WinShotXTests.RoundedCornersCleanlinessTests testLiveWindowCornersOverThreeWallpapers",
+          "WinShotXTests.RustCoreTests testLiveScreenScroll"
+        ]
+      },
+      "swift_release_live": {
+        "executed": 299,
+        "passed": 295,
+        "skipped_by_test": 3,
+        "failed": 1,
+        "warnings": 0,
+        "failed_cases": [
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4"
+        ],
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG"
+        ],
+        "excluded": [
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload"
+        ]
+      },
+      "matched_release_xctest": {
+        "executed": 1,
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": []
+      },
+      "visual_golden_2x": {
+        "test_ids": [
+          "CAP-013",
+          "CAP-014",
+          "CAP-028",
+          "REC-016"
+        ],
+        "physical_retina": false,
+        "proof_sizes_px": {
+          "AllInOne": [
+            1680,
+            1060
+          ],
+          "ScreenColorLoupe": [
+            840,
+            720
+          ],
+          "ScreenColorCrosshair": [
+            840,
+            720
+          ],
+          "RecordingHUD": [
+            952,
+            370
+          ],
+          "RecordingActive": [
+            476,
+            80
+          ]
+        }
+      },
+      "computer_use": {
+        "status": "blocked_preflight",
+        "preflight": {
+          "accessibility": true,
+          "blockers": [
+            "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+          ],
+          "canPostEvents": true,
+          "consoleReady": false,
+          "consoleUID": 501,
+          "loginDone": true,
+          "runnerUID": 502,
+          "screenRecording": true,
+          "sessionOnConsole": false
+        },
+        "listed_cases_including_cleanup": 65,
+        "live_eval_run": false,
+        "preflight_compiler_warnings": 0
+      }
+    },
+    "acceptance": {
+      "capture_10x_vs_live_apple": {
+        "1920": {
+          "median": true,
+          "p95": false
+        },
+        "800": {
+          "median": true,
+          "p95": false
+        }
+      },
+      "bundle_no_regression_vs_accepted": false,
+      "idle_end_no_regression_vs_accepted": true,
+      "replaced_accepted_observations": false
+    }
   }
 }

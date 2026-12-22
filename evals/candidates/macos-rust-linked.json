@@ -1483,6 +1483,86 @@
       "eval_type": "live-os-harness",
       "evidence": "Round 12 Apple M3 XCTest. apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRound12GIFAndVideoExportCancelAndProtectFiles. Used the native video destination controls and canceled the prompt and a running export. Refused source and existing destination collisions, checked bytes and scratch cleanup, and reopened the completed trim.",
       "status": "pass"
+    },
+    "CAP-013": {
+      "eval_type": "visual-golden",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testSelectorCrosshairModesRenderAtOneOneAndAHalfAndTwoX (Round 14, Apple M4). Real selector rasterized at 1x, 1.5x and 2x. Both modifier states and all three modes.",
+      "status": "pass"
+    },
+    "CAP-014": {
+      "eval_type": "visual-golden",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testSelectorLoupeAtBottomRightRendersSampleGridAndClippingAtTwoX (Round 14, Apple M4). Bottom-right fixture at 2x. Center and neighbor pixels, grid, clipped cell and committed sample.",
+      "status": "pass"
+    },
+    "CAP-028": {
+      "eval_type": "visual-golden",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testSelectorGuideAndReadoutRenderInsideLowerRightEdgeAtTwoX (Round 14, Apple M4). 2x cutout, outline, on-screen label contrast, OCR readback and confirmed pixel geometry.",
+      "status": "pass"
+    },
+    "REC-016": {
+      "eval_type": "visual-golden",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testRecordingModeAreaAndActiveControlsRenderAtTwoX (Round 14, Apple M4). 2x mode and area controls, visible key focus, timer ink, pause/resume and Stop. The live timer and menu Stop check passed.",
+      "status": "pass"
+    },
+    "QAC-013": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testQuickAccessFileHandoffTrashAndMissingFile (Round 14, Apple M4). Native menu routes selected saved media to default-app and application-chooser endpoints, with missing-file feedback.",
+      "status": "pass"
+    },
+    "QAC-014": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testQuickAccessFileHandoffTrashAndMissingFile (Round 14, Apple M4). Finder selection route, real macOS Trash operation for the chosen fixture only, missing-file feedback and unaffected adjacent card.",
+      "status": "pass"
+    },
+    "QAC-015": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/MacParityUITests.swift::MacParityUITests.testQuickAccessNativeShareReceivesSelectedImageOrMediaFile (Round 14, Apple M4). Native share picker accepts selected screenshot pixels and recording URL. Missing recording triggers feedback.",
+      "status": "pass"
+    },
+    "HIS-009": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testHistoryNativeFileMenusRouteTheSelectedCapture (Round 14, Apple M4). Selected History file reaches the share endpoint and its exact image reaches an AppKit print operation.",
+      "status": "pass"
+    },
+    "HIS-010": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testHistoryNativeFileMenusRouteTheSelectedCapture (Round 14, Apple M4). Default app, registered Open With app and Finder endpoints receive the selected History URL.",
+      "status": "pass"
+    },
+    "VID-009": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testVideoOutputMenuUsesPlayableExportAndReportsMissingFile (Round 14, Apple M4). A real completed export is playable, reaches the native Open and Reveal endpoints, and reports a missing export.",
+      "status": "pass"
+    },
+    "CFG-057": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen (Round 14, Apple M4). Settings reopen and ScreenCaptureKit output with native shadow on and off, including alpha around the rounded corner.",
+      "status": "pass"
+    },
+    "CFG-058": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testFreezeScreenSettingKeepsOrRefreshesSelectorFixtureAfterReopen (Round 14, Apple M4). Settings reopen, live versus frozen marker in the real selector and cancellation of refresh on confirm.",
+      "status": "pass"
+    },
+    "CFG-063": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testWindowWallpaperAndPaddingPersistAndRenderAtRetinaScale (Round 14, Apple M4). Settings reopen and native window composition with and without known wallpaper pixels.",
+      "status": "pass"
+    },
+    "CFG-064": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testWindowWallpaperAndPaddingPersistAndRenderAtRetinaScale (Round 14, Apple M4). Settings reopen and exact 2x margins for every offered padding, with unchanged window sample pixels.",
+      "status": "pass"
+    },
+    "CFG-077": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testQuickAccessReopenedDisplayPreferencePositionsCaptureCards (Round 14, Apple M4). Settings reopen and real Quick Access panel on either of two attached displays. Active display supplied at the placement boundary.",
+      "status": "pass"
+    },
+    "CFG-085": {
+      "eval_type": "live-os-harness",
+      "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRememberedRecordingRegionFollowsSettingsInNewAppInstances (Round 14, Apple M4). Real recordings of two different regions, restored geometry and Settings reopen with restore disabled.",
+      "status": "pass"
     }
   },
   "verification": {
@@ -1691,5 +1771,195 @@
       "The standard Release suite passed. The live release suite missed the recording-rate assertion in testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4.",
       "The 65-case signed computer-use report and all previous M3 observations stay as checked in."
     ]
+  },
+  "round14_m4_conformance": {
+    "base_commit": "9eb1647630b116351f3d50c2404aa679091ac672",
+    "tested_commit": "afa12f96368423a265abbcb487c3cf8df6676a66",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "os_build": "25D125",
+    "old_pass_count": 253,
+    "required": 380,
+    "new_pass_count": 269,
+    "promoted": [
+      "CAP-013",
+      "CAP-014",
+      "CAP-028",
+      "CFG-057",
+      "CFG-058",
+      "CFG-063",
+      "CFG-064",
+      "CFG-077",
+      "CFG-085",
+      "HIS-009",
+      "HIS-010",
+      "QAC-013",
+      "QAC-014",
+      "QAC-015",
+      "REC-016",
+      "VID-009"
+    ],
+    "verification": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "executed": 302,
+        "passed": 283,
+        "skipped_by_test": 19,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "WinShotXTests.ContractParityTests testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "WinShotXTests.ContractParityTests testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "WinShotXTests.ContractParityTests testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testRecordingFPSSettingsChangeActualCaptureCadence",
+          "WinShotXTests.ContractParityTests testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "WinShotXTests.ContractParityTests testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "WinShotXTests.ContractParityTests testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.ContractParityTests testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "WinShotXTests.ContractParityTests testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "WinShotXTests.ContractParityTests testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "WinShotXTests.ContractParityTests testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG",
+          "WinShotXTests.MacParityUITests testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "WinShotXTests.RoundedCornersCleanlinessTests testLiveWindowCornersOverThreeWallpapers",
+          "WinShotXTests.RustCoreTests testLiveScreenScroll"
+        ]
+      },
+      "swift_release": {
+        "executed": 302,
+        "passed": 283,
+        "skipped_by_test": 19,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "WinShotXTests.ContractParityTests testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape",
+          "WinShotXTests.ContractParityTests testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "WinShotXTests.ContractParityTests testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testRecordingFPSSettingsChangeActualCaptureCadence",
+          "WinShotXTests.ContractParityTests testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "WinShotXTests.ContractParityTests testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "WinShotXTests.ContractParityTests testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.ContractParityTests testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "WinShotXTests.ContractParityTests testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "WinShotXTests.ContractParityTests testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "WinShotXTests.ContractParityTests testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG",
+          "WinShotXTests.MacParityUITests testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "WinShotXTests.RoundedCornersCleanlinessTests testLiveWindowCornersOverThreeWallpapers",
+          "WinShotXTests.RustCoreTests testLiveScreenScroll"
+        ]
+      },
+      "swift_release_live": {
+        "executed": 299,
+        "passed": 295,
+        "skipped_by_test": 3,
+        "failed": 1,
+        "warnings": 0,
+        "failed_cases": [
+          "WinShotXTests.ContractParityTests testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4"
+        ],
+        "skipped_cases": [
+          "WinShotXTests.ContractParityTests testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "WinShotXTests.ContractParityTests testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "WinShotXTests.FastCapturePNGTests testMatchedLiveCapturePNG"
+        ],
+        "excluded": [
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload"
+        ]
+      },
+      "matched_release_xctest": {
+        "executed": 1,
+        "passed": 1,
+        "skipped_by_test": 0,
+        "failed": 0,
+        "warnings": 0,
+        "skipped_cases": []
+      },
+      "visual_golden_2x": {
+        "test_ids": [
+          "CAP-013",
+          "CAP-014",
+          "CAP-028",
+          "REC-016"
+        ],
+        "physical_retina": false,
+        "proof_sizes_px": {
+          "AllInOne": [
+            1680,
+            1060
+          ],
+          "ScreenColorLoupe": [
+            840,
+            720
+          ],
+          "ScreenColorCrosshair": [
+            840,
+            720
+          ],
+          "RecordingHUD": [
+            952,
+            370
+          ],
+          "RecordingActive": [
+            476,
+            80
+          ]
+        }
+      },
+      "computer_use": {
+        "status": "blocked_preflight",
+        "preflight": {
+          "accessibility": true,
+          "blockers": [
+            "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+          ],
+          "canPostEvents": true,
+          "consoleReady": false,
+          "consoleUID": 501,
+          "loginDone": true,
+          "runnerUID": 502,
+          "screenRecording": true,
+          "sessionOnConsole": false
+        },
+        "listed_cases_including_cleanup": 65,
+        "live_eval_run": false,
+        "preflight_compiler_warnings": 0
+      }
+    },
+    "unpromoted": {
+      "CAP-019": "Live cursor hotspot and clipping require the test UID to own the unlocked console.",
+      "CFG-033": "Persisted recording pointer setting is present. Live recording pixel test requires the test UID to own the unlocked console.",
+      "CFG-096": "Global pin visibility shortcut is persisted and wired. Physical bind, remap and unbind check requires the test UID to own the unlocked console.",
+      "CFG-097": "Global close-all-pins shortcut is persisted and wired. Physical bind, remap and unbind check requires the test UID to own the unlocked console.",
+      "QAC-017": "AppKit uses NSFilePromiseProvider for stills and URLs for media. Native drag into a receiver was unverified in this background session.",
+      "CFG-080": "Successful drag completion is wired to the persisted setting. Native drop with both settings was unverified.",
+      "CFG-051": "Reopen and exclusive routing passed. The test substituted a callback at the system notification boundary.",
+      "CFG-052": "Reopen and exclusive routing passed. The test substituted a callback at the system notification boundary.",
+      "CFG-053": "Reopen and exclusive routing passed. The test substituted a callback at the system notification boundary.",
+      "OS-017": "Native chosen-sound playback and disable passed. Recorded audio exclusion was not verified end to end.",
+      "OS-018": "First-run marker and About notices passed in AppKit. The normal-launch welcome was unverified on the console.",
+      "OS-021": "AppKit shutdown removes the temporary file, releases overlays and preserves saved files. Full exit cleanup during an active recording was not verified.",
+      "SET-002": "Individual Settings tests passed. Full catalog verification remains incomplete.",
+      "SET-010": "Per-user settings and history are present, but the full settings, history and log storage contract was unverified."
+    }
   }
 }
