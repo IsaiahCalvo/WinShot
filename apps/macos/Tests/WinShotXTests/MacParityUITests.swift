@@ -916,7 +916,7 @@ final class MacParityUITests: XCTestCase {
         let redact = try XCTUnwrap(views(root).compactMap { $0 as? ChromeMenuButton }.first {
             $0.accessibilityLabel() == "Redaction style"
         })
-        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out"])
+        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out", "Erase"])
     }
 
     @MainActor

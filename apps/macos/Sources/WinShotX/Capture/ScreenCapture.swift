@@ -88,8 +88,12 @@ enum ScreenCapture {
         }
     }
 
-    static func filter(_ display: SCDisplay, content: SCShareableContent, hideIcons: Bool = false) -> SCContentFilter {
-        let excluded = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+    static func filter(_ display: SCDisplay, content: SCShareableContent, hideIcons: Bool = false,
+                       hideNotifications: Bool = false) -> SCContentFilter {
+        let excluded = content.applications.filter {
+            $0.processID == ProcessInfo.processInfo.processIdentifier ||
+                (hideNotifications && $0.bundleIdentifier == "com.apple.notificationcenterui")
+        }
         let finderIcons = hideIcons ? content.windows.filter {
             $0.owningApplication?.bundleIdentifier == "com.apple.finder" &&
                 $0.windowLayer == Int(CGWindowLevelForKey(.desktopIconWindow))

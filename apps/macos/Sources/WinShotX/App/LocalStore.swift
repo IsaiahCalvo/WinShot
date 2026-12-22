@@ -2,6 +2,7 @@ import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import ImageIO
+import UniformTypeIdentifiers
 
 struct Settings: Codable {
     var shortcuts = Shortcut.defaults
@@ -127,10 +128,18 @@ struct Settings: Codable {
                                       id: String(id.uuidString.prefix(8)), counter: &counter)
     }
 
-    func captureFilename(date: Date = .now, id: UUID = UUID(), kind: String = "screenshot") -> String {
+    /// Automatic shows as PNG until an image is there to judge.
+    func captureFilename(date: Date = .now, id: UUID = UUID(), kind: String = "screenshot",
+                         for image: CGImage? = nil) -> String {
         var counter = filenameCounter ?? 1
         let stem = filenameStem(date: date, id: id, kind: kind, counter: &counter)
-        return stem + "." + (imageExportFormat ?? .png).rawValue
+        return stem + "." + exportFormat(for: image).rawValue
+    }
+
+    func exportFormat(for image: CGImage?) -> ImageExportFormat {
+        let format = imageExportFormat ?? .png
+        guard format == .automatic else { return format }
+        return image.map(ImageFormatChooser.choose) ?? .png
     }
 
 }
@@ -200,12 +209,25 @@ struct SelectorPreferences: Codable {
 }
 
 enum ImageExportFormat: String, Codable, CaseIterable {
-    case png, webp
+    case png, jpg, webp, automatic
+
+    static let jpegQuality = 0.9
+
+    var title: String {
+        switch self {
+        case .png: "PNG"
+        case .jpg: "JPG"
+        case .webp: "WebP"
+        case .automatic: "Automatic"
+        }
+    }
 
     func encode(_ image: CGImage) throws -> Data {
         switch self {
         case .png: return try FastPNGEncoder.capturePNG(image)
+        case .jpg: return try Images.jpeg(image)
         case .webp: return try RustCore.encodeWebP(image)
+        case .automatic: return try ImageFormatChooser.choose(image).encode(image)
         }
     }
 }
@@ -453,7 +475,11 @@ struct LocalStore {
             throw error
         }
         for expired in history.dropFirst(keep) { try? FileManager.default.removeItem(at: url(for: expired)) }
+        NotificationCenter.default.post(name: Self.historyAdded, object: historyPath)
     }
+
+    static let historyAdded = Notification.Name("WinShotHistoryAdded")
+    var historyPath: String { historyFolder.standardizedFileURL.path }
 }
 
 enum WinShotError: LocalizedError {
@@ -467,6 +493,27 @@ enum WinShotError: LocalizedError {
 enum Images {
     @inline(never) static func png(_ image: CGImage) throws -> Data {
         try RustCore.encodePNG(image)
+    }
+
+    /// JPEG has no alpha, so clear pixels become white rather than black.
+    static func jpeg(_ image: CGImage) throws -> Data {
+        guard let context = context(image.width, image.height) else {
+            throw WinShotError.message("This image is too large to save as JPG.")
+        }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(bounds)
+        context.draw(image, in: bounds)
+        let data = NSMutableData()
+        guard let flat = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw WinShotError.message("Could not save the JPG.")
+        }
+        CGImageDestinationAddImage(destination, flat, [
+            kCGImageDestinationLossyCompressionQuality: ImageExportFormat.jpegQuality
+        ] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw WinShotError.message("Could not save the JPG.") }
+        return data as Data
     }
 
     @inline(never) static func decode(_ data: Data, cacheImmediately: Bool = false) -> CGImage? {

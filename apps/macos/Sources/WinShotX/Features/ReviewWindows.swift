@@ -46,7 +46,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         var chooseApplication: (URL) -> Void = CaptureFileActions.chooseApplication
         var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
-        var report: (Error) -> Void = { NSApp.presentError($0) }
+        var report: (Error) -> Void = { Toast.report($0) }
         var share: (Any, QuickAccessCard) -> Void = { payload, card in
             let picker = NSSharingServicePicker(items: [payload])
             card.sharingPicker = picker
@@ -77,6 +77,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     private var closed: (() -> Bool)?
     private var hidden = false
     var panel: NSPanel? { cards.first?.panel }
+    let hoverKeys = HoverKeys()
+    let tallPreview = TallPreview()
+    private weak var hoverOwner: NSPanel?
+    /// The card whose "Extract text" was last chosen, so the answer can show on it.
+    private(set) weak var textCard: QuickAccessCard?
     private let displayFrames: @MainActor () -> (fixed: CGRect, active: CGRect)
     private let files: FileActions
 
@@ -207,7 +212,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             else { edit(source) }
         }
         let pinImage = onImage(pin)
-        let recognizeImage = onImage(text)
+        let recognize = onImage(text)
+        let recognizeImage = { [weak self, weak card] in
+            self?.textCard = card
+            recognize()
+        }
         let saveImage = onImage { source in
             if let media, let url = backing.mediaURL { media.save(url) }
             else if let saveFile {
@@ -321,7 +330,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             ] {
                 row(title, icon: icon, run: onImage { [weak imageView] source in
                     do { imageView?.replaceImage(try CaptureFileActions.transformed(source, by: transform)) }
-                    catch { NSApp.presentError(error) }
+                    catch { Toast.report(error) }
                 })
             }
             row("Resize…", icon: "resize") { [weak imageView] in imageView?.resizeImage() }
@@ -368,8 +377,19 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         card.onHover = { [weak self, weak panel, weak imageView] hovered in
             if present, let panel { self?.scheduleTimeout(panel, hovering: hovered || imageView?.isDragging == true) }
         }
+        card.onPointer = { [weak self, weak panel, weak card, weak imageView] inside in
+            guard let self, let panel else { return }
+            guard inside, present, let card else { return endHover(panel) }
+            if hoverOwner === panel && hoverKeys.isArmed { return hoverKeys.touch() }
+            hoverOwner = panel
+            hoverKeys.arm(card.keyActions.filter { $0.key != "e" && $0.key != "\u{1b}" })
+            if mediaURL == nil, let source = imageView?.source, tallPreview.panel == nil {
+                tallPreview.show(source, beside: panel.frame, area: panel.screen?.visibleFrame ?? displayFrames().active)
+            }
+        }
         imageView.onDragStateChanged = { [weak self, weak panel] active, shouldClose in
             guard let self, let panel else { return }
+            if active { endHover(panel) }
             if shouldClose && preferences.closeAfterDrag == true {
                 dismiss(panel)
             } else if present {
@@ -417,6 +437,14 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                 scheduleTimeout(panel, hovering: false)
             }
         }
+    }
+
+    /// Gives the hover keys back and closes the tall-capture preview.
+    private func endHover(_ panel: NSPanel) {
+        guard hoverOwner === panel || hoverOwner == nil else { return }
+        hoverOwner = nil
+        hoverKeys.disarm()
+        tallPreview.hide()
     }
 
     @inline(never) private func scheduleTimeout(_ panel: NSPanel, hovering: Bool) {
@@ -484,6 +512,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.resignKey()
         panel.travel.cancel()
         panel.opacityMotion.cancel()
+        endHover(panel)
         (panel.contentView as? QuickAccessCard)?.stopInteraction()
         if reflow { positionCards() }
         guard panel.isVisible, !card.screen.isEmpty, WinShotMotion.captureFeedbackEnabled else {
@@ -525,6 +554,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     private func hide() {
         hidden = true
         for card in cards {
+            endHover(card.panel)
             scheduleTimeout(card.panel, hovering: true)
             if !card.panel.parked { card.panel.fade(visible: false) }
         }
@@ -533,6 +563,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     private func stepAside(_ panel: QuickAccessPanel, _ parked: Bool) {
         guard cards.contains(where: { $0.panel === panel }) else { return }
         panel.parked = parked
+        if parked { endHover(panel) }
         if !hidden { panel.fade(visible: !parked) }
         scheduleTimeout(panel, hovering: parked)
         positionCards()
@@ -563,7 +594,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         NSApp.activate()
         guard picker.runModal() == .OK, let destination = picker.url else { return }
         do { try exportAll(to: destination) }
-        catch { NSApp.presentError(error) }
+        catch { Toast.report(error) }
     }
 
     func exportAll(to folder: URL) throws {
@@ -583,6 +614,10 @@ private final class QuickAccessPanel: NSPanel {
     private var destination: CGPoint?
     private(set) var entering = false
     var parked = false
+
+    /// Cards are placed exactly and slide past the screen edge, so AppKit's on-screen
+    /// correction is unwanted, and it asks the window server a slow question on every frame.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     func move(to target: CGPoint, entering: Bool) {
         guard destination != target || !travel.isRunning else { return }
@@ -750,6 +785,8 @@ final class QuickAccessCard: ContextSurface {
     private let showControls: Bool
     var onHover: ((Bool) -> Void)?
     var onHoverFrame: ((CGFloat) -> Void)?
+    /// True while the real pointer is over the card, false when it leaves.
+    var onPointer: ((Bool) -> Void)?
     private let hoverMotion = WinShotMotion.Tween()
     private let flashMotion = WinShotMotion.Tween()
     private var hoverAmount: CGFloat = 0
@@ -775,12 +812,20 @@ final class QuickAccessCard: ContextSurface {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self)
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved], owner: self)
         addTrackingArea(area)
         tracking = area
     }
-    override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseEntered(with event: NSEvent) {
+        setHovered(true)
+        onPointer?(true)
+    }
+    override func mouseMoved(with event: NSEvent) { onPointer?(true) }
+    override func mouseExited(with event: NSEvent) {
+        setHovered(false)
+        onPointer?(false)
+    }
     func stopInteraction() {
         hoverMotion.cancel()
         flashDwell?.cancel()
@@ -790,6 +835,7 @@ final class QuickAccessCard: ContextSurface {
         copyDwell = nil
         onHover = nil
         onHoverFrame = nil
+        onPointer = nil
     }
 
     func releaseImage() {
@@ -1198,6 +1244,7 @@ final class PinSurface: ContextSurface {
             window?.ignoresMouseEvents = locked || (window as? PinPanel)?.headedForVisible == false
             window?.isMovable = !locked
             stopLockedTracking()
+            arrangeToolbar()
             if locked { trackLockedPointer() }
             updateHoverAppearance()
         }
@@ -1205,14 +1252,63 @@ final class PinSurface: ContextSurface {
     private var opacity: CGFloat = 1
     private var dragOrigin: CGPoint?
     private var dragging = false
+    private var resize: (handle: ResizeHandle, frame: CGRect, start: CGPoint)?
+    private var toolbarButtons: [String: ChromeButton] = [:]
+    private var readout: NSPanel?
+    private var readoutTimer: Timer?
+    private(set) var readoutText: String?
     override var mouseDownCanMoveWindow: Bool { false }
 
+    /// Corners take a 14 point square and edges a 6 point band.
+    func resizeHandle(at point: CGPoint) -> ResizeHandle? {
+        guard !locked, bounds.contains(point) else { return nil }
+        let corner: CGFloat = 14, edge: CGFloat = 6
+        let left = point.x <= corner, right = point.x >= bounds.maxX - corner
+        let bottom = point.y <= corner, top = point.y >= bounds.maxY - corner
+        if top && left { return .topLeft }
+        if top && right { return .topRight }
+        if bottom && left { return .bottomLeft }
+        if bottom && right { return .bottomRight }
+        if point.x <= edge { return .left }
+        if point.x >= bounds.maxX - edge { return .right }
+        if point.y >= bounds.maxY - edge { return .top }
+        return point.y <= edge ? .bottom : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
+        if let window, let handle = resizeHandle(at: convert(event.locationInWindow, from: nil)) {
+            resize = (handle, window.frame, window.convertPoint(toScreen: event.locationInWindow))
+            return
+        }
         super.mouseDown(with: event)
         dragOrigin = window?.convertPoint(toScreen: event.locationInWindow)
     }
 
+    /// Resizes on the picture's own shape, leaving the opposite side where it was.
+    private func drag(_ resize: (handle: ResizeHandle, frame: CGRect, start: CGPoint), to point: CGPoint) {
+        guard let panel = window as? RecordingPanel else { return }
+        let start = resize.frame, side = resize.handle.horizontal, end = resize.handle.vertical
+        let wide = (start.width + side * (point.x - resize.start.x)) / start.width
+        let tall = (start.height - end * (point.y - resize.start.y)) / start.height
+        var scale = side == 0 ? tall : end == 0 ? wide : abs(wide - 1) > abs(tall - 1) ? wide : tall
+        if let visible = panel.screen?.visibleFrame {
+            scale = min(scale, visible.width / start.width, visible.height / start.height)
+        }
+        scale = max(scale, 80 / start.width, 60 / start.height)
+        panel.resizeSurface(to: CGSize(width: start.width * scale, height: start.height * scale))
+        let size = panel.frame.size
+        panel.setFrameOrigin(CGPoint(
+            x: side < 0 ? start.maxX - size.width : side > 0 ? start.minX : start.midX - size.width / 2,
+            y: end < 0 ? start.minY : end > 0 ? start.maxY - size.height : start.midY - size.height / 2))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if locked { return checkLockedPointer() }
+        (resizeHandle(at: convert(event.locationInWindow, from: nil))?.cursor ?? .arrow).set()
+    }
+
     override func mouseDragged(with event: NSEvent) {
+        if let resize, let window { return drag(resize, to: window.convertPoint(toScreen: event.locationInWindow)) }
         guard !locked, let window, let dragOrigin else { return }
         dragging = click.dragged(event) || dragging
         guard dragging else { return }
@@ -1223,6 +1319,10 @@ final class PinSurface: ContextSurface {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if resize != nil {
+            resize = nil
+            return
+        }
         super.mouseUp(with: event)
         dragOrigin = nil
         dragging = false
@@ -1273,6 +1373,7 @@ final class PinSurface: ContextSurface {
             button.contextOwner = self
             button.frame.origin = CGPoint(x: 4 + CGFloat(index) * 30, y: 3)
             toolbar.addSubview(button)
+            toolbarButtons[entry.0] = button
             if entry.0 == "Close" { menu.addItem(.separator()) }
             let item = PropertyMenuItem(title: entry.0 == "Save" ? "Save…" : entry.0, run: entry.2)
             if entry.0 == "Lock" { item.keyEquivalent = "l" }
@@ -1285,12 +1386,31 @@ final class PinSurface: ContextSurface {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect],
+                                  owner: self)
         addTrackingArea(area)
         tracking = area
     }
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
-    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func mouseExited(with event: NSEvent) {
+        if locked { return checkLockedPointer() }
+        NSCursor.arrow.set()
+        setHovered(false)
+    }
+
+    /// A locked pin keeps just Unlock and Close, so it never needs the menu bar to come back.
+    private func arrangeToolbar() {
+        guard let lock = toolbarButtons["Lock"], let close = toolbarButtons["Close"] else { return }
+        toolbarButtons["Copy"]?.isHidden = locked
+        toolbarButtons["Save"]?.isHidden = locked
+        lock.title = locked ? "Unlock" : "Lock"
+        lock.setAccessibilityLabel(lock.title)
+        lock.toolTip = lock.title
+        lock.frame.origin.x = locked ? 4 : 64
+        close.frame.origin.x = locked ? 34 : 94
+        let width: CGFloat = locked ? 66 : 126
+        toolbar.frame = CGRect(x: bounds.midX - width / 2, y: toolbar.frame.minY, width: width, height: 34)
+    }
     func setHovered(_ hovered: Bool) {
         guard self.hovered != hovered else { return }
         self.hovered = hovered
@@ -1318,9 +1438,57 @@ final class PinSurface: ContextSurface {
         }
     }
 
-    private func checkLockedPointer() {
+    /// The pin stays click-through except over its two controls.
+    func checkLockedPointer(at point: CGPoint = NSEvent.mouseLocation) {
+        guard locked, let window else { return }
+        let inside = window.isVisible && window.frame.contains(point)
+        setHovered(inside)
+        let controls = window.convertToScreen(convert(toolbar.frame.insetBy(dx: -4, dy: -4), to: nil))
+        let reachable = inside && controls.contains(point) && (window as? PinPanel)?.headedForVisible != false
+        window.ignoresMouseEvents = !reachable
+    }
+
+    private func showReadout(_ text: String) {
         guard let window else { return }
-        setHovered(window.isVisible && window.frame.contains(NSEvent.mouseLocation))
+        readoutText = text
+        let size = CGSize(width: 108, height: 26)
+        let panel = readout ?? {
+            let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.ignoresMouseEvents = true
+            panel.level = window.level
+            return panel
+        }()
+        let badge = ShippedChrome.surface(ShippedChrome.color(0xE6202020), radius: 8)
+        badge.frame = CGRect(origin: .zero, size: size)
+        let label = ShippedChrome.label(text, size: 12, weight: .semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.frame = CGRect(x: 0, y: 5, width: size.width, height: 16)
+        badge.addSubview(label)
+        panel.contentView = badge
+        // A child window keeps its own alpha, so the figure stays legible on a faint pin.
+        panel.setFrameOrigin(CGPoint(x: window.frame.midX - size.width / 2, y: window.frame.midY - size.height / 2))
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        panel.alphaValue = 1
+        readout = panel
+        readoutTimer?.invalidate()
+        readoutTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideReadout() }
+        }
+    }
+
+    private func hideReadout() {
+        readoutTimer?.invalidate()
+        readoutTimer = nil
+        readoutText = nil
+        guard let readout else { return }
+        readout.parent?.removeChildWindow(readout)
+        readout.orderOut(nil)
+        self.readout = nil
     }
 
     private func trackLockedPointer() {
@@ -1341,6 +1509,7 @@ final class PinSurface: ContextSurface {
     }
 
     func stopMotion() {
+        hideReadout()
         stopLockedTracking()
         chromeMotion.cancel()
         imageMotion.cancel()
@@ -1352,6 +1521,7 @@ final class PinSurface: ContextSurface {
             changeScale?(exp(amount * 0.035))
         } else if let window {
             opacity = min(1, max(0.15, opacity + amount * 0.015))
+            showReadout("Opacity \(Int((opacity * 100).rounded()))%")
             window.alphaValue = opacity
         }
     }

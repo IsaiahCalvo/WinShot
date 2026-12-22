@@ -48,14 +48,33 @@ final class BackgroundComposer: NSViewController {
     private var selection: String
     private var hasShadow: Bool
     private var picker: ChromeColorPicker?
+    private let preferences: UserDefaults
+    private var alignment = "CC"
+    private var balances = false
+    private var contentBounds: CGRect?
+    private var imagePath: String?
+    private var activePreset: String?
+    var chooseImage: () -> URL? = {
+        let panel = NSOpenPanel()
+        panel.title = "Choose background image"
+        panel.allowedContentTypes = [.image]
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+    static let alignments = ["TL", "TC", "TR", "CL", "CC", "CR", "BL", "BC", "BR"]
+    static let aspects: [(title: String, ratio: Double)] =
+        AspectPreset.all.map { ($0.title, $0.ratio) } + [("1.91:1", 1.91)]
+    private static let lastUsedKey = "backgroundComposerLastUsed"
+    private static let presetKey = "backgroundComposerPresets"
 
-    init(project: Project, saveFolder: URL? = nil, report: (@MainActor (Error) -> Void)? = nil,
+    init(project: Project, saveFolder: URL? = nil, preferences: UserDefaults = .standard,
+         report: (@MainActor (Error) -> Void)? = nil,
          apply: @escaping (Project) -> Void, close: @escaping () -> Void) {
+        self.preferences = preferences
         preview = BackgroundPreview(project)
         source = project.source
         self.apply = apply
         self.close = close
-        self.report = report ?? { NSApp.presentError($0) }
+        self.report = report ?? { Toast.report($0) }
         self.saveFolder = saveFolder
         let current = project.backdrop
         colors = Self.colors(current ?? [:])
@@ -63,6 +82,9 @@ final class BackgroundComposer: NSViewController {
         ratio = current?["ratio"] as? Double
         hasShadow = current?["shadow"] as? Bool != false
         selection = current == nil ? "None" : current?["macBackgroundChoice"] as? String ?? "Custom"
+        alignment = current?["align"] as? String ?? "CC"
+        balances = current?["autoBalance"] as? Bool == true
+        imagePath = current?["wallpaperPath"] as? String
         super.init(nibName: nil, bundle: nil)
         for (control, value) in [(padding, current?["padding"] as? Int ?? 48),
                                  (radius, current?["radius"] as? Int ?? 14),
@@ -136,8 +158,23 @@ final class BackgroundComposer: NSViewController {
         presetTarget.textLeft = true
         presetTarget.trailingHint = "⌄"
         presetAnchor = presetTarget
+        presetTarget.widthAnchor.constraint(equalToConstant: 164).isActive = true
         let add = ChromeButton("Save preset", glyph: "Plus", width: 26, height: 26, glyphOnly: true) { [weak self] in self?.addPreset() }
-        stack.addArrangedSubview(NSStackView(views: [presetTarget, add]))
+        let remove = ChromeButton("Delete preset", glyph: "Trash", width: 26, height: 26, glyphOnly: true) { [weak self] in
+            self?.deletePreset()
+        }
+        remove.fallbackSymbol = "trash"
+        remove.isEnabled = false
+        deleteButton = remove
+        stack.addArrangedSubview(NSStackView(views: [presetTarget, add, remove]))
+        if preferences.dictionary(forKey: Self.lastUsedKey) != nil {
+            let previous = ChromeButton("Apply previous settings", width: 224, height: 26) { [weak self] in
+                self?.applyPrevious()
+            }
+            previous.face = ShippedChrome.raised
+            previousButton = previous
+            stack.addArrangedSubview(previous)
+        }
         let none = ChromeButton("None", width: 224, height: 26) { [weak self] in self?.select("None") }
         selectors.append((none, "None"))
         stack.addArrangedSubview(none)
@@ -160,6 +197,12 @@ final class BackgroundComposer: NSViewController {
         selectors.append((wallpaperButton, "Wallpaper"))
         selectors.append((blur, "Blurred"))
         stack.addArrangedSubview(NSStackView(views: [wallpaperButton, blur]))
+        let file = ChromeButton("Choose image…", width: 224, height: 24) { [weak self] in
+            guard let self, let url = chooseImage() else { return }
+            useImage(url)
+        }
+        selectors.append((file, "Image"))
+        stack.addArrangedSubview(file)
         heading("Plain")
         swatches = Self.solids.map { hex in
             (ChromeSwatch(hex, color: Renderer.color(hex)) { [weak self] in self?.select(hex, colors: [hex, hex]) }, hex)
@@ -173,15 +216,53 @@ final class BackgroundComposer: NSViewController {
         let end = ChromeButton("End color…", width: 108, height: 24) { [weak self] in self?.customColor(first: false) }
         colorAnchors = [start, end]
         stack.addArrangedSubview(NSStackView(views: [start, end]))
+        let hex = NSTextField(string: "")
+        hex.placeholderString = "Hex color, e.g. #1E90FF"
+        hex.font = ShippedChrome.font(12)
+        hex.setAccessibilityLabel("Background hex color")
+        hex.widthAnchor.constraint(equalToConstant: 224).isActive = true
+        hex.target = self
+        hex.action = #selector(typeHex(_:))
+        stack.addArrangedSubview(hex)
 
         heading("Layout")
-        let selected = AspectPreset.all.firstIndex { $0.ratio == ratio }.map { $0 + 1 } ?? 0
-        let aspects = ["Fit content"] + AspectPreset.all.map(\.title)
-        let aspect = ChromeMenuButton(aspects[selected], choices: aspects, selected: selected, width: 224) { [weak self] index in
-            self?.ratio = index > 0 ? AspectPreset.all[index - 1].ratio : nil
+        let selected = Self.aspects.firstIndex { $0.ratio == ratio }.map { $0 + 1 } ?? 0
+        let aspectTitles = ["Fit content"] + Self.aspects.map(\.title)
+        let aspect = ChromeMenuButton(aspectTitles[selected], choices: aspectTitles, selected: selected, width: 224) { [weak self] index in
+            self?.ratio = index > 0 ? Self.aspects[index - 1].ratio : nil
+            if self?.selection == "None" { self?.selection = "Custom" }
             self?.refresh()
         }
+        aspect.setAccessibilityLabel("Canvas shape")
+        aspectButton = aspect
         stack.addArrangedSubview(aspect)
+        let names = ["top left", "top", "top right", "left", "center", "right", "bottom left", "bottom", "bottom right"]
+        alignmentButtons = zip(Self.alignments, names).map { code, name in
+            let button = ChromeButton("Align \(name)", width: 30, height: 22, glyphOnly: true) { [weak self] in
+                self?.alignment = code
+                self?.layoutChanged()
+            }
+            button.face = ShippedChrome.raised
+            button.fallbackSymbol = "circle.fill"
+            button.glyphSize = 5
+            button.selectedEdge = ShippedChrome.accent
+            return button
+        }
+        let grid = NSStackView(views: stride(from: 0, to: 9, by: 3).map { start in
+            let row = NSStackView(views: Array(alignmentButtons[start..<start + 3]))
+            row.spacing = 3
+            return row
+        })
+        grid.orientation = .vertical
+        grid.spacing = 3
+        let balance = ChromeCheckbox("Auto-balance margins")
+        balance.toolTip = "Center what is visible in the capture, not just its edges"
+        balance.state = balances ? .on : .off
+        balance.target = self
+        balance.action = #selector(toggleBalance(_:))
+        balanceButton = balance
+        stack.addArrangedSubview(grid)
+        stack.addArrangedSubview(balance)
         for (label, slider) in [("Padding", padding), ("Corners", radius), ("White frame", frameWidth),
                                 ("Shadow softness", softness), ("Shadow opacity", intensity)] {
             if slider === softness {
@@ -232,6 +313,7 @@ final class BackgroundComposer: NSViewController {
         save.makePrimary()
         let done = ChromeButton("Apply", width: 63) { [weak self] in
             guard let self else { return }
+            rememberLastUsed()
             apply(preview.project)
             close()
         }
@@ -246,8 +328,91 @@ final class BackgroundComposer: NSViewController {
     private weak var presetAnchor: ChromeButton?
     private weak var shadowButton: ChromeButton?
     private var colorAnchors: [ChromeButton] = []
+    private weak var deleteButton: ChromeButton?
+    private weak var previousButton: ChromeButton?
+    private weak var aspectButton: ChromeMenuButton?
+    private weak var balanceButton: ChromeButton?
+    private var alignmentButtons: [ChromeButton] = []
     private var presets: [[String: Any]] {
-        UserDefaults.standard.array(forKey: "backgroundComposerPresets") as? [[String: Any]] ?? []
+        preferences.array(forKey: Self.presetKey) as? [[String: Any]] ?? []
+    }
+
+    private func name(_ preset: [String: Any], at index: Int) -> String {
+        preset["name"] as? String ?? "Custom \(index + 1)"
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        rememberLastUsed()
+    }
+
+    private var state: [String: Any] {
+        var result = Self.fields(colors: colors, padding: padding.integerValue, radius: radius.integerValue,
+                                 ratio: ratio, shadow: hasShadow, softness: softness.doubleValue,
+                                 intensity: intensity.doubleValue)
+        result["frameWidth"] = frameWidth.integerValue
+        result["macBackgroundChoice"] = selection
+        result["align"] = alignment
+        result["autoBalance"] = balances
+        if selection == "Image", let imagePath { result["wallpaperPath"] = imagePath }
+        return result
+    }
+
+    private func rememberLastUsed() {
+        // A reopened project has its own picture but no path, so it could not be applied again.
+        guard selection != "None", !(selection == "Image" && imagePath == nil) else { return }
+        preferences.set(state, forKey: Self.lastUsedKey)
+    }
+
+    /// Puts every control back the way a saved composition had it.
+    private func restore(_ fields: [String: Any], choice: String) {
+        padding.integerValue = fields["padding"] as? Int ?? 48
+        radius.integerValue = fields["radius"] as? Int ?? 14
+        frameWidth.integerValue = fields["frameWidth"] as? Int ?? 0
+        softness.doubleValue = fields["shadowBlur"] as? Double ?? 24
+        intensity.doubleValue = 100 * (fields["shadowOpacity"] as? Double ?? 0.6)
+        hasShadow = fields["shadow"] as? Bool != false
+        ratio = fields["ratio"] as? Double
+        alignment = fields["align"] as? String ?? "CC"
+        balances = fields["autoBalance"] as? Bool == true
+        colors = Self.colors(fields)
+        aspectButton?.selectItem(at: Self.aspects.firstIndex { $0.ratio == ratio }.map { $0 + 1 } ?? 0)
+        balanceButton?.state = balances ? .on : .off
+        let kind = fields["macBackgroundChoice"] as? String
+        if kind == "Wallpaper" { useWallpaper() }
+        else if kind == "Blurred" { useBlurred() }
+        else if kind == "Image", let path = fields["wallpaperPath"] as? String { useImage(URL(fileURLWithPath: path)) }
+        else { select(choice) }
+    }
+
+    private func applyPrevious() {
+        guard let fields = preferences.dictionary(forKey: Self.lastUsedKey) else { return }
+        restore(fields, choice: fields["macBackgroundChoice"] as? String ?? "Custom")
+        previousButton?.isHidden = true
+    }
+
+    func useImage(_ url: URL) {
+        guard let image = WindowCaptureAppearance.load(url, pixels: 4096) else {
+            report(WinShotError.message("Could not open this image."))
+            refresh()
+            return
+        }
+        selection = "Image"
+        wallpaper = image
+        imagePath = url.path
+        refresh()
+    }
+
+    @objc private func typeHex(_ sender: NSTextField) {
+        guard let color = ChromeColorPicker.parse(sender.stringValue) else { NSSound.beep(); return }
+        let value = Renderer.hex(color)
+        sender.stringValue = "#" + value.suffix(6)
+        select("Custom", colors: [value, value])
+    }
+
+    @objc private func toggleBalance(_ sender: ChromeButton) {
+        balances = sender.state == .on
+        layoutChanged()
     }
 
     private func showPresets() {
@@ -257,28 +422,51 @@ final class BackgroundComposer: NSViewController {
             menu.addItem(PropertyMenuItem(title: name) { [weak self] in self?.select(name, colors: stops) })
         }
         if !presets.isEmpty { menu.addItem(.separator()) }
-        for (index, fields) in presets.enumerated() {
-            menu.addItem(PropertyMenuItem(title: "Custom \(index + 1)") { [weak self] in
-                guard let self else { return }
-                padding.integerValue = fields["padding"] as? Int ?? 48
-                radius.integerValue = fields["radius"] as? Int ?? 14
-                frameWidth.integerValue = fields["frameWidth"] as? Int ?? 0
-                softness.doubleValue = fields["shadowBlur"] as? Double ?? 24
-                intensity.doubleValue = 100 * (fields["shadowOpacity"] as? Double ?? 0.6)
-                hasShadow = fields["shadow"] as? Bool != false
-                select("Custom \(index + 1)", colors: Self.colors(fields))
-            })
-        }
+        for item in presetItems() { menu.addItem(item) }
         menu.popUp(positioning: nil, at: CGPoint(x: 0, y: -3), in: anchor)
     }
 
+    func presetItems() -> [NSMenuItem] {
+        presets.enumerated().map { index, fields in
+            let title = name(fields, at: index)
+            return PropertyMenuItem(title: title) { [weak self] in
+                guard let self else { return }
+                restore(fields, choice: title)
+                activePreset = title
+                presetAnchor?.title = title
+                deleteButton?.isEnabled = true
+            }
+        }
+    }
+
     private func addPreset() {
-        guard var fields = preview.project.backdrop else { NSSound.beep(); return }
-        fields.removeValue(forKey: "wallpaper")
-        var updated = presets
-        updated.append(fields)
-        UserDefaults.standard.set(updated, forKey: "backgroundComposerPresets")
-        presetAnchor?.title = "Custom \(updated.count)"
+        guard preview.project.backdrop != nil else { NSSound.beep(); return }
+        var fields = state
+        let taken = Set(presets.enumerated().map { name($1, at: $0) })
+        var number = presets.count + 1
+        while taken.contains("Custom \(number)") { number += 1 }
+        let title = "Custom \(number)"
+        fields["name"] = title
+        preferences.set(presets + [fields], forKey: Self.presetKey)
+        activePreset = title
+        presetAnchor?.title = title
+        presetAnchor?.needsDisplay = true
+        deleteButton?.isEnabled = true
+    }
+
+    private func deletePreset() {
+        guard let activePreset else { return }
+        let remaining = presets.enumerated().compactMap { index, fields -> [String: Any]? in
+            let title = name(fields, at: index)
+            guard title != activePreset else { return nil }
+            var kept = fields
+            kept["name"] = title
+            return kept
+        }
+        preferences.set(remaining, forKey: Self.presetKey)
+        self.activePreset = nil
+        deleteButton?.isEnabled = false
+        presetAnchor?.title = selection == "None" ? "Presets" : selection
         presetAnchor?.needsDisplay = true
     }
 
@@ -331,17 +519,27 @@ final class BackgroundComposer: NSViewController {
         if selection == "None" {
             preview.project.applyBackdrop(nil, wallpaper: nil)
         } else {
-            var fields = Self.fields(colors: colors, padding: padding.integerValue, radius: radius.integerValue,
-                                     ratio: ratio, shadow: hasShadow, softness: softness.doubleValue, intensity: intensity.doubleValue)
-            fields["frameWidth"] = frameWidth.integerValue
-            fields["macBackgroundChoice"] = selection
+            var fields = state
+            if balances {
+                let content = contentBounds ?? BackgroundBalance.contentBounds(of: source)
+                contentBounds = content
+                fields["margins"] = BackgroundBalance.margins(source: CGSize(width: source.width, height: source.height),
+                                                              content: content, padding: padding.integerValue)
+            }
             preview.project.applyBackdrop(fields, wallpaper: wallpaper)
+        }
+        for (index, button) in alignmentButtons.enumerated() {
+            button.selected = Self.alignments[index] == alignment
+            // Position only shows where the canvas has spare room.
+            button.isEnabled = ratio != nil
         }
         for (button, name) in selectors {
             button.selected = name == selection
             button.selectedEdge = ShippedChrome.accent
         }
         for (swatch, hex) in swatches { swatch.checked = hex == selection }
+        activePreset = nil
+        deleteButton?.isEnabled = false
         presetAnchor?.title = selection == "None" ? "Presets" : selection
         presetAnchor?.needsDisplay = true
         shadowButton?.state = hasShadow ? .on : .off

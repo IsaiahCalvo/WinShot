@@ -76,13 +76,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
         if readyPath == nil, startup.claimFirstRun() {
-            let welcome = NSAlert()
-            welcome.messageText = "Welcome to WinShot X"
-            welcome.informativeText = "Use the WinShot menu in the menu bar to capture a screenshot or record the screen. Go to Settings to choose shortcuts and where captures are saved."
-            welcome.addButton(withTitle: "Open Settings")
-            welcome.addButton(withTitle: "Done")
-            NSApp.activate()
-            if welcome.runModal() == .alertFirstButtonReturn { loadFeatures()?.runCommand(Command.settings.rawValue) }
+            loadFeatures()?.runCommand("welcome")
         }
     }
 

@@ -20,7 +20,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private var filter = 0
     private var filters: [ChromeButton] = []
     private var ascending = false
-    private var sortedByType = false
+    private var sortField = 0
     private var limit = 60
     private var selectMode = false
     private var matchedCount = 0
@@ -51,6 +51,18 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         super.init(window: window)
         window.delegate = self
         setup(window)
+        NotificationCenter.default.addObserver(self, selector: #selector(captureAdded(_:)),
+                                               name: LocalStore.historyAdded, object: nil)
+    }
+
+    /// A capture saved while History is open appears without losing what is selected.
+    @objc private func captureAdded(_ notification: Notification) {
+        guard notification.object as? String == store.historyPath else { return }
+        let selected = Set(selection.map(\.id))
+        reload()
+        grid.selectionIndexPaths = Set(items.indices.filter { selected.contains(items[$0].id) }
+            .map { IndexPath(item: $0, section: 0) })
+        updateStatus()
     }
 
     private func setup(_ window: NSWindow) {
@@ -83,7 +95,19 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.register(HistoryCard.self, forItemWithIdentifier: HistoryCard.identifier)
         grid.activate = { [weak self] in self?.openSelection() }
         grid.copy = { [weak self] in self?.copySelection() }
-        grid.preview = { [weak self] in self?.previewSelection() }
+        grid.preview = { [weak self] in self?.togglePreview() }
+        grid.remove = { [weak self] in
+            guard let self, !selection.isEmpty else { return false }
+            deleteSelection()
+            return true
+        }
+        grid.selectEverything = { [weak self] in
+            guard let self, !items.isEmpty else { return }
+            if !selectMode { toggleSelectMode() }
+            selectAllCaptures()
+        }
+        grid.draggedFiles = { [weak self] in self?.selection.compactMap { self?.store.url(for: $0) } ?? [] }
+        grid.setDraggingSourceOperationMask(.copy, forLocal: false)
         grid.focusSearch = { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self.search)
@@ -99,7 +123,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         select.makePrimary()
         selectionButton = select
         let sort = ChromePopup()
-        sort.addItems(withTitles: ["Date", "File type"])
+        sort.addItems(withTitles: ["Date", "Name", "Size"])
         sort.target = self
         sort.action = #selector(sortBy(_:))
         sort.setAccessibilityLabel("Sort by")
@@ -248,16 +272,36 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let results = store.load("history.json", fallback: [HistoryItem]()).filter { item in
             let type = item.ext == "mp4" ? 3 : item.ext == "gif" ? 4 : item.kind == "scrolling" ? 2 : 1
             return (filter == 0 || filter == type) && (query.isEmpty || (Self.label(item).localizedStandardContains(query) || store.url(for: item).lastPathComponent.localizedStandardContains(query)))
-        }.sorted { lhs, rhs in
-            if sortedByType, lhs.ext != rhs.ext { return ascending ? lhs.ext < rhs.ext : lhs.ext > rhs.ext }
-            return ascending ? lhs.date < rhs.date : lhs.date > rhs.date
         }
-        matchedCount = results.count
-        items = Array(results.prefix(limit))
+        let ordered = sorted(results)
+        matchedCount = ordered.count
+        items = Array(ordered.prefix(limit))
         grid.deselectAll(nil)
         grid.reloadData()
-        more?.isHidden = items.count == results.count
+        more?.isHidden = items.count == ordered.count
         updateStatus()
+    }
+
+    /// Date, name or size, ties broken by file path, matching the Windows History comparer.
+    private func sorted(_ results: [HistoryItem]) -> [HistoryItem] {
+        let keyed = results.map { item -> (item: HistoryItem, path: String, size: Int) in
+            let url = store.url(for: item)
+            let size = sortField == 2 ? (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 : 0
+            return (item, url.path, size)
+        }
+        return keyed.sorted { lhs, rhs in
+            var order: ComparisonResult = .orderedSame
+            if sortField == 1 {
+                order = URL(fileURLWithPath: lhs.path).lastPathComponent
+                    .localizedCaseInsensitiveCompare(URL(fileURLWithPath: rhs.path).lastPathComponent)
+            } else if sortField == 2 {
+                if lhs.size != rhs.size { order = lhs.size < rhs.size ? .orderedAscending : .orderedDescending }
+            } else if lhs.item.date != rhs.item.date {
+                order = lhs.item.date < rhs.item.date ? .orderedAscending : .orderedDescending
+            }
+            if order == .orderedSame { order = lhs.path.caseInsensitiveCompare(rhs.path) }
+            return ascending ? order == .orderedAscending : order == .orderedDescending
+        }.map(\.item)
     }
 
     @inline(never) private func updateStatus() {
@@ -289,7 +333,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 
     @objc private func sortBy(_ sender: NSPopUpButton) {
-        sortedByType = sender.indexOfSelectedItem == 1
+        sortField = sender.indexOfSelectedItem
         reload()
     }
 
@@ -308,11 +352,16 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         if previewPanel?.isVisible == true { previewSelection(activate: false) }
     }
     func collectionView(_ collectionView: NSCollectionView, didDeselectItemsAt indexPaths: Set<IndexPath>) { updateStatus() }
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
+        guard items.indices.contains(indexPath.item) else { return nil }
+        let url = store.url(for: items[indexPath.item])
+        return FileManager.default.fileExists(atPath: url.path) ? url as NSURL : nil
+    }
     func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
         let card = collectionView.makeItem(withIdentifier: HistoryCard.identifier, for: path) as! HistoryCard
         let item = items[path.item]
         let url = store.url(for: item)
-        let still = item.ext == "png" || item.ext == "webp"
+        let still = Self.isStill(item.ext)
         let icon = item.ext == "mp4" ? "Video" : item.ext == "gif" ? "Gif" : "Photo"
         let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         card.configure(id: item.id, bulk: selectMode, list: list, label: Self.relativeTime(item.date),
@@ -332,14 +381,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         menu.addItem(PropertyMenuItem(title: "Edit in WinShot") { [weak self] in self?.open(url) })
         if still {
             menu.addItem(PropertyMenuItem(title: "Pin to the screen") { [weak self] in self?.pinItem(item) })
-            menu.addItem(PropertyMenuItem(title: "Rotate right") { [weak self] in
-                guard let self else { return }
-                change(item) {
-                    let source = try self.stillImage(item)
-                    let output = try CaptureFileActions.transformed(source, by: .rotation(.pi / 2))
-                    try (item.ext == "webp" ? ImageExportFormat.webp : .png).encode(output).write(to: url, options: .atomic)
-                }
-            })
+            menu.addItem(PropertyMenuItem(title: "Rotate left") { [weak self] in self?.rotate(item, by: -.pi / 2) })
+            menu.addItem(PropertyMenuItem(title: "Rotate right") { [weak self] in self?.rotate(item, by: .pi / 2) })
             menu.addItem(PropertyMenuItem(title: "Print…") { [weak self] in
                 guard let self else { return }
                 do { printCapture(try stillImage(item)) }
@@ -352,6 +395,12 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             withAvailableFiles([url]) { self.shareFiles($0, view) }
         })
         CaptureFileActions.addOpenActions(for: url, to: menu, using: files)
+        menu.addItem(.separator())
+        menu.addItem(PropertyMenuItem(title: "Delete") { [weak self] in
+            guard let self else { return }
+            // A right-click inside a multi-selection deletes the whole selection.
+            delete(selection.count > 1 && selection.contains { $0.id == item.id } ? selection : [item])
+        })
         card.view.menu = menu
         if let image = thumbnails.object(forKey: url as NSURL) {
             card.thumbnail.image = image
@@ -380,6 +429,33 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private func openSelection() {
         if let first = selection.first { open(store.url(for: first)) }
     }
+    private func rotate(_ item: HistoryItem, by angle: CGFloat) {
+        let url = store.url(for: item)
+        change(item) {
+            let output = try CaptureFileActions.transformed(try stillImage(item), by: .rotation(angle))
+            let format: ImageExportFormat = item.ext == "webp" ? .webp : ["jpg", "jpeg"].contains(item.ext) ? .jpg : .png
+            try format.encode(output).write(to: url, options: .atomic)
+        }
+    }
+
+    static func isStill(_ ext: String) -> Bool { ["png", "webp", "jpg", "jpeg"].contains(ext) }
+
+    private func togglePreview() {
+        if let previewPanel, previewPanel.isVisible { previewPanel.close() }
+        else { previewSelection() }
+    }
+
+    /// Left and Right move the open preview to the neighbouring picture, passing over videos.
+    func stepPreview(_ offset: Int) {
+        guard previewPanel != nil, var index = items.firstIndex(where: { $0.id == previewID }) else { return }
+        repeat { index += offset } while items.indices.contains(index) && items[index].ext == "mp4"
+        guard items.indices.contains(index) else { return }
+        grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
+        grid.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestHorizontalEdge)
+        updateStatus()
+        preview(items[index], activate: false)
+    }
+
     private func previewSelection(activate: Bool = true) {
         guard let item = selection.first else { return }
         preview(item, activate: activate)
@@ -394,8 +470,13 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let size = image.size
         let scale = min(1, 760 / max(1, size.width), 540 / max(1, size.height))
         let rect = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
-        let panel = previewPanel ?? NSPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
+        let panel = previewPanel ?? {
+            let panel = HistoryPreviewPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
                                             backing: .buffered, defer: false)
+            panel.step = { [weak self] in self?.stepPreview($0) }
+            return panel
+        }()
+        previewID = item.id
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.setContentSize(rect.size)
@@ -408,6 +489,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         if activate { panel.makeKeyAndOrderFront(nil) }
     }
     private var previewPanel: NSPanel?
+    private var previewID: UUID?
 
     func windowWillClose(_ notification: Notification) {
         if let previewPanel, notification.object as? NSWindow === previewPanel {
@@ -447,7 +529,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             do {
                 try store.export(items, to: folder)
                 status.stringValue = "Exported \(items.count) captures"
-            } catch { NSApp.presentError(error) }
+            } catch { Toast.report(error) }
         }
     }
     private func copy(_ items: [HistoryItem]) {
@@ -460,10 +542,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 copyFiles(items)
             }
             status.stringValue = "Copied"
-        } catch { NSApp.presentError(error) }
+        } catch { Toast.report(error) }
     }
     private func pinSelection() {
-        for item in selection where item.ext == "png" || item.ext == "webp" { pinItem(item) }
+        for item in selection where Self.isStill(item.ext) { pinItem(item) }
     }
 
     private func stillImage(_ item: HistoryItem) throws -> CGImage {
@@ -474,7 +556,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 
     private func pinItem(_ item: HistoryItem) {
-        do { pin(try stillImage(item)) } catch { NSApp.presentError(error) }
+        do { pin(try stillImage(item)) } catch { Toast.report(error) }
     }
 
     private func askToRename(_ item: HistoryItem) {
@@ -504,7 +586,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 if previewPanel?.isVisible == true { preview(items[index], activate: false) }
             }
             historyChanged?()
-        } catch { NSApp.presentError(error) }
+        } catch { Toast.report(error) }
     }
     private func shareSelection() {
         guard !selection.isEmpty, let selectionActions else { return }
@@ -529,7 +611,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 try self.store.delete(items)
                 self.historyChanged?()
             }
-            catch { NSApp.presentError(error) }
+            catch { Toast.report(error) }
         }
     }
 }
@@ -546,8 +628,38 @@ final class HistoryGrid: NSCollectionView {
     var copy: (() -> Void)?
     var preview: (() -> Void)?
     var focusSearch: (() -> Void)?
+    var remove: (() -> Bool)?
+    var selectEverything: (() -> Void)?
+    var draggedFiles: (() -> [URL])?
+    private var pressed: (path: IndexPath, point: CGPoint)?
+
+    override func selectAll(_ sender: Any?) {
+        if let selectEverything { selectEverything() } else { super.selectAll(sender) }
+    }
+
+    /// Select mode handles the press itself, so it has to start its own drag.
+    override func mouseDragged(with event: NSEvent) {
+        guard toggleOnClick, let pressed else { return super.mouseDragged(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - pressed.point.x, point.y - pressed.point.y) > 4 else { return }
+        self.pressed = nil
+        if !selectionIndexPaths.contains(pressed.path) {
+            selectItems(at: [pressed.path], scrollPosition: [])
+            delegate?.collectionView?(self, didSelectItemsAt: [pressed.path])
+        }
+        let dragged = (draggedFiles?() ?? []).filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !dragged.isEmpty else { return }
+        let frame = item(at: pressed.path)?.view.frame ?? CGRect(origin: point, size: CGSize(width: 64, height: 64))
+        beginDraggingSession(with: dragged.map { url in
+            let dragging = NSDraggingItem(pasteboardWriter: url as NSURL)
+            dragging.setDraggingFrame(frame, contents: NSWorkspace.shared.icon(forFile: url.path))
+            return dragging
+        }, event: event, source: self)
+    }
 
     override func mouseDown(with event: NSEvent) {
+        pressed = indexPathForItem(at: convert(event.locationInWindow, from: nil))
+            .map { ($0, convert(event.locationInWindow, from: nil)) }
         if toggleOnClick, event.clickCount == 1,
            event.modifierFlags.intersection([.shift, .command]).isEmpty,
            let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) {
@@ -571,8 +683,24 @@ final class HistoryGrid: NSCollectionView {
         switch (event.keyCode, event.modifierFlags.contains(.command)) {
         case (36, false): activate?()
         case (49, false): preview?()
+        case (51, false), (117, false), (51, true):
+            if remove?() != true { super.keyDown(with: event) }
+        case (0, true): selectAll(nil)
         case (8, true): copy?()
         case (3, true): focusSearch?()
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
+final class HistoryPreviewPanel: NSPanel {
+    var step: ((Int) -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: step?(-1)
+        case 124: step?(1)
+        case 49, 53: close()
         default: super.keyDown(with: event)
         }
     }

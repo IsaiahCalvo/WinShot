@@ -114,7 +114,7 @@ extension RemainingParityTests {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         for fps: Int32 in [30, 60] {
-            for quality in RecordingQuality.allCases {
+            for quality in [RecordingQuality.compact, .full] {
                 for (size, scale, downscale, expected) in [
                     (CGSize(width: 2400, height: 1200), 2.0, false,
                      quality == .compact ? CGSize(width: 1920, height: 960) : CGSize(width: 3840, height: 1920)),

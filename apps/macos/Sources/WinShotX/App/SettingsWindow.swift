@@ -19,7 +19,11 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private var restoreButton: ChromeButton?
     private var updateCheck: (() -> Void)?
 
-    init(settings: Settings, conflicts: [Command], update: @escaping (Settings) -> [Command]) {
+    private var logsFolder: URL
+
+    init(settings: Settings, conflicts: [Command], dataFolder: URL = LocalStore().directory,
+         update: @escaping (Settings) -> [Command]) {
+        logsFolder = dataFolder.appendingPathComponent("Logs", isDirectory: true)
         value = settings
         self.update = update
         let window = MotionWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 740),
@@ -117,7 +121,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 if enabled { try service.register() }
                 else { try service.unregister() }
                 if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-            } catch { NSApp.presentError(error) }
+            } catch { Toast.report(error) }
         }
         @inline(never) func toggle(_ title: String, _ key: WritableKeyPath<Settings, Bool?>, fallback: Bool = false) -> ToggleButton {
             ToggleButton(title, isOn: settings[keyPath: key] ?? fallback) { [weak self] enabled in
@@ -370,7 +374,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             preview?.stringValue = "Example · " + Self.preview(settings)
         }
         for choice in ImageExportFormat.allCases {
-            format.menu?.addItem(PropertyMenuItem(title: choice == .png ? "PNG" : "WebP") { [weak self, weak template] in
+            format.menu?.addItem(PropertyMenuItem(title: choice.title) { [weak self, weak template] in
                 guard let self else { return }
                 value.imageExportFormat = choice
                 if let template { value.filenameTemplate = template.stringValue }
@@ -378,7 +382,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 apply()
             })
         }
-        format.selectItem(at: (settings.imageExportFormat ?? .png) == .png ? 0 : 1)
+        format.selectItem(withTitle: (settings.imageExportFormat ?? .png).title)
         row("File format", format, in: files)
         row("File name template", template, in: files)
         let commitTemplate: () -> Void = { [weak self, weak template] in
@@ -458,7 +462,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             ].compactMap { $0 }.joined(separator: " + ")
             let quality = options.quality ?? .full
             let camera = options.camera ? (options.cameraFullscreen == true ? "Full screen" : (options.cameraCorner ?? .bottomRight).title) : "Camera off"
-            videoSummary?.stringValue = "\(quality.rawValue) · \(options.fps) FPS · \(audio.isEmpty ? "No audio" : audio) · \(camera)"
+            let detail = options.videoQuality.map { " · " + RecordingVideoQuality.nearest($0).title } ?? ""
+            videoSummary?.stringValue = "\(quality.rawValue)\(detail) · \(options.fps) FPS · \(audio.isEmpty ? "No audio" : audio) · \(camera)"
         }
         updateVideoSummary(initial)
         let cameraPicker = SettingsPlacementView(label: "Webcam position", corner: initial.cameraCorner ?? .bottomRight,
@@ -476,6 +481,15 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
         quality.selectItem(withTitle: (initial.quality ?? .full).rawValue)
         row("Resolution limit", quality, in: recording)
+        let detail = ChromePopup()
+        detail.setAccessibilityLabel("Video quality")
+        for option in RecordingVideoQuality.allCases {
+            detail.menu?.addItem(PropertyMenuItem(title: option.title) { [weak self] in
+                self?.changeRecording { $0.videoQuality = option.rawValue; updateVideoSummary($0) }
+            })
+        }
+        detail.selectItem(withTitle: RecordingVideoQuality.nearest(initial.videoQuality).title)
+        row("Video quality", detail, in: recording)
         let fps = ChromePopup()
         fps.setAccessibilityLabel("Recording frame rate")
         for rate: Int32 in [30, 60] {
@@ -489,6 +503,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             self?.changeRecording { $0.scaleHiDPI = enabled }
         }, in: recording)
         switchRow(toggle("Remember the last recording region", \.rememberRecordingSelection), in: recordingOverlay)
+        switchRow(ToggleButton("Silence notifications while recording",
+                               isOn: initial.silenceNotifications ?? false) { [weak self] enabled in
+            self?.changeRecording { $0.silenceNotifications = enabled }
+        }, in: recordingOverlay)
+        recordingOverlay.addArrangedSubview(ShippedChrome.label("Banners still appear on screen, but not in the video.",
+                                                                size: 11, color: ShippedChrome.muted))
         choices("GIF frame rate", [10, 12, 15, 20, 24, 30].map { ("\($0) FPS", Int32($0)) },
                 selected: settings.gifFPS ?? 20, in: recording) { [weak self] fps in
             self?.value.gifFPS = fps
@@ -607,6 +627,25 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         row("Third-party notices", ActionButton("View notices") {
             NSWorkspace.shared.open(URL(string: "https://github.com/IsaiahCalvo/WinShot/blob/main/THIRD_PARTY_NOTICES.md")!)
         }, in: about)
+        row("MIT License", ActionButton("License") {
+            NSWorkspace.shared.open(URL(string: "https://github.com/IsaiahCalvo/WinShot/blob/main/LICENSE")!)
+        }, in: about)
+        let diagnostics = card("Diagnostics", in: aboutTab)
+        let system = ProcessInfo.processInfo.operatingSystemVersionString
+        for (title, detail) in [("macOS", system), ("Install folder", Bundle.main.bundleURL.path)] {
+            let value = ShippedChrome.label(detail, size: 12, color: ShippedChrome.muted)
+            value.lineBreakMode = .byTruncatingMiddle
+            value.isSelectable = true
+            value.widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
+            row(title, value, in: diagnostics)
+        }
+        let logs = logsFolder
+        row("Error log", ActionButton("Open logs") {
+            do {
+                try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(logs)
+            } catch { Toast.report(error) }
+        }, in: diagnostics)
 
         for kind in CapturePermissions.Kind.allCases {
             row(kind.title, ActionButton("Open System Settings") { kind.openSettings() }, in: access)
@@ -824,7 +863,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.ocrLanguage = nil
             let login = SMAppService.mainApp
             if login.status == .enabled || login.status == .requiresApproval {
-                do { try login.unregister() } catch { NSApp.presentError(error) }
+                do { try login.unregister() } catch { Toast.report(error) }
             }
             value.saveFolder = baseline.saveFolder
         case "Shortcuts": value.shortcuts = baseline.shortcuts

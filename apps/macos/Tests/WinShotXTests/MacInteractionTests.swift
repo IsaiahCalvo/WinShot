@@ -26,13 +26,13 @@ final class MacInteractionTests: XCTestCase {
     }
 
     @MainActor
-    func testInlineTextAcceptsReturnAndCommitsMark() throws {
+    func testInlineTextCommandReturnCommitsMark() throws {
         let canvas = try canvas()
         canvas.currentTool = .text
         try drag(canvas, from: CGPoint(x: 30, y: 30), to: CGPoint(x: 105, y: 55))
-        let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextField }.first)
-        field.stringValue = "Release note"
-        XCTAssertTrue(canvas.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        let field = try XCTUnwrap(canvas.inlineView)
+        field.string = "Release note"
+        field.finish?(true)
         XCTAssertEqual(canvas.project.marks.first?.text, "Release note")
         XCTAssertNil(field.superview)
     }
@@ -43,9 +43,9 @@ final class MacInteractionTests: XCTestCase {
             Mark(fields: ["type": "text", "rect": [24, 24, 110, 42], "text": "Original"])
         ])
         canvas.mouseDown(with: try event(.leftMouseDown, on: canvas, at: CGPoint(x: 30, y: 30), clicks: 2))
-        let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextField }.first)
-        field.stringValue = "Discard this"
-        XCTAssertTrue(canvas.control(field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        let field = try XCTUnwrap(canvas.inlineView)
+        field.string = "Discard this"
+        field.finish?(false)
         XCTAssertEqual(canvas.project.marks.first?.text, "Original")
     }
 

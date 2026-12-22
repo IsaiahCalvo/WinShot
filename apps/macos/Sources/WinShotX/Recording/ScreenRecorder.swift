@@ -6,10 +6,55 @@ import ScreenCaptureKit
 import VideoToolbox
 import Metal
 
+/// The resolution limits offered by Windows. The raw values are persisted.
 enum RecordingQuality: String, CaseIterable, Codable {
-    case compact = "Up to 1080p", full = "Up to 4K"
+    case original = "Original", full = "Up to 4K", qhd = "Up to 1440p", compact = "Up to 1080p"
+    case hd = "Up to 720p", sd = "Up to 480p"
 
-    var maximumPixels: CGFloat { self == .compact ? 1920 : 3840 }
+    /// Landscape pixel budget; a portrait source swaps the two sides.
+    /// Original still stops at 4096, the most the H.264 encoder accepts.
+    private var budget: (long: CGFloat, short: CGFloat) {
+        switch self {
+        case .original: (4096, 4096)
+        case .full: (3840, 2160)
+        case .qhd: (2560, 1440)
+        case .compact: (1920, 1080)
+        case .hd: (1280, 720)
+        case .sd: (854, 480)
+        }
+    }
+
+    /// Scale that brings `size` within the limit, never enlarging.
+    func shrink(_ size: CGSize) -> CGFloat {
+        let (long, short) = budget
+        let portrait = size.height > size.width
+        return min(1, (portrait ? short : long) / max(1, size.width), (portrait ? long : short) / max(1, size.height))
+    }
+}
+
+/// The High, Medium and Low choices and their Windows 0–100 values.
+enum RecordingVideoQuality: Int, CaseIterable {
+    case high = 85, medium = 70, low = 50
+
+    var title: String {
+        switch self {
+        case .high: "High"
+        case .medium: "Medium"
+        case .low: "Low"
+        }
+    }
+
+    static func nearest(_ value: Int?) -> Self {
+        guard let value, value > 0 else { return .medium }
+        return value >= high.rawValue ? .high : value <= low.rawValue ? .low : .medium
+    }
+
+    /// The Windows encoder's bits per pixel curve.
+    static func bitrate(width: Int, height: Int, fps: Int32, quality: Int?) -> Int {
+        let value = quality.map { min(100, max(1, $0)) } ?? medium.rawValue
+        let bitsPerPixel = 0.04 + 0.25 * pow(Double(value) / 100, 2)
+        return Int(min(100_000_000, max(300_000, bitsPerPixel * Double(width) * Double(height) * Double(fps))))
+    }
 }
 
 enum KeystrokePosition: String, CaseIterable, Codable {
@@ -39,6 +84,8 @@ struct RecordingOptions: Codable {
     var clicks: Bool
     var shortcutOverlay: Bool = false
     var quality: RecordingQuality?
+    var videoQuality: Int?
+    var silenceNotifications: Bool?
     var cameraCorner: ScreenCorner?
     var scaleHiDPI: Bool?
     var microphoneID: String?
@@ -121,9 +168,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         self.interrupted = interrupted
         let scale = options.scaleHiDPI == true ? 1 : pixelScale
         let crop = AspectPreset.crop(rect, ratio: options.ratio)
-        let shrink = min(1, (options.quality ?? .full).maximumPixels / (max(crop.width, crop.height) * scale))
-        let width = max(2, Int(crop.width * scale * shrink) / 2 * 2)
-        let height = max(2, Int(crop.height * scale * shrink) / 2 * 2)
+        let shrink = (options.quality ?? .full).shrink(CGSize(width: crop.width * scale, height: crop.height * scale))
+        let width = max(2, Int(crop.width * scale * shrink + 0.001) / 2 * 2)
+        let height = max(2, Int(crop.height * scale * shrink + 0.001) / 2 * 2)
         interval = CMTime(value: 1, timescale: options.fps)
         renderBounds = CGRect(x: 0, y: 0, width: width, height: height)
         let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -136,7 +183,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                 AVVideoExpectedSourceFrameRateKey: options.fps,
                 AVVideoAllowFrameReorderingKey: false,
                 kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality as String: options.fps == 60,
-                AVVideoAverageBitRateKey: min(45_000_000, max(2_000_000, width * height * Int(options.fps) / 10))
+                AVVideoAverageBitRateKey: RecordingVideoQuality.bitrate(width: width, height: height,
+                                                                        fps: options.fps, quality: options.videoQuality)
             ]
         ])
         adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [

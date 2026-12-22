@@ -111,13 +111,24 @@ open 'winshot://capture-area?then=copy,edit'
 ```
 
 Use **Save Project** to keep the source, layers, and annotations editable in a
-v1 `.winshot` file. **Export Image** saves PNG or lossless WebP. It flattens the visible canvas and keeps the
+v1 `.winshot` file. **Export Image** saves PNG, JPG or lossless WebP. It flattens the visible canvas and keeps the
 appearance of editable blur and pixelation. Choose **Irreversible Sanitized
 Export** to replace opaque, blur, and pixelate regions with black and save only
 the flattened PNG with no metadata or editable layers. The **Before/After GIF**
 uses aligned frames and covers marked redactions in both frames.
 
-Recording options are opt-in for audio, camera, and keyboard shortcuts. The
+Crop keeps an adjustable box until you press Return or **Apply crop**. Escape or
+**Don't crop** drops it. Right-click a mark for cut, copy, paste, lock, order and
+group commands. Text boxes take several lines; Command-Return finishes them.
+
+While the pointer rests on a Quick Access card, its keys (Command-C, Command-E,
+Command-S, Command-W, P, O, B) work without clicking it. In History, Space opens and closes
+the preview, the arrow keys step through it, Delete removes the selection, and
+captures can be dragged out to other apps.
+
+Recording options are opt-in for audio, camera, and keyboard shortcuts. **Silence
+notifications while recording** keeps banners out of a full-screen video; they
+still appear on screen. The
 keyboard overlay shows modified shortcuts while recording. Camera and microphone
 access use their macOS prompts. Screen capture, auto-scroll, and the shortcut
 overlay depend on the relevant Privacy & Security grants. A GIF recording opens

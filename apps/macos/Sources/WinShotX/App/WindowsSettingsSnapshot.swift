@@ -93,7 +93,7 @@ extension Settings {
         result.filenameCounter = take("NextCounter")
         result.downscaleHiDPI = take("DownscaleHiDpi")
         result.askForFilename = take("AskForNameAfterCapture")
-        result.imageExportFormat = option("ImageFormat", ["png": .png, "webp": .webp])
+        result.imageExportFormat = option("ImageFormat", ["png": .png, "jpg": .jpg, "webp": .webp, "auto": .automatic])
         result.screenshotBackground = option("ScreenshotBackground", ["none": .none, "color": .solid, "gradient": .gradient])
         result.screenshotBackgroundColor = take("ScreenshotBackgroundColor")
         result.screenshotBackgroundShadow = take("ScreenshotBackgroundShadow")
@@ -139,7 +139,11 @@ extension Settings {
         recording.hideCursorOnTyping = take("HideCursorWhenTyping")
         recording.scaleHiDPI = take("ScaleHiDpiVideo")
         recording.dimOutsideRecording = take("DimScreenWhileRecording")
-        recording.quality = option("RecordingMaxResolution", ["4k": .full, "1080p": .compact])
+        recording.quality = option("RecordingMaxResolution", [
+            "original": .original, "4k": .full, "1440p": .qhd, "1080p": .compact, "720p": .hd, "480p": .sd
+        ])
+        recording.videoQuality = take("RecordingVideoQuality")
+        recording.silenceNotifications = take("DoNotDisturbWhileRecording")
         if let position = fields["WebcamOverlayPosition"] as? String {
             recording.camera = position != "off"
             recording.cameraFullscreen = position == "fullscreen"

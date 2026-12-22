@@ -1,16 +1,27 @@
 import AppKit
 
 @MainActor
-final class EditorCanvas: NSView, NSTextFieldDelegate {
-    private(set) var project: Project
+final class EditorCanvas: NSView {
+    var project: Project
     private let changes = UndoManager()
     private let inverseArrow: Bool
     private let smoothPencil: Bool
     private(set) var selected = IndexSet()
     private var marquee = false
-    private var resizeSelection = false
+    private var resizeHandle: ResizeHandle?
     private var rotatesSelection = false
-    private var inlineField: NSTextField?
+    private var duplicatesOnDrag = false
+    private var beforeDuplicate: Project?
+    private(set) var inlineView: InlineTextView?
+    private(set) var pendingCrop: CGRect?
+    private enum CropDrag {
+        case draw(CGPoint)
+        case move(CGRect, CGPoint)
+        case resize(CGRect, ResizeHandle)
+    }
+    private var cropDrag: CropDrag?
+    var cropChanged: (() -> Void)?
+    private var tracking: NSTrackingArea?
     private var inlineMark: Mark?
     private var inlineIndex: Int?
     private var originalSelection = CGRect.null
@@ -60,11 +71,17 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var zoomChanged: ((CGFloat) -> Void)?
     var canvasSizeChanged: ((CGSize) -> Void)?
     var zoomScale: CGFloat { zoom }
-    var cropRatio: Double?
+    var cropRatio: Double? {
+        didSet {
+            guard let crop = pendingCrop, cropRatio != oldValue else { return }
+            pendingCrop = cropRect(crop.origin, CGPoint(x: crop.maxX, y: crop.maxY))
+            needsDisplay = true
+        }
+    }
     var confirmFlattenedCrop: () -> Bool = {
         let alert = NSAlert()
         alert.messageText = "Flatten annotations to crop?"
-        alert.informativeText = "The crop cuts through an annotation. You can undo this to edit the original annotations again."
+        alert.informativeText = "This crop cuts through or excludes annotations. Apply the crop and flatten the visible result? You can undo this."
         alert.addButton(withTitle: "Flatten and Crop")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -123,6 +140,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var currentTool: EditorTool = .select {
         didSet {
             guard currentTool != oldValue else { return }
+            commitInlineText()
+            if pendingCrop != nil { cancelCrop() }
             if currentTool == .redact, selectedConceal == nil { selected.removeAll() }
             polygon.removeAll()
             draft = nil
@@ -241,6 +260,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         self.smoothPencil = smoothPencil
         super.init(frame: .zero)
         changes.groupsByEvent = false
+        registerForDraggedTypes([.fileURL])
     }
 
     required init?(coder: NSCoder) { nil }
@@ -281,6 +301,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         cg.setLineWidth(1 / zoom)
         cg.stroke(sheet.insetBy(dx: -0.5 / zoom, dy: -0.5 / zoom))
         if let draft, draft.textOnly { outline(draft.bounds) }
+        if currentTool == .crop, let pendingCrop { drawCrop(pendingCrop, sheet: sheet) }
         if let firstDraw {
             self.firstDraw = nil
             firstDraw()
@@ -294,7 +315,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             }
         } else if !selection.isNull {
             outline(selection)
-            handle(CGPoint(x: selection.maxX, y: selection.maxY))
+            let box = resizeBounds
+            if !box.isNull { ResizeHandle.allCases.forEach { handle($0.point(in: box)) } }
             let rotation = rotationHandle(selection)
             NSBezierPath.strokeLine(from: CGPoint(x: selection.midX, y: rotation.y < selection.minY ? selection.minY : selection.maxY),
                                     to: rotation)
@@ -330,7 +352,6 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             guides.stroke()
         }
         if let start, let last = paths.last {
-            if currentTool == .crop { outline(cropRect(start, last)) }
             if marquee, currentTool == .lasso, paths.count > 1 {
                 let path = NSBezierPath(cgPath: EditorGeometry.lassoPath(paths))
                 let crossing = EditorGeometry.lassoCrosses(paths, zoom: zoom)
@@ -353,13 +374,104 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         path.stroke()
     }
 
-    private func pointHandles(_ mark: Mark) -> Range<Int> {
+    private static let endpointKinds: Set<String> = ["line", "arrow", "curvedArrow"]
+
+    private func pointHandles(_ mark: Mark) -> [Int] {
+        guard mark.fields["macLocked"] as? Bool != true else { return [] }
         switch mark.kind {
-        case "polygon", "polyline": return mark.points.indices
-        case "callout", "magnifier": return 0..<min(mark.kind == "callout" ? 2 : 1, mark.points.count)
-        case "step": return mark.points.count > 1 ? 1..<2 : 0..<0
-        default: return 0..<0
+        case "polygon", "polyline": return Array(mark.points.indices)
+        case "line", "arrow", "curvedArrow": return mark.points.count > 1 ? [0, mark.points.count - 1] : []
+        case "callout", "magnifier": return Array(0..<min(mark.kind == "callout" ? 2 : 1, mark.points.count))
+        case "step": return mark.points.count > 1 ? [1] : []
+        default: return []
         }
+    }
+
+    /// The box that carries the eight resize handles; null when the selection resizes another way or not at all.
+    var resizeBounds: CGRect {
+        guard selectsMarks, !selected.isEmpty,
+              !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return .null }
+        if selected.count == 1, let index = selected.first {
+            let kind = project.marks[index].kind
+            if Self.endpointKinds.contains(kind) || kind == "polygon" || kind == "polyline" { return .null }
+        }
+        return selectionBounds
+    }
+
+    private func drawCrop(_ rect: CGRect, sheet: CGRect) {
+        let shade = NSBezierPath(rect: sheet)
+        shade.appendRect(rect)
+        shade.windingRule = .evenOdd
+        NSColor.black.withAlphaComponent(0.55).setFill()
+        shade.fill()
+        outline(rect)
+        ResizeHandle.allCases.forEach { handle($0.point(in: rect)) }
+        let label = "\(Int(rect.width)) × \(Int(rect.height))" as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11 / zoom, weight: .semibold), .foregroundColor: NSColor.white
+        ]
+        let size = label.size(withAttributes: attributes)
+        let origin = CGPoint(x: rect.minX + 6 / zoom, y: rect.minY + 6 / zoom)
+        NSColor.black.withAlphaComponent(0.75).setFill()
+        CGRect(origin: origin, size: size).insetBy(dx: -4 / zoom, dy: -2 / zoom).fill()
+        label.draw(at: origin, withAttributes: attributes)
+    }
+
+    private func beginCrop(at p: CGPoint) {
+        if let crop = pendingCrop, let handle = ResizeHandle.hit(p, in: crop, tolerance: 9 / zoom) {
+            cropDrag = .resize(crop, handle)
+        } else if let crop = pendingCrop, crop.contains(p) {
+            cropDrag = .move(crop, p)
+        } else {
+            pendingCrop = nil
+            cropDrag = .draw(snap(p))
+        }
+        needsDisplay = true
+    }
+
+    private func updateCrop(to p: CGPoint) {
+        guard let cropDrag else { return }
+        switch cropDrag {
+        case let .draw(origin):
+            let rect = cropRect(origin, snap(p))
+            pendingCrop = rect.isEmpty ? nil : rect
+        case let .move(crop, grab):
+            pendingCrop = CropGeometry.move(crop, by: CGSize(width: p.x - grab.x, height: p.y - grab.y),
+                                            in: project.sourceBounds)
+        case let .resize(crop, handle):
+            pendingCrop = CropGeometry.resize(crop, handle: handle, to: snap(p), ratio: cropRatio,
+                                              in: project.sourceBounds)
+        }
+        needsDisplay = true
+    }
+
+    func cancelCrop() {
+        pendingCrop = nil
+        cropDrag = nil
+        snapGuides = (nil, nil)
+        needsDisplay = true
+        cropChanged?()
+    }
+
+    @discardableResult
+    func applyPendingCrop() -> Bool {
+        guard let rect = pendingCrop else { return false }
+        guard rect != project.sourceBounds else { cancelCrop(); return false }
+        let previous = project
+        do {
+            // A declined flatten keeps the box so it can be adjusted.
+            guard try applyCrop(rect) else { return false }
+        } catch {
+            Toast.show("Couldn’t crop", message: error.localizedDescription)
+            return false
+        }
+        if project.marks.count < previous.marks.count { renumberAfterRemoval(previous) }
+        register(previous)
+        pendingCrop = nil
+        refresh()
+        selectionChanged?()
+        cropChanged?()
+        return true
     }
 
     private func tangentHit(_ mark: Mark, at point: CGPoint, tolerance: CGFloat) -> Int? {
@@ -378,47 +490,116 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     private func editInline(_ mark: Mark, index: Int? = nil) {
         guard let box = mark.rect ?? (mark.localBounds.isNull ? nil : mark.localBounds) else { return }
         let origin = box.origin.applying(mark.transform)
-        let field = NSTextField(string: mark.text)
-        field.frame = CGRect(x: (origin.x - visibleBounds.minX) * zoom, y: (origin.y - visibleBounds.minY) * zoom,
-                             width: min(720, max(140, box.width * zoom)), height: 30)
-        field.font = .systemFont(ofSize: min(24, max(12, mark.number("fontSize", default: 24) * zoom)))
-        field.placeholderString = mark.kind == "callout" ? "Callout text" : "Type here"
-        field.setAccessibilityLabel(field.placeholderString)
-        field.delegate = self
+        let size = min(72, max(11, mark.number("fontSize", default: 24) * zoom))
+        var font = (mark.fields["fontFamily"] as? String).flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
+        if mark.fields["bold"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+        if mark.fields["italic"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        let frame = CGRect(x: (origin.x - visibleBounds.minX) * zoom, y: (origin.y - visibleBounds.minY) * zoom,
+                           width: min(720, max(160, box.width * zoom)), height: max(30, box.height * zoom))
+        let view = InlineTextView.make(mark.text, frame: frame, font: font)
+        switch (mark.fields["align"] as? String)?.lowercased() {
+        case "center": view.alignment = .center
+        case "right": view.alignment = .right
+        default: view.alignment = .left
+        }
+        view.setAccessibilityLabel(mark.kind == "callout" ? "Callout text" : "Type here")
+        view.finish = { [weak self] save in self?.endInline(save: save) }
+        view.resigned = { [weak self] in self?.endInline(save: true, refocus: false) }
         inlineMark = mark
         inlineIndex = index
-        inlineField = field
-        addSubview(field)
-        window?.makeFirstResponder(field)
+        inlineView = view
+        addSubview(view)
+        window?.makeFirstResponder(view)
+        view.selectAll(nil)
     }
 
-    private func endInline(save: Bool) {
-        guard let field = inlineField, var mark = inlineMark else { return }
+    /// Keeps whatever is being typed, for actions that do not move the keyboard focus.
+    func commitInlineText() { endInline(save: true) }
+
+    private func endInline(save: Bool, refocus: Bool = true) {
+        guard let view = inlineView, var mark = inlineMark else { return }
         let index = inlineIndex
-        inlineField = nil
+        inlineView = nil
         inlineMark = nil
         inlineIndex = nil
-        field.delegate = nil
-        field.removeFromSuperview()
-        if save, !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        view.finish = nil
+        view.resigned = nil
+        let text = view.string
+        if refocus { window?.makeFirstResponder(self) }
+        view.removeFromSuperview()
+        if save, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             register(project)
-            mark.fields["text"] = field.stringValue
+            mark.fields["text"] = text
+            Renderer.fitHeight(&mark)
             if let index, project.marks.indices.contains(index) { project.marks[index] = mark }
             else { project.marks.append(mark) }
             refresh()
+            selectionChanged?()
         }
-        window?.makeFirstResponder(self)
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) { endInline(save: true) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        switch commandSelector {
-        case #selector(NSResponder.cancelOperation(_:)): endInline(save: false)
-        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertTab(_:)): endInline(save: true)
-        default: return false
+    override func mouseMoved(with event: NSEvent) {
+        if let inlineView, inlineView.frame.contains(convert(event.locationInWindow, from: nil)) { return }
+        cursor(at: location(event)).set()
+    }
+
+    /// The pointer that tells what a drag here will do.
+    func cursor(at p: CGPoint) -> NSCursor {
+        if spaceDown || currentTool == .pan { return .openHand }
+        if currentTool == .textSelect { return .iBeam }
+        if currentTool == .crop {
+            guard let crop = pendingCrop else { return .crosshair }
+            if let handle = ResizeHandle.hit(p, in: crop, tolerance: 9 / zoom) { return handle.cursor }
+            return crop.contains(p) ? .openHand : .crosshair
         }
-        return true
+        guard selectsMarks else { return .crosshair }
+        if selected.count == 1, let index = selected.first {
+            let mark = project.marks[index]
+            if pointHandles(mark).contains(where: {
+                let q = mark.points[$0].applying(mark.transform)
+                return hypot(p.x - q.x, p.y - q.y) <= 8 / zoom
+            }) { return .crosshair }
+        }
+        if let handle = ResizeHandle.hit(p, in: resizeBounds, tolerance: 8 / zoom) { return handle.cursor }
+        return markIndex(at: p) == nil ? .arrow : .openHand
+    }
+
+    func select(_ indices: IndexSet) {
+        selected = indices
+        needsDisplay = true
+        selectionChanged?()
+    }
+
+    func canvasPoint(_ windowPoint: CGPoint) -> CGPoint {
+        let p = convert(windowPoint, from: nil)
+        return CGPoint(x: p.x / zoom + visibleBounds.minX, y: p.y / zoom + visibleBounds.minY)
+    }
+
+    var hasPickedText: Bool { !pickedText.isEmpty }
+    var hasRecognizedText: Bool { !textWords.isEmpty }
+
+    func copyPickedText() {
+        guard !pickedText.isEmpty else { return }
+        var text = ""
+        for i in pickedText {
+            if !text.isEmpty { text += wordNewlines.contains(i) ? "\n" : " " }
+            text += textWords[i].text
+        }
+        clipboard.clearContents()
+        clipboard.setString(text, forType: .string)
+    }
+
+    func selectAllText() {
+        guard !textWords.isEmpty else { return }
+        selectText(from: 0, to: textWords.count - 1)
     }
 
     @inline(never) private func handle(_ point: CGPoint) {
@@ -471,10 +652,25 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard selectsMarks, selected.count == 1, let index = selected.first else { return super.menu(for: event) }
+        commitInlineText()
+        if currentTool == .textSelect { return textSelectionMenu() }
+        guard currentTool != .crop, polygon.isEmpty else { return super.menu(for: event) }
+        let p = location(event)
+        let single = selectsMarks && selected.count == 1 ? selected.first : nil
+        let nearby = single.map { vertexItems($0, at: p) } ?? []
+        guard let hit = markIndex(at: p) ?? (nearby.isEmpty ? nil : single) else { return super.menu(for: event) }
+        if !selectsMarks { currentTool = .select }
+        let menu = markMenu(for: hit, at: p)
+        let vertex = selected.count == 1 ? vertexItems(hit, at: p) : []
+        for (offset, item) in vertex.enumerated() { menu.insertItem(item, at: offset) }
+        if !vertex.isEmpty { menu.insertItem(.separator(), at: vertex.count) }
+        return menu
+    }
+
+    private func vertexItems(_ index: Int, at point: CGPoint) -> [NSMenuItem] {
         let mark = project.marks[index]
-        guard ["polygon", "polyline"].contains(mark.kind), mark.fields["macLocked"] as? Bool != true else { return super.menu(for: event) }
-        let local = location(event).applying(mark.transform.inverted())
+        guard ["polygon", "polyline"].contains(mark.kind), mark.fields["macLocked"] as? Bool != true else { return [] }
+        let local = point.applying(mark.transform.inverted())
         let points = mark.points
         let menu = NSMenu()
         let tolerance = 8 / zoom
@@ -526,7 +722,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 break
             }
         }
-        return menu.items.isEmpty ? super.menu(for: event) : menu
+        let items = menu.items
+        menu.removeAllItems()
+        return items
     }
 
     private func changePolygon(_ index: Int, points: [CGPoint], anchor: CGPoint) {
@@ -551,6 +749,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(self)
         let p = location(event)
         if spaceDown || currentTool == .pan { beginPan(event); return }
+        if currentTool == .crop { beginCrop(at: p); return }
         if event.modifierFlags.contains(.option), !selectsMarks,
            currentTool != .pan, currentTool != .crop, currentTool != .textSelect,
            project.sourceBounds.contains(p), let sample = ScreenColor.sample(project.source, x: Int(p.x), y: Int(p.y)) {
@@ -576,7 +775,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         gestureChanged = false
         selectionGeometryChanged?()
         marquee = false
-        resizeSelection = false
+        resizeHandle = nil
+        duplicatesOnDrag = false
+        beforeDuplicate = nil
         rotatesSelection = false
         dragBendsArrow = false
         dragVertex = nil
@@ -612,10 +813,12 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             } else if selected.count == 1, let bend = selected.first.flatMap({ project.marks[$0].bend }),
                hypot(p.x - bend.x, p.y - bend.y) <= tolerance {
                 dragBendsArrow = true
-            } else if !originalSelection.isNull,
-                      hypot(p.x - originalSelection.maxX, p.y - originalSelection.maxY) <= tolerance {
-                resizeSelection = true
+            } else if let handle = ResizeHandle.hit(p, in: resizeBounds, tolerance: tolerance),
+                      // Shift- or Command-clicking a neighbouring mark adds it, even beside a handle.
+                      !(multiple && hit.map { !selected.contains($0) } == true) {
+                resizeHandle = handle
             } else if let hit {
+                duplicatesOnDrag = event.modifierFlags.contains(.option)
                 let group = project.marks[hit].fields["macGroup"] as? String
                 let indices = group.map { id in IndexSet(project.marks.indices.filter { project.marks[$0].fields["macGroup"] as? String == id }) } ?? IndexSet(integer: hit)
                 if multiple {
@@ -637,8 +840,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             if !event.modifierFlags.contains(.shift) { textAnchor = nil; pickedText.removeAll() }
         default:
             selected.removeAll()
-            if currentTool == .crop { start = snap(p) }
-            else if currentTool != .pen && currentTool != .highlighter { start = snap(p) }
+            if currentTool != .pen && currentTool != .highlighter { start = snap(p) }
         }
         needsDisplay = true
     }
@@ -677,9 +879,26 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard !pan(event), let start, let oldProject else { return }
+        if cropDrag != nil {
+            _ = autoscroll(with: event)
+            updateCrop(to: location(event))
+            return
+        }
+        guard !pan(event), let start, var oldProject else { return }
         _ = autoscroll(with: event)
         let p = location(event)
+        if duplicatesOnDrag, hypot(p.x - start.x, p.y - start.y) * zoom >= 3 {
+            duplicatesOnDrag = false
+            beforeDuplicate = project
+            let copies = copiesOfSelection(offset: 0)
+            let begin = project.marks.count
+            project.marks += copies
+            selected = IndexSet(begin..<project.marks.count)
+            originalSelection = selectionBounds
+            oldProject = project
+            self.oldProject = project
+        }
+        if duplicatesOnDrag { return }
         let last = paths.last ?? start
         if currentTool != .lasso || hypot(p.x - last.x, p.y - last.y) * zoom >= 2 { paths.append(p) }
         switch currentTool {
@@ -702,7 +921,12 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 var points = mark.points
                 let fixed = mark.rect?.origin ?? points[vertex == 0 ? 1 : 0]
                 let fixedPoint = fixed.applying(mark.transform)
-                points[vertex] = snap(p).applying(mark.transform.inverted())
+                var target = snap(p)
+                if event.modifierFlags.contains(.shift), Self.endpointKinds.contains(mark.kind) {
+                    let other = points[vertex == 0 ? points.count - 1 : 0].applying(mark.transform)
+                    target = ShapeConstraint.snapLine(from: other, to: target)
+                }
+                points[vertex] = target.applying(mark.transform.inverted())
                 mark.fields["points"] = points.map(Mark.point)
                 let shifted = fixed.applying(mark.transform)
                 mark.shift(fixedPoint.x - shifted.x, fixedPoint.y - shifted.y)
@@ -719,12 +943,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                     mark.reorient(edit, transform: transform)
                     project.marks[index] = mark
                 }
-            } else if resizeSelection {
-                let anchor = originalSelection.origin
-                let x = max(0.03, (p.x - anchor.x) / max(1, originalSelection.width))
-                let y = max(0.03, (p.y - anchor.y) / max(1, originalSelection.height))
-                let keepRatio = selected.count > 1 || event.modifierFlags.contains(.shift)
-                scaleSelection(oldProject, anchor: anchor, x: keepRatio ? min(x, y) : x, y: keepRatio ? min(x, y) : y)
+            } else if let handle = resizeHandle {
+                // Keep the grab offset so the box does not jump on the first move.
+                // Scale the shapes themselves, not the outline around their strokes, so an edge follows the pointer.
+                let shapes = selected.reduce(CGRect.null) { $0.union(oldProject.marks[$1].shapeBounds) }
+                let grabbed = handle.point(in: shapes)
+                let target = CGPoint(x: grabbed.x + p.x - start.x, y: grabbed.y + p.y - start.y)
+                let scale = handle.scale(of: shapes, to: target,
+                                         keepRatio: selected.count > 1 || event.modifierFlags.contains(.shift))
+                scaleSelection(oldProject, anchor: handle.anchor(in: shapes), x: scale.width, y: scale.height)
             } else if dragBendsArrow, let index = selected.first {
                 var mark = oldProject.marks[index]
                 if let first = mark.points.first, let last = mark.points.last {
@@ -765,9 +992,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                 let t = CGFloat(index) / CGFloat(count)
                 eraseInk(at: CGPoint(x: last.x + (p.x - last.x) * t, y: last.y + (p.y - last.y) * t))
             }
-        case .crop:
-            paths[paths.count - 1] = snap(p)
-        case .select, .lasso, .textSelect, .pan: break
+        case .select, .lasso, .textSelect, .pan, .crop: break
         default:
             draft = makeMark(start, currentTool == .pen || currentTool == .highlighter ? p : snap(p),
                              preview: true, constrain: event.modifierFlags.contains(.shift))
@@ -784,7 +1009,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                       height: max(0, floor(crop.maxY) - y))
     }
 
-    private func applyCrop(_ rect: CGRect) throws -> Bool {
+    @inline(never) private func applyCrop(_ rect: CGRect) throws -> Bool {
         guard !rect.isEmpty, rect != project.sourceBounds else { return false }
         var retained = project.marks.filter { $0.bounds.isNull || $0.bounds.intersects(rect) }
         let crossesArtwork = retained.contains { !rect.contains($0.bounds) }
@@ -808,6 +1033,14 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         if panStart != nil { panStart = nil; panMouse = nil; return }
+        if cropDrag != nil {
+            cropDrag = nil
+            if let crop = pendingCrop, crop.width < 2 || crop.height < 2 { pendingCrop = nil }
+            snapGuides = (nil, nil)
+            needsDisplay = true
+            cropChanged?()
+            return
+        }
         guard let start, let previous = oldProject else { return }
         let end = location(event)
         var textToEdit: Mark?
@@ -840,13 +1073,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
                     end.y < textRect(textWords[first]).midY - textRect(textWords[first]).height / 2
                 selectText(from: textAnchor ?? (reverse ? last : first), to: reverse ? first : last)
             }
-        case .crop:
-            do {
-                gestureChanged = try applyCrop(cropRect(start, snap(end)))
-            } catch {
-                NSAlert(error: error).runModal()
-            }
-        case .select, .lasso, .pan, .eraser, .partialEraser, .polygon, .polyline: break
+        case .select, .lasso, .pan, .eraser, .partialEraser, .polygon, .polyline, .crop: break
         default:
             if let mark = makeMark(start, currentTool == .pen || currentTool == .highlighter ? end : snap(end),
                                    preview: false, constrain: event.modifierFlags.contains(.shift)) {
@@ -860,8 +1087,11 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         }
         if gestureChanged {
             if project.marks.count < previous.marks.count { renumberAfterRemoval(previous) }
-            register(previous, keepingSelection: resizeSelection)
+            register(beforeDuplicate ?? previous, keepingSelection: resizeHandle != nil)
         }
+        beforeDuplicate = nil
+        duplicatesOnDrag = false
+        resizeHandle = nil
         self.start = nil
         snapGuides = (nil, nil)
         paths = []
@@ -907,12 +1137,15 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         var fields = styleFields
         fields["color"] = Renderer.hex(color)
         fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
-        var rect = EditorGeometry.area(a, b)
-        if constrain && currentTool == .ellipse {
-            let side = max(rect.width, rect.height)
-            rect = CGRect(x: b.x < a.x ? a.x - side : a.x, y: b.y < a.y ? a.y - side : a.y,
-                          width: side, height: side)
+        var b = b
+        if constrain {
+            switch currentTool {
+            case .rectangle, .ellipse, .cloud: b = ShapeConstraint.square(from: a, to: b)
+            case .line, .arrow: b = ShapeConstraint.snapLine(from: a, to: b)
+            default: break
+            }
         }
+        var rect = EditorGeometry.area(a, b)
         switch currentTool {
         case .select, .lasso, .pan, .eraser, .crop, .textSelect, .partialEraser, .polygon, .polyline: return nil
         case .pen, .highlighter:
@@ -1009,7 +1242,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         refresh()
     }
 
-    private static let annotationType = NSPasteboard.PasteboardType("com.kalvoe.winshotx.annotations")
+    static let annotationType = NSPasteboard.PasteboardType("com.kalvoe.winshotx.annotations")
 
     func copyAnnotations(to pasteboard: NSPasteboard, cut: Bool = false) -> Bool {
         let indices = selected.filter { !cut || project.marks[$0].fields["macLocked"] as? Bool != true }
@@ -1070,9 +1303,18 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     func duplicateSelection() {
         guard !selected.isEmpty else { return }
         register(project)
-        let copies = selected.map { index in
+        let copies = copiesOfSelection(offset: 12)
+        let begin = project.marks.count
+        project.marks += copies
+        selected = IndexSet(begin..<project.marks.count)
+        refresh()
+        selectionChanged?()
+    }
+
+    private func copiesOfSelection(offset shift: CGFloat) -> [Mark] {
+        selected.map { index in
             var mark = project.marks[index]
-            mark.shift(12, 12)
+            mark.shift(shift, shift)
             if mark.textOnly { mark.textRects = nil }
             mark.fields.removeValue(forKey: "macGroup")
             if mark.kind == "step", let id = mark.fields["seriesId"] as? String {
@@ -1084,11 +1326,6 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             }
             return mark
         }
-        let begin = project.marks.count
-        project.marks += copies
-        selected = IndexSet(begin..<project.marks.count)
-        refresh()
-        selectionChanged?()
     }
 
     func deleteSelection() {
@@ -1146,12 +1383,19 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     @inline(never) func setStyle(_ fields: [String: Any], text: String = "") {
-        if selected.isEmpty { styleFields.merge(fields) { _, new in new }; return }
+        if selected.isEmpty {
+            styleFields.merge(fields) { _, new in new }
+            for (key, value) in fields where value is NSNull { styleFields[key] = nil }
+            return
+        }
         register(project)
+        let resizesText = !Set(["fontSize", "fontFamily", "bold", "italic"]).isDisjoint(with: fields.keys)
         for index in selected where project.marks[index].fields["macLocked"] as? Bool != true {
             let isText = ["text", "callout", "emoji"].contains(project.marks[index].kind)
             project.marks[index].fields.merge(fields) { _, new in new }
+            for (key, value) in fields where value is NSNull { project.marks[index].fields[key] = nil }
             if isText && !text.isEmpty { project.marks[index].fields["text"] = text }
+            if isText && resizesText && project.marks[index].rect != nil { Renderer.fitHeight(&project.marks[index]) }
         }
         refresh()
     }
@@ -1252,10 +1496,12 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         project = snapshot
         selected = IndexSet((selection ?? []).filter { snapshot.marks.indices.contains($0) })
         if currentTool == .textSelect { recognizeLines() }
+        if pendingCrop != nil { cancelCrop() }
         refresh()
         selectionChanged?()
     }
 
+    var hasChanges: Bool { changes.canUndo }
     func undoChange() { changes.undo() }
     func redoChange() { changes.redo() }
 
@@ -1330,16 +1576,13 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             case "+", "=": setZoom(zoom * 1.25, at: center)
             case "-": setZoom(zoom / 1.25, at: center)
             case "a" where currentTool == .textSelect && !textWords.isEmpty:
-                selectText(from: 0, to: textWords.count - 1)
+                selectAllText()
             case "c" where currentTool == .textSelect:
-                guard !pickedText.isEmpty else { return }
-                var text = ""
-                for i in pickedText {
-                    if !text.isEmpty { text += wordNewlines.contains(i) ? "\n" : " " }
-                    text += textWords[i].text
-                }
-                clipboard.clearContents()
-                clipboard.setString(text, forType: .string)
+                copyPickedText()
+            case "[", "{", "]", "}":
+                arrangeSelection(front: key == "]" || key == "}",
+                                 toEdge: key == "{" || key == "}" || event.modifierFlags.contains(.shift))
+                selectionChanged?()
             case "c":
                 if !copyAnnotations(to: clipboard) { copyImage?() }
             case "x": _ = copyAnnotations(to: clipboard, cut: true)
@@ -1352,8 +1595,12 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             }
         } else if event.keyCode == 49 {
             spaceDown = true
+        } else if (event.keyCode == 36 || event.keyCode == 76) && pendingCrop != nil {
+            applyPendingCrop()
         } else if event.keyCode == 36 && !polygon.isEmpty {
             commitPolygon()
+        } else if event.keyCode == 53 && pendingCrop != nil {
+            cancelCrop()
         } else if event.keyCode == 53 {
             polygon.removeAll()
             draft = nil

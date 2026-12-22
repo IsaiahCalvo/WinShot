@@ -51,7 +51,13 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     func runCommand(_ value: String) {
+        if value == "welcome" { return showWelcome() }
         if let command = Command(rawValue: value) { run(CommandRequest(command)) }
+    }
+
+    private func showWelcome() {
+        if bringForward(WelcomeWindow.self) != nil { return }
+        show(WelcomeWindow(shortcuts: settings.shortcuts) { [weak self] in self?.run(CommandRequest($0)) })
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -289,6 +295,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             showSettings()
         case .history:
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
+            if bringForward(HistoryWindow.self) != nil { break }
             let history = HistoryWindow(store: store, exportFolder: settings.saveFolder, clipboard: pasteboard,
                                         pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) }
             history.historyChanged = { [weak self] in self?.menuNeedsItems = true }
@@ -357,10 +364,14 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     private func showSettings(about: Bool = false, checkForUpdates: Bool = false) {
-        let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
-            self?.applySettings(value) ?? []
-        }
-        show(controller)
+        let controller = bringForward(SettingsWindow.self) ?? {
+            let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts,
+                                            dataFolder: store.directory) { [weak self] value in
+                self?.applySettings(value) ?? []
+            }
+            show(controller)
+            return controller
+        }()
         if checkForUpdates { controller.checkForUpdatesFromMenu() }
         else if about { controller.showAbout() }
     }
@@ -685,6 +696,16 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let (chosen, gif) = try await chooser.run(near: screenRegion)
         var options = chosen
         options.scaleHiDPI = settings.recording?.scaleHiDPI
+        options.silenceNotifications = settings.recording?.silenceNotifications
+        var filter = filter
+        // There is no public Do Not Disturb switch, so the banners are left out of the video instead.
+        if options.silenceNotifications == true, filter.style == .display {
+            let content = try await ScreenCapture.shareable()
+            if let display = content.displays.first(where: { $0.frame == filter.contentRect }) {
+                filter = ScreenCapture.filter(display, content: content, hideIcons: settings.hideDesktopIcons == true,
+                                              hideNotifications: true)
+            }
+        }
         if options.microphone {
             guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
         }
@@ -922,6 +943,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func applicationWillTerminate(_ notification: Notification) {
         quitPending = true
+        Toast.dismiss()
         startup.stopHotkeys()
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
         desktopIconCover.close()
@@ -961,7 +983,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                  foreground: CaptureForeground = .desktop, playSound: Bool = true) {
         if playSound { playShutter() }
         let actions = override ?? settings.after
-        let savePNG = actions.contains(.save) && (settings.imageExportFormat ?? .png) == .png
+        let savePNG = actions.contains(.save) && settings.exportFormat(for: image) == .png
         lastCapture = nil
         var savedURL: URL?
         menuNeedsItems = true
@@ -975,7 +997,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 } catch { report(error) }
             }
             if actions.contains(.copy) { copyPNG(png) }
-            if savePNG { savedURL = try saveImageData(png, kind: kind, foreground: foreground) }
+            if savePNG { savedURL = try saveImageData(png, format: .png, kind: kind, foreground: foreground) }
         } catch { report(error) }
         if actions.contains(.save), !savePNG { savedURL = save(image, kind: kind, foreground: foreground) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
@@ -1004,7 +1026,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private func saveQuickAccessAs(_ image: CGImage) -> URL? {
         NSApp.activate()
         do {
-            let saved = try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename())
+            let saved = try CaptureFileActions.saveAs(image, folder: settings.saveFolder,
+                                                      named: settings.captureFilename(for: image))
             if saved != nil { notify("Capture Saved", style: settings.notifySave ?? .off) }
             return saved
         }
@@ -1055,21 +1078,24 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     @discardableResult
     @inline(never) private func save(_ image: CGImage, kind: String? = nil, foreground: CaptureForeground = .desktop) -> URL? {
-        do { return try saveImageData((settings.imageExportFormat ?? .png).encode(image), kind: kind, foreground: foreground) }
+        do {
+            let format = settings.exportFormat(for: image)
+            return try saveImageData(format.encode(image), format: format, kind: kind, foreground: foreground)
+        }
         catch { report(error); return nil }
     }
 
-    private func saveImageData(_ data: Data, kind: String?, foreground: CaptureForeground) throws -> URL? {
+    private func saveImageData(_ data: Data, format: ImageExportFormat, kind: String?,
+                               foreground: CaptureForeground) throws -> URL? {
         var counter = settings.filenameCounter ?? 1
         let stem = settings.filenameStem(date: .now, id: UUID(), kind: kind ?? "screenshot",
                                          foreground: foreground, counter: &counter)
-        let format = settings.imageExportFormat ?? .png
         var directory = settings.saveFolder
         var name = stem
         let explicit = settings.askForFilename == true
         if explicit {
             let panel = NSSavePanel()
-            panel.allowedContentTypes = format == .png ? [.png] : [.webP]
+            panel.allowedContentTypes = [format == .png ? .png : format == .jpg ? .jpeg : .webP]
             panel.directoryURL = directory
             panel.nameFieldStringValue = try CaptureFilename.claim(stem, extension: format.rawValue, explicit: true) {
                 FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path) ? nil : $0
@@ -1113,10 +1139,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     private func recognize(_ image: CGImage) {
+        let card = quickAccess?.textCard
         Task {
-            do { try await copyRecognizedText(image) } catch { report(error) }
+            do { try await copyRecognizedText(image, card: card) }
+            catch is NothingRecognized where card?.window?.isVisible == true { card?.flash("No text found") }
+            catch { report(error) }
         }
     }
+
+    var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     func recognizeRegion(_ displays: [FrozenDisplay]) async throws {
         let selection = await FrozenOverlay().pick(displays, preferences: settings.selector ?? .standard, command: .ocr)
@@ -1128,28 +1159,60 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         try await copyRecognizedText(image)
     }
 
-    func copyRecognizedText(_ image: CGImage) async throws {
+    func copyRecognizedText(_ image: CGImage, card: QuickAccessCard? = nil) async throws {
+        let anchor = card?.window?.frame
+        // Only a read slow enough to notice gets a progress message.
+        let progress = Task { () -> Toast? in
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return nil }
+            return Toast.show("Reading text…", message: "Working on the selection.", duration: nil, above: anchor)
+        }
+        defer {
+            progress.cancel()
+            Task { await progress.value?.close() }
+        }
         let result = try await recognizedText(image)
         try Task.checkCancellation()
-        let text = result.copyView()
-        guard !text.string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
-        putString(text.string)
+        let joined = settings.ocrJoinLines ?? false
+        let text = result.clipboardText(joined: joined)
+        guard !text.isEmpty else { throw NothingRecognized() }
+        putString(text)
         let showText = settings.showCopiedText != false
         let style = settings.notifyOCR ?? (showText ? .inApp : .off)
-        guard style == .inApp, showText else {
+        let link = result.linksEnabled ? TextResult.openableLink(text) : nil
+        // A link is a decision, so it gets the banner; anything else from a card answers on the card.
+        if let card, link == nil, card.window?.isVisible == true {
+            card.flash(result.copiedTitle)
+        } else if style == .inApp && showText {
+            showRecognized(result, joined: joined, link: link, anchor: anchor)
+        } else {
             notify("Text Copied", style: style)
+        }
+    }
+
+    private func showRecognized(_ result: TextResult, joined: Bool, link: URL?, anchor: CGRect?) {
+        guard !quitPending else { return }
+        let text = result.clipboardText(joined: joined)
+        let preview = text.count > 80 ? String(text.prefix(80)) + "..." : text
+        if let link {
+            Toast.show(result.copiedTitle, message: preview,
+                       actions: [Toast.Action(title: "Open link", primary: true) { [weak self] in self?.openURL(link) },
+                                 Toast.Action(title: "Don't open") {}],
+                       checkbox: ("Don't detect links", { [weak self] dontDetect in
+                           self?.settings.ocrDetectLinks = !dontDetect
+                           self?.persist()
+                       }), duration: nil, above: anchor)
             return
         }
-        let scroll = NSScrollView(frame: text.frame)
-        scroll.hasVerticalScroller = true
-        scroll.documentView = text
-        text.autoresizingMask = .width
-        let window = NSWindow(contentRect: scroll.frame, styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "Text Copied"
-        window.contentView = scroll
-        window.center()
-        show(NSWindowController(window: window))
+        var actions: [Toast.Action] = []
+        if result.lines.count >= 2 {
+            actions = [Toast.Action(title: joined ? "Add breaks" : "Cut breaks") { [weak self] in
+                guard let self else { return }
+                putString(result.clipboardText(joined: !joined))
+                showRecognized(result, joined: !joined, link: nil, anchor: anchor)
+            }]
+        }
+        Toast.show(result.copiedTitle, message: preview, actions: actions,
+                   duration: actions.isEmpty ? Toast.defaultDuration : 8, above: anchor)
     }
 
     private func notify(_ title: String, style: CaptureNotificationStyle) {
@@ -1368,6 +1431,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
     }
 
+    /// History and Settings are single windows: asking again brings the open one forward.
+    private func bringForward<Window: NSWindowController>(_ type: Window.Type) -> Window? {
+        guard let open = windows.lazy.compactMap({ $0 as? Window }).first, let window = open.window else { return nil }
+        NSApp.activate()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        return open
+    }
+
     private func show(_ controller: NSWindowController) {
         windows.append(controller)
         if let window = controller.window { observeClose(window) }
@@ -1378,8 +1450,12 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     @inline(never) private func report(_ error: Error) {
         guard !(error is CancellationError) else { return }
         store.logError(error)
-        let alert = NSAlert(error: error)
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        var actions: [Toast.Action] = []
+        // Every file-writing failure, including a full or read-only disk, can be fixed by another save folder.
+        let writeFailures = CocoaError.Code.fileWriteUnknown.rawValue...CocoaError.Code.fileWriteVolumeReadOnly.rawValue
+        if let file = error as? CocoaError, writeFailures.contains(file.code.rawValue) {
+            actions = [Toast.Action(title: "Open Settings", primary: true) { [weak self] in self?.showSettings() }]
+        }
+        Toast.report(error, actions: actions)
     }
 }

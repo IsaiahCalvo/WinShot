@@ -771,7 +771,9 @@ extension ContractParityTests {
                     }
                 }
                 XCTAssertEqual(delivered, style == .system ? [title] : [])
-                let notices = newVisibleWindows(since: before).filter { $0.title == title }
+                // The in-app OCR banner says what it copied, as the Windows toast does.
+                let shown = actions.isEmpty ? "Text copied to clipboard" : title
+                let notices = newVisibleWindows(since: before).filter { $0.title == shown }
                 XCTAssertEqual(notices.count, style == .inApp ? 1 : 0)
                 app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
                 XCTAssertFalse(notices.contains(where: \.isVisible))
@@ -1000,6 +1002,8 @@ extension ContractParityTests {
         let hollowView = canvas(Project(source: source, marks: [under, hollow]))
         try click(hollowView, 34, 32)
         XCTAssertEqual(hollowView.selected, IndexSet(integer: 0))
+        // (20, 32) is also the selected box's left handle, so drop that selection first.
+        try key(hollowView, "\u{1b}", code: 53)
         try click(hollowView, 20, 32)
         XCTAssertEqual(hollowView.selected, IndexSet(integer: 1))
         let filledView = canvas(Project(source: source, marks: [under, filled]))
@@ -1448,14 +1452,19 @@ extension ContractParityTests {
         XCTAssertEqual(controller.collectionView(grid, numberOfItemsInSection: 0), 2)
         openFirst()
         XCTAssertEqual(opened.last, reloaded.url(for: records[0]))
-        let type = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.itemTitles.contains("File type") })
-        type.selectItem(withTitle: "File type")
+        let type = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.itemTitles.contains("Size") })
+        XCTAssertEqual(type.itemTitles, ["Date", "Name", "Size"])
+        type.selectItem(withTitle: "Size")
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(type.action), to: type.target, from: type))
+        let bySize = try records.map { record in
+            (url: reloaded.url(for: record),
+             size: try XCTUnwrap(reloaded.url(for: record).resourceValues(forKeys: [.fileSizeKey]).fileSize))
+        }.sorted { $0.size > $1.size }.map(\.url)
         openFirst()
-        XCTAssertEqual(opened.last, reloaded.url(for: records[1]))
+        XCTAssertEqual(opened.last, bySize.first)
         try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Reverse sort" }).performClick(nil)
         openFirst()
-        XCTAssertEqual(opened.last, reloaded.url(for: records[0]))
+        XCTAssertEqual(opened.last, bySize.last)
         search.stringValue = String(records[1].id.uuidString.prefix(8))
         controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
         XCTAssertEqual(controller.collectionView(grid, numberOfItemsInSection: 0), 1)
@@ -3644,10 +3653,12 @@ extension ContractParityTests {
         view.currentTool = .crop
         view.cropRatio = 2
         try drag(view, CGPoint(x: 1, y: 0), CGPoint(x: 7, y: 6))
+        view.applyPendingCrop()
         try assertPixels(view.project.source, XCTUnwrap(image.cropping(to: CGRect(x: 1, y: 2, width: 6, height: 2))))
         view.undoChange()
         view.cropRatio = nil
         try drag(view, CGPoint(x: 2, y: 1), CGPoint(x: 8, y: 6))
+        view.applyPendingCrop()
         try assertPixels(view.project.source, XCTUnwrap(image.cropping(to: CGRect(x: 2, y: 1, width: 6, height: 5))))
 
         let mark = Mark(fields: ["type": "redact", "style": "BlackOut", "rect": [10, 10, 30, 10]])
@@ -3659,11 +3670,15 @@ extension ContractParityTests {
         marked.confirmFlattenedCrop = { prompts += 1; return confirmed }
         let start = CGPoint(x: 15, y: 0), end = CGPoint(x: 40, y: 25)
         try drag(marked, start, end)
+        XCTAssertEqual(prompts, 0, "drawing the box only proposes it")
+        marked.applyPendingCrop()
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(marked.project.marks.count, 1)
         try assertPixels(marked.project.source, source)
         confirmed = true
+        marked.cancelCrop()
         try drag(marked, start, end)
+        marked.applyPendingCrop()
         XCTAssertEqual(prompts, 2)
         XCTAssertTrue(marked.project.marks.isEmpty)
         XCTAssertEqual(marked.project.source.width, 25)
@@ -3818,7 +3833,7 @@ extension ContractParityTests {
         XCTAssertEqual(resized.bounds.midX, 168.5, accuracy: 0.01)
         XCTAssertEqual(resized.bounds.midY, 106.5, accuracy: 0.01)
         let resizedRect = try XCTUnwrap(resized.rect)
-        XCTAssertEqual(resizedRect.width, 40 * 63.0 / 46.0, accuracy: 0.01)
+        XCTAssertEqual(resizedRect.width, 40 + 200 - bounds.maxX, accuracy: 0.01)
         XCTAssertEqual(resizedRect.height, resizedRect.width, accuracy: 0.01)
         XCTAssertEqual(resized.number("thickness"), 4)
         XCTAssertEqual(resized.fields["fillColor"] as? String, "#0000FF")
@@ -3837,7 +3852,8 @@ extension ContractParityTests {
         let store = LocalStore(directory: try scratch())
         let screen = try XCTUnwrap(NSScreen.main)
         let scale = screen.backingScaleFactor
-        let size = CGSize(width: ceil(2208 / scale), height: ceil(1242 / scale))
+        // Wider than 16:9, so width stays the limiting side if the window server rounds the height up.
+        let size = CGSize(width: ceil(2240 / scale), height: ceil(1242 / scale))
         let window = NSPanel(contentRect: CGRect(origin: screen.visibleFrame.origin, size: size),
                              styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -4818,7 +4834,7 @@ extension ContractParityTests {
         try Data([9]).write(to: existing)
         try CaptureFileActions.saveAs(image, folder: folder, named: "Capture") { panel in
             XCTAssertEqual(panel.directoryURL, folder)
-            XCTAssertEqual(panel.allowedContentTypes, [.png, .webP])
+            XCTAssertEqual(panel.allowedContentTypes, [.png, .jpeg, .webP])
             return nil
         }
         XCTAssertEqual(try Data(contentsOf: existing), Data([9]))
@@ -5663,14 +5679,11 @@ extension ContractParityTests {
         let store = LocalStore(directory: folder)
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
         let seen = Set(NSApp.windows.map(ObjectIdentifier.init))
-        var errorShown = false
-        handleModal({ modal in
-            guard let content = modal.contentView else { return false }
-            errorShown = self.views(content, NSTextField.self).contains { $0.stringValue.contains("Could not read this image") }
-            NSApp.stopModal(withCode: .cancel)
-            return true
-        }, action: { app.application(NSApp, open: [unknown]) })
-        XCTAssertTrue(errorShown)
+        Toast.dismiss()
+        app.application(NSApp, open: [unknown])
+        XCTAssertNil(NSApp.modalWindow)
+        XCTAssertEqual(Toast.current?.message.contains("Could not read this image"), true)
+        Toast.dismiss()
         XCTAssertTrue(newVisibleWindows(since: seen).isEmpty)
     }
 
@@ -6460,13 +6473,10 @@ extension ContractParityTests {
             try await task.value
             XCTAssertFalse(overlay.isVisible)
             XCTAssertEqual(board.string(forType: .string), "Round twelve local text")
-            let windows = newVisibleWindows(since: before).filter { $0.title == "Text Copied" }
-            XCTAssertEqual(windows.count, enabled ? 1 : 0)
-            if let window = windows.first {
-                XCTAssertEqual((window.contentView as? NSScrollView)?.documentView.flatMap { ($0 as? NSTextView)?.string },
-                               "Round twelve local text")
-                window.close()
-            }
+            let toast = Toast.current
+            XCTAssertEqual(toast?.title == "Text copied to clipboard", enabled)
+            if enabled { XCTAssertEqual(toast?.message, "Round twelve local text") }
+            Toast.dismiss()
             do {
                 try await app.copyRecognizedText(solid(255))
                 XCTFail("Blank OCR should show empty feedback")
