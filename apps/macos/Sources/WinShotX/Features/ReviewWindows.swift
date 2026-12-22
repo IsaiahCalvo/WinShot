@@ -61,7 +61,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     }
 
     private struct Card {
-        let panel: NSPanel
+        let panel: QuickAccessPanel
         let screen: NSRect
         let corner: ScreenCorner
         let duration: Int
@@ -73,6 +73,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     }
 
     private var cards: [Card] = []
+    private var departing: [QuickAccessPanel] = []
     private var closed: (() -> Bool)?
     private var hidden = false
     var panel: NSPanel? { cards.first?.panel }
@@ -104,7 +105,8 @@ final class QuickAccess: NSObject, NSWindowDelegate {
               edit: @escaping (CGImage) -> Void, pin: @escaping (CGImage) -> Void, text: @escaping (CGImage) -> Void,
               saveAs: ((CGImage) -> Void)? = nil, fileURL: URL? = nil,
               saveFile: ((CGImage, Bool) -> URL?)? = nil, editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil,
-              backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil, media: MediaActions? = nil) {
+              backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)? = nil, media: MediaActions? = nil,
+              editSession: ((CGImage, @escaping (CGImage) -> Void, @escaping () -> Void) -> Void)? = nil) {
         let reopen: (() -> Bool)?
         let backing = CaptureBacking()
         backing.mediaURL = mediaURL
@@ -115,7 +117,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                 guard let self, let file = backing.file, let source = try? WinShotApp.readCapture(file) else { return false }
                 show(source, preferences: preferences, light: light, mediaURL: backing.mediaURL, exportFolder: exportFolder,
                      restoreImage: file, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                     saveAs: saveAs, fileURL: backing.savedURL, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media)
+                     saveAs: saveAs, fileURL: backing.savedURL, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media, editSession: editSession)
                 return true
             }
         } else {
@@ -123,7 +125,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
         showCard(image, preferences: preferences, present: present, light: light, mediaURL: mediaURL,
                  exportFolder: exportFolder, reopen: reopen, copy: copy, save: save, edit: edit, pin: pin, text: text,
-                 saveAs: saveAs, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media, backing: backing)
+                 saveAs: saveAs, saveFile: saveFile, editCard: editCard, backdrop: backdrop, media: media, editSession: editSession, backing: backing)
     }
 
     private final class CaptureBacking {
@@ -148,7 +150,8 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                           saveAs: ((CGImage) -> Void)?, saveFile: ((CGImage, Bool) -> URL?)?,
                           editCard: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
                           backdrop: ((CGImage, @escaping (CGImage) -> Void) -> Void)?,
-                          media: MediaActions?, backing: CaptureBacking) {
+                          media: MediaActions?, editSession: ((CGImage, @escaping (CGImage) -> Void, @escaping () -> Void) -> Void)?,
+                          backing: CaptureBacking) {
         let percent = min(100, max(0, preferences.sizePercent ?? 50))
         let width = CGFloat(160 + Int((64 * Double(percent) / 100).rounded(.toNearestOrEven)))
         let rect = CGRect(x: 0, y: 0, width: width, height: (width * 10 / 16).rounded(.toNearestOrEven))
@@ -178,10 +181,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                 if let source = imageView?.source { run(source) }
             }
         }
-        let copyImage = onImage { source in
+        let copyImage = onImage { [weak card] source in
             if let media, let url = backing.mediaURL { media.copy(url) } else { copy(source) }
+            card?.markCopied()
         }
-        let editImage = onImage { [weak imageView] source in
+        let editImage = onImage { [weak self, weak panel, weak imageView] source in
             if let media, let url = backing.mediaURL {
                 media.edit(url) { [weak imageView] url, frame in
                     guard let imageView, imageView.source != nil else { return }
@@ -190,7 +194,12 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                 }
                 return
             }
-            if let editCard { editCard(source) { [weak imageView] in imageView?.replaceImage($0) } }
+            if let editSession, let panel, let self {
+                stepAside(panel, true)
+                editSession(source, { [weak imageView] in imageView?.replaceImage($0) }) { [weak self, weak panel] in
+                    if let panel { self?.stepAside(panel, false) }
+                }
+            } else if let editCard { editCard(source) { [weak imageView] in imageView?.replaceImage($0) } }
             else { edit(source) }
         }
         let pinImage = onImage(pin)
@@ -283,7 +292,10 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                         catch { backing.clearTemporaryFile(); throw error }
                     } else { throw CocoaError(.fileNoSuchFile) }
                     action(url)
-                } catch { files.report(error) }
+                } catch {
+                    (imageView?.contextOwner as? QuickAccessCard)?.flash("Couldn’t access the file")
+                    files.report(error)
+                }
             }
         }
         if mediaURL != nil {
@@ -348,8 +360,8 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         if mediaURL == nil {
             card.keyActions.merge(["e": editImage, "p": pinImage, "o": recognizeImage, "b": background]) { _, new in new }
         }
+        card.onHoverFrame = { [weak imageView] in imageView?.setFrosted($0) }
         card.onHover = { [weak self, weak panel, weak imageView] hovered in
-            imageView?.setFrosted(hovered)
             if present, let panel { self?.scheduleTimeout(panel, hovering: hovered || imageView?.isDragging == true) }
         }
         imageView.onDragStateChanged = { [weak self, weak panel] active, shouldClose in
@@ -390,10 +402,10 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
         cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement, duration: preferences.timeout,
                           onTimeout: onTimeout, export: export, reopen: reopen, clearTemporaryFile: backing.clearTemporaryFile), at: 0)
-        if cards.count > 5 {
-            if let oldest = cards.last?.panel { dismiss(oldest, remember: false) }
+        if cards.count > 5, let oldest = cards.last?.panel {
+            dismiss(oldest, remember: false, reflow: false)
         }
-        positionCards()
+        positionCards(entering: present && !hidden ? panel : nil)
         if present {
             if hidden { _ = restore() }
             else {
@@ -407,7 +419,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         guard let index = cards.firstIndex(where: { $0.panel === panel }), cards[index].duration > 0 else { return }
         cards[index].timeout?.cancel()
         cards[index].timeout = nil
-        guard !hovering else { return }
+        guard !hovering, !hidden, !cards[index].panel.parked else { return }
         let duration = cards[index].duration
         cards[index].timeout = Task { [weak self, weak panel] in
             do { try await Task.sleep(for: .seconds(duration)) }
@@ -418,71 +430,113 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
     }
 
-    @inline(never) private func positionCards() {
+    @inline(never) private func positionCards(entering: QuickAccessPanel? = nil) {
         var heights: [String: [ScreenCorner: CGFloat]] = [:]
-        for (index, card) in cards.enumerated() {
+        let stacked = cards.filter { !$0.panel.parked }
+        for (index, card) in stacked.enumerated() {
             let frame = card.screen
-            (card.panel.contentView as? QuickAccessCard)?.setStackCount(index == 0 ? cards.count : 1)
+            (card.panel.contentView as? QuickAccessCard)?.setStackCount(index == 0 ? stacked.count : 1)
             let key = NSStringFromRect(frame)
             let offset = min(heights[key]?[card.corner] ?? 16, max(0, frame.height - card.panel.frame.height - 16))
             let size = card.panel.frame.size
             let origin = card.corner.origin(in: frame, size: size, inset: 16, verticalInset: offset)
             if !frame.isEmpty {
-                card.panel.setFrameOrigin(CGPoint(
+                let target = CGPoint(
                     x: min(max(frame.minX, frame.maxX - size.width), max(frame.minX, origin.x)),
                     y: min(max(frame.minY, frame.maxY - size.height), max(frame.minY, origin.y))
-                ))
+                )
+                let panel = card.panel
+                if panel === entering, WinShotMotion.enabled {
+                    // Windows bottom corners enter from below. AppKit's Y axis points up.
+                    let y = card.corner.isTop ? min(frame.maxY - size.height, target.y + 12) : max(frame.minY, target.y - 12)
+                    panel.setFrameOrigin(CGPoint(x: target.x, y: y))
+                    panel.move(to: target, entering: true)
+                } else if panel.isVisible {
+                    panel.move(to: target, entering: panel.entering)
+                } else {
+                    panel.setFrameOrigin(target)
+                }
             }
             heights[key, default: [:]][card.corner] = offset + card.panel.frame.height + 12
         }
     }
 
-    private func releaseCard(_ panel: NSPanel, remember: Bool) {
+    private func finishDismiss(_ panel: QuickAccessPanel) {
+        departing.removeAll { $0 === panel }
+        (panel.contentView as? QuickAccessCard)?.releaseImage()
+        panel.dismissSurface()
+        IdleMemory.schedule()
+    }
+
+    func dismiss(_ panel: NSPanel, remember: Bool = true, reflow: Bool = true) {
         guard let index = cards.firstIndex(where: { $0.panel === panel }) else { return }
         let card = cards.remove(at: index)
+        let panel = card.panel
         card.timeout?.cancel()
         card.clearTemporaryFile()
         if remember { closed = card.reopen }
         panel.delegate = nil
-        panel.initialFirstResponder = nil
-        panel.makeFirstResponder(nil)
-        (panel.contentView as? QuickAccessCard)?.releaseImage()
-        panel.contentView = nil
-        positionCards()
-        IdleMemory.schedule()
-    }
-
-    func dismiss(_ panel: NSPanel, remember: Bool = true) {
-        releaseCard(panel, remember: remember)
-        panel.dismissSurface()
+        panel.ignoresMouseEvents = true
+        panel.resignKey()
+        panel.travel.cancel()
+        panel.opacityMotion.cancel()
+        (panel.contentView as? QuickAccessCard)?.stopInteraction()
+        if reflow { positionCards() }
+        guard panel.isVisible, !card.screen.isEmpty, WinShotMotion.captureFeedbackEnabled else {
+            finishDismiss(panel)
+            return
+        }
+        departing.append(panel)
+        let start = panel.frame.origin
+        let overshoot = max(16, floor(panel.frame.width / 6))
+        let end = card.corner.isLeft ? card.screen.minX - panel.frame.width - overshoot : card.screen.maxX + overshoot
+        let alpha = panel.alphaValue
+        panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel] t in
+            panel?.setFrameOrigin(CGPoint(x: WinShotMotion.mix(start.x, end, WinShotMotion.easeInOutSine(t)), y: start.y))
+            panel?.alphaValue = max(0.02, alpha * (1 - t))
+        } done: { [weak self, weak panel] in
+            guard let panel else { return }
+            if let self { finishDismiss(panel) } else { panel.dismissSurface() }
+        }
     }
 
     func dismiss() {
         closed = cards.first?.reopen ?? closed
-        for panel in cards.map(\.panel) { dismiss(panel, remember: false) }
+        for panel in cards.map(\.panel) { dismiss(panel, remember: false, reflow: false) }
         hidden = false
     }
 
     func shutDown() {
         dismiss()
+        for panel in departing {
+            panel.travel.cancel()
+            finishDismiss(panel)
+        }
         closed = nil
     }
 
     private func hide() {
         hidden = true
-        for index in cards.indices {
-            cards[index].timeout?.cancel()
-            cards[index].timeout = nil
-            cards[index].panel.orderOut(nil)
+        for card in cards {
+            scheduleTimeout(card.panel, hovering: true)
+            if !card.panel.parked { card.panel.fade(visible: false) }
         }
+    }
+
+    private func stepAside(_ panel: QuickAccessPanel, _ parked: Bool) {
+        guard cards.contains(where: { $0.panel === panel }) else { return }
+        panel.parked = parked
+        if !hidden { panel.fade(visible: !parked) }
+        scheduleTimeout(panel, hovering: parked)
+        positionCards()
     }
 
     @discardableResult
     func restore() -> Bool {
         if hidden {
             hidden = false
-            for card in cards {
-                card.panel.orderFrontRegardless()
+            for card in cards where !card.panel.parked {
+                card.panel.fade(visible: true)
                 scheduleTimeout(card.panel, hovering: false)
             }
             return !cards.isEmpty
@@ -509,13 +563,52 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         for card in cards { try card.export(folder) }
     }
 
-    func windowWillClose(_ notification: Notification) {
-        if let panel = notification.object as? NSPanel { releaseCard(panel, remember: true) }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if let panel = sender as? QuickAccessPanel { dismiss(panel) }
+        return false
     }
 
 }
 
 private final class QuickAccessPanel: NSPanel {
+    let travel = WinShotMotion.Tween()
+    let opacityMotion = WinShotMotion.Tween()
+    private var destination: CGPoint?
+    private(set) var entering = false
+    var parked = false
+
+    func move(to target: CGPoint, entering: Bool) {
+        guard destination != target || !travel.isRunning else { return }
+        let from = frame.origin
+        guard from != target else {
+            travel.cancel()
+            self.entering = false
+            return
+        }
+        destination = target
+        self.entering = entering
+        travel.run(entering ? WinShotMotion.quickAccessEnter : WinShotMotion.restack, on: screen,
+                   ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.setFrameOrigin(CGPoint(x: WinShotMotion.mix(from.x, target.x, t),
+                                         y: WinShotMotion.mix(from.y, target.y, t)))
+        } done: { [weak self] in self?.entering = false }
+    }
+
+    func fade(visible: Bool) {
+        if visible && !isVisible {
+            alphaValue = 0
+            orderFrontRegardless()
+        }
+        ignoresMouseEvents = !visible
+        let from = alphaValue
+        opacityMotion.run(WinShotMotion.quick, on: screen,
+                          ease: visible ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak self] t in
+            self?.alphaValue = WinShotMotion.mix(from, visible ? 1 : 0, t)
+        } done: { [weak self] in
+            if !visible { self?.orderOut(nil) }
+        }
+    }
+
     override var canBecomeKey: Bool { true }
 
     override func keyDown(with event: NSEvent) {
@@ -647,6 +740,14 @@ final class QuickAccessCard: ContextSurface {
     private var tracking: NSTrackingArea?
     private let showControls: Bool
     var onHover: ((Bool) -> Void)?
+    var onHoverFrame: ((CGFloat) -> Void)?
+    private let hoverMotion = WinShotMotion.Tween()
+    private let flashMotion = WinShotMotion.Tween()
+    private var hoverAmount: CGFloat = 0
+    private var hoverTarget: Bool?
+    private var flashDwell: Task<Void, Never>?
+    private var status: NSTextField?
+    private var copyDwell: Task<Void, Never>?
 
     init(frame: CGRect, light: Bool, showControls: Bool) {
         self.showControls = showControls
@@ -671,8 +772,19 @@ final class QuickAccessCard: ContextSurface {
     }
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
     override func mouseExited(with event: NSEvent) { setHovered(false) }
-    func releaseImage() {
+    func stopInteraction() {
+        hoverMotion.cancel()
+        flashDwell?.cancel()
+        flashDwell = nil
+        flashMotion.cancel()
+        copyDwell?.cancel()
+        copyDwell = nil
         onHover = nil
+        onHoverFrame = nil
+    }
+
+    func releaseImage() {
+        stopInteraction()
         edit = nil
         keyActions.removeAll()
         sharingPicker = nil
@@ -687,8 +799,71 @@ final class QuickAccessCard: ContextSurface {
 
     func setHovered(_ value: Bool, useForcedControls: Bool = true) {
         let visible = value || (useForcedControls && showControls)
-        hoverViews.forEach { $0.isHidden = !visible }
+        if status?.superview != nil {
+            hoverTarget = visible
+            return
+        }
         onHover?(visible)
+        guard hoverTarget != visible else { return }
+        hoverTarget = visible
+        let from = hoverAmount
+        if visible { hoverViews.forEach { $0.isHidden = false } }
+        hoverMotion.run(window?.isVisible == true ? WinShotMotion.quick : 0, on: window?.screen,
+                        ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            guard let self else { return }
+            hoverAmount = WinShotMotion.mix(from, visible ? 1 : 0, t)
+            hoverViews.forEach { $0.alphaValue = self.hoverAmount }
+            onHoverFrame?(hoverAmount)
+        } done: { [weak self] in
+            if !visible { self?.hoverViews.forEach { $0.isHidden = true } }
+        }
+    }
+
+    func markCopied() {
+        guard window?.isVisible == true,
+              let button = hoverViews.compactMap({ $0 as? ContextChromeButton })
+                .first(where: { $0.title == "Copy" }) else { return }
+        button.displayTitle = "Copied"
+        copyDwell?.cancel()
+        copyDwell = Task { [weak self, weak button] in
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            button?.displayTitle = nil
+            self?.copyDwell = nil
+        }
+    }
+
+    func flash(_ message: String) {
+        guard window?.isVisible == true else { return }
+        flashDwell?.cancel()
+        flashMotion.cancel()
+        let label = status ?? ShippedChrome.label(message, size: 13, weight: .semibold)
+        status = label
+        label.stringValue = message
+        label.alignment = .center
+        label.wantsLayer = true
+        label.frame = CGRect(x: 8, y: bounds.midY - 11, width: bounds.width - 16, height: 22)
+        label.alphaValue = 1
+        addSubview(label, positioned: .above, relativeTo: nil)
+        hoverMotion.cancel()
+        hoverViews.forEach { $0.isHidden = true }
+        onHoverFrame?(1)
+        onHover?(true)
+        let hold = min(5200, max(1300, message.split(whereSeparator: \.isWhitespace).count * 300))
+        flashDwell = Task { [weak self, weak label] in
+            do { try await Task.sleep(for: .milliseconds(hold)) } catch { return }
+            self?.flashDwell = nil
+            self?.flashMotion.run(420, on: self?.window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+                label?.alphaValue = 1 - t
+                self?.onHoverFrame?(1 - t)
+            } done: { [weak self] in
+                label?.removeFromSuperview()
+                guard let self else { return }
+                let hovering = hoverTarget == true
+                hoverTarget = nil
+                hoverAmount = 0
+                setHovered(hovering)
+            }
+        }
     }
 }
 
@@ -741,6 +916,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     private var mediaURL: URL?
     private var original: NSImage?
     private var frosted: NSImage?
+    private var frostAmount: CGFloat = 0
     private(set) var isDragging = false
     var onDragStateChanged: ((Bool, Bool) -> Void)?
     var onImageChanged: ((CGImage) -> Void)?
@@ -765,6 +941,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
             original = context.makeImage().map(Images.appKit)
         }
         self.image = original
+        setFrosted(frostAmount)
         onImageChanged?(image)
     }
 
@@ -792,8 +969,8 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         onImageChanged = nil
     }
 
-    func setFrosted(_ hover: Bool) {
-        if hover, frosted == nil, let source = source {
+    func setFrosted(_ amount: CGFloat) {
+        if amount > 0, frosted == nil, let source = source {
             let scale = min(previewSize.width / CGFloat(source.width), previewSize.height / CGFloat(source.height))
             let width = max(1, Int(CGFloat(source.width) * scale * 2))
             let height = max(1, Int(CGFloat(source.height) * scale * 2))
@@ -809,7 +986,18 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
                 }
             }
         }
-        image = hover ? frosted ?? original : original
+        frostAmount = amount
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard frostAmount > 0, let frosted else { return }
+        let scale = min(bounds.width / frosted.size.width, bounds.height / frosted.size.height)
+        let size = CGSize(width: frosted.size.width * scale, height: frosted.size.height * scale)
+        frosted.draw(in: CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                width: size.width, height: size.height),
+                     from: .zero, operation: .sourceOver, fraction: frostAmount, respectFlipped: true, hints: nil)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -831,6 +1019,42 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
 }
 
 private final class PinPanel: RecordingPanel {
+    let motion = WinShotMotion.Tween()
+    var closing = false
+    var headedForVisible = true
+    private var restingAlpha: CGFloat = 1
+
+    func setVisible(_ visible: Bool) {
+        guard !closing else { return }
+        if !visible && headedForVisible && !motion.isRunning { restingAlpha = alphaValue }
+        headedForVisible = visible
+        if visible && !isVisible {
+            alphaValue = 0
+            orderFrontRegardless()
+        }
+        ignoresMouseEvents = !visible || (contentView as? PinSurface)?.locked == true
+        let from = alphaValue
+        let opacity = restingAlpha
+        motion.run(WinShotMotion.quick, on: screen,
+                   ease: visible ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak self] t in
+            self?.alphaValue = WinShotMotion.mix(from, visible ? opacity : 0, t)
+        } done: { [weak self] in
+            guard let self, !visible else { return }
+            orderOut(nil)
+            alphaValue = opacity
+        }
+    }
+
+    func fadeAndClose() {
+        guard !closing else { return }
+        closing = true
+        ignoresMouseEvents = true
+        let from = alphaValue
+        motion.run(isVisible ? WinShotMotion.swap : 0, on: screen, ease: WinShotMotion.easeInCubic) { [weak self] t in
+            self?.alphaValue = from * (1 - t)
+        } done: { [weak self] in self?.close() }
+    }
+
     func constrainToVisibleDisplay(on preferredScreen: NSScreen? = nil) {
         let center = CGPoint(x: frame.midX, y: frame.midY)
         guard let screen = preferredScreen ?? NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? self.screen ?? NSScreen.main else { return }
@@ -853,7 +1077,7 @@ private final class PinPanel: RecordingPanel {
 
 @MainActor
 final class Pins: NSObject, NSWindowDelegate {
-    private var panels: [NSPanel] = []
+    private var panels: [PinPanel] = []
 
     func add(_ image: CGImage, rounded: Bool = true, shadow: Bool = true, border: Bool = false,
              edit: @escaping () -> Void, copy: @escaping () -> Void, save: @escaping () -> Void) {
@@ -891,7 +1115,7 @@ final class Pins: NSObject, NSWindowDelegate {
             guard let pin else { return }
             pin.locked.toggle()
         }
-        pin.close = { [weak panel] in panel?.close() }
+        pin.close = { [weak panel] in panel?.fadeAndClose() }
         pin.installToolbar()
         panel.installSurface(pin)
         panel.initialFirstResponder = pin
@@ -904,10 +1128,8 @@ final class Pins: NSObject, NSWindowDelegate {
     }
 
     func toggleVisibility() {
-        let hide = panels.contains(where: \.isVisible)
-        for panel in panels {
-            if hide { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
-        }
+        let hide = panels.contains { !$0.closing && $0.headedForVisible }
+        for panel in panels { panel.setVisible(!hide) }
     }
 
     func unlock() {
@@ -915,7 +1137,12 @@ final class Pins: NSObject, NSWindowDelegate {
     }
 
     func closeAll() {
-        for panel in panels { panel.close() }
+        for panel in panels { panel.fadeAndClose() }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        (sender as? PinPanel)?.fadeAndClose()
+        return false
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
@@ -927,6 +1154,7 @@ final class Pins: NSObject, NSWindowDelegate {
         panels.removeAll { $0 === panel }
         panel.initialFirstResponder = nil
         panel.makeFirstResponder(nil)
+        (panel.contentView as? PinSurface)?.stopMotion()
         panel.contentView?.layer?.contents = nil
         panel.contentView = nil
         IdleMemory.schedule()
@@ -942,11 +1170,18 @@ final class PinSurface: ContextSurface {
     var close: (() -> Void)?
     private let toolbar = ShippedChrome.surface(ShippedChrome.color(0xF5262628), radius: 12, border: ShippedChrome.line)
     private var tracking: NSTrackingArea?
+    private let chromeMotion = WinShotMotion.Tween()
+    private let imageMotion = WinShotMotion.Tween()
+    private weak var thumbnail: NSImageView?
+    private var hovered = false
+    private var lockedPointerMonitors: [Any] = []
     var locked = false {
         didSet {
-            window?.alphaValue = locked ? max(0.1, opacity * 0.85) : opacity
-            window?.ignoresMouseEvents = locked
+            window?.ignoresMouseEvents = locked || (window as? PinPanel)?.headedForVisible == false
             window?.isMovable = !locked
+            stopLockedTracking()
+            if locked { trackLockedPointer() }
+            updateHoverAppearance()
         }
     }
     private var opacity: CGFloat = 1
@@ -983,13 +1218,14 @@ final class PinSurface: ContextSurface {
         thumbnail.frame = bounds
         thumbnail.autoresizingMask = [.width, .height]
         addSubview(thumbnail)
+        self.thumbnail = thumbnail
     }
 
     required init?(coder: NSCoder) { nil }
 
     func restoreOpacity() {
         opacity = 1
-        window?.alphaValue = locked ? 0.85 : 1
+        window?.alphaValue = 1
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -1004,6 +1240,7 @@ final class PinSurface: ContextSurface {
     func installToolbar() {
         toolbar.frame = CGRect(x: bounds.midX - 91, y: max(0, bounds.maxY - 40), width: 182, height: 34)
         toolbar.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        toolbar.alphaValue = 0
         toolbar.isHidden = true
         let entries: [(String, String, () -> Void)] = [
             ("Edit", "quick-access-edit", { [weak self] in self?.edit?() }),
@@ -1036,7 +1273,60 @@ final class PinSurface: ContextSurface {
     }
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
     override func mouseExited(with event: NSEvent) { setHovered(false) }
-    func setHovered(_ hovered: Bool) { toolbar.isHidden = !hovered }
+    func setHovered(_ hovered: Bool) {
+        guard self.hovered != hovered else { return }
+        self.hovered = hovered
+        updateHoverAppearance()
+    }
+
+    private func updateHoverAppearance() {
+        let from = toolbar.alphaValue
+        let to: CGFloat = hovered ? 1 : 0
+        let screen = window?.screen
+        if hovered { toolbar.isHidden = false }
+        if from != to || chromeMotion.isRunning {
+            chromeMotion.run(WinShotMotion.quick, on: screen,
+                             ease: hovered ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak self] t in
+                self?.toolbar.alphaValue = WinShotMotion.mix(from, to, t)
+            } done: { [weak self] in self?.toolbar.isHidden = to == 0 }
+        }
+        guard let thumbnail else { return }
+        let imageFrom = thumbnail.alphaValue
+        let imageTo: CGFloat = locked && hovered ? 0.85 : 1
+        guard imageFrom != imageTo || imageMotion.isRunning else { return }
+        imageMotion.run(WinShotMotion.quick, on: screen,
+                        ease: imageTo < imageFrom ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak thumbnail] t in
+            thumbnail?.alphaValue = WinShotMotion.mix(imageFrom, imageTo, t)
+        }
+    }
+
+    private func checkLockedPointer() {
+        guard let window else { return }
+        setHovered(window.isVisible && window.frame.contains(NSEvent.mouseLocation))
+    }
+
+    private func trackLockedPointer() {
+        checkLockedPointer()
+        let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
+            self?.checkLockedPointer()
+            return event
+        }) { lockedPointerMonitors.append(monitor) }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
+            Task { @MainActor in self?.checkLockedPointer() }
+        }) { lockedPointerMonitors.append(monitor) }
+    }
+
+    private func stopLockedTracking() {
+        lockedPointerMonitors.forEach(NSEvent.removeMonitor)
+        lockedPointerMonitors.removeAll()
+    }
+
+    func stopMotion() {
+        stopLockedTracking()
+        chromeMotion.cancel()
+        imageMotion.cancel()
+    }
     override func scrollWheel(with event: NSEvent) {
         guard !locked else { return }
         let amount = min(12, max(-12, event.scrollingDeltaY))

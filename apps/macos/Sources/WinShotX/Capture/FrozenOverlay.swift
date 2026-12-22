@@ -89,6 +89,7 @@ final class FrozenOverlay {
                                         preferences: preferences, previousRegion: previousRegion, restoreRegion: restoreRegion,
                                         command: command, liveColor: liveColor, picks: picks) { [weak session] in session?.finish($0) }
                 panel.contentView = view
+                panel.alphaValue = WinShotMotion.enabled ? 0 : 1
                 panel.orderFrontRegardless()
                 if (liveColor || preferences.freezeScreen == false), let refresh {
                     updates.append(Task { [weak view, id = display.id] in
@@ -111,6 +112,8 @@ final class FrozenOverlay {
             target?.makeKeyAndOrderFront(nil)
             if let view = target?.contentView { target?.makeFirstResponder(view) }
             (target?.contentView as? SelectorView)?.updatePointer()
+            session.fadeIn(panels, screen: target?.screen)
+            panels.compactMap { $0.contentView as? SelectorView }.forEach { $0.startChrome() }
             return panels
         }
     }
@@ -128,6 +131,26 @@ final class SelectorView: NSView {
     let windowOnly: Bool
     private var hovered: CaptureWindow?
     private var hoveredElement: CGRect?
+    private(set) var hoverPresentation: CGRect?
+    private var hoverAmount: CGFloat = 0
+    private let hoverGlide = WinShotMotion.Tween()
+    private let hoverFade = WinShotMotion.Tween()
+    private let selectionGlide = WinShotMotion.Tween()
+    private(set) var selectionPresentation: CGRect?
+    private let edgeMotion = WinShotMotion.Tween()
+    private var activeEdge: Handle?
+    private var pressedEdge: Handle?
+    private var edgeAmount: CGFloat = 0
+    private let handlesMotion = WinShotMotion.Tween()
+    private var handleAmount: CGFloat = 1
+    private let instructionFade = WinShotMotion.Tween()
+    private(set) var instructionAmount: CGFloat = 0
+    private let dockMotion = WinShotMotion.Tween()
+    private let hudMotion = WinShotMotion.Tween()
+    private(set) var pickedModeChip: NSView?
+    private var selectionHUD: NSView?
+    private var hudTarget: Bool?
+    private var instructionsDismissed = false
     private let preferences: SelectorPreferences
     private var modifiers: NSEvent.ModifierFlags = []
     private let allInOne: Bool
@@ -139,7 +162,7 @@ final class SelectorView: NSView {
     private var sizeFields: [NSTextField] = []
     private var dockSurfaces: [NSView] = []
     private var aspect: Double?
-    private struct Handle {
+    private struct Handle: Equatable {
         let point: CGPoint
         let horizontal: CaptureGeometry.Edge?
         let vertical: CaptureGeometry.Edge?
@@ -203,8 +226,39 @@ final class SelectorView: NSView {
     }
 
     func releaseFrame() {
+        [hoverGlide, hoverFade, selectionGlide, edgeMotion, handlesMotion, instructionFade, dockMotion, hudMotion]
+            .forEach { $0.cancel() }
         image = nil
         layer?.contents = nil
+    }
+
+    func startChrome() {
+        if !color, !measure, !allInOne {
+            rampInstruction(to: 1)
+        }
+        revealHUD(selection != nil)
+    }
+
+    private func rampInstruction(to target: CGFloat) {
+        let from = instructionAmount
+        instructionFade.run(WinShotMotion.quick, on: window?.screen,
+                            ease: target > from ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak self] t in
+            self?.instructionAmount = WinShotMotion.mix(from, target, t)
+            self?.needsDisplay = true
+        }
+    }
+
+    private func revealHUD(_ visible: Bool) {
+        guard window != nil, let hud = selectionHUD, hudTarget != visible else { return }
+        hudTarget = visible
+        let from = hud.alphaValue
+        if visible { hud.isHidden = false }
+        hudMotion.run(WinShotMotion.enter, on: window?.screen,
+                      ease: visible ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak hud] t in
+            let alpha = WinShotMotion.mix(from, visible ? 1 : 0, t)
+            hud?.alphaValue = alpha
+            hud?.frame.origin.y = 94 + 8 * (1 - alpha)
+        } done: { [weak hud] in hud?.isHidden = !visible }
     }
 
     private func installDock() {
@@ -219,6 +273,12 @@ final class SelectorView: NSView {
         bar.frame = CGRect(x: (bounds.width - barWidth) / 2, y: 18, width: barWidth, height: 64)
         bar.autoresizingMask = [.minXMargin, .maxXMargin]
         addSubview(bar)
+        let chip = PassiveView(frame: CGRect(x: 6, y: 6, width: 64, height: 52))
+        chip.wantsLayer = true
+        chip.layer?.backgroundColor = ShippedChrome.color(0xFF25384F).cgColor
+        chip.layer?.cornerRadius = 6
+        bar.addSubview(chip)
+        pickedModeChip = chip
         dockButtons = items.enumerated().map { index, item in
             let button = ChromeButton(item.0, glyph: item.1, width: 64, height: 52, glyphOnly: true) { [weak self] in
                 guard let self else { return }
@@ -228,10 +288,12 @@ final class SelectorView: NSView {
                 }
                 if mode == item.2, selection != nil { confirm(); return }
                 mode = item.2
-                for (offset, button) in dockButtons.enumerated() { button.selected = offset == index }
+                moveModeChip(to: index)
                 window?.makeFirstResponder(self)
             }
             button.glyphSize = 22
+            button.selectedFace = .clear
+            button.selectedEdge = .clear
             button.frame.origin = CGPoint(x: 6 + CGFloat(index) * 66, y: 6)
             button.toolTip = item.0
             bar.addSubview(button)
@@ -244,6 +306,9 @@ final class SelectorView: NSView {
         dimensions.autoresizingMask = [.minXMargin, .maxXMargin]
         addSubview(dimensions)
         dockSurfaces = [bar, dimensions]
+        selectionHUD = dimensions
+        dimensions.alphaValue = 0
+        dimensions.isHidden = true
         for (index, name) in ["Width", "Height"].enumerated() {
             let field = NSTextField(string: "0")
             field.frame = CGRect(x: 12 + CGFloat(index) * 78, y: 20, width: 62, height: 24)
@@ -268,9 +333,7 @@ final class SelectorView: NSView {
         dimensions.addSubview(aspect)
         let expand = ChromeButton("Expand", glyph: "FitScreen", width: 38, glyphOnly: true) { [weak self] in
             guard let self else { return }
-            selection = bounds
-            refreshSize()
-            needsDisplay = true
+            glideSelection(to: bounds)
             window?.makeFirstResponder(self)
         }
         expand.frame.origin = CGPoint(x: 258, y: 17)
@@ -280,7 +343,36 @@ final class SelectorView: NSView {
         dimensions.addSubview(crop)
     }
 
+    private final class PassiveView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private func moveModeChip(to index: Int) {
+        guard let chip = pickedModeChip else { return }
+        let from = chip.frame
+        let to = dockButtons[index].frame
+        for (offset, button) in dockButtons.enumerated() { button.selected = offset == index }
+        let scale = window?.backingScaleFactor ?? 1
+        dockMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak chip] t in
+            chip?.frame = WinShotMotion.rect(from, to, t, scale: scale)
+        }
+    }
+
+    private func glideSelection(to target: CGRect, aspectChange: Bool = false) {
+        let from = selectionPresentation ?? selection ?? target
+        selection = target
+        refreshSize()
+        let scale = window?.backingScaleFactor ?? 1
+        selectionPresentation = from
+        selectionGlide.run(aspectChange ? WinShotMotion.glide : WinShotMotion.quick, on: window?.screen,
+                           ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.selectionPresentation = WinShotMotion.rect(from, target, t, scale: scale)
+            self?.needsDisplay = true
+        } done: { [weak self] in self?.selectionPresentation = nil }
+    }
+
     private func refreshSize() {
+        revealHUD(selection?.isEmpty == false && anchor == nil)
         guard sizeFields.count == 2, let selection else { return }
         let frame = physicalRect(selection)
         sizeFields[0].integerValue = Int(frame.width)
@@ -296,9 +388,7 @@ final class SelectorView: NSView {
         let height = min(pixelBounds.height, CGFloat(max(1, sizeFields[1].integerValue)))
         let proposed = CGRect(x: min(pixelBounds.maxX - width, origin.x), y: min(pixelBounds.maxY - height, origin.y),
                               width: width, height: height)
-        selection = viewRect(AspectPreset.crop(proposed, ratio: aspect))
-        refreshSize()
-        needsDisplay = true
+        glideSelection(to: viewRect(AspectPreset.crop(proposed, ratio: aspect)), aspectChange: true)
         window?.makeFirstResponder(self)
     }
 
@@ -325,11 +415,30 @@ final class SelectorView: NSView {
         addTrackingArea(area)
     }
 
-    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func cursorUpdate(with event: NSEvent) { updateCursor() }
+
+    private func updateCursor() {
+        guard !color, let cursor else { NSCursor.crosshair.set(); return }
+        if let selection = selectionPresentation ?? selection {
+            if let handle = resize?.handle ?? handle(near: cursor, in: selection) ?? activeEdge {
+                if handle.horizontal != nil, handle.vertical != nil {
+                    let horizontal = handle.horizontal == .minimum
+                    let vertical = handle.vertical == .minimum
+                    NSCursor.frameResize(position: vertical ? (horizontal ? .topLeft : .topRight)
+                        : (horizontal ? .bottomLeft : .bottomRight), directions: .all).set()
+                } else if handle.horizontal != nil { NSCursor.columnResize.set() }
+                else { NSCursor.rowResize.set() }
+            } else if moving != nil { NSCursor.closedHand.set() }
+            else if selection.contains(cursor) { NSCursor.openHand.set() }
+            else { NSCursor.crosshair.set() }
+        } else { NSCursor.crosshair.set() }
+    }
     override func mouseExited(with event: NSEvent) {
         cursor = nil
         hovered = nil
         hoveredElement = nil
+        presentHover(from: hoverPresentation, to: nil)
+        moveEdgeGlow(to: nil)
         needsDisplay = true
     }
     override func mouseMoved(with event: NSEvent) { update(event) }
@@ -359,15 +468,94 @@ final class SelectorView: NSView {
     }
 
     private func updateHover() {
-        guard let cursor, anchor == nil, selection == nil, !color, !measure else { return }
+        guard let cursor, anchor == nil, !color, !measure else { return }
+        if let rect = selectionPresentation ?? selection {
+            let edge = handle(near: cursor, in: rect) == nil ? edge(near: cursor, in: rect) : nil
+            moveEdgeGlow(to: edge)
+            return
+        }
+        let previous = hoverRect
         let point = CGPoint(x: cursor.x + desktopOrigin.x, y: cursor.y + desktopOrigin.y)
         hovered = windows.first { $0.frame.contains(point) }
         hoveredElement = nil
         if !windowOnly, modifiers.contains(.option), AXIsProcessTrusted() {
             hoveredElement = hovered?.elementFrame(at: point)
         }
+        if previous != hoverRect { presentHover(from: hoverPresentation ?? previous, to: hoverRect) }
         needsDisplay = true
     }
+
+    private func presentHover(from: CGRect?, to: CGRect?) {
+        hoverGlide.cancel()
+        let initial = hoverAmount
+        let target: CGFloat = to == nil ? 0 : 1
+        if let to, let from, from.width > 2, from.height > 2, initial > 0 {
+            let scale = window?.backingScaleFactor ?? 1
+            hoverGlide.run(WinShotMotion.glide, on: window?.screen, spatial: true,
+                           ease: WinShotMotion.rectangleGlideEase) { [weak self] t in
+                self?.hoverPresentation = WinShotMotion.rect(from, to, t, scale: scale)
+                self?.needsDisplay = true
+            }
+        } else {
+            hoverPresentation = to ?? from
+        }
+        guard initial != target || hoverFade.isRunning else {
+            if to == nil { hoverPresentation = nil }
+            return
+        }
+        hoverFade.run(WinShotMotion.quick, on: window?.screen,
+                      ease: target > initial ? WinShotMotion.easeOutCubic : WinShotMotion.easeInCubic) { [weak self] t in
+            self?.hoverAmount = WinShotMotion.mix(initial, target, t)
+            self?.needsDisplay = true
+        } done: { [weak self] in
+            if to == nil { self?.hoverPresentation = nil }
+        }
+    }
+
+    private func edge(near cursor: CGPoint, in rect: CGRect) -> Handle? {
+        guard rect.insetBy(dx: -6, dy: -6).contains(cursor) else { return nil }
+        let sides = handles(rect).filter { $0.horizontal == nil || $0.vertical == nil }
+        let near = sides.filter { ($0.horizontal != nil ? abs($0.point.x - cursor.x) : abs($0.point.y - cursor.y)) <= 6 }
+        guard !(near.contains { $0.horizontal != nil } && near.contains { $0.vertical != nil }) else { return nil }
+        func distance(_ handle: Handle) -> CGFloat {
+            handle.horizontal != nil ? abs(handle.point.x - cursor.x) : abs(handle.point.y - cursor.y)
+        }
+        return near.min { distance($0) < distance($1) }
+    }
+
+    private func snap(_ edge: Handle, in selection: CGRect) {
+        let region = physicalRect(selection)
+        let horizontal = edge.horizontal != nil
+        let minimum = edge.horizontal == .minimum || edge.vertical == .minimum
+        let current = horizontal ? (minimum ? region.minX : region.maxX) : (minimum ? region.minY : region.maxY)
+        let candidates = windows.map {
+            physicalRect($0.frame.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds))
+        }.filter { !$0.isEmpty }.flatMap {
+            horizontal ? [$0.minX, $0.maxX] : [$0.minY, $0.maxY]
+        }.sorted()
+        guard let closest = candidates.min(by: { abs($0 - current) < abs($1 - current) }),
+              closest != current, abs(closest - current) <= 48 else { return }
+        let opposite = horizontal ? (minimum ? region.maxX : region.minX) : (minimum ? region.maxY : region.minY)
+        guard minimum ? closest < opposite : closest > opposite else { return }
+        let target = CaptureGeometry.drag(region, horizontal: edge.horizontal, vertical: edge.vertical,
+                                          toward: horizontal ? CGPoint(x: closest, y: 0) : CGPoint(x: 0, y: closest),
+                                          in: pixelBounds)
+        glideSelection(to: viewRect(target))
+    }
+
+    private func moveEdgeGlow(to edge: Handle?) {
+        if edge?.horizontal == activeEdge?.horizontal, edge?.vertical == activeEdge?.vertical,
+           (edge != nil) == (activeEdge != nil), edgeMotion.isRunning || edgeAmount == (edge == nil ? 0 : 1) { return }
+        if let edge { activeEdge = edge }
+        let from = edgeAmount
+        edgeMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.edgeAmount = WinShotMotion.mix(from, edge == nil ? 0 : 1, t)
+            self?.needsDisplay = true
+        } done: { [weak self] in
+            if edge == nil { self?.activeEdge = nil }
+        }
+    }
+
 
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
@@ -375,10 +563,16 @@ final class SelectorView: NSView {
         update(event)
         if color { confirm(); return }
         if windowOnly { confirm(); return }
+        selectionGlide.cancel()
+        selectionPresentation = nil
         if let selection, let cursor {
             if let handle = handle(near: cursor, in: selection) {
                 resize = (handle, physicalRect(selection))
                 anchor = cursor
+                return
+            }
+            if let edge = edge(near: cursor, in: selection) {
+                pressedEdge = edge
                 return
             }
             if selection.contains(cursor) {
@@ -389,11 +583,16 @@ final class SelectorView: NSView {
         }
         anchor = cursor
         selection = nil
+        revealHUD(false)
     }
 
     override func mouseDragged(with event: NSEvent) {
         update(event)
         guard let start = anchor, let end = cursor else { return }
+        if !instructionsDismissed, start != end {
+            instructionsDismissed = true
+            rampInstruction(to: 0)
+        }
         if let resize {
             let point = CGPoint(x: end.x * imageSize.width / bounds.width,
                                 y: end.y * imageSize.height / bounds.height)
@@ -418,6 +617,14 @@ final class SelectorView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let pressedEdge {
+            self.pressedEdge = nil
+            update(event)
+            if let selection, let cursor, edge(near: cursor, in: selection) == pressedEdge {
+                snap(pressedEdge, in: selection)
+            }
+            return
+        }
         guard anchor != nil else { return }
         mouseDragged(with: event)
         anchor = nil
@@ -430,8 +637,17 @@ final class SelectorView: NSView {
             refreshSize()
         } else if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil
             && !event.modifierFlags.contains(.shift) { confirm() }
+        if selection?.isEmpty == false, resize == nil, moving == nil {
+            handleAmount = 0
+            handlesMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutBack) { [weak self] t in
+                self?.handleAmount = t
+                self?.needsDisplay = true
+            }
+        }
         resize = nil
         moving = nil
+        refreshSize()
+        updateCursor()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -474,9 +690,15 @@ final class SelectorView: NSView {
     private func nudge(_ key: CaptureGeometry.Key, _ flags: NSEvent.ModifierFlags) {
         let shift = flags.contains(.shift), control = flags.contains(.control)
         if let rect = selection {
-            selection = viewRect(CaptureGeometry.nudge(physicalRect(rect), in: pixelBounds, key: key,
-                                                      shift: shift, control: control))
-            refreshSize()
+            let target = viewRect(CaptureGeometry.nudge(physicalRect(rect), in: pixelBounds, key: key,
+                                                       shift: shift, control: control))
+            if key == .grow || key == .shrink { glideSelection(to: target) }
+            else {
+                selectionGlide.cancel()
+                selectionPresentation = nil
+                selection = target
+                refreshSize()
+            }
         }
         if let cursor {
             let x = cursor.x * imageSize.width / bounds.width
@@ -495,6 +717,7 @@ final class SelectorView: NSView {
         cursor = clamped(convert(event.locationInWindow, from: nil))
         modifiers = event.modifierFlags
         updateHover()
+        updateCursor()
         needsDisplay = true
     }
 
@@ -563,7 +786,8 @@ final class SelectorView: NSView {
             context.restoreGState()
         }
 
-        let outline = selection ?? hoverRect
+        let outline = selectionPresentation ?? selection ?? (anchor == nil ? hoverPresentation : nil)
+        let highlight = selection == nil ? hoverAmount : 1
         let added = picks?.items.filter { $0.region.displayID == displayID }.map { viewRect($0.region.pixels) } ?? []
         if !color {
             let mask = NSBezierPath(rect: bounds)
@@ -571,6 +795,10 @@ final class SelectorView: NSView {
             mask.windingRule = .evenOdd
             NSColor.black.withAlphaComponent(115 / 255).setFill()
             mask.fill()
+            if let outline, highlight < 1 {
+                NSColor.black.withAlphaComponent((115 / 255) * (1 - highlight)).setFill()
+                NSBezierPath(rect: outline).fill()
+            }
         }
         if let count = picks?.items.count, count > 0 {
             NSColor.white.setStroke()
@@ -579,20 +807,46 @@ final class SelectorView: NSView {
                   at: CGPoint(x: max(12, bounds.midX - 160), y: max(12, bounds.maxY - 60)))
         }
         if let selection = outline, !selection.isEmpty {
-            NSColor.white.setStroke()
+            NSColor.white.withAlphaComponent(highlight).setStroke()
             NSBezierPath(rect: selection).stroke()
+            if let activeEdge, edgeAmount > 0, self.selection != nil {
+                let path = NSBezierPath()
+                if let horizontal = activeEdge.horizontal {
+                    let x = horizontal == .minimum ? selection.minX : selection.maxX
+                    path.move(to: CGPoint(x: x, y: selection.minY))
+                    path.line(to: CGPoint(x: x, y: selection.maxY))
+                } else {
+                    let y = activeEdge.vertical == .minimum ? selection.minY : selection.maxY
+                    path.move(to: CGPoint(x: selection.minX, y: y))
+                    path.line(to: CGPoint(x: selection.maxX, y: y))
+                }
+                path.lineWidth = 1 + 3 * edgeAmount
+                ShippedChrome.accent.withAlphaComponent(edgeAmount).setStroke()
+                path.stroke()
+            }
             let rect = physicalRect(selection)
             NSColor.white.setFill()
-            for handle in handles(selection) {
-                let corner = handle.point
-                NSBezierPath(roundedRect: CGRect(x: corner.x - 3, y: corner.y - 3, width: 6, height: 6),
-                             xRadius: 1, yRadius: 1).fill()
+            if self.selection != nil {
+                for handle in handles(selection) {
+                    let corner = handle.point
+                    let radius = 3 * handleAmount
+                    NSBezierPath(roundedRect: CGRect(x: corner.x - radius, y: corner.y - radius,
+                                                     width: 2 * radius, height: 2 * radius),
+                                 xRadius: 1, yRadius: 1).fill()
+                }
             }
             label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px",
                   at: CGPoint(x: selection.minX, y: max(10, selection.minY - 34)),
                   alternateY: selection.maxY + 8)
         }
         guard let cursor else { return }
+        if instructionAmount > 0 {
+            context.saveGState()
+            context.setAlpha(instructionAmount)
+            label(windowOnly ? "Click a window to capture · Esc to cancel" : "Drag to select · Return to capture · Esc to cancel",
+                  at: CGPoint(x: max(12, bounds.midX - 148), y: 18))
+            context.restoreGState()
+        }
         let mode = preferences.crosshair ?? .modifier
         let showsCrosshair = color ? colorPreview == .crosshair :
             preferences.showCrosshair != false && (mode == .always || (mode == .modifier && modifiers.contains(.control)))

@@ -78,7 +78,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var cameraSession: AVCaptureSession?
     private var cameraImage: CIImage?
     private var shortcutImage: CIImage?
-    private var shortcutUntil = CMTime.invalid
+    private var shortcutStart = CMTime.invalid
+    private var animateShortcut = true
+    private var clickArea: CGRect?
+    private var clickMonitors: [Any] = []
+    private var clicks: [(center: CGPoint, start: CMTime)] = []
+    private var latestOverlaySource: CVPixelBuffer?
+    private var drewOverlay = false
     private var keyMonitor: Any?
     private var localKeyMonitor: Any?
     private var cursorTask: Task<Void, Never>?
@@ -102,9 +108,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     let url: URL
 
     convenience init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL,
-                     interrupted: @escaping (Error) -> Void) throws {
+                     screenRegion: CGRect? = nil, interrupted: @escaping (Error) -> Void) throws {
         try self.init(pixelScale: CGFloat(filter.pointPixelScale), rect: rect, options: options, url: url,
                       interrupted: interrupted)
+        if options.clicks, let screenRegion { clickArea = AspectPreset.crop(screenRegion, ratio: options.ratio) }
         try connect(to: filter, rect: rect)
     }
 
@@ -161,10 +168,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         // before the writer sees it. Pace 60 FPS using the actual timestamps.
         config.minimumFrameInterval = options.fps == 60 ? .zero : interval
         config.queueDepth = 4
-        // ScreenCaptureKit draws click rings only into BGRA capture buffers.
-        config.pixelFormat = options.clicks ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        // A stream without screen coordinates uses the system ring.
+        let systemClicks = options.clicks && clickArea == nil
+        config.pixelFormat = systemClicks ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = options.cursor
-        config.showMouseClicks = options.clicks
+        config.showMouseClicks = systemClicks
         config.capturesAudio = options.systemAudio
         config.sampleRate = 48_000
         config.channelCount = 2
@@ -207,6 +215,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                 stream.startCapture { error in reply(CaptureReply.value((), error)) }
             }
             try Task.checkCancellation()
+            watchClicks()
             queue.async { self.cameraSession?.startRunning() }
         } catch {
             let stream = self.stream!
@@ -296,7 +305,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
     }
 
+    @MainActor
     private func setShortcut(_ shortcut: String) {
+        let animate = WinShotMotion.enabled
         let context = Images.context(220, 54)
         guard let context else { return }
         context.setFillColor(NSColor.black.withAlphaComponent(0.8).cgColor)
@@ -312,7 +323,38 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         queue.async {
             guard !self.paused else { return }
             self.shortcutImage = CIImage(cgImage: image)
-            self.shortcutUntil = CMClockGetTime(CMClockGetHostTimeClock()) + CMTime(value: 12, timescale: 10)
+            self.shortcutStart = CMClockGetTime(CMClockGetHostTimeClock())
+            self.animateShortcut = animate
+        }
+    }
+
+    @MainActor
+    private func watchClicks() {
+        guard let area = clickArea, !area.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            self?.noteClick(NSEvent.mouseLocation, in: area)
+            return event
+        }) { clickMonitors.append(monitor) }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            let point = event.cgEvent?.location
+            Task { @MainActor in
+                guard let point, let desktopTop = NSScreen.screens.first?.frame.maxY else { return }
+                self?.noteClick(CGPoint(x: point.x, y: desktopTop - point.y), in: area)
+            }
+        }) { clickMonitors.append(monitor) }
+    }
+
+    @MainActor
+    private func noteClick(_ point: CGPoint, in area: CGRect) {
+        guard area.contains(point) else { return }
+        let center = CGPoint(x: (point.x - area.minX) * renderBounds.width / area.width,
+                             y: (point.y - area.minY) * renderBounds.height / area.height)
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        queue.async {
+            guard !self.paused else { return }
+            self.clicks.removeAll { (now - $0.start).seconds >= RecordingOverlayMotion.ringLife }
+            if self.clicks.count < 24 { self.clicks.append((center, now)) }
         }
     }
 
@@ -321,6 +363,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
         if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor); self.localKeyMonitor = nil }
         cursorTask?.cancel()
+        clickMonitors.forEach(NSEvent.removeMonitor)
+        clickMonitors.removeAll()
     }
 
     func setPaused(_ value: Bool) {
@@ -329,7 +373,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             if value, !self.paused, let start = self.firstVideo, let last = self.lastVideo {
                 self.mixer?.discard(after: last + self.interval - start)
             }
-            if value { self.audioBeforeVideo.removeAll() }
+            if value {
+                self.audioBeforeVideo.removeAll()
+                self.clicks.removeAll()
+                self.shortcutImage = nil
+            }
             self.paused = value
         }
     }
@@ -346,9 +394,18 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         guard sample.isValid else { return }
         if type == .screen {
             guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-                  let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-                  let buffer = sample.imageBuffer else { return }
-            appendVideo(buffer, at: sample.presentationTimeStamp)
+                  let raw = attachments.first?[.status] as? Int else { return }
+            switch SCFrameStatus(rawValue: raw) {
+            case .complete:
+                guard let buffer = sample.imageBuffer else { return }
+                if clickArea != nil || options.shortcutOverlay { latestOverlaySource = buffer }
+                appendVideo(buffer, at: sample.presentationTimeStamp)
+            case .idle:
+                if let latestOverlaySource, !clicks.isEmpty || shortcutImage != nil || drewOverlay {
+                    appendVideo(latestOverlaySource, at: sample.presentationTimeStamp)
+                }
+            default: break
+            }
         } else {
             appendAudio(sample, from: type)
         }
@@ -375,9 +432,16 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             frameCredit = frameCredit - interval
         }
         let encoded: CVPixelBuffer
-        let shortcut = pts <= shortcutUntil ? shortcutImage : nil
-        // ScreenCaptureKit already draws the cursor and click rings into its frames.
-        let needsRender = cameraImage != nil || shortcut != nil
+        let shortcutAge = (pts - shortcutStart).seconds
+        let keyOpacity = shortcutImage == nil ? 0 : RecordingOverlayMotion.keyOpacity(at: shortcutAge, animated: animateShortcut)
+        if shortcutAge >= RecordingOverlayMotion.keyHold + RecordingOverlayMotion.keyFade { shortcutImage = nil }
+        clicks.removeAll { (pts - $0.start).seconds >= RecordingOverlayMotion.ringLife }
+        let rings = clicks.compactMap {
+            RecordingOverlayMotion.clickFrame(at: (pts - $0.start).seconds, center: $0.center,
+                                              scale: renderBounds.width / (clickArea?.width ?? renderBounds.width))
+        }
+        drewOverlay = keyOpacity > 0 || !rings.isEmpty
+        let needsRender = cameraImage != nil || drewOverlay
             || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         if needsRender {
             guard let pool = adapter.pixelBufferPool else { return }
@@ -389,11 +453,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             if let camera = cameraImage {
                 frame = compositeCamera(camera, over: frame)
             }
-            if let shortcut {
+            for ring in rings { frame = ring.composited(over: frame) }
+            if keyOpacity > 0, let shortcut = shortcutImage {
                 let scale = min(1.5, renderBounds.width / 1200)
                 let size = CGSize(width: shortcut.extent.width * scale, height: shortcut.extent.height * scale)
                 let origin = (options.keystrokePosition ?? .bottomCenter).origin(in: renderBounds, size: size)
-                frame = shortcut.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                let fade = CIFilter.colorMatrix()
+                fade.inputImage = shortcut
+                fade.aVector = CIVector(x: 0, y: 0, z: 0, w: keyOpacity)
+                frame = (fade.outputImage ?? shortcut).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                     .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
                     .composited(over: frame)
             }
@@ -488,6 +556,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         cameraSession = nil
         cameraImage = nil
         shortcutImage = nil
+        latestOverlaySource = nil
+        clicks.removeAll()
+        drewOverlay = false
         imageContext?.clearCaches()
         imageContext = nil
     }
@@ -507,6 +578,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
 
     @MainActor
     func stop(discard: Bool) async throws {
+        endShortcutMonitor()
         if let stream {
             await Self.stopCapture(stream)
             removeOutputs(from: stream)

@@ -50,6 +50,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var openGroup: Int?
     private lazy var properties = NSStackView()
     private weak var propertiesStrip: NSView?
+    private let rowIn = WinShotMotion.Tween()
+    private let rowOut = WinShotMotion.Tween()
+    private var rowSignature: [String] = []
+    private weak var rowGhostHost: NSView?
     private weak var selectionBar: NSView?
     private var colorPicker: ChromeColorPicker?
     private(set) var shortcutWindow: NSWindow?
@@ -65,8 +69,15 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     var captureRegion: ((@escaping (CGImage, Bool) throws -> Void) -> Void)?
     var applyToCard: ((CGImage) -> Void)?
 
-    final class EditorWindow: NSWindow {
+    final class EditorWindow: MotionWindow {
         let scroller = NSScrollView()
+        var onClose: (() -> Void)?
+
+        override func motionDidClose() {
+            let callback = onClose
+            onClose = nil
+            callback?()
+        }
     }
 
     static func makeWindow(url: URL? = nil, profile: EditorProfile? = nil, prepared: Bool = false) -> EditorWindow {
@@ -226,6 +237,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
         let strip = ShippedChrome.surface(ShippedChrome.chrome)
         strip.setAccessibilityIdentifier("editor-properties")
+        strip.layer?.masksToBounds = true
         strip.frame = CGRect(x: 0, y: top.frame.minY - 36, width: root.bounds.width, height: 36)
         strip.autoresizingMask = [.width, .minYMargin]
         root.addSubview(strip)
@@ -662,13 +674,53 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     @inline(never) private func refreshProperties() {
-        for view in properties.arrangedSubviews { properties.removeArrangedSubview(view); view.removeFromSuperview() }
-        properties.spacing = 5
-        properties.alignment = .centerY
         let mark = canvas.selected.first.map { canvas.project.marks[$0] }
         let fields = mark?.fields ?? canvas.styleFields
         let mixed = canvas.selected.contains { canvas.project.marks[$0].kind != mark?.kind }
         let kind = mixed ? "" : mark?.kind ?? canvas.currentTool.rawValue.lowercased()
+        let collapsed = ["select", "lasso select", "pan", "text select", "eraser", "partial eraser"].contains(kind)
+            && mark == nil
+        let canStroke = ["rectangle", "ellipse", "line", "arrow", "curvedArrow", "cloud", "revision cloud",
+                         "pen", "freehand", "highlighter", "polygon", "polyline"].contains(kind)
+        let hasText = ["text", "callout", "emoji"].contains(kind)
+        let counter = ["step", "step counter", "counter"].contains(kind)
+        let cloud = kind.contains("cloud") || fields["lineStyle"] as? String == "cloud"
+        let arrow = ["arrow", "curvedArrow"].contains(kind)
+        let conceal = mark.map(ConcealMode.init(mark:)) ?? canvas.concealMode
+        let signature: [String]
+        switch kind {
+        case _ where collapsed: signature = []
+        case "crop": signature = ["Aspect ratio", "Resize"]
+        case "redact":
+            signature = ["Conceal", "Status"] + (conceal.effect == .blur ? ["Blur Strength"]
+                : conceal.effect == .pixelate ? ["Pixel Size"] : [])
+        default:
+            signature = (canStroke || hasText || counter ? ["Swatches"] : [])
+                + (hasText ? ["Font"] : canStroke ? ["Stroke"] : [])
+                + ["Opacity"] + (cloud ? ["Bump size"] : [])
+                + (kind == "magnifier" ? ["Zoom"] : []) + (kind == "polyline" ? ["Path"] : [])
+                + (arrow ? ["Line style", "Arrowhead"] : []) + (counter ? ["Series", "Counter"] : [])
+        }
+        let changed = signature != rowSignature
+        let canAnimate = changed && !rowSignature.isEmpty && window?.isVisible == true
+            && WinShotMotion.enabled && colorPicker?.isShown != true
+            && !properties.arrangedSubviews.contains { ($0 as? ChromeMenuButton)?.isMenuOpen == true }
+        let oldRow = canAnimate ? snapshotRow(wholeStrip: collapsed) : nil
+        rowSignature = signature
+        if changed {
+            rowIn.cancel()
+            applyRowEntrance(1)
+        }
+        defer {
+            if let oldRow { animateRowSwap(oldRow, incoming: !collapsed) }
+        }
+        for view in properties.arrangedSubviews {
+            properties.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        properties.spacing = 5
+        properties.alignment = .centerY
+
         @inline(never) func menu(_ label: String, items: [(String, Any)], select: (Any) -> Bool, change: @escaping (Any) -> Void) {
             let width = max(70, (label as NSString).size(withAttributes: [.font: ShippedChrome.font(12)]).width + 40)
             let popup = ChromeMenuButton(label, choices: items.map { $0.0 },
@@ -692,8 +744,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 self?.refreshProperties()
             }
         }
-        let collapsed = ["select", "lasso select", "pan", "text select", "eraser", "partial eraser"].contains(kind)
-            && mark == nil
         propertiesStrip?.isHidden = collapsed
         if let window = window as? EditorWindow, let root = window.contentView {
             let height = root.bounds.height - Self.footerHeight - Self.toolbarHeight - (collapsed ? 0 : 36)
@@ -707,7 +757,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             return
         }
         if kind == "redact" {
-            let mode = mark.map(ConcealMode.init(mark:)) ?? canvas.concealMode
+            let mode = conceal
             menu(mode.rawValue, items: ConcealMode.allCases.map { ($0.rawValue, $0) },
                  select: { $0 as? ConcealMode == mode }) { [weak self] value in
                 guard let self, let mode = value as? ConcealMode else { return }
@@ -753,10 +803,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             properties.addArrangedSubview(status)
             return
         }
-        let canStroke = ["rectangle", "ellipse", "line", "arrow", "curvedArrow", "cloud", "revision cloud",
-                         "pen", "freehand", "highlighter", "polygon", "polyline"].contains(kind)
-        let hasText = ["text", "callout", "emoji"].contains(kind)
-        let counter = ["step", "step counter", "counter"].contains(kind)
         if canStroke || hasText || counter {
             let current = mark.map { Renderer.color($0.fields["color"] as? String) } ?? canvas.color
             let colors = [("Red", "#FF453A"), ("Blue", "#0A84FF"), ("Black", "#000000")]
@@ -782,7 +828,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.canvas.setStyle(["macOpacity": Double(percent) / 100])
             self?.refreshProperties()
         }
-        if kind.contains("cloud") || fields["lineStyle"] as? String == "cloud" {
+        if cloud {
             numbers("Bump size", key: "cloudIntensity", default: 2, values: [1, 2, 3, 4, 5])
         }
         if kind == "magnifier" {
@@ -795,7 +841,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 self?.refreshProperties()
             }
         }
-        if ["arrow", "curvedArrow"].contains(kind) {
+        if arrow {
             options("Line style", key: "lineStyle", choices: [("Solid", "solid"), ("Dash", "dashed"), ("Dot", "dotted"),
                                                                 ("Long dash", "longDash"), ("Dash-dot", "dashDot")])
             options("Arrowhead", key: "head", choices: [("Solid Triangle", "solidTriangle"), ("Open V", "vShape"),
@@ -809,6 +855,58 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             }
         }
     }
+    private final class RowGhost: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private func snapshotRow(wholeStrip: Bool) -> NSImageView? {
+        guard let strip = propertiesStrip else { return nil }
+        strip.layoutSubtreeIfNeeded()
+        let source = wholeStrip ? strip : properties
+        guard source.bounds.width > 0, source.bounds.height > 0,
+              let bitmap = source.bitmapImageRepForCachingDisplay(in: source.bounds) else { return nil }
+        source.cacheDisplay(in: source.bounds, to: bitmap)
+        let image = NSImage(size: source.bounds.size)
+        image.addRepresentation(bitmap)
+        let ghost = NSImageView(image: image)
+        ghost.frame = source.convert(source.bounds, to: strip)
+        ghost.imageScaling = .scaleAxesIndependently
+        return ghost
+    }
+
+    private func animateRowSwap(_ ghost: NSImageView, incoming: Bool) {
+        guard let strip = propertiesStrip, let root = strip.superview else { return }
+        rowOut.cancel()
+        rowGhostHost?.removeFromSuperview()
+        let host = RowGhost(frame: strip.frame)
+        host.wantsLayer = true
+        host.layer?.masksToBounds = true
+        host.autoresizingMask = strip.autoresizingMask
+        rowGhostHost = host
+        host.addSubview(ghost)
+        root.addSubview(host, positioned: .above, relativeTo: strip)
+        let y = ghost.frame.minY
+        rowOut.run(120, on: window?.screen, ease: WinShotMotion.rowOutBezier) { [weak ghost] t in
+            ghost?.frame.origin.y = y - 7 * t
+            ghost?.alphaValue = 1 - t
+        } done: { [weak host] in host?.removeFromSuperview() }
+        if incoming {
+            applyRowEntrance(0)
+            rowIn.run(150, on: window?.screen, ease: WinShotMotion.rowInBezier, delay: 35) { [weak self] t in
+                self?.applyRowEntrance(t)
+            }
+        }
+    }
+
+    private func applyRowEntrance(_ progress: CGFloat) {
+        properties.alphaValue = progress
+        if progress < 1 { properties.wantsLayer = true }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        properties.layer?.setAffineTransform(CGAffineTransform(translationX: 0, y: 6 * (1 - progress)))
+        CATransaction.commit()
+    }
+
     @objc private func undo() { canvas.undoChange() }
     @objc private func redo() { canvas.redoChange() }
 
