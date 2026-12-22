@@ -740,10 +740,15 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     }
 
     private func showOutputActions() {
-        guard let outputURL, let outputButton else { return }
-        let menu = NSMenu()
-        CaptureFileActions.addOpenActions(for: outputURL, to: menu)
+        guard let outputButton, let menu = outputActions() else { return }
         menu.popUp(positioning: nil, at: .zero, in: outputButton)
+    }
+
+    func outputActions(using files: CaptureFileActions.OpenActions? = nil) -> NSMenu? {
+        guard let outputURL else { return nil }
+        let menu = NSMenu()
+        CaptureFileActions.addOpenActions(for: outputURL, to: menu, using: files)
+        return menu
     }
 
     @objc private func framePNG() {

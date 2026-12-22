@@ -41,7 +41,9 @@ final class FrozenOverlay {
 
     func pick(_ displays: [FrozenDisplay], color: Bool = false, measure: Bool = false, windows: [CaptureWindow] = [], windowOnly: Bool = false, allInOne: Bool = false,
               preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, restoreRegion: Bool = false,
-              command: Command = .region) async -> Selection {
+              command: Command = .region, refresh: ((CGDirectDisplayID) async throws -> CGImage)? = nil) async -> Selection {
+        var updates: [Task<Void, Never>] = []
+        defer { updates.forEach { $0.cancel() } }
         return await session.run {
             let panels = displays.map { display in
                 let panel = OverlayPanel(contentRect: display.screen.frame, styleMask: .borderless,
@@ -59,6 +61,22 @@ final class FrozenOverlay {
                                         command: command) { [weak session] in session?.finish($0) }
                 panel.contentView = view
                 panel.orderFrontRegardless()
+                if preferences.freezeScreen == false, let refresh {
+                    updates.append(Task { [weak view, id = display.id] in
+                        do {
+                            while !Task.isCancelled {
+                                try await Task.sleep(for: .milliseconds(80))
+                                let image = try await refresh(id)
+                                try Task.checkCancellation()
+                                guard let view else { return }
+                                view.replaceFrame(image)
+                            }
+                        } catch {
+                            // The last complete frame still allows selection
+                            // if a refresh fails or the display goes offline.
+                        }
+                    })
+                }
                 return panel
             }
             let target = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
@@ -115,6 +133,12 @@ final class SelectorView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func replaceFrame(_ image: CGImage) {
+        guard self.image != nil, CGFloat(image.width) == imageSize.width, CGFloat(image.height) == imageSize.height else { return }
+        self.image = image
+        needsDisplay = true
+    }
 
     init(frame: CGRect, display: FrozenDisplay, color: Bool, measure: Bool,
          windows: [CaptureWindow], windowOnly: Bool, allInOne: Bool = false,
@@ -503,18 +527,14 @@ final class SelectorView: NSView {
         let showsCrosshair = color ? colorPreview == .crosshair :
             preferences.showCrosshair != false && (mode == .always || (mode == .modifier && modifiers.contains(.control)))
         if showsCrosshair {
-            // Center odd-width strokes on a backing pixel so the white line stays bright at 1×.
-            let scale = convertToBacking(CGSize(width: 1, height: 1)).width
+            // Align to the pixels of the drawing target, including bitmap exports.
+            let scale = context.convertToDeviceSpace(CGRect(x: 0, y: 0, width: 1, height: 1)).width
             let offset: CGFloat = Int(scale.rounded()).isMultiple(of: 2) ? 0 : 0.5
-            let backing = convertToBacking(cursor)
-            let backingBounds = convertToBacking(bounds).insetBy(dx: offset, dy: offset)
-            let x = floor(backing.x - offset + 0.5) + offset
-            // The flipped view's y increases as backing y decreases.
-            let y = ceil(backing.y + offset - 0.5) - offset
-            let center = convertFromBacking(CGPoint(
-                x: min(backingBounds.maxX, max(backingBounds.minX, x)),
-                y: min(backingBounds.maxY, max(backingBounds.minY, y))
-            ))
+            func aligned(_ point: CGFloat, limit: CGFloat) -> CGFloat {
+                let nearest = floor(point * scale - offset + 0.5) + offset
+                return min(limit * scale - offset, max(offset, nearest)) / scale
+            }
+            let center = CGPoint(x: aligned(cursor.x, limit: bounds.width), y: aligned(cursor.y, limit: bounds.height))
             let path = NSBezierPath()
             path.move(to: CGPoint(x: 0, y: center.y)); path.line(to: CGPoint(x: center.x - 5, y: center.y))
             path.move(to: CGPoint(x: center.x + 5, y: center.y)); path.line(to: CGPoint(x: bounds.width, y: center.y))

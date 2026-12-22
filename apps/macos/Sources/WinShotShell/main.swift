@@ -72,6 +72,15 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try? "\(getpid()) \(stamp) \(startup.registeredHotkeyCount) \(startup.conflicts.count) \(processStart) \(launchStart ?? stamp) \(menuReady ?? stamp) \(hotkeysReady ?? stamp) \(hasMenuIcon ? 1 : 0)"
                 .write(toFile: readyPath, atomically: true, encoding: .utf8)
         }
+        if readyPath == nil, startup.claimFirstRun() {
+            let welcome = NSAlert()
+            welcome.messageText = "Welcome to WinShot X"
+            welcome.informativeText = "Use the WinShot menu in the menu bar to capture a screenshot or record the screen. Go to Settings to choose shortcuts and where captures are saved."
+            welcome.addButton(withTitle: "Open Settings")
+            welcome.addButton(withTitle: "Done")
+            NSApp.activate()
+            if welcome.runModal() == .alertFirstButtonReturn { loadFeatures()?.runCommand(Command.settings.rawValue) }
+        }
     }
 
     private static func checkForUpdate() async {
@@ -104,6 +113,11 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         features?.applicationShouldTerminate?(sender) ?? .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        features?.applicationWillTerminate?(notification)
+        startup.stopHotkeys()
     }
 
     @objc(editWithWinShot:userData:error:)

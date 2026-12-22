@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import ImageIO
 import XCTest
 @testable import WinShotX
 
@@ -132,6 +133,278 @@ final class MacParityUITests: XCTestCase {
         try check(pixels(), atX: 268, y: 265, color: center)
         try press("\r", flags: [], on: picker, code: 36)
         XCTAssertEqual(selection, center)
+    }
+
+    @MainActor
+    func testSelectorCrosshairModesRenderAtOneOneAndAHalfAndTwoX() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 360)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let source = try capture()
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
+        for (mode, expected) in [(CrosshairMode.always, [true, true]), (.modifier, [false, true]), (.never, [false, false])] {
+            let view = SelectorView(frame: frame, display: display, color: false, measure: false, windows: [],
+                                    windowOnly: false, preferences: SelectorPreferences(crosshair: mode, showMagnifier: false)) { _ in }
+            let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+            host.isReleasedWhenClosed = false
+            defer { host.close() }
+            host.contentView = view
+            view.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 100, y: 70), in: view))
+            for (flags, visible) in zip([NSEvent.ModifierFlags(), .control], expected) {
+                view.flagsChanged(with: try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+                    modifierFlags: flags, timestamp: 0, windowNumber: host.windowNumber, context: nil,
+                    characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 59)))
+                for scale in [1.0, 1.5, 2.0] {
+                    let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view, scale: scale)))
+                    XCTAssertEqual([bitmap.width, bitmap.height], [Int(400 * scale), Int(360 * scale)])
+                    let background = try XCTUnwrap(ScreenColor.sample(bitmap, x: Int(30 * scale), y: Int(90 * scale)))
+                    let row = Int(70 * scale)
+                    let stroke = try (row - 2...row + 2).map {
+                        try XCTUnwrap(ScreenColor.sample(bitmap, x: Int(30 * scale), y: $0)).red
+                    }.max()
+                    XCTAssertEqual((stroke ?? 0) > background.red + 110, visible, "\(mode) at \(scale)×")
+                    let gap = try XCTUnwrap(ScreenColor.sample(bitmap, x: Int(100 * scale), y: row))
+                    XCTAssertEqual(gap, background, "Crosshair leaves the sample pixel clear")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testSelectorLoupeAtBottomRightRendersSampleGridAndClippingAtTwoX() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 360)
+        let context = try XCTUnwrap(Images.context(800, 720))
+        let source = ScreenColor(red: 42, green: 70, blue: 96)
+        let marker = ScreenColor(red: 235, green: 51, blue: 85)
+        let neighbor = ScreenColor(red: 32, green: 211, blue: 109)
+        context.setFillColor(source.appKit.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 800, height: 720))
+        context.setFillColor(marker.appKit.cgColor)
+        context.fill(CGRect(x: 799, y: 0, width: 1, height: 1))
+        context.setFillColor(neighbor.appKit.cgColor)
+        context.fill(CGRect(x: 798, y: 0, width: 1, height: 1))
+        let display = FrozenDisplay(screen: try XCTUnwrap(NSScreen.main), id: CGMainDisplayID(),
+                                    image: try XCTUnwrap(context.makeImage()))
+        var picked: ScreenColor?
+        let view = SelectorView(frame: frame, display: display, color: true, measure: false, windows: [], windowOnly: false) {
+            if case .color(let color) = $0 { picked = color }
+        }
+        let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        host.contentView = view
+        view.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 400, y: 360), in: view))
+        let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view)))
+        XCTAssertEqual([bitmap.width, bitmap.height], [800, 720])
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 680, y: 488), marker)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 664, y: 488), neighbor)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 696, y: 488), ScreenColor(red: 0, green: 0, blue: 0))
+        XCTAssertGreaterThan(try XCTUnwrap(ScreenColor.sample(bitmap, x: 704, y: 488)).red, 20, "Grid line over clipped tile")
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 555, y: 488), source, "Loupe moves inboard")
+        try press("\r", flags: [], on: view, code: 36)
+        XCTAssertEqual(picked, marker)
+    }
+
+    @MainActor
+    func testSelectorGuideAndReadoutRenderInsideLowerRightEdgeAtTwoX() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 400, height: 360)
+        let context = try XCTUnwrap(Images.context(800, 720))
+        context.setFillColor(gray: 0.65, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 800, height: 720))
+        let display = FrozenDisplay(screen: try XCTUnwrap(NSScreen.main), id: CGMainDisplayID(),
+                                    image: try XCTUnwrap(context.makeImage()))
+        let region = CGRect(x: 660, y: 628, width: 120, height: 72)
+        var selected: CGRect?
+        let view = SelectorView(frame: frame, display: display, color: false, measure: false, windows: [], windowOnly: false,
+                                previousRegion: CaptureRegion(displayID: display.id, pixels: region), restoreRegion: true) {
+            if case .region(let choice, _, _) = $0 { selected = choice.pixels }
+        }
+        let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        host.contentView = view
+        let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view)))
+        XCTAssertEqual([bitmap.width, bitmap.height], [800, 720])
+        let inside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 720, y: 664))
+        let outside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 645, y: 664))
+        XCTAssertGreaterThan(Int(inside.red) - Int(outside.red), 55)
+        XCTAssertGreaterThan(try XCTUnwrap(ScreenColor.sample(bitmap, x: 660, y: 650)).red, 220)
+        let hits = stride(from: 574, to: 629, by: 2).flatMap { y in
+            stride(from: 440, to: 800, by: 2).compactMap { x in ScreenColor.sample(bitmap, x: x, y: y)?.red }
+        }
+        XCTAssertGreaterThan(hits.count(where: { $0 > 224 }), 100, "Bright readout above the selection")
+        XCTAssertGreaterThan(hits.count(where: { $0 < 35 }), 500, "Dark label backing")
+        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 440, y: 574, width: 360, height: 55)))
+        let text = try TextRecognition.words(label).flatMap { $0.map(\.text) }.joined(separator: " ")
+        XCTAssertTrue(text.contains("120") && text.contains("72"), text)
+        try press("\r", flags: [], on: view, code: 36)
+        XCTAssertEqual(selected, region)
+    }
+
+    @MainActor
+    func testRecordingModeAreaAndActiveControlsRenderAtTwoX() async throws {
+        let application = NSApplication.shared
+        let policy = application.activationPolicy()
+        application.setActivationPolicy(.accessory)
+        defer { application.setActivationPolicy(policy) }
+        let choice = RecordingChoice(pixels: CGSize(width: 1280, height: 720), defaults: .standard, preferGIF: true)
+        let root = try XCTUnwrap(choice.panel.contentView)
+        let buttons = views(root).compactMap { $0 as? ChromeButton }
+        let gif = try XCTUnwrap(buttons.first { $0.title == "Record GIF" })
+        let video = try XCTUnwrap(buttons.first { $0.title == "Record video" })
+        XCTAssertIdentical(choice.panel.initialFirstResponder, gif)
+        XCTAssertTrue(views(root).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "1280 × 720 px" })
+        let task = Task { try await choice.run(near: nil) }
+        defer { task.cancel() }
+        for _ in 0..<20 where !choice.panel.isVisible { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(choice.panel.isVisible)
+        XCTAssertTrue(choice.panel.makeFirstResponder(gif))
+        XCTAssertIdentical(choice.panel.firstResponder, gif)
+        // The background Aqua session cannot own the key window. Draw the
+        // same controls with key-window state for the focus pixel check.
+        final class KeyWindow: NSWindow { override var isKeyWindow: Bool { true } }
+        let host = KeyWindow(contentRect: root.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        host.contentView = root
+        XCTAssertTrue(host.makeFirstResponder(gif))
+        let focused = try XCTUnwrap(Images.decode(VisualProof.bitmap(root)))
+        XCTAssertEqual([focused.width, focused.height], [952, 370])
+        XCTAssertTrue(host.makeFirstResponder(video))
+        let next = try XCTUnwrap(Images.decode(VisualProof.bitmap(root)))
+        let gifEdge = CGPoint(x: gif.convert(gif.bounds, to: root).midX * 2,
+                              y: (root.bounds.height - gif.convert(gif.bounds, to: root).maxY) * 2 + 1)
+        let lit = try XCTUnwrap(ScreenColor.sample(focused, x: Int(gifEdge.x), y: Int(gifEdge.y)))
+        let unlit = try XCTUnwrap(ScreenColor.sample(next, x: Int(gifEdge.x), y: Int(gifEdge.y)))
+        XCTAssertGreaterThan(Int(lit.blue) - Int(unlit.blue), 90)
+        host.contentView = nil
+        choice.panel.contentView = root
+        video.performClick(nil)
+        let (_, choseGIF) = try await task.value
+        XCTAssertFalse(choseGIF)
+        XCTAssertFalse(choice.panel.isVisible)
+
+        let timer = NSTextField(labelWithString: "00:24")
+        var pauses = 0, stops = 0
+        let hud = WinShotApp.makeRecordingHUD(timer: timer, togglePause: { pauses += 1 }, stop: { stops += 1 },
+                                              restart: { XCTFail("Unexpected restart") }, discard: { XCTFail("Unexpected discard") })
+        defer { hud.close() }
+        let bar = try XCTUnwrap(hud.contentView)
+        let controls = views(bar).compactMap { $0 as? ChromeButton }
+        let running = try XCTUnwrap(Images.decode(VisualProof.bitmap(bar)))
+        XCTAssertEqual([running.width, running.height], [476, 80])
+        let pause = try XCTUnwrap(controls.first { $0.title == "Pause or resume" })
+        pause.performClick(nil)
+        let paused = try XCTUnwrap(Images.decode(VisualProof.bitmap(bar)))
+        XCTAssertEqual(pauses, 1)
+        XCTAssertEqual(timer.stringValue, "00:24")
+        var amberPixels = 0
+        for y in 24..<60 {
+            for x in 26..<145 {
+                guard let on = ScreenColor.sample(paused, x: x, y: y),
+                      let off = ScreenColor.sample(running, x: x, y: y) else { continue }
+                if on.red > 185, Int(on.red) - Int(on.blue) > 100, abs(Int(off.red) - Int(off.blue)) < 70 {
+                    amberPixels += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(amberPixels, 80, "Paused timer shows crisp amber digits")
+        pause.performClick(nil)
+        XCTAssertEqual(pauses, 2)
+        try XCTUnwrap(controls.first { $0.title == "Stop" }).performClick(nil)
+        XCTAssertEqual(stops, 1)
+    }
+
+    @MainActor
+    func testQuickAccessNativeShareReceivesSelectedImageOrMediaFile() throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = try capture()
+        let path = folder.appendingPathComponent("Selected.gif")
+        let gif = try XCTUnwrap(CGImageDestinationCreateWithURL(path as CFURL, "com.compuserve.gif" as CFString, 1, nil))
+        CGImageDestinationAddImage(gif, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(gif))
+        var payloads: [Any] = [], errors: [CocoaError.Code] = []
+        let quick = QuickAccess(files: .init(report: { if let error = $0 as? CocoaError { errors.append(error.code) } },
+                                           share: { payload, _ in
+            _ = NSSharingServicePicker(items: [payload])
+            payloads.append(payload)
+        }))
+        defer { quick.dismiss() }
+        func share() throws {
+            let item = try XCTUnwrap(quick.panel?.contentView?.menu?.item(withTitle: "Share…"))
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
+        quick.show(image, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        try share()
+        let shared = try XCTUnwrap(payloads.first as? NSImage)
+        let bitmap = try XCTUnwrap(shared.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(bitmap.width, image.width)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 50, y: 50), ScreenColor.sample(image, x: 50, y: 50))
+        quick.show(image, present: false, mediaURL: path, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        try share()
+        XCTAssertEqual(payloads.last as? URL, path)
+        try FileManager.default.removeItem(at: path)
+        try share()
+        XCTAssertEqual(payloads.count, 2)
+        XCTAssertEqual(errors, [.fileNoSuchFile])
+    }
+
+    @MainActor
+    func testQuickAccessFileHandoffTrashAndMissingFile() throws {
+        _ = NSApplication.shared
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = try capture()
+        let file = folder.appendingPathComponent("Selected.png")
+        let other = folder.appendingPathComponent("Other.png")
+        let data = try Images.png(image)
+        try data.write(to: file)
+        try data.write(to: other)
+        var opened = [URL](), chosen = [URL](), revealed = [URL](), errors = [CocoaError]()
+        var trashed: NSURL?
+        defer { if let trashed { try? FileManager.default.removeItem(at: trashed as URL) } }
+        let quick = QuickAccess(files: .init(open: { opened.append($0) },
+            chooseApplication: { chosen.append($0) }, reveal: { revealed.append($0) },
+            trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: &trashed) },
+            report: { if let error = $0 as? CocoaError { errors.append(error) } }))
+        defer { quick.dismiss() }
+        for url in [other, file] {
+            quick.show(image, preferences: .standard, present: false, restoreImage: nil, copy: { _ in }, save: { _ in },
+                       edit: { _ in }, pin: { _ in }, text: { _ in }, fileURL: url)
+        }
+        let menu = try XCTUnwrap(quick.panel?.contentView?.menu)
+        func invoke(_ title: String, in menu: NSMenu) throws {
+            let item = try XCTUnwrap(menu.item(withTitle: title))
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        }
+        try invoke("Open", in: menu)
+        try invoke("Open with…", in: menu)
+        try invoke("Show in Finder", in: menu)
+        XCTAssertEqual(opened, [file])
+        XCTAssertEqual(chosen, [file])
+        XCTAssertEqual(revealed, [file])
+        XCTAssertNil(trashed)
+        XCTAssertEqual(try Data(contentsOf: file), data)
+        try invoke("Move to Trash", in: menu)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(trashed) as URL), data)
+        XCTAssertEqual(try Data(contentsOf: other), data)
+        let remaining = try XCTUnwrap(quick.panel)
+        let remainingMenu = try XCTUnwrap(remaining.contentView?.menu)
+        try FileManager.default.removeItem(at: other)
+        for action in ["Open", "Open with…", "Show in Finder", "Move to Trash"] { try invoke(action, in: remainingMenu) }
+        XCTAssertEqual(errors.map(\.code), Array(repeating: .fileNoSuchFile, count: 4))
+        XCTAssertEqual(errors.map { $0.userInfo[NSURLErrorKey] as? URL }, Array(repeating: other, count: 4))
+        XCTAssertIdentical(quick.panel, remaining)
+        XCTAssertEqual(opened, [file])
+        XCTAssertEqual(chosen, [file])
+        XCTAssertEqual(revealed, [file])
     }
 
     @MainActor
@@ -355,6 +628,12 @@ final class MacParityUITests: XCTestCase {
         context.setFillColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
         return try XCTUnwrap(context.makeImage())
+    }
+
+    @MainActor
+    private func pointer(_ type: NSEvent.EventType, at point: CGPoint, in view: NSView) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+            timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
     }
 
     @MainActor

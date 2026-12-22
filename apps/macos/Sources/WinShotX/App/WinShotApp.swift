@@ -6,11 +6,13 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 import Carbon
 import ImageIO
+import UserNotifications
 
 @MainActor
-final class WinShotApp: NSObject, FeatureDelegate {
+final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDelegate {
     private let store: LocalStore
     private let pasteboardOverride: NSPasteboard?
+    private let systemNotification: ((String) -> Void)?
     private var pasteboard: NSPasteboard { pasteboardOverride ?? .general }
     private lazy var settings = store.load("settings.json", fallback: Settings())
     private let startup: StartupContext
@@ -27,13 +29,17 @@ final class WinShotApp: NSObject, FeatureDelegate {
     private var recorder: ScreenRecorder?
     private var recordingGIF = false
     private var hud: NSPanel?
+    private var notice: NSPanel?
+    private var dismissNotice: Task<Void, Never>?
     private var quitPending = false
     private var stoppingRecord = false
     private var startingRecord = false
-    init(startup: StartupContext, store: LocalStore = LocalStore(), pasteboard: NSPasteboard? = nil) {
+    init(startup: StartupContext, store: LocalStore = LocalStore(), pasteboard: NSPasteboard? = nil,
+         systemNotification: ((String) -> Void)? = nil) {
         self.startup = startup
         self.store = store
         self.pasteboardOverride = pasteboard
+        self.systemNotification = systemNotification
         super.init()
     }
 
@@ -140,9 +146,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
         menu.addItem(PropertyMenuItem(title: "Check for updates…") { [weak self] in
             self?.showSettings(checkForUpdates: true)
         })
-        menu.addItem(PropertyMenuItem(title: "About WinShot…") {
-            NSApp.activate(ignoringOtherApps: true)
-            NSApp.orderFrontStandardAboutPanel(nil)
+        menu.addItem(PropertyMenuItem(title: "About WinShot…") { [weak self] in
+            self?.showSettings(about: true)
         })
         add(.exit, "Exit", to: menu)
     }
@@ -295,12 +300,13 @@ final class WinShotApp: NSObject, FeatureDelegate {
         }
     }
 
-    private func showSettings(checkForUpdates: Bool = false) {
+    private func showSettings(about: Bool = false, checkForUpdates: Bool = false) {
         let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts) { [weak self] value in
             self?.applySettings(value) ?? []
         }
         show(controller)
         if checkForUpdates { controller.checkForUpdatesFromMenu() }
+        else if about { controller.showAbout() }
     }
 
     private func applySettings(_ value: Settings) -> [Command] {
@@ -430,11 +436,23 @@ final class WinShotApp: NSObject, FeatureDelegate {
             let geometry = displays.map { (id: $0.id, size: $0.size, frame: $0.screen.frame, pixelScale: $0.pixelScale) }
             let overlay = FrozenOverlay()
             let targets = [.region, .allInOne, .regionTimer].contains(command) ? ScreenCapture.windowTargets(content) : []
+            let preferences = settings.selector ?? .standard
+            let refresh: ((CGDirectDisplayID) async throws -> CGImage)?
+            if preferences.freezeScreen == false, [.region, .regionTimer, .allInOne].contains(command) {
+                refresh = { id in
+                    let live = try await ScreenCapture.shareable()
+                    guard let display = live.displays.first(where: { $0.displayID == id }) else {
+                        throw WinShotError.message("The selected display is no longer available.")
+                    }
+                    let filter = ScreenCapture.filter(display, content: live, hideIcons: hideIcons)
+                    return try await ScreenCapture.snapshot(filter, showsCursor: showsCursor)
+                }
+            } else { refresh = nil }
             let selection = await overlay.pick(displays, color: command == .color, windows: targets,
-                                               allInOne: command == .allInOne, preferences: settings.selector ?? .standard,
+                                               allInOne: command == .allInOne, preferences: preferences,
                                                previousRegion: isRecording ? settings.previousRecordingRegion : settings.previousRegion,
                                                restoreRegion: isRecording && settings.rememberRecordingSelection == true,
-                                               command: command)
+                                               command: command, refresh: refresh)
             displays.removeAll()
             try Task.checkCancellation()
             switch selection {
@@ -521,7 +539,8 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     func screenshot(_ filter: SCContentFilter, rect: CGRect? = nil, cursor: Bool? = nil) async throws -> CGImage {
         let cursor = cursor ?? (settings.screenshotCursor == true)
-        return try await ScreenCapture.snapshot(filter, rect: rect, showsCursor: cursor)
+        return try await ScreenCapture.snapshot(filter, rect: rect, showsCursor: cursor,
+                                                trimWindowShadow: settings.trimWindowShadow != false)
     }
 
     func countdown(_ seconds: Int) async throws {
@@ -711,12 +730,15 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard recorder != nil else { return .terminateNow }
         guard !quitPending, !stoppingRecord else { return .terminateCancel }
+        guard recorder != nil || commandTask != nil else { return .terminateNow }
         quitPending = true
+        nextCommand = nil
+        commandTask?.cancel()
         Task {
             do {
-                try await endRecord(discard: false, gif: false)
+                await commandTask?.value
+                try await endRecord(discard: false, gif: recordingGIF)
                 sender.reply(toApplicationShouldTerminate: true)
             } catch {
                 report(error)
@@ -725,6 +747,16 @@ final class WinShotApp: NSObject, FeatureDelegate {
             }
         }
         return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        quickAccess?.shutDown()
+        pins?.closeAll()
+        dismissNotice?.cancel()
+        notice?.dismissSurface()
+        colorPicker?.close()
+        for controller in windows { controller.close() }
+        lastCapture = nil
     }
 
     func deliverScreenshot(_ image: CGImage, scale: CGFloat, actions: Set<AfterCapture>,
@@ -752,7 +784,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
                                            retentionDays: settings.historyRetentionDays) { try png.write(to: $0, options: .atomic) }
                 } catch { report(error) }
             }
-            if actions.contains(.copy) { Images.copyPNG(png, to: pasteboard) }
+            if actions.contains(.copy) { copyPNG(png) }
             if savePNG { savedURL = try saveImageData(png, kind: kind, foreground: foreground) }
         } catch { report(error) }
         if actions.contains(.save), !savePNG { savedURL = save(image, kind: kind, foreground: foreground) }
@@ -778,7 +810,11 @@ final class WinShotApp: NSObject, FeatureDelegate {
 
     private func saveQuickAccessAs(_ image: CGImage) -> URL? {
         NSApp.activate()
-        do { return try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename()) }
+        do {
+            let saved = try CaptureFileActions.saveAs(image, folder: settings.saveFolder, named: settings.captureFilename())
+            if saved != nil { notify("Capture Saved", style: settings.notifySave ?? .off) }
+            return saved
+        }
         catch { report(error); return nil }
     }
 
@@ -816,7 +852,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
     }
 
     @inline(never) private func copy(_ image: CGImage) {
-        do { try Images.copyPNG(Images.png(image), to: pasteboard) } catch { report(error) }
+        do { try copyPNG(Images.png(image)) } catch { report(error) }
+    }
+
+    private func copyPNG(_ data: Data) {
+        Images.copyPNG(data, to: pasteboard)
+        notify("Capture Copied", style: settings.notifyCopy ?? .off)
     }
 
     @discardableResult
@@ -850,6 +891,7 @@ final class WinShotApp: NSObject, FeatureDelegate {
             settings.filenameCounter = counter
             persist()
         }
+        notify("Capture Saved", style: settings.notifySave ?? .off)
         return saved
     }
 
@@ -898,7 +940,12 @@ final class WinShotApp: NSObject, FeatureDelegate {
         let text = result.copyView()
         guard !text.string.isEmpty else { throw WinShotError.message("No text or QR code was found.") }
         putString(text.string)
-        guard settings.showCopiedText ?? true else { return }
+        let showText = settings.showCopiedText != false
+        let style = settings.notifyOCR ?? (showText ? .inApp : .off)
+        guard style == .inApp, showText else {
+            notify("Text Copied", style: style)
+            return
+        }
         let scroll = NSScrollView(frame: text.frame)
         scroll.hasVerticalScroller = true
         scroll.documentView = text
@@ -909,6 +956,56 @@ final class WinShotApp: NSObject, FeatureDelegate {
         window.contentView = scroll
         window.center()
         show(NSWindowController(window: window))
+    }
+
+    private func notify(_ title: String, style: CaptureNotificationStyle) {
+        switch style {
+        case .off: break
+        case .system:
+            if let systemNotification { systemNotification(title); return }
+            guard Bundle.main.bundleIdentifier == "com.kalvoe.winshotx" else { return }
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+            Task {
+                guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+                let content = UNMutableNotificationContent()
+                content.title = title
+                try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            }
+        case .inApp:
+            dismissNotice?.cancel()
+            notice?.dismissSurface()
+            let label = NSTextField(labelWithString: title)
+            label.alignment = .center
+            label.font = .systemFont(ofSize: 13, weight: .semibold)
+            label.textColor = .white
+            let size = CGSize(width: 180, height: 42)
+            let panel = RecordingPanel.floating(size: size, canActivate: false)
+            panel.title = title
+            panel.ignoresMouseEvents = true
+            let root = ShippedChrome.surface(ShippedChrome.chrome, radius: 16)
+            root.frame = CGRect(origin: .zero, size: size)
+            label.frame = root.bounds.insetBy(dx: 8, dy: 11)
+            root.addSubview(label)
+            panel.installSurface(root)
+            if let screen = NSScreen.main {
+                let frame = screen.visibleFrame
+                panel.setFrameOrigin(CGPoint(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 22))
+            }
+            notice = panel
+            panel.orderFrontRegardless()
+            dismissNotice = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) }
+                catch { return }
+                self?.notice?.dismissSurface()
+                self?.notice = nil
+            }
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        [.banner, .list]
     }
 
     func offerColor(_ color: ScreenColor) {

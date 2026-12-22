@@ -57,6 +57,10 @@ struct Settings: Codable {
     var showRecordingControls: Bool?
     var showRecordingTimer: Bool?
     var measureTolerance: Int?
+    var trimWindowShadow: Bool?
+    var notifyOCR: CaptureNotificationStyle?
+    var notifyCopy: CaptureNotificationStyle?
+    var notifySave: CaptureNotificationStyle?
 
     // Keep the persisted names in one table instead of generating an enum
     // string switch for every field in the release binary.
@@ -69,7 +73,7 @@ struct Settings: Codable {
         case pinRoundedCorners, pinShadow, pinBorder, ocrJoinLines, ocrDetectLinks, showCopiedText
         case historyRetentionDays, imageExportFormat, selector, ocrLanguage, smoothPencil, expandForAddedCapture
         case gifFPS, gifWidth, gifPaletteSize, optimizeGIFs, recordingCountdown, showRecordingControls
-        case showRecordingTimer, measureTolerance
+        case showRecordingTimer, measureTolerance, trimWindowShadow, notifyOCR, notifyCopy, notifySave
 
         static let names = [
             "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
@@ -80,7 +84,7 @@ struct Settings: Codable {
             "pinRoundedCorners", "pinShadow", "pinBorder", "ocrJoinLines", "ocrDetectLinks", "showCopiedText",
             "historyRetentionDays", "imageExportFormat", "selector", "ocrLanguage", "smoothPencil", "expandForAddedCapture",
             "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
-            "showRecordingTimer", "measureTolerance",
+            "showRecordingTimer", "measureTolerance", "trimWindowShadow", "notifyOCR", "notifyCopy", "notifySave",
         ]
 
         var stringValue: String { Self.names[rawValue] }
@@ -122,6 +126,10 @@ struct Settings: Codable {
         return stem + "." + (imageExportFormat ?? .png).rawValue
     }
 
+}
+
+enum CaptureNotificationStyle: String, CaseIterable, Codable {
+    case inApp = "In-app", system = "System", off = "Off"
 }
 
 struct CaptureForeground {
@@ -167,6 +175,7 @@ struct SelectorPreferences: Codable {
     var showMagnifier: Bool?
     var adjustSelection: Bool?
     var rememberAllInOne: Bool?
+    var freezeScreen: Bool?
 
     static let standard = Self()
 }

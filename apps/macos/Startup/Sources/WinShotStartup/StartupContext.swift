@@ -30,6 +30,17 @@ public final class StartupContext {
 
     public init(enabled: Bool) { self.enabled = enabled }
 
+    public func claimFirstRun(in directory: URL = StartupContext.settingsDirectory) -> Bool {
+        guard enabled, !FileManager.default.fileExists(atPath: directory.appendingPathComponent("settings.json").path) else {
+            return false
+        }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data().write(to: directory.appendingPathComponent("welcome-shown"), options: .withoutOverwriting)
+            return true
+        } catch { return false }
+    }
+
     public func startHotkeys(settingsDirectory: URL = StartupContext.settingsDirectory, _ action: @escaping (Command) -> Void) {
         guard enabled else { return }
         let url = settingsDirectory.appendingPathComponent("settings.json")
@@ -43,6 +54,11 @@ public final class StartupContext {
     public func install(_ shortcuts: [Command: Shortcut]) -> [Command] {
         conflicts = hotkeys?.install(shortcuts) ?? []
         return conflicts
+    }
+
+    public func stopHotkeys() {
+        hotkeys = nil
+        conflicts = []
     }
 }
 

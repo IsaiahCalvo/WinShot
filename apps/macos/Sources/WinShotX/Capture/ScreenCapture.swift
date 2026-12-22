@@ -73,7 +73,8 @@ enum ScreenCapture {
         private let filter: SCContentFilter
         private let configuration: SCStreamConfiguration
 
-        init(_ filter: SCContentFilter, rect: CGRect? = nil, colorSpace: CFString? = nil, showsCursor: Bool = false) {
+        init(_ filter: SCContentFilter, rect: CGRect? = nil, colorSpace: CFString? = nil, showsCursor: Bool = false,
+             trimWindowShadow: Bool = true) {
             self.filter = filter
             let config = SCStreamConfiguration()
             let scale = CGFloat(filter.pointPixelScale)
@@ -82,7 +83,7 @@ enum ScreenCapture {
             config.height = max(1, Int((size.height * scale).rounded()))
             if let rect { config.sourceRect = rect }
             config.showsCursor = showsCursor
-            config.ignoreShadowsSingleWindow = true
+            config.ignoreShadowsSingleWindow = trimWindowShadow
             config.captureResolution = .best
             if let colorSpace { config.colorSpaceName = colorSpace }
             configuration = config
@@ -117,8 +118,9 @@ enum ScreenCapture {
         }
     }
 
-    static func snapshot(_ filter: SCContentFilter, rect: CGRect? = nil, showsCursor: Bool = false) async throws -> CGImage {
-        try await PreparedSnapshot(filter, rect: rect, showsCursor: showsCursor).image()
+    static func snapshot(_ filter: SCContentFilter, rect: CGRect? = nil, showsCursor: Bool = false,
+                         trimWindowShadow: Bool = true) async throws -> CGImage {
+        try await PreparedSnapshot(filter, rect: rect, showsCursor: showsCursor, trimWindowShadow: trimWindowShadow).image()
     }
 
     static func directSnapshot(displayID: CGDirectDisplayID, pixels: CGRect? = nil) async -> CGImage? {

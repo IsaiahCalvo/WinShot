@@ -309,6 +309,323 @@ final class ContractParityTests: XCTestCase {
 
 extension ContractParityTests {
     @MainActor
+    func testQuickAccessReopenedDisplayPreferencePositionsCaptureCards() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let screens = NSScreen.screens
+        try XCTSkipUnless(screens.count >= 2, "Two screens are needed for fixed and active placement.")
+        var active = screens[0].visibleFrame
+        let fixed = screens[0].visibleFrame
+        let quick = QuickAccess(displayFrames: { (fixed, active) })
+        defer { quick.dismiss() }
+        for follows in [false, true] {
+            try roundTripToggle("Follow the pointer display", enabled: follows, tab: "Quick Access", store: store)
+            let loaded = try XCTUnwrap(store.load("settings.json", fallback: Settings()).quickAccess)
+            for screen in screens.prefix(2) {
+                active = screen.visibleFrame
+                quick.show(try solid(), preferences: loaded, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+                let panel = try XCTUnwrap(quick.panel)
+                XCTAssertTrue((follows ? active : fixed).contains(panel.frame))
+                quick.dismiss(panel)
+            }
+        }
+    }
+
+    @MainActor
+    func testQuickAccessShutdownRemovesHandoffTempAndPreservesSavedCapture() throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let image = try solid()
+        let saved = folder.appendingPathComponent("Keep.png")
+        let pixels = try Images.png(image)
+        try pixels.write(to: saved)
+        var temporary: URL?
+        let quick = QuickAccess(files: .init(reveal: { temporary = $0 }, report: { XCTFail($0.localizedDescription) }))
+        defer { quick.shutDown() }
+        quick.show(image, preferences: .standard, present: true, restoreImage: nil,
+                   copy: { _ in }, save: { _ in }, edit: { _ in }, pin: { _ in }, text: { _ in }, fileURL: saved)
+        quick.show(image, present: true, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        let panel = try XCTUnwrap(quick.panel)
+        let menu = try XCTUnwrap(panel.contentView?.menu)
+        try invoke("Show in Finder", in: menu)
+        let temp = try XCTUnwrap(temporary)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temp.path))
+        quick.shutDown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temp.deletingLastPathComponent().path))
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.contentView)
+        XCTAssertFalse(quick.restore())
+        XCTAssertEqual(try Data(contentsOf: saved), pixels)
+        withExtendedLifetime(menu) {}
+    }
+
+    @MainActor
+    func testRememberedRecordingRegionFollowsSettingsInNewAppInstances() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_OWN_WINDOW"] == "1")
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var preferences = Settings()
+        preferences.keepHistory = false
+        preferences.recordingAfter = []
+        preferences.showRecordingControls = false
+        try store.write(preferences, as: "settings.json")
+        let first = CGRect(x: 110, y: 110, width: 200, height: 136)
+        let second = CGRect(x: 420, y: 380, width: 180, height: 120)
+        let third = CGRect(x: 240, y: 360, width: 104, height: 96)
+        let screen = try XCTUnwrap(NSScreen.main)
+        let recordingFolder = store.directory.appendingPathComponent("Recordings")
+        let scale = screen.backingScaleFactor
+        let dimensions = CGAffineTransform(scaleX: scale, y: scale)
+
+        func record(_ selected: CGRect, replay: Bool = false, expectEmpty: Bool = false) async throws {
+            let windows = NSApp.windows
+            defer { withExtendedLifetime(windows) {} }
+            let baseline = Set(windows.map(ObjectIdentifier.init))
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            let task = Task { try await app.capture(CommandRequest(.record)) }
+            defer { task.cancel() }
+            func waitForWindow(_ matches: (NSWindow) -> Bool) async throws -> NSWindow {
+                for _ in 0..<100 {
+                    if let window = newVisibleWindows(since: baseline).first(where: matches) { return window }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                throw WinShotError.message("Expected a recording window.")
+            }
+            let panel = try await waitForWindow { $0.contentView is SelectorView && $0.frame == screen.frame }
+            let selector = try XCTUnwrap(panel.contentView as? SelectorView)
+            func pointer(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: selector.convert(point, to: nil), modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            if replay || expectEmpty {
+                selector.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+                if expectEmpty { XCTAssertTrue(panel.isVisible, "Return with no restored region must leave the selector open") }
+            }
+            if !replay {
+                let end = CGPoint(x: selected.maxX, y: selected.maxY)
+                selector.mouseDown(with: try pointer(.leftMouseDown, selected.origin))
+                selector.mouseDragged(with: try pointer(.leftMouseDragged, end))
+                selector.mouseUp(with: try pointer(.leftMouseUp, end))
+            }
+            let choose = try await waitForWindow { $0 is RecordingPanel && $0.title == "Recording" }
+            try press("Record video", in: XCTUnwrap(choose.contentView))
+            try await task.value
+            try await Task.sleep(for: .milliseconds(300))
+            try await app.endRecord(discard: false, gif: false)
+            let files = try FileManager.default.contentsOfDirectory(at: recordingFolder, includingPropertiesForKeys: nil)
+            XCTAssertEqual(files.count, 1)
+            let file = try XCTUnwrap(files.first)
+            let track = try await AVURLAsset(url: file).loadTracks(withMediaType: .video).first
+            let size = try await XCTUnwrap(track).load(.naturalSize)
+            XCTAssertEqual(size, selected.applying(dimensions).size)
+            try FileManager.default.removeItem(at: file)
+        }
+
+        try roundTripToggle("Remember the last recording region", enabled: true, tab: "Recording", store: store)
+        try await record(first, expectEmpty: true)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).previousRecordingRegion?.pixels, first.applying(dimensions))
+        try await record(first, replay: true)
+        try await record(second)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).previousRecordingRegion?.pixels, second.applying(dimensions))
+        try await record(second, replay: true)
+        try roundTripToggle("Remember the last recording region", enabled: false, tab: "Recording", store: store)
+        try await record(third, expectEmpty: true)
+        XCTAssertEqual(store.load("settings.json", fallback: Settings()).previousRecordingRegion?.pixels, second.applying(dimensions))
+    }
+
+    @MainActor
+    func testCaptureNotificationStylesPersistAndRouteOnlyCompletedActions() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        var settings = Settings()
+        settings.saveFolder = store.directory.appendingPathComponent("Saved")
+        settings.keepHistory = false
+        try store.write(settings, as: "settings.json")
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        let image = try pattern(width: 160, height: 96)
+        let text = TextRecognition.fixture()
+        for (label, title, actions) in [
+            ("Text capture notification", "Text Copied", Set<AfterCapture>()),
+            ("Copy notification", "Capture Copied", [.copy]),
+            ("Save notification", "Capture Saved", [.save])
+        ] {
+            for style in CaptureNotificationStyle.allCases {
+                try roundTripPopup(label, choice: style.rawValue, tab: "General", store: store)
+                let original = NSApp.windows
+                let before = Set(original.map(ObjectIdentifier.init))
+                defer { withExtendedLifetime(original) {} }
+                var delivered: [String] = []
+                let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard,
+                                      systemNotification: { delivered.append($0) })
+                clipboard.clearContents()
+                if actions.isEmpty {
+                    try await app.copyRecognizedText(text)
+                    XCTAssertFalse(clipboard.string(forType: .string)?.isEmpty ?? true)
+                } else {
+                    app.deliver(image, actions: actions)
+                    if actions.contains(.copy) {
+                        try assertPixels(XCTUnwrap(Images.clipboard(from: clipboard)), image)
+                    } else {
+                        let files = try FileManager.default.contentsOfDirectory(at: settings.saveFolder, includingPropertiesForKeys: nil)
+                        XCTAssertFalse(files.isEmpty)
+                        for file in files {
+                            try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: file))), image)
+                            try FileManager.default.removeItem(at: file)
+                        }
+                    }
+                }
+                XCTAssertEqual(delivered, style == .system ? [title] : [])
+                let notices = newVisibleWindows(since: before).filter { $0.title == title }
+                XCTAssertEqual(notices.count, style == .inApp ? 1 : 0)
+                app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+                XCTAssertFalse(notices.contains(where: \.isVisible))
+            }
+        }
+    }
+
+    @MainActor
+    func testFreezeScreenSettingKeepsOrRefreshesSelectorFixtureAfterReopen() async throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let screen = try XCTUnwrap(NSScreen.main)
+        let original = try solid(52, width: 100, height: 80)
+        let moved = try bitmap(width: 100, height: 80) { x, y in
+            x > 33 && x < 67 && y > 25 && y < 55 ? [75, 31, 200, 255] : [52, 52, 52, 255]
+        }
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: original)
+        for freeze in [false, true] {
+            try roundTripToggle("Freeze the screen while selecting a region", enabled: freeze, tab: "Screenshots", store: store)
+            let prefs = try XCTUnwrap(store.load("settings.json", fallback: Settings()).selector)
+            let region = CaptureRegion(displayID: display.id, pixels: CGRect(x: 40, y: 30, width: 20, height: 20))
+            let existing = NSApp.windows
+            defer { withExtendedLifetime(existing) {} }
+            let before = Set(existing.map(ObjectIdentifier.init))
+            var refreshes = 0
+            let overlay = FrozenOverlay()
+            let selection = Task {
+                await overlay.pick([display], preferences: prefs, previousRegion: region, restoreRegion: true) { id in
+                    XCTAssertEqual(id, display.id)
+                    refreshes += 1
+                    return moved
+                }
+            }
+            defer { selection.cancel() }
+            for _ in 0..<30 where !newVisibleWindows(since: before).contains(where: { $0.contentView is SelectorView }) {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            let panel = try XCTUnwrap(newVisibleWindows(since: before).first { $0.contentView is SelectorView })
+            let view = try XCTUnwrap(panel.contentView as? SelectorView)
+            try await Task.sleep(for: .milliseconds(250))
+            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+            guard case .region(let selected, let pixels, _) = await selection.value else { return XCTFail("Region was not selected") }
+            XCTAssertEqual(selected, region)
+            XCTAssertEqual(hex(pixels, 8, 8), freeze ? "#343434" : "#C81F4B")
+            XCTAssertEqual(refreshes == 0, freeze)
+            let completed = refreshes
+            try await Task.sleep(for: .milliseconds(110))
+            XCTAssertEqual(refreshes, completed)
+        }
+    }
+
+    @MainActor
+    func testFirstRunMarkerIsPerProfileAndAboutIncludesNotices() throws {
+        _ = NSApplication.shared
+        let firstRun = try scratch()
+        XCTAssertFalse(StartupContext(enabled: false).claimFirstRun(in: firstRun))
+        XCTAssertTrue(StartupContext(enabled: true).claimFirstRun(in: firstRun))
+        XCTAssertFalse(StartupContext(enabled: true).claimFirstRun(in: firstRun))
+        let existing = LocalStore(directory: try scratch())
+        try existing.write(Settings(), as: "settings.json")
+        XCTAssertFalse(StartupContext(enabled: true).claimFirstRun(in: existing.directory))
+        let panel = settingsPanel(existing)
+        let root = try XCTUnwrap(panel.window?.contentView)
+        try press("About", in: root)
+        let labels = views(root, NSTextField.self).map(\.stringValue)
+        XCTAssertTrue(labels.contains("WinShot X"))
+        XCTAssertTrue(labels.contains("Kal Voe"))
+        XCTAssertTrue(labels.contains { $0.hasPrefix("Version ") })
+        XCTAssertTrue(labels.contains("Third-party notices"))
+    }
+
+    @MainActor
+    func testHistoryNativeFileMenusRouteTheSelectedCapture() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let image = try solid(181, width: 100, height: 60)
+        try store.addToHistory("png", limit: 10) { try Images.png(image).write(to: $0) }
+        try store.addToHistory("png", limit: 10) { try Images.png(solid(56)).write(to: $0) }
+        let items = store.load("history.json", fallback: [HistoryItem]())
+        let file = store.url(for: try XCTUnwrap(items.last))
+        let app = try XCTUnwrap(NSWorkspace.shared.urlsForApplications(toOpen: file).first)
+        var opened: [URL] = [], chosen: [URL] = [], revealed: [URL] = [], shared: [URL] = []
+        let files = CaptureFileActions.OpenActions(openDefault: { opened.append($0) },
+            openWith: { url, application in chosen += [url, application] },
+            reveal: { revealed.append($0) }, report: { XCTFail($0.localizedDescription) })
+        var printed: NSPrintOperation?
+        let history = HistoryWindow(store: store, files: files, printCapture: {
+            printed = CaptureFileActions.printOperation($0, info: .shared)
+        }, shareFiles: { urls, _ in shared = urls }, open: { _ in XCTFail("Used internal editor") })
+        history.showWindow(nil)
+        defer { history.close() }
+        let root = try XCTUnwrap(history.window?.contentView)
+        root.layoutSubtreeIfNeeded()
+        let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
+        let card = try XCTUnwrap(grid.item(at: IndexPath(item: 1, section: 0)))
+        let menu = try XCTUnwrap(card.view.menu)
+        try invoke("Open", in: menu)
+        try invoke(FileManager.default.displayName(atPath: app.path), in: menu.item(withTitle: "Open With")?.submenu)
+        try invoke("Reveal in Finder", in: menu)
+        try invoke("Share…", in: menu)
+        try invoke("Print…", in: menu)
+        XCTAssertEqual(opened, [file])
+        XCTAssertEqual(chosen, [file, app])
+        XCTAssertEqual(revealed, [file])
+        XCTAssertEqual(shared, [file])
+        let printView = try XCTUnwrap(printed?.view as? NSImageView)
+        let printImage = try XCTUnwrap(printView.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        try assertPixels(printImage, image)
+    }
+
+    @MainActor
+    func testVideoOutputMenuUsesPlayableExportAndReportsMissingFile() async throws {
+        _ = NSApplication.shared
+        let folder = try scratch()
+        let source = try await makeVideo(folder.appendingPathComponent("Source.mp4"))
+        let output = folder.appendingPathComponent("Export.mp4")
+        let editor = MediaEditor(url: source.url, gif: false, chooseDestination: { _ in output }) { XCTFail($0.localizedDescription) }
+        defer { editor.close() }
+        editor.showWindow(nil)
+        let root = try XCTUnwrap(editor.window?.contentView)
+        let timeline = try XCTUnwrap(views(root, MediaTimeline.self).first)
+        for _ in 0..<100 where timeline.duration == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        var opened: [URL] = [], revealed: [URL] = [], missing: [CocoaError.Code] = []
+        let files = CaptureFileActions.OpenActions(openDefault: { opened.append($0) }, reveal: { revealed.append($0) },
+            report: { if let error = $0 as? CocoaError { missing.append(error.code) } })
+        XCTAssertNil(editor.outputActions(using: files))
+        try press("Trim & convert", in: root)
+        let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
+        for _ in 0..<200 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(20)) }
+        let playable = try await AVURLAsset(url: output).load(.isPlayable)
+        XCTAssertTrue(playable)
+        let menu = try XCTUnwrap(editor.outputActions(using: files))
+        try invoke("Open", in: menu)
+        try invoke("Reveal in Finder", in: menu)
+        XCTAssertEqual(opened, [output])
+        XCTAssertEqual(revealed, [output])
+        try FileManager.default.removeItem(at: output)
+        try invoke("Open", in: menu)
+        try invoke("Reveal in Finder", in: menu)
+        XCTAssertEqual(missing, [.fileNoSuchFile, .fileNoSuchFile])
+        XCTAssertEqual(opened, [output])
+        XCTAssertEqual(revealed, [output])
+    }
+
+    @MainActor
     private func canvas(_ project: Project) -> EditorCanvas {
         _ = NSApplication.shared
         let view = EditorCanvas(project: project)
@@ -4480,6 +4797,44 @@ extension ContractParityTests {
 }
 
 extension ContractParityTests {
+    @MainActor
+    func testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_OWN_WINDOW"] == "1")
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        let screen = try XCTUnwrap(NSScreen.main)
+        let window = NSWindow(contentRect: CGRect(x: screen.frame.midX - 100, y: screen.frame.midY - 80, width: 200, height: 160),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "WinShot Round 14 shadow fixture"
+        window.backgroundColor = .white
+        window.hasShadow = true
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(for: .milliseconds(200))
+        let content = try await ScreenCapture.shareable()
+        let own = try XCTUnwrap(content.windows.first { $0.windowID == CGWindowID(window.windowNumber) })
+        let filter = SCContentFilter(desktopIndependentWindow: own)
+        var images: [CGImage] = []
+        for trim in [true, false] {
+            try roundTripToggle("Trim window shadow", enabled: trim, tab: "Screenshots", store: store)
+            let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
+            images.append(try await app.screenshot(filter))
+        }
+        func alpha(_ image: CGImage, x: Int, y: Int) throws -> CGFloat {
+            try XCTUnwrap(NSBitmapImageRep(cgImage: image).colorAt(x: x, y: y)).alphaComponent
+        }
+        let trimmed = images[0], shadowed = images[1]
+        XCTAssertEqual(try alpha(trimmed, x: trimmed.width / 2, y: trimmed.height / 2), 1)
+        XCTAssertEqual(try alpha(shadowed, x: shadowed.width / 2, y: shadowed.height / 2), 1)
+        XCTAssertLessThan(try alpha(trimmed, x: 0, y: 0), 0.1, "The trim preserves rounded transparent corners")
+        let cornerRow = shadowed.height - 15
+        let edge = try (0..<(shadowed.width / 2)).map { try alpha(shadowed, x: $0, y: cornerRow) }
+        XCTAssertLessThan(try XCTUnwrap(edge.first), 0.06, "The outside corner stays transparent")
+        XCTAssertGreaterThan(edge.count(where: { (0.03..<0.65).contains($0) }), 24, "Shadow fades in around the window")
+        XCTAssertEqual(try alpha(trimmed, x: trimmed.width / 2, y: trimmed.height - 15), 1, "The trimmed edge stays opaque")
+    }
+
     @MainActor
     func testWindowWallpaperAndPaddingPersistAndRenderAtRetinaScale() throws {
         _ = NSApplication.shared
