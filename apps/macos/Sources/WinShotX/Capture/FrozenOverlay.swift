@@ -24,11 +24,34 @@ extension FrozenDisplay {
 
 enum Selection {
     case region(CaptureRegion, CGImage, Command?)
+    case regions([RegionPick])
     case area(CaptureRegion, Command)
     case action(Command)
     case color(ScreenColor)
+    case colorPoint(CGDirectDisplayID, x: Int, y: Int)
     case window(CGWindowID)
     case cancelled
+}
+
+struct RegionPick {
+    let region: CaptureRegion
+    let image: CGImage
+}
+
+@MainActor
+final class RegionPicks {
+    private(set) var items: [RegionPick] = []
+    var changed: (() -> Void)?
+
+    func toggle(_ pick: RegionPick) {
+        if let index = items.firstIndex(where: { $0.region == pick.region }) { items.remove(at: index) }
+        else { items.append(pick) }
+        changed?()
+    }
+
+    func removeLast() {
+        if !items.isEmpty { items.removeLast(); changed?() }
+    }
 }
 
 private final class OverlayPanel: NSPanel {
@@ -44,6 +67,7 @@ final class FrozenOverlay {
               command: Command = .region, refresh: ((CGDirectDisplayID) async throws -> CGImage)? = nil) async -> Selection {
         var updates: [Task<Void, Never>] = []
         defer { updates.forEach { $0.cancel() } }
+        let picks = RegionPicks()
         return await session.run {
             let panels = displays.map { display in
                 let panel = OverlayPanel(contentRect: display.screen.frame, styleMask: .borderless,
@@ -54,31 +78,35 @@ final class FrozenOverlay {
                 panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .canJoinAllApplications]
                 panel.acceptsMouseMovedEvents = true
                 panel.isReleasedWhenClosed = false
+                let liveColor = color && refresh != nil
+                if liveColor {
+                    panel.isOpaque = false
+                    panel.backgroundColor = .clear
+                }
                 let view = SelectorView(frame: NSRect(origin: .zero, size: display.screen.frame.size),
                                         display: display, color: color, measure: measure,
                                         windows: windows, windowOnly: windowOnly, allInOne: allInOne,
                                         preferences: preferences, previousRegion: previousRegion, restoreRegion: restoreRegion,
-                                        command: command) { [weak session] in session?.finish($0) }
+                                        command: command, liveColor: liveColor, picks: picks) { [weak session] in session?.finish($0) }
                 panel.contentView = view
                 panel.orderFrontRegardless()
-                if preferences.freezeScreen == false, let refresh {
+                if (liveColor || preferences.freezeScreen == false), let refresh {
                     updates.append(Task { [weak view, id = display.id] in
-                        do {
-                            while !Task.isCancelled {
-                                try await Task.sleep(for: .milliseconds(80))
-                                let image = try await refresh(id)
-                                try Task.checkCancellation()
-                                guard let view else { return }
-                                view.replaceFrame(image)
-                            }
-                        } catch {
-                            // The last complete frame still allows selection
-                            // if a refresh fails or the display goes offline.
+                        while !Task.isCancelled {
+                            do { try await Task.sleep(for: .milliseconds(liveColor ? 120 : 80)) }
+                            catch { return }
+                            guard let view else { return }
+                            if liveColor && !display.screen.frame.contains(NSEvent.mouseLocation) { continue }
+                            guard let image = try? await refresh(id), !Task.isCancelled else { continue }
+                            view.replaceFrame(image)
                         }
                     })
                 }
                 return panel
             }
+            let views = NSHashTable<SelectorView>.weakObjects()
+            panels.compactMap { $0.contentView as? SelectorView }.forEach { views.add($0) }
+            picks.changed = { views.allObjects.forEach { $0.needsDisplay = true } }
             let target = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
             target?.makeKeyAndOrderFront(nil)
             if let view = target?.contentView { target?.makeFirstResponder(view) }
@@ -99,13 +127,17 @@ final class SelectorView: NSView {
     let windows: [CaptureWindow]
     let windowOnly: Bool
     private var hovered: CaptureWindow?
+    private var hoveredElement: CGRect?
     private let preferences: SelectorPreferences
     private var modifiers: NSEvent.ModifierFlags = []
     private let allInOne: Bool
     private let command: Command
+    private let liveColor: Bool
+    private let picks: RegionPicks?
     private var mode: Command = .region
     private var dockButtons: [ChromeButton] = []
     private var sizeFields: [NSTextField] = []
+    private var dockSurfaces: [NSView] = []
     private var aspect: Double?
     private struct Handle {
         let point: CGPoint
@@ -143,7 +175,8 @@ final class SelectorView: NSView {
     init(frame: CGRect, display: FrozenDisplay, color: Bool, measure: Bool,
          windows: [CaptureWindow], windowOnly: Bool, allInOne: Bool = false,
          preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, restoreRegion: Bool = false,
-         command: Command = .region, finish: @escaping (Selection) -> Void) {
+         command: Command = .region, liveColor: Bool = false, picks: RegionPicks? = nil,
+         finish: @escaping (Selection) -> Void) {
         displayID = display.id
         displayFrame = display.screen.frame
         imageSize = display.size
@@ -155,6 +188,8 @@ final class SelectorView: NSView {
         self.finish = finish
         self.allInOne = allInOne
         self.command = command
+        self.liveColor = liveColor
+        self.picks = picks
         self.preferences = preferences
         super.init(frame: frame)
         wantsLayer = true
@@ -208,6 +243,7 @@ final class SelectorView: NSView {
         dimensions.frame = CGRect(x: (bounds.width - 352) / 2, y: 94, width: 352, height: 64)
         dimensions.autoresizingMask = [.minXMargin, .maxXMargin]
         addSubview(dimensions)
+        dockSurfaces = [bar, dimensions]
         for (index, name) in ["Width", "Height"].enumerated() {
             let field = NSTextField(string: "0")
             field.frame = CGRect(x: 12 + CGFloat(index) * 78, y: 20, width: 62, height: 24)
@@ -290,12 +326,18 @@ final class SelectorView: NSView {
     }
 
     override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
-    override func mouseExited(with event: NSEvent) { cursor = nil; hovered = nil; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) {
+        cursor = nil
+        hovered = nil
+        hoveredElement = nil
+        needsDisplay = true
+    }
     override func mouseMoved(with event: NSEvent) { update(event) }
     override func mouseEntered(with event: NSEvent) { update(event) }
 
     override func flagsChanged(with event: NSEvent) {
         modifiers = event.modifierFlags
+        updateHover()
         needsDisplay = true
     }
 
@@ -311,14 +353,19 @@ final class SelectorView: NSView {
                 y: (NSScreen.screens.first?.frame.maxY ?? 0) - displayFrame.maxY)
     }
 
-    private func localRect(_ window: CaptureWindow) -> CGRect {
-        window.frame.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds)
+    private var hoverRect: CGRect? {
+        guard let frame = hoveredElement ?? hovered?.frame else { return nil }
+        return frame.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds)
     }
 
     private func updateHover() {
         guard let cursor, anchor == nil, selection == nil, !color, !measure else { return }
         let point = CGPoint(x: cursor.x + desktopOrigin.x, y: cursor.y + desktopOrigin.y)
         hovered = windows.first { $0.frame.contains(point) }
+        hoveredElement = nil
+        if !windowOnly, modifiers.contains(.option), AXIsProcessTrusted() {
+            hoveredElement = hovered?.elementFrame(at: point)
+        }
         needsDisplay = true
     }
 
@@ -375,7 +422,13 @@ final class SelectorView: NSView {
         mouseDragged(with: event)
         anchor = nil
         if selection?.isEmpty == true { selection = nil; updateHover() }
-        if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil
+        if let picks, !windowOnly, !color, !measure, (allInOne ? mode : command) == .region,
+           event.modifierFlags.contains(.shift), let bounds = selection ?? hoverRect,
+           let image, let crop = image.cropping(to: physicalRect(bounds)) {
+            picks.toggle(RegionPick(region: CaptureRegion(displayID: displayID, pixels: physicalRect(bounds)), image: crop))
+            selection = nil
+            refreshSize()
+        } else if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil
             && !event.modifierFlags.contains(.shift) { confirm() }
         resize = nil
         moving = nil
@@ -384,6 +437,7 @@ final class SelectorView: NSView {
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 53: finish(.cancelled)
+        case 51 where picks?.items.isEmpty == false: picks?.removeLast()
         case 48 where color:
             colorPreview = colorPreview.next(backward: event.modifierFlags.contains(.shift))
             needsDisplay = true
@@ -457,11 +511,16 @@ final class SelectorView: NSView {
         guard let image else { return }
         if color, let cursor {
             let (x, y) = pixel(at: cursor)
-            if let value = ScreenColor.sample(image, x: x, y: y) { finish(.color(value)) }
+            if liveColor { finish(.colorPoint(displayID, x: x, y: y)) }
+            else if let value = ScreenColor.sample(image, x: x, y: y) { finish(.color(value)) }
             return
         }
         if windowOnly, let hovered { finish(.window(hovered.id)); return }
-        guard let selection = selection ?? hovered.map(localRect), !selection.isEmpty else { return }
+        if let items = picks?.items, !items.isEmpty, (allInOne ? mode : command) == .region {
+            finish(.regions(items))
+            return
+        }
+        guard let selection = selection ?? hoverRect, !selection.isEmpty else { return }
         let rect = physicalRect(selection)
         guard !rect.isEmpty else { return }
         let region = CaptureRegion(displayID: displayID, pixels: rect)
@@ -496,19 +555,28 @@ final class SelectorView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
-        context.saveGState()
-        context.translateBy(x: 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: bounds)
-        context.restoreGState()
+        if !liveColor {
+            context.saveGState()
+            context.translateBy(x: 0, y: bounds.height)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: bounds)
+            context.restoreGState()
+        }
 
-        let outline = selection ?? hovered.map(localRect)
+        let outline = selection ?? hoverRect
+        let added = picks?.items.filter { $0.region.displayID == displayID }.map { viewRect($0.region.pixels) } ?? []
         if !color {
             let mask = NSBezierPath(rect: bounds)
             if let outline { mask.appendRect(outline) }
             mask.windingRule = .evenOdd
             NSColor.black.withAlphaComponent(115 / 255).setFill()
             mask.fill()
+        }
+        if let count = picks?.items.count, count > 0 {
+            NSColor.white.setStroke()
+            for region in added { NSBezierPath(rect: region.insetBy(dx: 1, dy: 1)).stroke() }
+            label("\(count) \(count == 1 ? "region" : "regions") · Shift to add · Return to capture",
+                  at: CGPoint(x: max(12, bounds.midX - 160), y: max(12, bounds.maxY - 60)))
         }
         if let selection = outline, !selection.isEmpty {
             NSColor.white.setStroke()
@@ -520,7 +588,9 @@ final class SelectorView: NSView {
                 NSBezierPath(roundedRect: CGRect(x: corner.x - 3, y: corner.y - 3, width: 6, height: 6),
                              xRadius: 1, yRadius: 1).fill()
             }
-            label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px", at: CGPoint(x: selection.minX, y: max(10, selection.minY - 27)))
+            label("\(Int(rect.minX)), \(Int(rect.minY))   \(Int(rect.width)) × \(Int(rect.height)) px",
+                  at: CGPoint(x: selection.minX, y: max(10, selection.minY - 34)),
+                  alternateY: selection.maxY + 8)
         }
         guard let cursor else { return }
         let mode = preferences.crosshair ?? .modifier
@@ -573,7 +643,9 @@ final class SelectorView: NSView {
         context.draw(detail, in: CGRect(x: (crop.minX - sample.minX) * 8, y: (sample.maxY - crop.maxY) * 8,
                                         width: crop.width * 8, height: crop.height * 8))
         context.restoreGState()
-        ShippedChrome.color(0x45FFFFFF).setStroke()
+        let value = ScreenColor.sample(image, x: x, y: y)
+        let brightness = value.map { (Int($0.red) + Int($0.green) + Int($0.blue)) / 3 } ?? 0
+        (brightness > 160 ? NSColor.black : NSColor.white).withAlphaComponent(0.27).setStroke()
         for cell in 1..<15 {
             let offset = CGFloat(cell) * 8
             NSBezierPath.strokeLine(from: CGPoint(x: lens.minX + offset, y: lens.minY),
@@ -587,13 +659,13 @@ final class SelectorView: NSView {
         frame.lineWidth = 2
         frame.stroke()
         context.restoreGState()
-        if let value = ScreenColor.sample(image, x: x, y: y) {
+        if let value {
             label("\(x), \(y)   \(value.hex)", at: CGPoint(x: lens.minX, y: lens.maxY + 5),
                   swatch: color ? value : nil)
         }
     }
 
-    private func label(_ text: String, at point: CGPoint, swatch: ScreenColor? = nil) {
+    private func label(_ text: String, at point: CGPoint, swatch: ScreenColor? = nil, alternateY: CGFloat? = nil) {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
                                                         .foregroundColor: NSColor.white]
         let size = (text as NSString).size(withAttributes: attributes)
@@ -601,9 +673,15 @@ final class SelectorView: NSView {
         let textInset: CGFloat = swatch == nil ? 16 : 34
         let width = size.width + textInset + 16
         let height = size.height + 16
-        let origin = CGPoint(x: min(point.x, max(0, bounds.width - width)),
-                             y: min(point.y, max(0, bounds.height - height)))
-        NSBezierPath(roundedRect: CGRect(origin: origin, size: CGSize(width: width, height: height)),
+        let limit = max(0, bounds.height - height)
+        var box = CGRect(x: min(point.x, max(0, bounds.width - width)), y: min(point.y, limit),
+                         width: width, height: height)
+        if let alternateY, dockSurfaces.contains(where: { $0.frame.intersects(box) }) {
+            box.origin.y = min(alternateY, limit)
+            guard !dockSurfaces.contains(where: { $0.frame.intersects(box) }) else { return }
+        }
+        let origin = box.origin
+        NSBezierPath(roundedRect: box,
                      xRadius: 6, yRadius: 6).fill()
         if let swatch {
             swatch.appKit.setFill()

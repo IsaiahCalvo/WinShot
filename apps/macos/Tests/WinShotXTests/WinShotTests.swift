@@ -8,7 +8,9 @@ final class WinShotTests: XCTestCase {
         let supported = ["capture-area", "capture-window", "capture-fullscreen", "capture-display", "capture-previous",
                          "capture-window-background", "all-in-one", "record", "record-display", "ocr", "measure",
                          "scrolling", "scroll-horizontal", "scroll-up", "history", "settings", "self-timer",
-                         "self-timer-region", "load-clipboard", "restore-last", "exit"]
+                         "self-timer-region", "load-clipboard", "restore-last", "exit", "color-picker", "record-gif",
+                         "open-image", "pin-last", "toggle-pins", "close-pins"]
+        XCTAssertEqual(Set(supported), Set(Command.allCases.map(\.rawValue)))
         for name in supported {
             let url = try XCTUnwrap(URL(string: "winshot://\(name)?source=shortcut#now"))
             XCTAssertEqual(CommandRequest(url: url)?.command.rawValue, name)

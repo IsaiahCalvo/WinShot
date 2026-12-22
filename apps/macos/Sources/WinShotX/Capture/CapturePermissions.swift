@@ -27,7 +27,7 @@ enum CapturePermissions {
         var purpose: String {
             switch self {
             case .screen: "Take screenshots and record the screen."
-            case .accessibility: "Send scroll events during auto-scroll capture."
+            case .accessibility: "Snap to UI elements with Option and send events during auto-scroll capture."
             case .camera: "Show your camera in recordings when enabled."
             case .microphone: "Record your microphone when enabled."
             }

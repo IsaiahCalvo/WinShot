@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import ScreenCaptureKit
 import WinShotCoreBridge
 
@@ -23,6 +24,33 @@ struct CaptureRegion: Codable, Equatable {
 struct CaptureWindow {
     let id: CGWindowID
     let frame: CGRect
+    var owner: pid_t? = nil
+
+    func elementFrame(at point: CGPoint) -> CGRect? {
+        guard let owner else { return nil }
+        let application = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(application, 0.05)
+        var found: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
+              let element = found else { return nil }
+        var actualOwner: pid_t = 0
+        guard AXUIElementGetPid(element, &actualOwner) == .success, actualOwner == owner else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.05)
+        func attribute(_ name: String) -> AXValue? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+                  let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+            return (value as! AXValue)
+        }
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard let location = attribute(kAXPositionAttribute), let dimensions = attribute(kAXSizeAttribute),
+              AXValueGetValue(location, .cgPoint, &position), AXValueGetValue(dimensions, .cgSize, &size),
+              position.x.isFinite, position.y.isFinite, size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else { return nil }
+        let child = CGRect(origin: position, size: size).intersection(frame)
+        return child.contains(point) ? child : nil
+    }
 }
 
 struct FrozenDisplay {
@@ -163,14 +191,18 @@ enum ScreenCapture {
 
     static func composite(_ displays: [FrozenDisplay]) throws -> CGImage {
         if displays.count == 1 { return displays[0].image }
-        let bounds = displays.map { $0.screen.frame }.reduce(CGRect.null) { $0.union($1) }
-        let scale = displays.map { CGFloat($0.image.width) / $0.screen.frame.width }.max() ?? 1
+        return try compositeTiles(displays.map { ($0.image, $0.screen.frame) }, scale: displays.map(\.pixelScale).max() ?? 1)
+    }
+
+    static func compositeTiles(_ tiles: [(CGImage, CGRect)], scale: CGFloat) throws -> CGImage {
+        let bounds = tiles.map(\.1).reduce(CGRect.null) { $0.union($1) }
+        guard !bounds.isEmpty else { throw WinShotError.message("There are no capture regions.") }
         let layout = DesktopLayout(bounds: bounds, scale: scale)
         guard let context = Images.context(Int(ceil(bounds.width * scale)), Int(ceil(bounds.height * scale))) else {
             throw WinShotError.message("The combined desktop is too large.")
         }
-        for display in displays {
-            context.draw(display.image, in: layout.pixelRect(for: display.screen.frame))
+        for (image, frame) in tiles {
+            context.draw(image, in: layout.pixelRect(for: frame))
         }
         guard let image = context.makeImage() else { throw WinShotError.message("Could not combine the displays.") }
         return image
@@ -220,7 +252,7 @@ enum ScreenCapture {
             guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, allowed.contains(id),
                   let values = info[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
-            return CaptureWindow(id: id, frame: frame)
+            return CaptureWindow(id: id, frame: frame, owner: (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value)
         }
     }
 

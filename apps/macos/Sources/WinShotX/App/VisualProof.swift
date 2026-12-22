@@ -66,8 +66,8 @@ enum VisualProof {
         let hud = WinShotApp.makeRecordingHUD(timer: NSTextField(labelWithString: "00:24"), togglePause: {},
                                               stop: {}, restart: {}, discard: {})
         let demo = scratch.appendingPathComponent("Preview.mp4")
-        let gif = MediaEditor(url: demo, gif: true, proofImage: source, report: { _ in })
-        let video = MediaEditor(url: demo, gif: false, proofImage: source, report: { _ in })
+        let gif = MediaEditor(url: demo, gif: true, proofImage: source, settingsStore: historyStore, report: { _ in })
+        let video = MediaEditor(url: demo, gif: false, proofImage: source, settingsStore: historyStore, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
                        ("Settings", settings.window), ("RecordingHUD", choice.panel), ("RecordingActive", hud), ("History", history.window),
                        ("GifEditor", gif.window), ("VideoTrimmer", video.window)]
@@ -171,17 +171,17 @@ enum VisualProof {
         try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)
         if let screen = NSScreen.main {
             let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
-            let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 840, height: 530), display: display,
+            let overlay = SelectorView(frame: CGRect(x: 0, y: 0, width: 840, height: 442), display: display,
                                        color: false, measure: false, windows: [], windowOnly: false, allInOne: true) { _ in }
             overlay.showProofSelection()
             try bitmap(overlay).write(to: folder.appendingPathComponent("AllInOne.png"), options: .atomic)
-            let picker = SelectorView(frame: CGRect(x: 0, y: 0, width: 420, height: 360), display: display,
+            let picker = SelectorView(frame: CGRect(x: 0, y: 0, width: 420, height: 221), display: display,
                                        color: true, measure: false, windows: [], windowOnly: false) { _ in }
             let host = NSWindow(contentRect: picker.frame, styleMask: .borderless, backing: .buffered, defer: true)
             host.isReleasedWhenClosed = false
             defer { host.close() }
             host.contentView = picker
-            if let motion = NSEvent.mouseEvent(with: .mouseMoved, location: picker.convert(CGPoint(x: 120, y: 100), to: nil),
+            if let motion = NSEvent.mouseEvent(with: .mouseMoved, location: picker.convert(CGPoint(x: 120, y: 61), to: nil),
                                                modifierFlags: [], timestamp: 0, windowNumber: host.windowNumber,
                                                context: nil, eventNumber: 0, clickCount: 0, pressure: 0),
                let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

@@ -1563,6 +1563,86 @@
       "eval_type": "live-os-harness",
       "evidence": "apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRememberedRecordingRegionFollowsSettingsInNewAppInstances (Round 14, Apple M4). Real recordings of two different regions, restored geometry and Settings reopen with restore disabled.",
       "status": "pass"
+    },
+    "CAP-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testMultiRegionSelectorRetainsDisjointPixelsAcrossDisplayPanes. Shift-added two disjoint rectangles on separate AppKit selector panes and confirmed with Return. Both physical bounds and every crop pixel matched. The composite retained both crops at their offsets."
+    },
+    "REC-005": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingGIFFinalizationProducesSizedTimedPaletteAndPreservesExistingOutput. Ran the production recording GIF finalizer on an encoded source. ImageIO decoded 40 frames at 80×48 and the GIF held 2 seconds of playback at 20 FPS with at most 64 colors in the sampled frame."
+    },
+    "REC-023": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testRecordingFinalizerProtectsExistingFilesAndRecoversOwnedTakes. Recovered a playable MP4 beside a colliding valid MP4. Verified byte equality for both, removal of the owned corrupt partial, preservation of live and unrelated files, and an empty second recovery."
+    },
+    "CFG-051": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testCaptureNotificationStylesPersistAndRouteOnlyCompletedActions. Reopened all three notification preferences and performed Vision OCR. Asserted text in the clipboard and the matching in-app, system-dispatch, or off route."
+    },
+    "CFG-052": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testCaptureNotificationStylesPersistAndRouteOnlyCompletedActions. Reopened all three notification preferences, copied pixels, and verified the clipboard and the matching in-app, system-dispatch, or off route."
+    },
+    "CFG-053": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testCaptureNotificationStylesPersistAndRouteOnlyCompletedActions. Reopened all three notification preferences, saved pixels, decoded the saved file, and verified the matching in-app, system-dispatch, or off route."
+    },
+    "CAP-025": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen. On an owned rounded AppKit window, ScreenCaptureKit captured the same frame bounds in both settings. The toggle removed the four desktop wedges while the center and straight edges stayed opaque. A synthetic pixel test also checked preservation of interior transparency."
+    },
+    "CFG-089": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testAudioMixIncludesBothInputsAndPersistedMonoDownmix. Reopened Recording settings in both states. AAC readback detected both stereo microphone tones in mono when enabled and isolated them by channel when disabled."
+    },
+    "OS-005": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. Cold Launch Services launch registered 11 fixture shortcuts and a status icon. The first project file reached the editor, and a second app open, the Settings URL and the History command-line URL reused the same PID."
+    },
+    "OS-015": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testDesktopIconCoverTogglesAndRestoresOwnedWindows. The real AppKit menu ordered and removed nonactivating, click-through wallpaper cover panels above the desktop-icon layer. Shutdown removed the panels and the Finder PID stayed the same."
+    },
+    "REC-008": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testAudioMixIncludesBothInputsAndPersistedMonoDownmix. The production recorder mixed 440 Hz system audio with separate 660 and 880 Hz microphone channels into one AAC track. AVAssetReader decoded the expected frequencies and channel layout in stereo and mono."
+    },
+    "REC-014": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testPauseKeepsTimerAndEncodedAudioVideoContinuous. The production timer stayed at one second through a seven-second pause. AVAssetReader verified 60 consecutive 30 FPS video frames and two seconds of contiguous AAC signal with no paused tone."
+    },
+    "REC-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testRecordingSelectorRestoresSavedAreaOnlyOnMatchingDisplay. Reopened settings restored exact saved pixels through the recording selector. A smaller matching display clipped the region, and an absent or nonintersecting display left the selector ready for a fresh selection."
+    },
+    "REC-019": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testEncodedRecordingDimensionsAndCadenceMatrix. Encoded and decoded 20 H.264 cases covering 30 and 60 FPS, both quality caps, landscape and portrait, 1× and 2× sources, explicit Retina downscale, and native no-upscale. Each case verified dimensions, codec, nominal rate and all eight presentation timestamps."
+    },
+    "REC-022": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testKilledRecordingRecoversOnRestartWithoutReplacingCompletedFile. An active child produced fragmented H.264 without finalizing the writer, then exited via SIGKILL. Startup recovery decoded the valid partial, removed an invalid partial, preserved a file at the original output path, and did nothing when repeated."
+    },
+    "SET-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. A packaged app opened Settings and History with no account using an isolated per-user Library profile. The test verified the stored preference, exact history PNG bytes and the error log path, mode 0600 and omission of fixture payloads."
     }
   },
   "verification": {
@@ -1961,5 +2041,304 @@
       "SET-002": "Individual Settings tests passed. Full catalog verification remains incomplete.",
       "SET-010": "Per-user settings and history are present, but the full settings, history and log storage contract was unverified."
     }
+  },
+  "round15_m4_conformance": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "a8a4691f06c7d9097a838d1244b4f9ec89fd6dbe",
+    "tested_commit": "89b41ce4efc5db2d1501d2769958f12934cf39af",
+    "old_pass_count": 269,
+    "required": 380,
+    "desktop_required_excluding_browser": 350,
+    "new_pass_count": 275,
+    "promoted": [
+      "CAP-018",
+      "REC-005",
+      "REC-023",
+      "CFG-051",
+      "CFG-052",
+      "CFG-053"
+    ],
+    "desktop_checks_still_open": {
+      "CAP-001": "Automated selector crop passed. Global HID selection over a patterned desktop and saved pixel readback were blocked.",
+      "CAP-002": "Owned window capture passed through ScreenCaptureKit. Overlapping foreign-window selection and exact bounds were blocked.",
+      "CAP-003": "Console full-desktop composition and secondary-display selection were blocked. No fresh multi-display live pixels were checked.",
+      "CAP-004": "Console full-desktop composition and secondary-display selection were blocked. No fresh multi-display live pixels were checked.",
+      "CAP-006": "Selector state and individual outputs have coverage. Console routing to screenshot, OCR, and recording and restoration as one flow were blocked.",
+      "CAP-007": "Wallpaper and padding renderer exercised with fixtures. The installed app wallpaper capture flow was blocked.",
+      "CAP-009": "Timer refresh uses current display geometry. A changing console fixture at the selected region and timer expiry were blocked.",
+      "CAP-010": "Window hover and Option AX child snapping are wired. Overlap target switching, actual foreign child bounds, and permission fallback were blocked.",
+      "CAP-011": "Window hover and Option AX child snapping are wired. Overlap target switching, actual foreign child bounds, and permission fallback were blocked.",
+      "CAP-012": "The injected frame-refresh and frozen-frame test passed. The live desktop change and exact selection readback were blocked.",
+      "CAP-019": "No live pointer hotspot and clipping comparison in the console session.",
+      "CAP-020": "The capture filter excludes Finder desktop icon windows. No paired success, failure, and cancellation checks against actual icons.",
+      "CFG-025": "The capture filter excludes Finder desktop icon windows. No paired success, failure, and cancellation checks against actual icons.",
+      "CAP-021": "AppKit selector input tests passed. Cross-app console focus and restoration were blocked.",
+      "CAP-025": "The rounded owned-window shadow fixture passed. Native ignore-shadows removes the window shadow. A corner-only trim that retains other shadow pixels was not established.",
+      "CAP-026": "Direct capture already uses a filtered fallback, and the region timer now rejects changed geometry. Sleep, hotplug and forced backend failure were not exercised.",
+      "SCR-008": "Target window checks, adaptive scrolling, and HUD status are wired. Nested-pane targeting, stop and cancellation, calibration at confirmed extent, manual recovery, and all post-capture routes need live console verification.",
+      "SCR-009": "Target window checks, adaptive scrolling, and HUD status are wired. Nested-pane targeting, stop and cancellation, calibration at confirmed extent, manual recovery, and all post-capture routes need live console verification.",
+      "SCR-010": "Target window checks, adaptive scrolling, and HUD status are wired. Nested-pane targeting, stop and cancellation, calibration at confirmed extent, manual recovery, and all post-capture routes need live console verification.",
+      "SCR-011": "Target window checks, adaptive scrolling, and HUD status are wired. Nested-pane targeting, stop and cancellation, calibration at confirmed extent, manual recovery, and all post-capture routes need live console verification.",
+      "SCR-014": "Target window checks, adaptive scrolling, and HUD status are wired. Nested-pane targeting, stop and cancellation, calibration at confirmed extent, manual recovery, and all post-capture routes need live console verification.",
+      "CLR-001": "The picker refreshes the hovered display and reacquires the clicked coordinate through a filter excluding WinShot. Live cross-display sampling and overlay exclusion were blocked.",
+      "OCR-009": "Blank and missing-language Vision cases returned distinct feedback and preserved the pasteboard. The OCR-specific live TCC-denied path was not exercised.",
+      "QAC-017": "Native drag uses a PNG file promise or a media file URL. Timeout pauses during drag and dismiss honors the setting and Option. A real receiving app drop and reopened setting were blocked.",
+      "CFG-080": "Native drag uses a PNG file promise or a media file URL. Timeout pauses during drag and dismiss honors the setting and Option. A real receiving app drop and reopened setting were blocked.",
+      "REC-002": "The display chooser is wired. Selected-display recording across a monitor change was not verified.",
+      "REC-006": "Recording has a persistent microphone chooser and default fallback. Actual alternate-device signals and on/off encoded audio were not verified.",
+      "CFG-019": "Recording has a persistent microphone chooser and default fallback. Actual alternate-device signals and on/off encoded audio were not verified.",
+      "CFG-036": "Recording has a persistent microphone chooser and default fallback. Actual alternate-device signals and on/off encoded audio were not verified.",
+      "REC-007": "ScreenCaptureKit system audio is wired. A known system tone and a disabled output comparison were not run.",
+      "CFG-026": "ScreenCaptureKit system audio is wired. A known system tone and a disabled output comparison were not run.",
+      "REC-008": "Microphone mono is selectable. Microphone and system audio are separate tracks, and an independently identifiable mixed output is unverified.",
+      "CFG-089": "Microphone mono is selectable. Microphone and system audio are separate tracks, and an independently identifiable mixed output is unverified.",
+      "REC-009": "Camera device selection, rounded PiP, corner, size and full screen are implemented. Encoded camera feed, geometric comparisons and alternate devices were not verified.",
+      "CFG-034": "Camera device selection, rounded PiP, corner, size and full screen are implemented. Encoded camera feed, geometric comparisons and alternate devices were not verified.",
+      "CFG-035": "Camera device selection, rounded PiP, corner, size and full screen are implemented. Encoded camera feed, geometric comparisons and alternate devices were not verified.",
+      "CFG-037": "Camera device selection, rounded PiP, corner, size and full screen are implemented. Encoded camera feed, geometric comparisons and alternate devices were not verified.",
+      "REC-010": "Cursor capture and hide while typing are wired. Encoded cursor behavior while typing and after Settings reopen was blocked.",
+      "CFG-031": "Cursor capture and hide while typing are wired. Encoded cursor behavior while typing and after Settings reopen was blocked.",
+      "CFG-033": "Cursor capture and hide while typing are wired. Encoded cursor behavior while typing and after Settings reopen was blocked.",
+      "REC-011": "ScreenCaptureKit click rings are configured. Paired encoded click-position checks were blocked.",
+      "CFG-027": "ScreenCaptureKit click rings are configured. Paired encoded click-position checks were blocked.",
+      "REC-012": "The recording overlay supports command-only filtering and six positions. Controlled keyboard input and encoded position and filtering comparisons were blocked.",
+      "CFG-028": "The recording overlay supports command-only filtering and six positions. Controlled keyboard input and encoded position and filtering comparisons were blocked.",
+      "CFG-029": "The recording overlay supports command-only filtering and six positions. Controlled keyboard input and encoded position and filtering comparisons were blocked.",
+      "CFG-030": "The recording overlay supports command-only filtering and six positions. Controlled keyboard input and encoded position and filtering comparisons were blocked.",
+      "REC-014": "Pause and resume are implemented. No combined timer, audio-track and timestamp continuity test was run.",
+      "REC-017": "Dimming panels follow the selected area and close on stop or display change. Live outside-area comparison and encoded-content verification were blocked. System Focus restoration is unresolved.",
+      "CFG-086": "Dimming panels follow the selected area and close on stop or display change. Live outside-area comparison and encoded-content verification were blocked. System Focus restoration is unresolved.",
+      "CFG-087": "No native, verified system Focus toggle and restoration on stop and failure.",
+      "REC-018": "Recording selection persistence is wired. Restoring it against changed or missing monitors was not verified.",
+      "REC-019": "Owned-window encoding produced H.264 with expected crop and cadence. The full matrix of FPS, quality, HiDPI and maximum resolution was not verified.",
+      "REC-020": "Hardware H.264 is preferred and camera fallback is wired. Camera-on, denied resources and recover-after-grant cases were not verified.",
+      "REC-021": "Hardware H.264 is preferred and camera fallback is wired. Camera-on, denied resources and recover-after-grant cases were not verified.",
+      "REC-022": "Collision-safe recovery and corrupt partial cleanup passed on prebuilt fixtures. No actual app force-termination and restart or continuation of a fragmented take was tested.",
+      "OS-001": "Menu and hotkey routes are implemented. Full console dispatch, conflict ownership and bind, restart, unbind checks were blocked.",
+      "OS-002": "Menu and hotkey routes are implemented. Full console dispatch, conflict ownership and bind, restart, unbind checks were blocked.",
+      "CFG-096": "Menu and hotkey routes are implemented. Full console dispatch, conflict ownership and bind, restart, unbind checks were blocked.",
+      "CFG-097": "Menu and hotkey routes are implemented. Full console dispatch, conflict ownership and bind, restart, unbind checks were blocked.",
+      "OS-003": "SMAppService is used by Settings. Actual registration across next login was not verified.",
+      "CFG-020": "SMAppService is used by Settings. Actual registration across next login was not verified.",
+      "OS-005": "The packaged application handled file and URL events in one process. Worker startup, pending command, rebind and teardown criteria were not all asserted.",
+      "OS-006": "The packaged application handled file and URL events in one process. Worker startup, pending command, rebind and teardown criteria were not all asserted.",
+      "OS-009": "Packaged file and settings URL reuse passed. Cold default-handler registration and the complete URL and CLI route matrix were not verified.",
+      "OS-012": "Packaged file and settings URL reuse passed. Cold default-handler registration and the complete URL and CLI route matrix were not verified.",
+      "OS-013": "Screen and accessibility preflight succeeded for the runner. Initial consent, denial, revocation and regrant were not exercised.",
+      "OS-015": "The menu controls screenshot icon filtering. A system-wide Finder desktop visibility toggle and state restoration are unresolved.",
+      "OS-016": "App routing for OCR, copy and save passed. Real system notification authorization, delivery, denial and recording notification behavior were not all verified.",
+      "OS-017": "The app played the selected native sound only when enabled. Audio exclusion was not checked in a recorded track.",
+      "OS-018": "Welcome and About are implemented. One-time onboarding and bundled product and notice checks were not run in a clean console profile.",
+      "OS-019": "The release check is wired. The complete released-channel update handoff was not verified.",
+      "OS-020": "Ad hoc staging and strict bundle verification passed. Managed install, signed upgrade and uninstall checks were not run.",
+      "OS-021": "The isolated packaged app exited. All listeners, overlays and recording temporaries on real console exit were not exercised.",
+      "SET-002": "The full Settings catalog needs an outside-Settings behavior and persistence check for each remaining control.",
+      "SET-010": "Isolated local capture and settings tests passed. The full per-user settings, history and log layout was not verified."
+    },
+    "verification": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "executed": 306,
+        "passed": 287,
+        "skipped": 19,
+        "failed": 0,
+        "compiler_warnings": 0,
+        "layout_warnings": 0
+      },
+      "swift_release": {
+        "executed": 306,
+        "passed": 287,
+        "skipped": 19,
+        "failed": 0,
+        "compiler_warnings": 0,
+        "layout_warnings": 0
+      },
+      "swift_owned_window": {
+        "executed": 3,
+        "passed": 3,
+        "skipped": 0,
+        "failed": 0,
+        "compiler_warnings": 0,
+        "layout_warnings": 0
+      },
+      "swift_packaged_launch": {
+        "executed": 1,
+        "passed": 1,
+        "skipped": 0,
+        "failed": 0,
+        "compiler_warnings": 0,
+        "layout_warnings": 0
+      },
+      "live_os_report": "evals/macos-computer-use/round15-m4.json",
+      "live_os": {
+        "PASS": 0,
+        "FAIL": 0,
+        "BLOCKED": 65
+      },
+      "live_os_blockers": [
+        "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+      ],
+      "visual_proofs": {
+        "directory": "/Users/isaiahcalvo/winshot-evals/m4-r15-proof",
+        "files": 35,
+        "scale": 2,
+        "source": "Native AppKit renders of owned synthetic fixtures."
+      }
+    }
+  },
+  "round15_m4_off_console_followup": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "6cdde134599ad5aab930c0f30f4a2623ba400e7a",
+    "tested_commit": "193f9d4d93d729cc8185a938513d319f353f4422",
+    "old_pass_count": 275,
+    "new_pass_count": 285,
+    "required": 380,
+    "promoted": [
+      "CAP-025",
+      "CFG-089",
+      "OS-005",
+      "OS-015",
+      "REC-008",
+      "REC-014",
+      "REC-018",
+      "REC-019",
+      "REC-022",
+      "SET-010"
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86
+      },
+      "swift_debug": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "swift_release": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "focused_debug": {
+        "executed": 9,
+        "passed": 9,
+        "skipped": 0,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "owned_window_shadow": {
+        "passed": 1
+      },
+      "owned_window_recording": {
+        "passed": 1
+      },
+      "packaged_app": {
+        "passed": 1
+      }
+    },
+    "bundle": {
+      "logical_bytes": 2755166,
+      "allocated_bytes": 2764800,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "protocol": "Two consecutive 60-second physical footprint and CPU samples with global hotkeys registered.",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 155.547375,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 68.768042,
+        "swift_entry_to_appkit_delegate_ms": 49.815333,
+        "status_item_menu_and_services_ms": 28.13275,
+        "hotkey_registration_ms": 0.802333,
+        "after_hotkey_registration_ms": 8.028917,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.010128333,
+          "cpu_percent_one_core": 0.0012545782202335154,
+          "footprint_peak_sample_mib": 10.969367980957031,
+          "footprint_end_mib": 10.172492980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.006798334,
+          "cpu_percent_one_core": 3.768572999700744e-05,
+          "footprint_peak_sample_mib": 10.188117980957031,
+          "footprint_end_mib": 10.172492980957031
+        }
+      ]
+    },
+    "rejected_idle_run": {
+      "reason": "A concurrent packaged test sent a project open event to the benchmark PID. The settled window included the editor.",
+      "measurements": [
+        {
+          "window": "initial",
+          "seconds": 60.003778583,
+          "cpu_percent_one_core": 0.001083683420204184,
+          "footprint_peak_sample_mib": 10.859992980957031,
+          "footprint_end_mib": 10.109992980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.0026935,
+          "cpu_percent_one_core": 0.004614332854907589,
+          "footprint_peak_sample_mib": 20.766334533691406,
+          "footprint_end_mib": 20.766334533691406
+        }
+      ]
+    },
+    "visual_proof": {
+      "scale": 2,
+      "images": 35,
+      "renderer_layout_warnings": 0,
+      "public_http_200_assets": 36,
+      "temporary_gallery": "https://scarlet-finch-4kka.here.now/",
+      "expires_at": "2026-12-23T02:49:29.714Z",
+      "changes": [
+        "Separated the video and GIF preview from the title bar.",
+        "Kept the selector coordinates clear of the capture toolbar.",
+        "Preserved capture proof proportions and improved the loupe grid over light pixels."
+      ]
+    },
+    "open_checks": {
+      "OS-006": "The cold fixture shortcuts registered. Physical hotkey dispatch and rebinding after changing settings need the active console.",
+      "OS-009": "Explicit Launch Services handlers for the packaged app passed. Default installed-channel registration on a clean host remains unverified.",
+      "OS-012": "All 27 documented routes parsed. The packaged app exercised the Settings URL, History from the CLI, self-timer and exit. Full packaged dispatch needs the active console and a synthetic clipboard and desktop.",
+      "OS-021": "The packaged app cancelled an active countdown on exit and preserved history. In-process temporary file cleanup has coverage. Packaged exit while a capture or recording is active remains unverified."
+    },
+    "limits": [
+      "The test runner used an inactive Aqua session on the M4.",
+      "Recording inputs were synthetic; encoding and readback used AVFoundation and VideoToolbox.",
+      "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
+      "The accepted matched capture observations are historical. This run measured package size and idle resources only."
+    ]
   }
 }

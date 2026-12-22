@@ -5389,5 +5389,249 @@
       "idle_end_no_regression_vs_accepted": true,
       "replaced_accepted_observations": false
     }
+  },
+  "round_15_verification": {
+    "base_commit": "a8a4691f06c7d9097a838d1244b4f9ec89fd6dbe",
+    "tested_commit": "89b41ce4efc5db2d1501d2769958f12934cf39af",
+    "host": "Dariuss-Mac-mini-M4.local",
+    "os_build": "25D125",
+    "bundle": {
+      "logical_bytes": 2737470,
+      "allocated_bytes": 2744320,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "global_hotkeys_disabled": true,
+      "session": "Isaiah's inactive Aqua session on the Mac mini",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 151.367083,
+        "registered_hotkeys": 0,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 67.625333,
+        "swift_entry_to_appkit_delegate_ms": 46.787333,
+        "status_item_menu_and_services_ms": 30.016542,
+        "hotkey_registration_ms": 0.298042,
+        "after_hotkey_registration_ms": 6.639833,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 30.006590792,
+          "cpu_percent_one_core": 0.0016432756503996517,
+          "footprint_peak_sample_mib": 11.078742980957031,
+          "footprint_end_mib": 10.406867980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 30.010159916,
+          "cpu_percent_one_core": 9.27352605847407e-06,
+          "footprint_peak_sample_mib": 10.406867980957031,
+          "footprint_end_mib": 10.219367980957031
+        }
+      ]
+    },
+    "owned_window_capture": {
+      "protocol": "ScreenCaptureKit prepared filter restricted to a synthetic native window owned by the benchmark. 50 timed trials plus four warmups per size. Fresh alternating marker and decoded PNG equality checked on every trial. Timing covers fresh capture, in-process PNG encoding and atomic APFS write. Nearest-rank p95.",
+      "results": {
+        "1920×1080": {
+          "trials": 50,
+          "acquire_ms": {
+            "median": 97.29325,
+            "p95": 105.543583
+          },
+          "encode_ms": {
+            "median": 1.321958,
+            "p95": 1.591625
+          },
+          "atomic_write_ms": {
+            "median": 0.398979,
+            "p95": 0.543083
+          },
+          "elapsed_ms": {
+            "median": 98.890875,
+            "p95": 107.563208
+          },
+          "bytes": {
+            "median": 32146.0,
+            "p95": 32150.0
+          }
+        },
+        "800×600": {
+          "trials": 50,
+          "acquire_ms": {
+            "median": 93.4526465,
+            "p95": 99.320875
+          },
+          "encode_ms": {
+            "median": 0.31527099999999997,
+            "p95": 0.335209
+          },
+          "atomic_write_ms": {
+            "median": 0.2953125,
+            "p95": 0.493458
+          },
+          "elapsed_ms": {
+            "median": 94.48572899999999,
+            "p95": 99.995041
+          },
+          "bytes": {
+            "median": 10176.0,
+            "p95": 10184.0
+          }
+        }
+      },
+      "raw_trials": "/Users/isaiahcalvo/winshot-evals/m4-r15-proof/owned-window-png.csv",
+      "benchmark_source": "/Users/isaiahcalvo/winshot-evals/m4-r15-proof/owned-window-bench.swift"
+    },
+    "matched_capture_against_apple": {
+      "trials": 0,
+      "reason": "The test runner was outside Darius's active console. No same-scene Apple comparison was run."
+    }
+  },
+  "round_15_off_console_followup": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "6cdde134599ad5aab930c0f30f4a2623ba400e7a",
+    "tested_commit": "193f9d4d93d729cc8185a938513d319f353f4422",
+    "old_pass_count": 275,
+    "new_pass_count": 285,
+    "required": 380,
+    "promoted": [
+      "CAP-025",
+      "CFG-089",
+      "OS-005",
+      "OS-015",
+      "REC-008",
+      "REC-014",
+      "REC-018",
+      "REC-019",
+      "REC-022",
+      "SET-010"
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86
+      },
+      "swift_debug": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "swift_release": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "focused_debug": {
+        "executed": 9,
+        "passed": 9,
+        "skipped": 0,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "owned_window_shadow": {
+        "passed": 1
+      },
+      "owned_window_recording": {
+        "passed": 1
+      },
+      "packaged_app": {
+        "passed": 1
+      }
+    },
+    "bundle": {
+      "logical_bytes": 2755166,
+      "allocated_bytes": 2764800,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "protocol": "Two consecutive 60-second physical footprint and CPU samples with global hotkeys registered.",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 155.547375,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 68.768042,
+        "swift_entry_to_appkit_delegate_ms": 49.815333,
+        "status_item_menu_and_services_ms": 28.13275,
+        "hotkey_registration_ms": 0.802333,
+        "after_hotkey_registration_ms": 8.028917,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.010128333,
+          "cpu_percent_one_core": 0.0012545782202335154,
+          "footprint_peak_sample_mib": 10.969367980957031,
+          "footprint_end_mib": 10.172492980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.006798334,
+          "cpu_percent_one_core": 3.768572999700744e-05,
+          "footprint_peak_sample_mib": 10.188117980957031,
+          "footprint_end_mib": 10.172492980957031
+        }
+      ]
+    },
+    "rejected_idle_run": {
+      "reason": "A concurrent packaged test sent a project open event to the benchmark PID. The settled window included the editor.",
+      "measurements": [
+        {
+          "window": "initial",
+          "seconds": 60.003778583,
+          "cpu_percent_one_core": 0.001083683420204184,
+          "footprint_peak_sample_mib": 10.859992980957031,
+          "footprint_end_mib": 10.109992980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.0026935,
+          "cpu_percent_one_core": 0.004614332854907589,
+          "footprint_peak_sample_mib": 20.766334533691406,
+          "footprint_end_mib": 20.766334533691406
+        }
+      ]
+    },
+    "visual_proof": {
+      "scale": 2,
+      "images": 35,
+      "renderer_layout_warnings": 0,
+      "public_http_200_assets": 36,
+      "temporary_gallery": "https://scarlet-finch-4kka.here.now/",
+      "expires_at": "2026-12-23T02:49:29.714Z",
+      "changes": [
+        "Separated the video and GIF preview from the title bar.",
+        "Kept the selector coordinates clear of the capture toolbar.",
+        "Preserved capture proof proportions and improved the loupe grid over light pixels."
+      ]
+    },
+    "open_checks": {
+      "OS-006": "The cold fixture shortcuts registered. Physical hotkey dispatch and rebinding after changing settings need the active console.",
+      "OS-009": "Explicit Launch Services handlers for the packaged app passed. Default installed-channel registration on a clean host remains unverified.",
+      "OS-012": "All 27 documented routes parsed. The packaged app exercised the Settings URL, History from the CLI, self-timer and exit. Full packaged dispatch needs the active console and a synthetic clipboard and desktop.",
+      "OS-021": "The packaged app cancelled an active countdown on exit and preserved history. In-process temporary file cleanup has coverage. Packaged exit while a capture or recording is active remains unverified."
+    },
+    "limits": [
+      "The test runner used an inactive Aqua session on the M4.",
+      "Recording inputs were synthetic; encoding and readback used AVFoundation and VideoToolbox.",
+      "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
+      "The accepted matched capture observations are historical. This run measured package size and idle resources only."
+    ]
   }
 }

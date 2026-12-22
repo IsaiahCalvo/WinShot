@@ -350,11 +350,14 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         }
         card.onHover = { [weak self, weak panel, weak imageView] hovered in
             imageView?.setFrosted(hovered)
-            if present, let panel { self?.scheduleTimeout(panel, hovering: hovered) }
+            if present, let panel { self?.scheduleTimeout(panel, hovering: hovered || imageView?.isDragging == true) }
         }
-        if preferences.closeAfterDrag == true {
-            imageView.onSuccessfulDrag = { [weak self, weak panel] in
-                if let panel { self?.dismiss(panel) }
+        imageView.onDragStateChanged = { [weak self, weak panel] active, shouldClose in
+            guard let self, let panel else { return }
+            if shouldClose && preferences.closeAfterDrag == true {
+                dismiss(panel)
+            } else if present {
+                scheduleTimeout(panel, hovering: active || panel.frame.contains(NSEvent.mouseLocation))
             }
         }
         card.setHovered(!present)
@@ -738,7 +741,8 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     private var mediaURL: URL?
     private var original: NSImage?
     private var frosted: NSImage?
-    var onSuccessfulDrag: (() -> Void)?
+    private(set) var isDragging = false
+    var onDragStateChanged: ((Bool, Bool) -> Void)?
     var onImageChanged: ((CGImage) -> Void)?
 
     init(image: CGImage, displaySize: CGSize, mediaURL: URL?) {
@@ -784,7 +788,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         source = nil
         layer?.contents = nil
         menu = nil
-        onSuccessfulDrag = nil
+        onDragStateChanged = nil
         onImageChanged = nil
     }
 
@@ -813,20 +817,23 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         let writer: NSPasteboardWriting = mediaURL.map { $0 as NSURL } ?? ImageFilePromise.make(source)
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: image)
+        isDragging = true
+        onDragStateChanged?(true, false)
         beginDraggingSession(with: [item], event: event, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if !operation.isEmpty { onSuccessfulDrag?() }
+        isDragging = false
+        onDragStateChanged?(false, !operation.isEmpty && !NSEvent.modifierFlags.contains(.option))
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
 }
 
-private final class PinPanel: RecordingPanel, NSWindowDelegate {
-    func constrainToVisibleDisplay() {
+private final class PinPanel: RecordingPanel {
+    func constrainToVisibleDisplay(on preferredScreen: NSScreen? = nil) {
         let center = CGPoint(x: frame.midX, y: frame.midY)
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? self.screen ?? NSScreen.main else { return }
+        guard let screen = preferredScreen ?? NSScreen.screens.first(where: { $0.frame.contains(center) }) ?? self.screen ?? NSScreen.main else { return }
         let available = screen.visibleFrame
         let scale = min(1, available.width / frame.width, available.height / frame.height)
         if scale < 1 {
@@ -838,7 +845,6 @@ private final class PinPanel: RecordingPanel, NSWindowDelegate {
         if origin != frame.origin { setFrameOrigin(origin) }
     }
 
-    func windowDidEndLiveResize(_ notification: Notification) { constrainToVisibleDisplay() }
     override func sendEvent(_ event: NSEvent) {
         super.sendEvent(event)
         if event.type == .leftMouseUp || event.type == .keyDown { constrainToVisibleDisplay() }
@@ -857,7 +863,6 @@ final class Pins: NSObject, NSWindowDelegate {
         let size = CGSize(width: max(80, (CGFloat(image.width) * scale).rounded()),
                           height: max(60, (CGFloat(image.height) * scale).rounded()))
         let panel = PinPanel.floating(size: size, canActivate: false)
-        panel.delegate = panel
         panel.title = "Pinned Capture"
         panel.delegate = self
         panel.hasShadow = shadow
@@ -867,11 +872,12 @@ final class Pins: NSObject, NSWindowDelegate {
         pin.layer?.borderColor = ShippedChrome.line.cgColor
         pin.changeScale = { [weak panel] factor in
             guard let panel else { return }
-            let visible = panel.screen?.visibleFrame ?? available
+            let screen = NSScreen.screens.first { $0.frame.contains(panel.frame.origin) } ?? panel.screen
+            let visible = screen?.visibleFrame ?? available
             let scale = min(visible.width / panel.frame.width, visible.height / panel.frame.height,
                             max(factor, 80 / panel.frame.width, 60 / panel.frame.height))
             panel.resizeSurface(to: CGSize(width: panel.frame.width * scale, height: panel.frame.height * scale))
-            panel.constrainToVisibleDisplay()
+            panel.constrainToVisibleDisplay(on: screen)
         }
         pin.reset = { [weak panel] in
             panel?.resizeSurface(to: size)
@@ -910,6 +916,10 @@ final class Pins: NSObject, NSWindowDelegate {
 
     func closeAll() {
         for panel in panels { panel.close() }
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        (notification.object as? PinPanel)?.constrainToVisibleDisplay()
     }
 
     func windowWillClose(_ notification: Notification) {
