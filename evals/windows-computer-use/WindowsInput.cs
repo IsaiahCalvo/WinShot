@@ -26,6 +26,8 @@ public static class WindowsInput
     [DllImport("user32")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32")] static extern int GetSystemMetrics(int index);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
@@ -51,6 +53,14 @@ public static class WindowsInput
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
 
     public static void Close(IntPtr hwnd) { PostMessage(hwnd,0x10,IntPtr.Zero,IntPtr.Zero); }
+    public static bool IsWindowAt(IntPtr hwnd,int x,int y) {
+        return GetAncestor(WindowFromPoint(new Point(x,y)),2)==hwnd; // GA_ROOT
+    }
+    public static int ListBoxCount(IntPtr hwnd) {
+        IntPtr result;
+        return SendMessageTimeout(hwnd,0x18B,IntPtr.Zero,IntPtr.Zero,2,500,out result)!=IntPtr.Zero ?
+            result.ToInt32() : 0; // LB_GETCOUNT
+    }
     public static int ProcessId(IntPtr hwnd) { int id; GetWindowThreadProcessId(hwnd,out id); return id; }
     public static IntPtr NativeHost() { return FindWindow("WinShotX.Native.Host",null); }
     public static bool PostTrayContextCallback(IntPtr host) {

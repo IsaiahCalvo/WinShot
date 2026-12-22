@@ -61,6 +61,7 @@ constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
     {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}};
 
 constexpr UINT MenuTitle=40;
+constexpr UINT MenuRestoreCapture=41;
 constexpr UINT MenuOrder[]{1,8,2,7,5,10,16,0,3,4,6,0,9,17,11,14,15,12,0,13};
 constexpr UINT CommandFromShortcut(UINT index) { return index<11 ? index : index+2; }
 struct UserAcl {
@@ -175,7 +176,10 @@ struct Tray {
         else restartPending=true;
     }
     HMENU Menu() {
-        if (menu) return menu;
+        if (menu) {
+            EnableMenuItem(menu,MenuRestoreCapture,MF_BYCOMMAND|(CanRestoreCapture() ? MF_ENABLED : MF_GRAYED));
+            return menu;
+        }
         menu = CreatePopupMenu();
         if (!menu) return nullptr;
         AppendMenuW(menu,MF_OWNERDRAW|MF_DISABLED,MenuTitle, nullptr);
@@ -183,6 +187,13 @@ struct Tray {
         for (const auto id : MenuOrder) {
             if (!id) AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
             else AppendMenuW(menu,MF_OWNERDRAW,id,nullptr);
+            if (id==9) {
+                wchar_t label[]=L"Restore recently closed capture";
+                const MENUITEMINFOW restore{sizeof(restore),MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING,
+                    MFT_OWNERDRAW,UINT(CanRestoreCapture() ? MFS_ENABLED : MFS_DISABLED),MenuRestoreCapture,
+                    nullptr,nullptr,nullptr,0,label,0,nullptr};
+                InsertMenuItemW(menu,GetMenuItemCount(menu),TRUE,&restore);
+            }
         }
         return menu;
     }
@@ -422,7 +433,10 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             }
             SetBkMode(dc,TRANSPARENT);
             box.left+=13; box.right-=12;
-            if (item.itemID==MenuTitle) {
+            if (item.itemID==MenuRestoreCapture) {
+                if (item.itemState&ODS_DISABLED) SetTextColor(dc,RGB(135,135,137));
+                DrawTextW(dc,L"Restore recently closed capture",-1,&box,DT_VCENTER|DT_SINGLELINE);
+            } else if (item.itemID==MenuTitle) {
                 SetTextColor(dc,RGB(190,190,191));
                 DrawTextW(dc,L"WinShot X",-1,&box,DT_VCENTER|DT_SINGLELINE);
             } else if (item.itemID>0 && item.itemID<=std::size(Commands)) {
@@ -447,6 +461,10 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                 point.x, point.y, 0, hwnd, nullptr);
             PostMessageW(hwnd, WM_NULL, 0, 0);
             if (chosen > 0 && chosen <= std::size(Commands)) tray->Dispatch(Commands[chosen - 1].action);
+            else if (chosen==MenuRestoreCapture) {
+                try { RestoreCapture(hwnd); }
+                catch (...) { tray->Error(L"Could not restore the recently closed capture."); }
+            }
         } else if (lp == WM_LBUTTONDBLCLK) tray->Dispatch(Action::All);
         return 0;
     }

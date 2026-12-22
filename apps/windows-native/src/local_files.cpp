@@ -1,8 +1,11 @@
 #include "chrome.hpp"
 #include "settings.hpp"
+#include "resource.h"
 #include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <shlwapi.h>
 #include <cwctype>
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -11,6 +14,92 @@
 #include <cwchar>
 
 namespace ws {
+namespace {
+struct OpenWithApp {
+    std::wstring label;
+    ComPtr<IAssocHandler> handler;
+};
+
+std::vector<OpenWithApp> RegisteredApps(PCWSTR path) {
+    ComPtr<IEnumAssocHandlers> list;
+    Check(SHAssocEnumHandlers(PathFindExtensionW(path),ASSOC_FILTER_NONE,&list));
+    std::vector<OpenWithApp> apps;
+    for (;;) {
+        ComPtr<IAssocHandler> handler;
+        const auto result=list->Next(1,&handler,nullptr);
+        if (result==S_FALSE) break;
+        Check(result);
+        PWSTR raw{};
+        if (SUCCEEDED(handler->GetUIName(&raw)) && raw && *raw) {
+            struct Free { PWSTR value; ~Free() { CoTaskMemFree(value); } } free{raw};
+            apps.push_back({raw,std::move(handler)});
+        } else CoTaskMemFree(raw);
+    }
+    return apps;
+}
+
+ComPtr<IDataObject> OpenWithFile(PCWSTR path) {
+    ComPtr<IShellItem> item;
+    Check(SHCreateItemFromParsingName(path,nullptr,IID_PPV_ARGS(&item)));
+    ComPtr<IDataObject> file;
+    Check(item->BindToHandler(nullptr,BHID_DataObject,IID_PPV_ARGS(&file)));
+    return file;
+}
+
+struct OpenWithPicker {
+    PCWSTR filename;
+    const std::vector<OpenWithApp>& apps;
+};
+INT_PTR CALLBACK OpenWithProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
+    const auto list=GetDlgItem(window,IDC_OPEN_WITH_APPS);
+    if (message==WM_INITDIALOG) {
+        const auto& data=*reinterpret_cast<const OpenWithPicker*>(lp);
+        SetDlgItemTextW(window,IDC_OPEN_WITH_FILE,data.filename);
+        for (const auto& app : data.apps)
+            SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(app.label.c_str()));
+        SendMessageW(list,LB_SETCURSEL,0,0);
+        return TRUE;
+    }
+    if (message==WM_COMMAND && LOWORD(wp)==IDCANCEL) {
+        EndDialog(window,0);
+        return TRUE;
+    }
+    if (message==WM_COMMAND && (LOWORD(wp)==IDOK ||
+        (LOWORD(wp)==IDC_OPEN_WITH_APPS && HIWORD(wp)==LBN_DBLCLK))) {
+        const auto selected=SendMessageW(list,LB_GETCURSEL,0,0);
+        if (selected!=LB_ERR) EndDialog(window,selected+1);
+        return TRUE;
+    }
+    return FALSE;
+}
+}
+
+void OpenWithRegisteredApp(HWND owner,PCWSTR path) {
+    const auto apps=RegisteredApps(path);
+    if (apps.empty()) {
+        MessageBoxW(owner,L"Windows has no registered app for this file type.",L"Open with",MB_ICONINFORMATION);
+        return;
+    }
+    const auto file=OpenWithFile(path);
+    const OpenWithPicker data{PathFindFileNameW(path),apps};
+    const auto choice=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_OPEN_WITH),owner,
+        OpenWithProc,reinterpret_cast<LPARAM>(&data));
+    if (choice==-1) Check(HRESULT_FROM_WIN32(GetLastError()));
+    if (choice>0) Check(apps[size_t(choice-1)].handler->Invoke(file.Get()));
+}
+
+void TestOpenWithFile(PCWSTR path) {
+    const auto file=OpenWithFile(path);
+    FORMATETC format{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM medium{};
+    Check(file->GetData(&format,&medium));
+    struct Release { STGMEDIUM& medium; ~Release() { ReleaseStgMedium(&medium); } } release{medium};
+    const auto drop=static_cast<HDROP>(medium.hGlobal);
+    wchar_t actual[32768]{};
+    if (DragQueryFileW(drop,UINT_MAX,nullptr,0)!=1 ||
+        !DragQueryFileW(drop,0,actual,DWORD(std::size(actual))) || _wcsicmp(path,actual)) Check(E_FAIL);
+}
+
 namespace {
 constexpr size_t HistoryLimit=20;
 constexpr UINT HistorySearch=101;

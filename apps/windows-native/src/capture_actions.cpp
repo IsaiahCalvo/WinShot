@@ -9,11 +9,13 @@
 #include <roapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <dwmapi.h>
 #include <wincodec.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <cmath>
@@ -47,40 +49,50 @@ std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPR
     std::wstring_view suggested={});
 void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook);
 std::wstring MaterializeCapture(const Image& image);
-
-struct __declspec(uuid("3A3DCD6C-3EAB-43DC-BCDE-45671CE800C8")) ShareInterop : IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetForWindow(HWND,REFIID,void**)=0;
-    virtual HRESULT STDMETHODCALLTYPE ShowShareUIForWindow(HWND)=0;
+struct ClosedCapture {
+    Image image;
+    std::wstring recording, savedFile, shellFile;
 };
+std::optional<ClosedCapture> closedCapture;
+
 using ShareManager=winrt::Windows::ApplicationModel::DataTransfer::DataTransferManager;
-winrt::fire_and_forget ProvideSharedCapture(
-    winrt::Windows::ApplicationModel::DataTransfer::DataRequest request,std::wstring path) {
+constexpr UINT ShareReadyMessage=WM_APP+1;
+constexpr UINT CardShellCommand=WM_APP+2;
+using ShareFile=winrt::Windows::Storage::StorageFile;
+struct PendingShare {
+    UINT_PTR id{};
+    std::atomic_bool ready{};
+    ShareFile file{nullptr};
+    explicit operator bool() const { return bool(file); }
+};
+
+winrt::fire_and_forget LoadSharedCapture(HWND window,std::shared_ptr<PendingShare> pending,
+    std::wstring path) {
     try {
-        const auto deferral=request.GetDeferral();
-        try {
-            const auto file=co_await winrt::Windows::Storage::StorageFile::GetFileFromPathAsync(path);
-            const auto data=request.Data();
-            data.Properties().Title(L"WinShot capture");
-            data.RequestedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
-            data.SetStorageItems({file});
-        } catch (...) {
-            try { request.FailWithDisplayText(L"WinShot X could not read the capture for sharing."); }
-            catch (...) {}
-        }
-        deferral.Complete();
-    } catch (...) {
-        // The shell can cancel the request while the file is being loaded.
-    }
+        pending->file=co_await ShareFile::GetFileFromPathAsync(path);
+    } catch (...) {}
+    pending->ready.store(true,std::memory_order_release);
+    // Shell COM calls must run outside a synchronous cross-thread window message.
+    PostMessageW(window,ShareReadyMessage,pending->id,0);
 }
 
-void ShareCapture(HWND owner,const std::wstring& path,ShareManager& manager,
+void SetSharePayload(const winrt::Windows::ApplicationModel::DataTransfer::DataPackage& data,
+    const ShareFile& file) {
+    data.Properties().Title(file.Name());
+    data.RequestedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
+    data.SetStorageItems({file},true);
+}
+
+void ShareCapture(HWND owner,const ShareFile& file,ShareManager& manager,
     winrt::event_token& token) {
-    const auto interop=winrt::get_activation_factory<ShareManager>().as<ShareInterop>();
+    const auto interop=winrt::get_activation_factory<ShareManager>().as<IDataTransferManagerInterop>();
     if (!manager) winrt::check_hresult(interop->GetForWindow(owner,winrt::guid_of<ShareManager>(),
         winrt::put_abi(manager)));
     if (token.value) { manager.DataRequested(token); token={}; }
-    token=manager.DataRequested([path](const auto&,const auto& args) {
-        ProvideSharedCapture(args.Request(),path);
+    token=manager.DataRequested([file](const auto&,const auto& args) {
+        const auto request=args.Request();
+        try { SetSharePayload(request.Data(),file); }
+        catch (...) { request.FailWithDisplayText(L"WinShot X could not read the capture for sharing."); }
     });
     Check(interop->ShowShareUIForWindow(owner));
 }
@@ -405,6 +417,7 @@ struct Card {
     std::wstring savedFile, shellFile;
     ShareManager shareManager{nullptr};
     winrt::event_token shareToken{};
+    std::shared_ptr<PendingShare> pendingShare;
     ComPtr<ID3D11Device> device;
     Graphics graphics;
     bool color{}, hover{}, interacting{}, hidden{};
@@ -452,10 +465,15 @@ struct Card {
 #ifdef WINSHOT_USE_RUST_CORE
         else if (id==P3Id) { ImportP3(window,image); Refresh(window); }
 #endif
-        else if (id == CloseId) DestroyWindow(window);
+        else if (id == CloseId) {
+            if (!color) closedCapture=ClosedCapture{std::move(image),std::move(recording),
+                std::move(savedFile),std::move(shellFile)};
+            DestroyWindow(window);
+        }
         else if (id==CloseAllId) {
             const auto windows=OpenCaptures();
-            for (auto capture : windows) DestroyWindow(capture);
+            for (auto capture : windows) if (capture!=window) DestroyWindow(capture);
+            Invoke(window,CloseId);
         }
         else if (id==HideAllId) {
             for (auto capture : OpenCaptures()) {
@@ -481,11 +499,7 @@ struct Card {
             if (id==OpenWithId) {
                 if (!systemDialog) systemDialog=std::make_shared<std::atomic_bool>(false);
                 RunCardDialog(window,systemDialog,[window,path] {
-                    OPENASINFO info{path.c_str(),nullptr,OAIF_EXEC};
-                    const auto result=SHOpenWithDialog(window,&info);
-                    if (result==HRESULT_FROM_WIN32(ERROR_CANCELLED) || result==E_ABORT) return;
-                    Check(result);
-                    PostMessageW(window,WM_CLOSE,0,0);
+                    OpenWithRegisteredApp(window,path.c_str());
                 });
                 return;
             } else if (INT_PTR(ShellExecuteW(window,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32) {
@@ -503,7 +517,13 @@ struct Card {
             }
             DestroyWindow(window);
         }
-        else if (id==ShareId) ShareCapture(window,ShellFile(),shareManager,shareToken);
+        else if (id==ShareId && !pendingShare) {
+            const auto file=ShellFile();
+            pendingShare=std::make_shared<PendingShare>();
+            static std::atomic<UINT_PTR> nextId{};
+            pendingShare->id=++nextId;
+            LoadSharedCapture(window,pendingShare,file);
+        }
         else if (id==PrintId) {
             if (!systemDialog) systemDialog=std::make_shared<std::atomic_bool>(false);
             RunCardDialog(window,systemDialog,[window,pixels=image] { PrintCapture(window,pixels); });
@@ -771,7 +791,8 @@ void ShowCardMenu(HWND window,Card& card) {
         bounds.bottom,window,&exclusion);
     if (IsWindow(window)) {
         card.interacting=false;
-        card.Invoke(window,id);
+        if (id==OpenWithId || id==ShareId) PostMessageW(window,CardShellCommand,id,0);
+        else card.Invoke(window,id);
     }
 }
 LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
@@ -779,6 +800,19 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (!card) return DefWindowProcW(window, message, wp, lp);
     try {
         switch (message) {
+        case CardShellCommand:
+            SetForegroundWindow(window);
+            card->Invoke(window,int(wp));
+            return 0;
+        case ShareReadyMessage:
+            if (card->pendingShare && card->pendingShare->id==wp &&
+                card->pendingShare->ready.load(std::memory_order_acquire)) {
+                const auto pending=std::move(card->pendingShare);
+                if (*pending) ShareCapture(window,pending->file,card->shareManager,card->shareToken);
+                else MessageBoxW(window,L"WinShot X could not read the capture for sharing.",
+                    L"WinShot X",MB_ICONWARNING);
+            }
+            return 0;
         case WM_MEASUREITEM: {
             auto& item=*reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
             if (item.CtlType!=ODT_MENU || !item.itemData) break;
@@ -969,12 +1003,14 @@ HMONITOR CardMonitor(bool active,HWND foreground,POINT pointer) {
     if (foreground) return MonitorFromWindow(foreground,MONITOR_DEFAULTTONEAREST);
     return MonitorFromPoint(pointer,MONITOR_DEFAULTTONEAREST);
 }
-void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {}, HWND foreground=nullptr, std::wstring savedFile={}) {
+void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {},
+    HWND foreground=nullptr, std::wstring savedFile={}, std::wstring shellFile={}) {
     const auto instance = CardWindowClass();
     auto card = std::make_unique<Card>();
     card->image = std::move(image);
     card->recording=std::move(recording);
     card->savedFile=std::move(savedFile);
+    card->shellFile=std::move(shellFile);
     card->color = color;
     card->owner = owner;
     if (!color) {
@@ -1219,6 +1255,66 @@ std::wstring MaterializeCapture(const Image& image) {
     GetLocalTime(&time);
     return ExportScreenshot(settings,image,time);
 }
+}
+bool CanRestoreCapture() { return closedCapture.has_value(); }
+void RestoreCapture(HWND owner) {
+    if (!closedCapture) return;
+    const auto& capture=*closedCapture;
+    OpenCard(capture.image,false,owner,capture.recording,GetForegroundWindow(),capture.savedFile,capture.shellFile);
+    closedCapture.reset();
+}
+void TestCardRestore() {
+    struct Cleanup {
+        ~Cleanup() {
+            while (!OpenCaptures().empty()) DestroyWindow(OpenCaptures().back());
+            closedCapture.reset();
+        }
+    } cleanup;
+    const Image expected{2,1,{1,2,3,255,4,5,6,255}};
+    OpenCard(expected,false,nullptr,{},nullptr,L"existing.png");
+    const auto card=[](HWND window) { return reinterpret_cast<Card*>(GetWindowLongPtrW(window,GWLP_USERDATA)); };
+    auto first=OpenCaptures().back();
+    card(first)->Invoke(first,HideAllId);
+    if (!IsWindow(first) || !card(first)->hidden || CanRestoreCapture()) Check(E_FAIL);
+    OpenCard(expected);
+    auto second=OpenCaptures().back();
+    if (card(first)->hidden) Check(E_FAIL);
+    card(second)->Invoke(second,CloseId);
+    if (!IsWindow(first) || IsWindow(second) || !CanRestoreCapture()) Check(E_FAIL);
+    OpenCard(expected);
+    card(first)->Invoke(first,CloseAllId);
+    if (!OpenCaptures().empty() || !CanRestoreCapture()) Check(E_FAIL);
+    RestoreCapture(nullptr);
+    if (OpenCaptures().size()!=1 || CanRestoreCapture()) Check(E_FAIL);
+    const auto restored=card(OpenCaptures().back());
+    if (restored->image.pixels!=expected.pixels || restored->savedFile!=L"existing.png") Check(E_FAIL);
+}
+void TestSharePayload(PCWSTR base) {
+    const auto path=std::wstring(base)+L".share.png";
+    struct Cleanup {
+        PCWSTR path;
+        ~Cleanup() { DeleteFileW(path); }
+    } cleanup{path.c_str()};
+    const auto png=EncodePng({2,1,{1,2,3,255,4,5,6,255}});
+    if (!WriteFileAtomically(path.c_str(),png.data(),png.size())) Check(E_FAIL);
+    const auto file=ShareFile::GetFileFromPathAsync(path).get();
+    const winrt::Windows::ApplicationModel::DataTransfer::DataPackage data;
+    SetSharePayload(data,file);
+    const auto items=data.GetView().GetStorageItemsAsync().get();
+    if (items.Size()!=1 || items.GetAt(0).Path()!=file.Path() ||
+        data.Properties().Title()!=file.Name() ||
+        data.RequestedOperation()!=winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy)
+        Check(E_FAIL);
+}
+void TestCardOpenWith(PCWSTR base) {
+    const auto path=std::wstring(base)+L".open-with.png";
+    struct Cleanup {
+        PCWSTR path;
+        ~Cleanup() { DeleteFileW(path); }
+    } cleanup{path.c_str()};
+    const auto png=EncodePng({2,1,{1,2,3,255,4,5,6,255}});
+    if (!WriteFileAtomically(path.c_str(),png.data(),png.size())) Check(E_FAIL);
+    TestOpenWithFile(path.c_str());
 }
 void FinishRecording(HWND owner,const std::wstring& path,PCWSTR previewSource) {
     const auto actions=Settings().recording;

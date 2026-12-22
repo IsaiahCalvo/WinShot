@@ -143,6 +143,13 @@ HWND EditCardImage(Image image,QuickEdit mode,std::function<void(Image)> onApply
 void TestApplyCardEditor(HWND window,QuickEdit mode);
 void TestCardEditorReturn(QuickEdit mode);
 void TestCardFocusedKeys();
+bool CanRestoreCapture();
+void RestoreCapture(HWND owner);
+void TestCardRestore();
+void TestSharePayload(PCWSTR base);
+void OpenWithRegisteredApp(HWND owner,PCWSTR path);
+void TestOpenWithFile(PCWSTR path);
+void TestCardOpenWith(PCWSTR base);
 HWND OpenImageFile(const wchar_t* path, bool show=true);
 int RunFileEditor(const wchar_t* path);
 bool EditMediaFile(const wchar_t* path, bool standalone);
