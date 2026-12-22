@@ -216,11 +216,34 @@ final class MacParityUITests: XCTestCase {
             }
         }
         try await waitFor { countdownIsVisible() }
+        let pending = folder.appendingPathComponent("Recordings/Pending", isDirectory: true)
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: true)
+        let emptyTake = pending.appendingPathComponent("\(pid)-\(UUID().uuidString).mp4")
+        let nonemptyTake = pending.appendingPathComponent("\(pid)-\(UUID().uuidString).mp4")
+        let externalFile = pending.appendingPathComponent("external.mp4")
+        let nonemptyBytes = Data("retained for recovery".utf8)
+        try Data().write(to: emptyTake)
+        try nonemptyBytes.write(to: nonemptyTake)
+        try Data().write(to: externalFile)
         let exit = try XCTUnwrap(URL(string: "winshot://exit"))
         let quitting = try await NSWorkspace.shared.open([exit], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(quitting.processIdentifier, pid)
         try await waitFor { running.isTerminated && !countdownIsVisible() }
         XCTAssertEqual(try Data(contentsOf: store.url(for: item)), fixture)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyTake.path))
+        XCTAssertEqual(try Data(contentsOf: nonemptyTake), nonemptyBytes)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalFile.path))
+        try FileManager.default.removeItem(at: ready)
+        let relaunched = try await NSWorkspace.shared.openApplication(at: bundle, configuration: firstOpen)
+        defer { if !relaunched.isTerminated { _ = relaunched.terminate() } }
+        try await waitFor { FileManager.default.fileExists(atPath: ready.path) }
+        let rebound = try String(contentsOf: ready, encoding: .utf8).split(separator: " ").compactMap { Int($0) }
+        XCTAssertEqual(rebound.first, Int(relaunched.processIdentifier))
+        XCTAssertNotEqual(relaunched.processIdentifier, pid)
+        XCTAssertEqual(rebound.dropFirst(2).first, preferences.shortcuts.count)
+        XCTAssertEqual(rebound.dropFirst(3).first, 0, "The fresh process can bind every shortcut after exit.")
+        XCTAssertTrue(relaunched.terminate())
+        try await waitFor { relaunched.isTerminated }
     }
 
     @MainActor

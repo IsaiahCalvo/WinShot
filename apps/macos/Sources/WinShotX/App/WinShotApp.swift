@@ -904,6 +904,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
         colorPicker?.close()
         recordingDimming?.close()
+        recordingFiles.removeEmptyTakes(ownedBy: getpid())
         for controller in windows { controller.close() }
         spareEditorWindow?.dismissSurface()
         spareEditorWindow = nil
