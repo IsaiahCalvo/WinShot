@@ -29,6 +29,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private var recorder: ScreenRecorder?
     private var recordingGIF = false
     private var hud: NSPanel?
+    private var recordingDimming: RecordingDimming?
     private var notice: NSPanel?
     private var dismissNotice: Task<Void, Never>?
     private var quitPending = false
@@ -429,7 +430,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 }
                 try deliverScreenshot(image, scale: CGFloat(filter.pointPixelScale), actions: actions, foreground: foreground)
             } else {
-                try await record(filter: filter, rect: CGRect(origin: .zero, size: filter.contentRect.size), gif: false)
+                let screen = NSScreen.screens.first {
+                    ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
+                }
+                try await record(filter: filter, rect: CGRect(origin: .zero, size: filter.contentRect.size), gif: false,
+                                 screenRegion: screen?.frame)
             }
         case .previous:
             guard let previous else { return }
@@ -635,14 +640,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             guard await CapturePermissions.ensure(.camera) else { throw CancellationError() }
         }
         try Task.checkCancellation()
-        try await startRecord(filter: filter, rect: rect, options: options, gif: gif)
+        try await startRecord(filter: filter, rect: rect, options: options, gif: gif, screenRegion: screenRegion)
         if let selection, settings.rememberRecordingSelection == true {
             settings.previousRecordingRegion = selection
             persist()
         }
     }
 
-    func startRecord(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool) async throws {
+    func startRecord(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool,
+                     screenRegion: CGRect? = nil) async throws {
         guard recorder == nil, !startingRecord else { throw WinShotError.message("A recording is already running.") }
         startingRecord = true
         defer { startingRecord = false }
@@ -658,8 +664,14 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             }
         }
         do {
-            if options.shortcutOverlay { try recorder.watchShortcuts() }
             try await recorder.start()
+            if options.shortcutOverlay || (options.cursor && options.hideCursorOnTyping == true) {
+                do { try recorder.watchShortcuts() }
+                catch {
+                    try? await recorder.stop(discard: true)
+                    throw error
+                }
+            }
         } catch {
             recorder.endShortcutMonitor()
             try? FileManager.default.removeItem(at: output)
@@ -668,10 +680,17 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         self.recorder = recorder
         recordingGIF = gif
         menuNeedsItems = true
-        if settings.showRecordingControls != false { showHUD(filter: filter, rect: rect, options: options, gif: gif) }
+        if options.dimOutsideRecording == true, let screenRegion {
+            let dimmer = RecordingDimming()
+            dimmer.show(outside: AspectPreset.crop(screenRegion, ratio: options.ratio))
+            recordingDimming = dimmer
+        }
+        if settings.showRecordingControls != false {
+            showHUD(filter: filter, rect: rect, options: options, gif: gif, screenRegion: screenRegion)
+        }
     }
 
-    private func showHUD(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool) {
+    private func showHUD(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool, screenRegion: CGRect?) {
         let clock = ContinuousClock()
         var started: ContinuousClock.Instant? = clock.now
         var elapsed: Duration = .zero
@@ -687,7 +706,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 guard let self, !self.stoppingRecord else { return }
                 do {
                     try await self.endRecord(discard: true, gif: gif)
-                    try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif)
+                    try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif, screenRegion: screenRegion)
                 } catch { self.report(error) }
             }
         }, discard: { [weak self] in self?.finishRecord(discard: true, gif: gif) })
@@ -732,6 +751,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
         hud?.dismissSurface()
         hud = nil
+        recordingDimming?.close()
+        recordingDimming = nil
         recorder.endShortcutMonitor()
         try await recorder.stop(discard: discard)
         guard !discard else { return }
@@ -831,6 +852,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         dismissNotice?.cancel()
         notice?.dismissSurface()
         colorPicker?.close()
+        recordingDimming?.close()
         for controller in windows { controller.close() }
         lastCapture = nil
     }

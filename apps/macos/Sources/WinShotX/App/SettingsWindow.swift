@@ -546,6 +546,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         switchRow(ToggleButton("Show only keyboard shortcuts", isOn: initial.commandOnly ?? true) { [weak self] enabled in
             self?.changeRecording { $0.commandOnly = enabled }
         }, in: recordingOverlay)
+        switchRow(ToggleButton("Hide cursor while typing", isOn: initial.hideCursorOnTyping ?? false) { [weak self] enabled in
+            self?.changeRecording { $0.hideCursorOnTyping = enabled }
+        }, in: recordingOverlay)
+        switchRow(ToggleButton("Dim screen outside the recording", isOn: initial.dimOutsideRecording ?? false) { [weak self] enabled in
+            self?.changeRecording { $0.dimOutsideRecording = enabled }
+        }, in: recordingOverlay)
         choices("Keystroke position", KeystrokePosition.allCases.map { ($0.rawValue, $0) },
                 selected: initial.keystrokePosition ?? .bottomCenter, in: recordingOverlay) { [weak self] position in
             self?.changeRecording { $0.keystrokePosition = position }

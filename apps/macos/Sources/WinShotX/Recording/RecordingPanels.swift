@@ -1,5 +1,48 @@
 import AppKit
 
+@MainActor
+final class RecordingDimming {
+    private var panels: [NSPanel] = []
+    private var observer: NSObjectProtocol?
+
+    func show(outside area: CGRect) {
+        close()
+        for screen in NSScreen.screens {
+            let bounds = screen.frame
+            let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
+            panel.setFrame(bounds, display: false)
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = true
+            let view = NSView(frame: CGRect(origin: .zero, size: bounds.size))
+            view.wantsLayer = true
+            let mask = CGMutablePath()
+            mask.addRect(view.bounds)
+            let gap = area.intersection(bounds)
+            if !gap.isEmpty { mask.addRect(gap.offsetBy(dx: -bounds.minX, dy: -bounds.minY)) }
+            let shade = CAShapeLayer()
+            shade.frame = view.bounds
+            shade.path = mask
+            shade.fillRule = .evenOdd
+            shade.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
+            view.layer?.addSublayer(shade)
+            panel.installSurface(view)
+            panels.append(panel)
+            panel.orderFrontRegardless()
+        }
+        observer = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                                           object: NSApp, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+    }
+
+    func close() {
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        panels.forEach { $0.dismissSurface() }
+        panels.removeAll()
+    }
+}
+
 class RecordingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 

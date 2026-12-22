@@ -48,6 +48,8 @@ struct RecordingOptions: Codable {
     var cameraSize: Int?
     var commandOnly: Bool?
     var keystrokePosition: KeystrokePosition?
+    var hideCursorOnTyping: Bool?
+    var dimOutsideRecording: Bool?
 
     static let standard = Self(fps: 60, ratio: nil, systemAudio: false, microphone: false,
                                camera: false, cursor: true, clicks: false)
@@ -77,6 +79,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var shortcutImage: CIImage?
     private var shortcutUntil = CMTime.invalid
     private var keyMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var cursorTask: Task<Void, Never>?
+    private var cursorHideUntil: ContinuousClock.Instant?
+    private var streamConfiguration: SCStreamConfiguration!
     private var imageContext: CIContext?
     private var paused = false
     private var resuming = false
@@ -144,6 +150,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             config.microphoneCaptureDeviceID = id
         }
         config.excludesCurrentProcessAudio = true
+        streamConfiguration = config
         stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         for (enabled, type) in [(options.systemAudio, SCStreamOutputType.audio), (options.microphone, .microphone)] where enabled {
@@ -201,18 +208,58 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor
     func watchShortcuts() throws {
         guard CGPreflightListenEventAccess() else {
-            throw WinShotError.message("Showing keyboard shortcuts requires Input Monitoring access in System Settings.")
+            throw WinShotError.message("Recording keyboard effects requires Input Monitoring access in System Settings.")
         }
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let flags = event.modifierFlags
-            guard self?.options.commandOnly == false || flags.contains(.command) || flags.contains(.control) else { return }
+            Task { @MainActor in self?.handleKey(event) }
+        }
+        guard keyMonitor != nil else { throw WinShotError.message("Could not listen for recording keyboard events.") }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleKey(event)
+            return event
+        }
+    }
+
+    @MainActor
+    private func handleKey(_ event: NSEvent) {
+        let flags = event.modifierFlags
+        if options.cursor, options.hideCursorOnTyping == true,
+           flags.intersection([.command, .control, .function]).isEmpty,
+           event.characters?.unicodeScalars.contains(where: { !CharacterSet.controlCharacters.contains($0) }) == true {
+            hideCursorBriefly()
+        }
+        if options.shortcutOverlay, options.commandOnly == false || flags.contains(.command) || flags.contains(.control) {
             let modifiers = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
                 .filter { flags.contains($0.0) }.map(\.1).joined()
             let key = (event.charactersIgnoringModifiers ?? "").uppercased()
             guard key.count == 1, key.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) else { return }
-            self?.setShortcut(modifiers + key)
+            setShortcut(modifiers + key)
         }
-        guard keyMonitor != nil else { throw WinShotError.message("Could not listen for keyboard shortcuts.") }
+    }
+
+    @MainActor
+    private func hideCursorBriefly() {
+        cursorHideUntil = ContinuousClock.now.advanced(by: .milliseconds(650))
+        guard cursorTask == nil else { return }
+        cursorTask = Task { [weak self] in
+            guard let self else { return }
+            defer { cursorTask = nil }
+            while !Task.isCancelled {
+                let now = ContinuousClock.now
+                let hide = cursorHideUntil.map { now < $0 } ?? false
+                streamConfiguration.showsCursor = !hide
+                do { try await stream.updateConfiguration(streamConfiguration) }
+                catch {
+                    streamConfiguration.showsCursor = true
+                    if !Task.isCancelled { interrupted(error) }
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                if let deadline = cursorHideUntil, ContinuousClock.now < deadline {
+                    if hide { try? await Task.sleep(until: deadline, clock: .continuous) }
+                } else if !hide { return }
+            }
+        }
     }
 
     private func setShortcut(_ shortcut: String) {
@@ -238,6 +285,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor
     func endShortcutMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor); self.localKeyMonitor = nil }
+        cursorTask?.cancel()
     }
 
     func setPaused(_ value: Bool) {
