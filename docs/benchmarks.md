@@ -4,6 +4,30 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 17
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
+| Dell XPS, native Windows | 241/380 contract checks, including 241/350 desktop checks, up 10 from Round 16. Video Editing and GIF Editing each reach 9/9. The other gains cover Quick Access editing, OCR link and text selection, and the live color loupe. Standalone and Rust-linked builds pass 210/210 and 261/261 self-tests with zero compiler warnings. |
+| Mac mini M4, native macOS | 287/380 contract checks, including 287/350 desktop checks, up one from Round 16 for packaged app exit and relaunch. Debug and release each pass 320 of 338 XCTests, with 18 skipped and zero compiler or AppKit layout warnings. The exit test uses a visible countdown and on-disk recording fixtures. Active screen-recording shutdown remains open. |
+
+Both native builds pass all 69 editor contract checks and all 57 deterministic contract checks. The desktop totals exclude 30 browser extension checks. The Dell end-to-end run records 70 passes, one Windows Share timeout, and one cross-monitor check blocked by the single-display setup. The M4 installed computer-use run blocks all 65 cases at preflight because the runner is outside the active console. [Dell desktop audit](../evals/windows-computer-use/round17-desktop-audit.md) · [Dell end-to-end results](../evals/windows-computer-use/round17-windows-e2e-results.json) · [M4 computer-use results](../evals/macos-computer-use/round17-m4.json)
+
+The Dell benchmark uses 20 fresh launches per build. Launch readiness includes tray registration and hotkeys. The hardware H.264/AAC test includes finalization of a generated 120-frame 4K60 clip. Both builds encode all 120 frames with zero drops. [Dell measurements](../evals/candidates/windows-native-wave4.json)
+
+| Dell measurement | Standalone, Round 16 → 17 | Rust-linked, Round 16 → 17 |
+| --- | ---: | ---: |
+| Launch readiness, median / p95 (ms) | 134.89 / 151.54 → 213.17 / 660.68 | 116.63 / 128.65 → 261.13 / 690.13 |
+| 4K60 encode throughput (fps) | 76.046 → 58.546 | 75.041 → 38.606 |
+| Encode CPU, percent of one core | 17.823% → 20.583% | 15.633% → 14.578% |
+| Idle private memory (MiB) | 6.246 → 6.254 | 6.266 → 6.285 |
+| Executable size (bytes) | 1,359,872 → 1,383,424 | 2,070,528 → 2,095,104 |
+
+The M4 ad hoc signed diagnostic bundle shrinks by 28,023 logical bytes to 2,810,487 bytes and by 28,672 allocated bytes to 2,818,048 bytes. Two fresh launches register 11 hotkeys without conflicts in 152.56 and 157.30 ms. Their settled physical footprints are 10.094 and 10.126 MiB at 0% of one core. Both exceed the fresh Round 16 reference of 10.063 MiB, so the idle memory gate remains blocked. The scorecard keeps the earlier accepted M4 matched measurements. [M4 conformance results](../evals/candidates/macos-rust-linked.json) · [M4 resource results](../evals/candidates/macos-m4-matched.json)
+
+Against the Round 16 commit, the hill-climb tracker reports zero regressions, 25 gains, and zero missing comparisons across Windows, macOS, and the M4 matched track. The gains include 11 new passing features and 14 new Windows measurements. The tracker counts the Round 17 Windows measurements as new entries. The direct benchmark comparison shows slower Windows launch and encoding. Against the accepted checkpoints, the full tracker reports zero regressions, 944 gains, and 29 missing or incomparable measurements. The checkpoint gate remains blocked.
+
 ### Round 16
 
 | Build | Verified result |

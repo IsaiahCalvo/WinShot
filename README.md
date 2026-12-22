@@ -17,6 +17,9 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Build | Measured result |
 | --- | --- |
+| Native Windows Round 17, Dell XPS | 241/380 contract checks, including 241/350 desktop checks. Standalone and Rust-linked self-tests pass 210/210 and 261/261. Linked median launch readiness rises from 116.63 to 261.13 ms. Linked 4K60 encode throughput drops from 75.041 to 38.606 fps with zero drops. The end-to-end run records 70 passes, one Windows Share timeout, and one blocked cross-monitor check. |
+| macOS Round 17, M4 | 287/380 contract checks, including 287/350 desktop checks. Debug and release each pass 320 of 338 XCTests with 18 skipped. The ad hoc signed bundle shrinks by 28,023 logical bytes. The idle memory target remains open, and the off-console preflight blocks all 65 installed computer-use cases. |
+| Shared Rust core, Round 17 | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded M4 run passes 127/127. Both validate 86/86 shared fixtures with zero compiler warnings. |
 | Native Windows Round 16, Dell XPS | 231/380 contract checks, including 231/350 desktop checks. Standalone and Rust-linked self-tests pass 210/210 and 261/261. Linked median launch readiness drops from 201.42 to 116.63 ms, and encode CPU drops from 31.208% to 15.633% of one core. The linked build encodes a generated 120-frame 4K60 H.264/AAC clip at 75.041 fps with zero drops. One of 62 end-to-end cases fails on a Windows Share timeout. |
 | macOS Round 16, M4 | 286/380 contract checks, including 286/350 desktop checks. Debug and release each pass 316 of 332 XCTests with 16 skipped. The ad hoc signed bundle grows by 83,344 logical bytes, and settled idle footprint drops from 10.172 to 10.126 MiB. The off-console preflight blocks all 65 installed computer-use cases. |
 | Shared Rust core, Round 16 | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded M4 run passes 127/127. Both validate 86/86 shared fixtures with zero compiler warnings. |
@@ -55,7 +58,7 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 | Shared Rust core, Round 7 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and scroll stitching drops from 2.283 to 1.301 ms. The stripped Windows DLL is 581,120 bytes. |
 | macOS Round 7, M4 | The adaptive-PNG benchmark uses 50 timed pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. ARM64 Rust passes 117/117 tests. |
 
-Round 16 adds 10 passing Windows contract checks and one passing macOS check. Both platforms pass all 69 editor checks and all 57 deterministic contract checks. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md#round-16)
+Round 17 adds 10 passing Windows contract checks and one passing macOS check. Both platforms pass all 69 editor checks and all 57 deterministic contract checks. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md#round-17)
 
 ### Same-machine macOS comparisons
 
