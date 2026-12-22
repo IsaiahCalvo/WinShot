@@ -5489,5 +5489,149 @@
       "trials": 0,
       "reason": "The test runner was outside Darius's active console. No same-scene Apple comparison was run."
     }
+  },
+  "round_15_off_console_followup": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "6cdde134599ad5aab930c0f30f4a2623ba400e7a",
+    "tested_commit": "193f9d4d93d729cc8185a938513d319f353f4422",
+    "old_pass_count": 275,
+    "new_pass_count": 285,
+    "required": 380,
+    "promoted": [
+      "CAP-025",
+      "CFG-089",
+      "OS-005",
+      "OS-015",
+      "REC-008",
+      "REC-014",
+      "REC-018",
+      "REC-019",
+      "REC-022",
+      "SET-010"
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86
+      },
+      "swift_debug": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "swift_release": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "focused_debug": {
+        "executed": 9,
+        "passed": 9,
+        "skipped": 0,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "owned_window_shadow": {
+        "passed": 1
+      },
+      "owned_window_recording": {
+        "passed": 1
+      },
+      "packaged_app": {
+        "passed": 1
+      }
+    },
+    "bundle": {
+      "logical_bytes": 2755166,
+      "allocated_bytes": 2764800,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "protocol": "Two consecutive 60-second physical footprint and CPU samples with global hotkeys registered.",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 155.547375,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 68.768042,
+        "swift_entry_to_appkit_delegate_ms": 49.815333,
+        "status_item_menu_and_services_ms": 28.13275,
+        "hotkey_registration_ms": 0.802333,
+        "after_hotkey_registration_ms": 8.028917,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.010128333,
+          "cpu_percent_one_core": 0.0012545782202335154,
+          "footprint_peak_sample_mib": 10.969367980957031,
+          "footprint_end_mib": 10.172492980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.006798334,
+          "cpu_percent_one_core": 3.768572999700744e-05,
+          "footprint_peak_sample_mib": 10.188117980957031,
+          "footprint_end_mib": 10.172492980957031
+        }
+      ]
+    },
+    "rejected_idle_run": {
+      "reason": "A concurrent packaged test sent a project open event to the benchmark PID. The settled window included the editor.",
+      "measurements": [
+        {
+          "window": "initial",
+          "seconds": 60.003778583,
+          "cpu_percent_one_core": 0.001083683420204184,
+          "footprint_peak_sample_mib": 10.859992980957031,
+          "footprint_end_mib": 10.109992980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.0026935,
+          "cpu_percent_one_core": 0.004614332854907589,
+          "footprint_peak_sample_mib": 20.766334533691406,
+          "footprint_end_mib": 20.766334533691406
+        }
+      ]
+    },
+    "visual_proof": {
+      "scale": 2,
+      "images": 35,
+      "renderer_layout_warnings": 0,
+      "public_http_200_assets": 36,
+      "temporary_gallery": "https://scarlet-finch-4kka.here.now/",
+      "expires_at": "2026-12-23T02:49:29.714Z",
+      "changes": [
+        "Separated the video and GIF preview from the title bar.",
+        "Kept the selector coordinates clear of the capture toolbar.",
+        "Preserved capture proof proportions and improved the loupe grid over light pixels."
+      ]
+    },
+    "open_checks": {
+      "OS-006": "The cold fixture shortcuts registered. Physical hotkey dispatch and rebinding after changing settings need the active console.",
+      "OS-009": "Explicit Launch Services handlers for the packaged app passed. Default installed-channel registration on a clean host remains unverified.",
+      "OS-012": "All 27 documented routes parsed. The packaged app exercised the Settings URL, History from the CLI, self-timer and exit. Full packaged dispatch needs the active console and a synthetic clipboard and desktop.",
+      "OS-021": "The packaged app cancelled an active countdown on exit and preserved history. In-process temporary file cleanup has coverage. Packaged exit while a capture or recording is active remains unverified."
+    },
+    "limits": [
+      "The test runner used an inactive Aqua session on the M4.",
+      "Recording inputs were synthetic; encoding and readback used AVFoundation and VideoToolbox.",
+      "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
+      "The accepted matched capture observations are historical. This run measured package size and idle resources only."
+    ]
   }
 }

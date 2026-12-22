@@ -1593,6 +1593,56 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::ContractParityTests.testCaptureNotificationStylesPersistAndRouteOnlyCompletedActions. Reopened all three notification preferences, saved pixels, decoded the saved file, and verified the matching in-app, system-dispatch, or off route."
+    },
+    "CAP-025": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/ContractParityTests.swift::testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen. On an owned rounded AppKit window, ScreenCaptureKit captured the same frame bounds in both settings. The toggle removed the four desktop wedges while the center and straight edges stayed opaque. A synthetic pixel test also checked preservation of interior transparency."
+    },
+    "CFG-089": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testAudioMixIncludesBothInputsAndPersistedMonoDownmix. Reopened Recording settings in both states. AAC readback detected both stereo microphone tones in mono when enabled and isolated them by channel when disabled."
+    },
+    "OS-005": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. Cold Launch Services launch registered 11 fixture shortcuts and a status icon. The first project file reached the editor, and a second app open, the Settings URL and the History command-line URL reused the same PID."
+    },
+    "OS-015": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testDesktopIconCoverTogglesAndRestoresOwnedWindows. The real AppKit menu ordered and removed nonactivating, click-through wallpaper cover panels above the desktop-icon layer. Shutdown removed the panels and the Finder PID stayed the same."
+    },
+    "REC-008": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testAudioMixIncludesBothInputsAndPersistedMonoDownmix. The production recorder mixed 440 Hz system audio with separate 660 and 880 Hz microphone channels into one AAC track. AVAssetReader decoded the expected frequencies and channel layout in stereo and mono."
+    },
+    "REC-014": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testPauseKeepsTimerAndEncodedAudioVideoContinuous. The production timer stayed at one second through a seven-second pause. AVAssetReader verified 60 consecutive 30 FPS video frames and two seconds of contiguous AAC signal with no paused tone."
+    },
+    "REC-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testRecordingSelectorRestoresSavedAreaOnlyOnMatchingDisplay. Reopened settings restored exact saved pixels through the recording selector. A smaller matching display clipped the region, and an absent or nonintersecting display left the selector ready for a fresh selection."
+    },
+    "REC-019": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testEncodedRecordingDimensionsAndCadenceMatrix. Encoded and decoded 20 H.264 cases covering 30 and 60 FPS, both quality caps, landscape and portrait, 1× and 2× sources, explicit Retina downscale, and native no-upscale. Each case verified dimensions, codec, nominal rate and all eight presentation timestamps."
+    },
+    "REC-022": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/RemainingParityTests.swift::testKilledRecordingRecoversOnRestartWithoutReplacingCompletedFile. An active child produced fragmented H.264 without finalizing the writer, then exited via SIGKILL. Startup recovery decoded the valid partial, removed an invalid partial, preserved a file at the original output path, and did nothing when repeated."
+    },
+    "SET-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 Round 15, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. A packaged app opened Settings and History with no account using an isolated per-user Library profile. The test verified the stored preference, exact history PNG bytes and the error log path, mode 0600 and omission of fixture payloads."
     }
   },
   "verification": {
@@ -2146,5 +2196,149 @@
         "source": "Native AppKit renders of owned synthetic fixtures."
       }
     }
+  },
+  "round15_m4_off_console_followup": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "6cdde134599ad5aab930c0f30f4a2623ba400e7a",
+    "tested_commit": "193f9d4d93d729cc8185a938513d319f353f4422",
+    "old_pass_count": 275,
+    "new_pass_count": 285,
+    "required": 380,
+    "promoted": [
+      "CAP-025",
+      "CFG-089",
+      "OS-005",
+      "OS-015",
+      "REC-008",
+      "REC-014",
+      "REC-018",
+      "REC-019",
+      "REC-022",
+      "SET-010"
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86
+      },
+      "swift_debug": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "swift_release": {
+        "executed": 313,
+        "passed": 295,
+        "skipped": 18,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "focused_debug": {
+        "executed": 9,
+        "passed": 9,
+        "skipped": 0,
+        "failures": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0
+      },
+      "owned_window_shadow": {
+        "passed": 1
+      },
+      "owned_window_recording": {
+        "passed": 1
+      },
+      "packaged_app": {
+        "passed": 1
+      }
+    },
+    "bundle": {
+      "logical_bytes": 2755166,
+      "allocated_bytes": 2764800,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "protocol": "Two consecutive 60-second physical footprint and CPU samples with global hotkeys registered.",
+      "app": "/Users/isaiahcalvo/Projects/WinShot/apps/macos/dist/ad-hoc-eval/WinShot X.app",
+      "launch": {
+        "elapsed_ms": 155.547375,
+        "registered_hotkeys": 11,
+        "hotkey_conflicts": 0,
+        "request_to_swift_entry_ms": 68.768042,
+        "swift_entry_to_appkit_delegate_ms": 49.815333,
+        "status_item_menu_and_services_ms": 28.13275,
+        "hotkey_registration_ms": 0.802333,
+        "after_hotkey_registration_ms": 8.028917,
+        "menu_icon_assigned": true
+      },
+      "idle": [
+        {
+          "window": "initial",
+          "seconds": 60.010128333,
+          "cpu_percent_one_core": 0.0012545782202335154,
+          "footprint_peak_sample_mib": 10.969367980957031,
+          "footprint_end_mib": 10.172492980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.006798334,
+          "cpu_percent_one_core": 3.768572999700744e-05,
+          "footprint_peak_sample_mib": 10.188117980957031,
+          "footprint_end_mib": 10.172492980957031
+        }
+      ]
+    },
+    "rejected_idle_run": {
+      "reason": "A concurrent packaged test sent a project open event to the benchmark PID. The settled window included the editor.",
+      "measurements": [
+        {
+          "window": "initial",
+          "seconds": 60.003778583,
+          "cpu_percent_one_core": 0.001083683420204184,
+          "footprint_peak_sample_mib": 10.859992980957031,
+          "footprint_end_mib": 10.109992980957031
+        },
+        {
+          "window": "settled",
+          "seconds": 60.0026935,
+          "cpu_percent_one_core": 0.004614332854907589,
+          "footprint_peak_sample_mib": 20.766334533691406,
+          "footprint_end_mib": 20.766334533691406
+        }
+      ]
+    },
+    "visual_proof": {
+      "scale": 2,
+      "images": 35,
+      "renderer_layout_warnings": 0,
+      "public_http_200_assets": 36,
+      "temporary_gallery": "https://scarlet-finch-4kka.here.now/",
+      "expires_at": "2026-12-23T02:49:29.714Z",
+      "changes": [
+        "Separated the video and GIF preview from the title bar.",
+        "Kept the selector coordinates clear of the capture toolbar.",
+        "Preserved capture proof proportions and improved the loupe grid over light pixels."
+      ]
+    },
+    "open_checks": {
+      "OS-006": "The cold fixture shortcuts registered. Physical hotkey dispatch and rebinding after changing settings need the active console.",
+      "OS-009": "Explicit Launch Services handlers for the packaged app passed. Default installed-channel registration on a clean host remains unverified.",
+      "OS-012": "All 27 documented routes parsed. The packaged app exercised the Settings URL, History from the CLI, self-timer and exit. Full packaged dispatch needs the active console and a synthetic clipboard and desktop.",
+      "OS-021": "The packaged app cancelled an active countdown on exit and preserved history. In-process temporary file cleanup has coverage. Packaged exit while a capture or recording is active remains unverified."
+    },
+    "limits": [
+      "The test runner used an inactive Aqua session on the M4.",
+      "Recording inputs were synthetic; encoding and readback used AVFoundation and VideoToolbox.",
+      "The M4 had no valid certificate identity. The tested diagnostic bundle used ad hoc signing.",
+      "The accepted matched capture observations are historical. This run measured package size and idle resources only."
+    ]
   }
 }
