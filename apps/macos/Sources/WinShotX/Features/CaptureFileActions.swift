@@ -4,6 +4,14 @@ import WinShotCoreBridge
 
 @MainActor
 enum CaptureFileActions {
+    static func requireFile(_ url: URL) throws -> URL {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: url])
+        }
+        return url
+    }
+
     @discardableResult
     static func saveAs(_ image: CGImage, folder: URL?, named: String,
                        choose: @MainActor (NSSavePanel) -> URL? = { $0.runModal() == .OK ? $0.url : nil }) throws -> URL? {
@@ -74,9 +82,7 @@ enum CaptureFileActions {
         panel.message = "Choose an application to open \(url.lastPathComponent)."
         NSApp.activate()
         guard panel.runModal() == .OK, let application = panel.url else { return }
-        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
-            if let error { Task { @MainActor in NSApp.presentError(error) } }
-        }
+        open(url, with: application)
     }
 
     static func openInDefaultApplication(_ url: URL) {
@@ -85,25 +91,37 @@ enum CaptureFileActions {
         }
     }
 
-    static func addOpenActions(for url: URL, to menu: NSMenu) {
+    static func open(_ url: URL, with application: URL) {
+        NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
+            if let error { Task { @MainActor in NSApp.presentError(error) } }
+        }
+    }
+
+    @MainActor struct OpenActions {
+        var openDefault: (URL) -> Void = CaptureFileActions.openInDefaultApplication
+        var applications: (URL) -> [URL] = { NSWorkspace.shared.urlsForApplications(toOpen: $0) }
+        var openWith: (URL, URL) -> Void = CaptureFileActions.open
+        var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        var report: (Error) -> Void = { NSApp.presentError($0) }
+    }
+
+    static func addOpenActions(for url: URL, to menu: NSMenu, using provided: OpenActions? = nil) {
+        let actions = provided ?? OpenActions()
         func available(_ action: @escaping () -> Void) -> () -> Void {
             {
-                guard FileManager.default.fileExists(atPath: url.path) else {
-                    NSApp.presentError(CocoaError(.fileNoSuchFile, userInfo: [NSURLErrorKey: url]))
-                    return
-                }
-                action()
+                do {
+                    _ = try requireFile(url)
+                    action()
+                } catch { actions.report(error) }
             }
         }
         menu.addItem(PropertyMenuItem(title: "Open", run: available {
-            openInDefaultApplication(url)
+            actions.openDefault(url)
         }))
         let apps = NSMenu()
-        for app in NSWorkspace.shared.urlsForApplications(toOpen: url) {
+        for app in actions.applications(url) {
             apps.addItem(PropertyMenuItem(title: FileManager.default.displayName(atPath: app.path), run: available {
-                NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { _, error in
-                    if let error { Task { @MainActor in NSApp.presentError(error) } }
-                }
+                actions.openWith(url, app)
             }))
         }
         if !apps.items.isEmpty {
@@ -112,7 +130,7 @@ enum CaptureFileActions {
             menu.addItem(item)
         }
         menu.addItem(PropertyMenuItem(title: "Reveal in Finder", run: available {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            actions.reveal(url)
         }))
     }
 }

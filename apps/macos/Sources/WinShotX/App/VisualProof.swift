@@ -232,11 +232,11 @@ enum VisualProof {
         return panel
     }
 
-    static func bitmap(_ view: NSView) throws -> Data {
+    static func bitmap(_ view: NSView, scale: CGFloat = 2) throws -> Data {
         let size = view.bounds.size
         guard size.width > 0, size.height > 0,
-              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * 2).rounded()),
-                                         pixelsHigh: Int((size.height * 2).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int((size.width * scale).rounded()),
+                                         pixelsHigh: Int((size.height * scale).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
                                          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
             throw WinShotError.message("Could not allocate the proof image.")
         }

@@ -8,6 +8,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private let exportFolder: URL?
     private let open: (URL) -> Void
     private let pin: (CGImage) -> Void
+    private let files: CaptureFileActions.OpenActions
+    private let printCapture: (CGImage) -> Void
+    private let shareFiles: ([URL], NSView) -> Void
     var historyChanged: (() -> Void)?
     private var items: [HistoryItem] = []
     private let grid = HistoryGrid()
@@ -29,10 +32,17 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private let clipboard: NSPasteboard
 
     init(store: LocalStore, exportFolder: URL? = nil, clipboard: NSPasteboard = .general,
+         files: CaptureFileActions.OpenActions? = nil, printCapture: ((CGImage) -> Void)? = nil,
+         shareFiles: (([URL], NSView) -> Void)? = nil,
          pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
         self.store = store
         self.exportFolder = exportFolder
         self.clipboard = clipboard
+        self.files = files ?? CaptureFileActions.OpenActions()
+        self.printCapture = printCapture ?? CaptureFileActions.printImage
+        self.shareFiles = shareFiles ?? { urls, view in
+            NSSharingServicePicker(items: urls).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        }
         list = store.load("history-list.json", fallback: false)
         self.open = open
         self.pin = pin
@@ -284,7 +294,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         card.actions = [
             { [weak self] in self?.open(url) },
             { [weak self] in self?.copy([item]) },
-            { NSWorkspace.shared.activateFileViewerSelecting([url]) },
+            { [weak self, files] in
+                do { files.reveal(try CaptureFileActions.requireFile(url)) }
+                catch { self?.files.report(error) }
+            },
             { [weak self] in self?.delete([item]) }
         ]
         let menu = NSMenu()
@@ -301,18 +314,18 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                     try (item.ext == "webp" ? ImageExportFormat.webp : .png).encode(output).write(to: url, options: .atomic)
                 }
             })
-            menu.addItem(PropertyMenuItem(title: "Print…") {
-                guard let image = CGImageSourceCreateWithURL(url as CFURL, nil)
-                    .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }) else { return }
-                CaptureFileActions.printImage(image)
+            menu.addItem(PropertyMenuItem(title: "Print…") { [weak self] in
+                guard let self else { return }
+                do { printCapture(try stillImage(item)) }
+                catch { files.report(error) }
             })
         }
         menu.addItem(PropertyMenuItem(title: "Rename…") { [weak self] in self?.askToRename(item) })
-        menu.addItem(PropertyMenuItem(title: "Share…") { [weak card] in
-            guard let view = card?.view else { return }
-            NSSharingServicePicker(items: [url]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        menu.addItem(PropertyMenuItem(title: "Share…") { [weak self, weak card] in
+            guard let self, let view = card?.view else { return }
+            withAvailableFiles([url]) { self.shareFiles($0, view) }
         })
-        CaptureFileActions.addOpenActions(for: url, to: menu)
+        CaptureFileActions.addOpenActions(for: url, to: menu, using: files)
         card.view.menu = menu
         if let image = thumbnails.object(forKey: url as NSURL) {
             card.thumbnail.image = image
@@ -469,8 +482,12 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
     private func shareSelection() {
         guard !selection.isEmpty, let selectionActions else { return }
-        NSSharingServicePicker(items: selection.map(store.url(for:))).show(relativeTo: selectionActions.bounds,
-                                                                            of: selectionActions, preferredEdge: .minY)
+        withAvailableFiles(selection.map(store.url(for:))) { shareFiles($0, selectionActions) }
+    }
+
+    private func withAvailableFiles(_ urls: [URL], run: ([URL]) -> Void) {
+        do { run(try urls.map(CaptureFileActions.requireFile)) }
+        catch { files.report(error) }
     }
     private func deleteSelection() { delete(selection) }
     private func delete(_ items: [HistoryItem]) {

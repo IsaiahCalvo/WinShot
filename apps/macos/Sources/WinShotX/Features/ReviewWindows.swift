@@ -41,6 +41,19 @@ func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas) -> NS
 
 @MainActor
 final class QuickAccess: NSObject, NSWindowDelegate {
+    @MainActor struct FileActions {
+        var open: (URL) -> Void = CaptureFileActions.openInDefaultApplication
+        var chooseApplication: (URL) -> Void = CaptureFileActions.chooseApplication
+        var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+        var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        var report: (Error) -> Void = { NSApp.presentError($0) }
+        var share: (Any, QuickAccessCard) -> Void = { payload, card in
+            let picker = NSSharingServicePicker(items: [payload])
+            card.sharingPicker = picker
+            picker.show(relativeTo: card.bounds, of: card, preferredEdge: .minX)
+        }
+    }
+
     struct MediaActions {
         let copy: (URL) -> Void
         let save: (URL) -> Void
@@ -55,6 +68,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let onTimeout: () -> Void
         let export: (URL) throws -> Void
         let reopen: (() -> Bool)?
+        let clearTemporaryFile: () -> Void
         var timeout: Task<Void, Never>?
     }
 
@@ -63,13 +77,15 @@ final class QuickAccess: NSObject, NSWindowDelegate {
     private var hidden = false
     var panel: NSPanel? { cards.first?.panel }
     private let displayFrames: @MainActor () -> (fixed: CGRect, active: CGRect)
+    private let files: FileActions
 
-    init(displayFrames: @escaping @MainActor () -> (fixed: CGRect, active: CGRect) = {
+    init(files: FileActions? = nil, displayFrames: @escaping @MainActor () -> (fixed: CGRect, active: CGRect) = {
         let screens = NSScreen.screens
         let fixed = screens.first?.visibleFrame ?? .zero
         let active = screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         return (fixed, active?.visibleFrame ?? fixed)
     }) {
+        self.files = files ?? FileActions()
         self.displayFrames = displayFrames
     }
 
@@ -250,13 +266,14 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let background = onImage { [weak imageView] source in
             backdrop?(source) { [weak imageView] image in imageView?.replaceImage(image) }
         }
-        let fileAction: (@escaping (URL) -> Void) -> () -> Void = { [weak imageView] action in
+        let fileAction: (@escaping (URL) -> Void) -> () -> Void = { [weak imageView, files] action in
             {
                 do {
                     let url: URL
-                    if let existing = backing.mediaURL ?? backing.savedURL ?? backing.temporaryURL,
-                       FileManager.default.fileExists(atPath: existing.path) {
-                        url = existing
+                    if let existing = backing.mediaURL ?? backing.savedURL {
+                        url = try CaptureFileActions.requireFile(existing)
+                    } else if let temporary = backing.temporaryURL, FileManager.default.fileExists(atPath: temporary.path) {
+                        url = temporary
                     } else if backing.mediaURL == nil, let image = imageView?.source {
                         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -266,11 +283,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
                         catch { backing.clearTemporaryFile(); throw error }
                     } else { throw CocoaError(.fileNoSuchFile) }
                     action(url)
-                } catch { NSApp.presentError(error) }
+                } catch { files.report(error) }
             }
         }
         if mediaURL != nil {
-            row("Open", run: fileAction(CaptureFileActions.openInDefaultApplication))
+            row("Open", run: fileAction(files.open))
             if media != nil { row("Edit video", "e", run: editImage) }
             menu.addItem(.separator())
             row("Save a copy…", "s", run: saveAsImage)
@@ -298,24 +315,26 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             row("Save as…", run: saveAsImage)
         }
         menu.addItem(.separator())
-        if mediaURL == nil { row("Open", run: fileAction(CaptureFileActions.openInDefaultApplication)) }
-        row("Open with…", run: fileAction { CaptureFileActions.chooseApplication(for: $0) })
-        row("Show in Finder", run: fileAction { NSWorkspace.shared.activateFileViewerSelecting([$0]) })
-        row("Move to Trash") { [weak self, weak panel] in
+        if mediaURL == nil { row("Open", run: fileAction(files.open)) }
+        row("Open with…", run: fileAction(files.chooseApplication))
+        row("Show in Finder", run: fileAction(files.reveal))
+        row("Move to Trash") { [weak self, weak panel, files] in
             guard let panel else { return }
             if let url = backing.mediaURL ?? backing.savedURL ?? backing.temporaryURL {
-                do { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
-                catch { NSApp.presentError(error); return }
+                do { try files.trash(CaptureFileActions.requireFile(url)) }
+                catch { files.report(error); return }
             }
             self?.dismiss(panel, remember: false)
         }
         menu.addItem(.separator())
-        row("Share…") { [weak card, weak imageView] in
+        row("Share…") { [weak card, weak imageView, files] in
             guard let card, let image = imageView?.source else { return }
-            let payload: Any = backing.mediaURL.map { $0 as Any } ?? Images.appKit(image)
-            let picker = NSSharingServicePicker(items: [payload])
-            card.sharingPicker = picker
-            picker.show(relativeTo: card.bounds, of: card, preferredEdge: .minX)
+            do {
+                let payload: Any
+                if let url = backing.mediaURL { payload = try CaptureFileActions.requireFile(url) }
+                else { payload = Images.appKit(image) }
+                files.share(payload, card)
+            } catch { files.report(error) }
         }
         menu.addItem(.separator())
         row("Save all…") { [weak self] in self?.chooseExportFolder(exportFolder) }
@@ -367,7 +386,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             }
         }
         cards.insert(Card(panel: panel, screen: frame, corner: preferences.placement, duration: preferences.timeout,
-                          onTimeout: onTimeout, export: export, reopen: reopen), at: 0)
+                          onTimeout: onTimeout, export: export, reopen: reopen, clearTemporaryFile: backing.clearTemporaryFile), at: 0)
         if cards.count > 5 {
             if let oldest = cards.last?.panel { dismiss(oldest, remember: false) }
         }
@@ -419,6 +438,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         guard let index = cards.firstIndex(where: { $0.panel === panel }) else { return }
         let card = cards.remove(at: index)
         card.timeout?.cancel()
+        card.clearTemporaryFile()
         if remember { closed = card.reopen }
         panel.delegate = nil
         panel.initialFirstResponder = nil
@@ -438,6 +458,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         closed = cards.first?.reopen ?? closed
         for panel in cards.map(\.panel) { dismiss(panel, remember: false) }
         hidden = false
+    }
+
+    func shutDown() {
+        dismiss()
+        closed = nil
     }
 
     private func hide() {

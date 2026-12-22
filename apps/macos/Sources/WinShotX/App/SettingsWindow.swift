@@ -249,6 +249,19 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         switchRow(toggle("Join recognized lines", \.ocrJoinLines), in: ocr)
         switchRow(toggle("Detect links in recognized text", \.ocrDetectLinks, fallback: true), in: ocr)
         switchRow(toggle("Show copied text after OCR", \.showCopiedText, fallback: true), in: ocr)
+        let notifications = card("Capture notifications", in: stack)
+        let styles = CaptureNotificationStyle.allCases.map { ($0.rawValue, $0) }
+        let notificationControls: [(String, WritableKeyPath<Settings, CaptureNotificationStyle?>, CaptureNotificationStyle)] = [
+            ("Text capture notification", \.notifyOCR, settings.showCopiedText == false ? .off : .inApp),
+            ("Copy notification", \.notifyCopy, .off),
+            ("Save notification", \.notifySave, .off)
+        ]
+        for (title, key, initial) in notificationControls {
+            choices(title, styles, selected: settings[keyPath: key] ?? initial, in: notifications) { [weak self] style in
+                self?.value[keyPath: key] = style
+                self?.apply()
+            }
+        }
 
         let quick = settings.quickAccess ?? .standard
         quickPage.addArrangedSubview(SettingsPlacementView(label: "Quick Access position", corner: quick.placement) { [weak self] corner in
@@ -319,7 +332,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let selectorSwitches: [(String, WritableKeyPath<SelectorPreferences, Bool?>, Bool)] = [
             ("Show crosshair", \.showCrosshair, true), ("Keep magnifier visible", \.showMagnifier, false),
             ("Adjust the region before capture", \.adjustSelection, false),
-            ("Remember the last All-in-One selection", \.rememberAllInOne, false)
+            ("Remember the last All-in-One selection", \.rememberAllInOne, false),
+            ("Freeze the screen while selecting a region", \.freezeScreen, true)
         ]
         for (title, key, initialOn) in selectorSwitches {
             switchRow(ToggleButton(title, isOn: selector[keyPath: key] ?? initialOn) { enabled in
@@ -424,6 +438,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }
 
         let windowCapture = card("Window with background", in: screenshotTab)
+        switchRow(toggle("Trim window shadow", \.trimWindowShadow, fallback: true), in: selection)
         switchRow(toggle("Include desktop wallpaper", \.windowWallpaper, fallback: true), in: windowCapture)
         choices("Window padding", [0, 24, 48, 96].map { ("\($0) pt", $0) },
                 selected: settings.windowPadding ?? 24, in: windowCapture) { [weak self] padding in
@@ -524,7 +539,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         image.heightAnchor.constraint(equalTo: image.widthAnchor).isActive = true
         image.setAccessibilityLabel("WinShot X app icon")
         let badge = ShippedChrome.label("MIT · Open source", size: 12, color: ShippedChrome.muted)
-        let identity = NSStackView(views: [ShippedChrome.label("Version \(version)", size: 19, weight: .semibold), badge])
+        let identity = NSStackView(views: [ShippedChrome.label("Version \(version)", size: 19, weight: .semibold),
+                                          ShippedChrome.label("Kal Voe", size: 13), badge])
         identity.orientation = .vertical
         identity.alignment = .leading
         identity.spacing = 6
@@ -544,6 +560,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         updates.addArrangedSubview(updateStatus)
         row("Source code and license", ActionButton("View on GitHub") {
             NSWorkspace.shared.open(URL(string: "https://github.com/IsaiahCalvo/WinShot")!)
+        }, in: about)
+        row("Third-party notices", ActionButton("View notices") {
+            NSWorkspace.shared.open(URL(string: "https://github.com/IsaiahCalvo/WinShot/blob/main/THIRD_PARTY_NOTICES.md")!)
         }, in: about)
 
         for kind in CapturePermissions.Kind.allCases {
@@ -680,8 +699,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     var selectedPage: String? { tabs.selectedTabViewItem?.label }
     var pageCount: Int { tabs.numberOfTabViewItems }
 
-    func checkForUpdatesFromMenu() {
+    func showAbout() {
         changeTab(tabs.indexOfTabViewItem(withIdentifier: "About"))
+    }
+
+    func checkForUpdatesFromMenu() {
+        showAbout()
         updateCheck?()
     }
 
@@ -730,6 +753,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.ocrJoinLines = nil
             value.ocrDetectLinks = nil
             value.showCopiedText = nil
+            value.notifyOCR = nil
+            value.notifyCopy = nil
+            value.notifySave = nil
             value.ocrLanguage = nil
             let login = SMAppService.mainApp
             if login.status == .enabled || login.status == .requiresApproval {
@@ -761,6 +787,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.screenshotBackgroundColor = nil
             value.screenshotBackgroundShadow = nil
             value.screenshotCursor = nil
+            value.trimWindowShadow = nil
             value.windowWallpaper = nil
             value.windowPadding = nil
             value.selector = nil
