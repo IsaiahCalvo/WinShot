@@ -5,8 +5,6 @@ daily-driver: everything local, no cloud.
 
 ## Download
 
-[![Download WinShot X from the Microsoft Store](https://img.shields.io/badge/Download_WinShot_X-Microsoft_Store-0067B8?style=for-the-badge&logo=windows)](https://apps.microsoft.com/detail/9PK17F2DXD2F)
-
 Choose [WinShot X on the Microsoft Store](https://apps.microsoft.com/detail/9PK17F2DXD2F) for automatic updates and **Edit with WinShot** directly in the Windows 11 right-click menu. The Store signs and installs the app, so you skip the unsigned installer's SmartScreen warning.
 
 ### Unsigned GitHub releases and source
@@ -19,6 +17,9 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 
 | Build | Measured result |
 | --- | --- |
+| Native Windows Round 15, Dell XPS | 221/380 contract checks, including 221/350 desktop checks. Standalone and Rust-linked self-tests pass 207/207 and 258/258. Over 20 launches, the linked build reaches input readiness in a median of 201.42 ms. It encodes a generated 120-frame 4K60 H.264/AAC clip at 77.316 fps with zero drops. One of 56 end-to-end cases fails on a Windows Share timeout. |
+| macOS Round 15, M4 | 285/380 contract checks, including 285/350 desktop checks. Debug and release each pass 295 of 313 XCTests with 18 skipped. An ad hoc signed diagnostic build settles at 10.17 MiB of idle physical footprint. The earlier installed computer-use run stops at off-console preflight. |
+| Shared Rust core, Round 15 | 102/102 contract checks. The unified Dell workspace passes 129/129 release tests, and the recorded M4 run passes 127/127. Both validate 86/86 shared fixtures with zero compiler warnings. |
 | Native Windows Round 14, Dell XPS | 211/380 contract checks, 206/206 standalone self-tests, and 257/257 Rust-linked self-tests. Over 20 launches, the linked build reaches input readiness in a median of 130.499 ms. It encodes a 120-frame 4K60 H.264/AAC clip at 48.3 fps with zero drops, down from 85.015 fps in Round 13. The end-to-end run records 50 passes and one failure on a Windows Share timeout. |
 | macOS Round 14, M4 | 269/380 contract checks. In 50 alternating pairs per size, Apple Screenshot takes 13.23× as long at the median to capture and save a 1080p PNG and 13.98× as long for an 800 × 600 PNG. The live release suite records one recorder failure at 52.989132 fps against 60 ± 3 fps. The off-console computer-use preflight blocks. |
 | Shared Rust core, Round 14 | 102/102 contract checks. The Dell passes 129/129 release tests and the Mac mini M4 passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
@@ -51,7 +52,7 @@ WinShot X is free and MIT-licensed. The Windows v1.7.0 desktop candidate's nativ
 | Shared Rust core, Round 7 | 102/102 contract checks. The Dell passes 119/119 Rust tests and 86/86 shared fixtures. Median 4K blur including the clone drops from 21.570 to 14.341 ms, and scroll stitching drops from 2.283 to 1.301 ms. The stripped Windows DLL is 581,120 bytes. |
 | macOS Round 7, M4 | The adaptive-PNG benchmark uses 50 timed pairs per size. The 1× crosshair fix passes its contrast check. Plain XCTest passes 168/168 enabled checks with 11 skipped. The locked-desktop run passes 178/179, with the shortcut dispatch check blocked. ARM64 Rust passes 117/117 tests. |
 
-Round 14 adds two Windows contract passes and 16 macOS contract passes. Both platforms pass all 69 editor checks and all 57 deterministic fixtures. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md#round-14)
+Round 15 adds 10 Windows and 16 macOS contract passes. Both platforms pass all 69 editor checks and all 57 deterministic contract checks. Release qualification still requires full app conformance and scrolling quality checks. [Benchmark methods and limits](docs/benchmarks.md#round-15)
 
 ### Same-machine macOS comparisons
 

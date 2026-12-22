@@ -46,6 +46,16 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 15 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The unified Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures with zero compiler warnings. |
+| Dell XPS native Windows | 221/380 contract checks, including 221/350 desktop checks. Standalone and Rust-linked self-tests pass 207/207 and 258/258. The linked build reaches input readiness in a median of 201.42 ms over 20 launches and encodes a generated 120-frame 4K60 H.264/AAC clip at 77.316 fps with zero drops. The end-to-end run passes 55 of 56 cases, with one Windows Share timeout. |
+| Mac mini M4 | 285/380 contract checks, including 285/350 desktop checks. Debug and release each pass 295 of 313 XCTests with 18 skipped. An ad hoc signed diagnostic build settles at 10.17 MiB of idle physical footprint. The earlier installed computer-use run stops at off-console preflight. |
+
+These figures describe development builds. The released Microsoft Store listing uses its own package and feature scope. [Round 15 benchmark methods and limits](benchmarks.md#round-15)
+
 ### Hill-Climb Round 14 development benchmarks
 
 | Build | Recorded result |

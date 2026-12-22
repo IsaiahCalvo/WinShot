@@ -276,9 +276,10 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
         native_mapped = sum(feature["status"] == "pass" for feature in windows["features"].values())
-        self.assertEqual(native_mapped, 211)
+        self.assertEqual(native_mapped, 221)
         for round_number, passed, base, promoted in [
             (11, 175, 145, 30), (12, 205, 175, 30), (13, 209, 205, 4), (14, 211, 209, 2),
+            (15, 221, 211, 10),
         ]:
             windows_round = windows[f"round{round_number}_conformance"]
             self.assertEqual((windows_round[f"verified_with_round{round_number}"], windows_round["base_passed"]),
@@ -307,14 +308,19 @@ class HillClimb(unittest.TestCase):
         stack = e2e["features"]["quick-access-hide-and-close-stack"]
         self.assertEqual(stack["status"], "PASS")
         self.assertTrue(stack["evidence"]["restoredEditedCapture"])
-        for platform, passed, required in [("rust", 102, 102), ("macos", 269, 380), ("windows", 211, 380)]:
+        for platform, passed, required in [("rust", 102, 102), ("macos", 285, 380), ("windows", 221, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
+        desktop_ids = [key for key, row in self.features.items()
+                       if row["category"] != "Companion browser extension"]
         for platform in ("windows", "macos"):
             features = inputs[0][platform]["features"]
             editor = [row for key, row in features.items() if key.startswith("EDT-")]
             fixtures = [row for row in features.values() if row["eval_type"] == scorecard.FIXTURE]
             with self.subTest(platform=platform):
+                desktop = scorecard.feature_results(inputs[0][platform], desktop_ids)
+                self.assertEqual((desktop["passed"], desktop["required"]),
+                                 (score["conformance"][platform]["passed"], 350))
                 self.assertEqual((sum(row["status"] == "pass" for row in editor), len(editor)), (69, 69))
                 self.assertEqual(sum(row["status"] == "pass" for row in fixtures), 57)
         comparison = inputs[0]["windows-native-v8"]

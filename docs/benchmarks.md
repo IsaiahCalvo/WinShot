@@ -4,6 +4,33 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 15
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The unified Dell workspace passes 129/129 release tests and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
+| Dell XPS, native Windows | 221/380 contract checks, including 221/350 desktop checks, up 10 from Round 14. The new passes cover frozen capture, Quick Access file drag, pin appearance, color history, and settings. Standalone and Rust-linked self-tests pass 207/207 and 258/258. |
+| Mac mini M4, native macOS | 285/380 contract checks, including 285/350 desktop checks, up 16 from Round 14. The new passes cover capture, recording controls and recovery, and desktop integration. Debug and release each pass 295 of 313 XCTests, with 18 skipped and zero compiler or layout warnings. |
+
+Both native builds pass all 69 editor contract checks and all 57 deterministic contract checks. The desktop totals exclude 30 browser extension checks.
+
+The Dell end-to-end run passes 55 of 56 cases. The Quick Access menu case fails when the Windows Share window times out. [Windows end-to-end results](../evals/windows-computer-use/round15-windows-e2e-results.json)
+
+The Dell benchmark uses 20 fresh process launches per build with caches as found. It measures tray registration and global hotkey readiness. A separate hardware H.264/AAC encode test uses a generated 120-frame 4K60 clip and includes finalization time. Both builds encode all 120 video frames. [Windows results](../evals/candidates/windows-native-wave4.json)
+
+| Dell measurement | Standalone | Rust-linked |
+| --- | ---: | ---: |
+| Launch to input readiness, median / p95 | 198.23 / 294.83 ms | 201.42 / 261.86 ms |
+| 4K60 test clip throughput | 74.029 fps | 77.316 fps |
+| Encode CPU, percent of one core | 21.206% | 31.208% |
+| Idle private memory | 6.270 MiB | 6.262 MiB |
+
+Both Windows builds start more slowly and encode faster than in Round 14. The idle measurement uses the hidden tray before any capture or editor GPU initialization. [Round 14 results](#round-14)
+
+The M4 follow-up uses an ad hoc signed diagnostic bundle. It ends the second 60-second idle window at 10.17 MiB of physical footprint with 11 hotkeys registered. Recording checks use synthetic inputs with native encoding and readback. The earlier Round 15 installed computer-use run blocks all 65 cases during preflight because the runner is outside the active console. The follow-up leaves physical hotkey dispatch and clean install-channel registration open. The scorecard retains earlier matched Apple Screenshot results. Round 15 has no new same-scene Apple comparison. [M4 conformance results](../evals/candidates/macos-rust-linked.json) · [M4 resource results](../evals/candidates/macos-m4-matched.json) · [M4 computer-use results](../evals/macos-computer-use/round15-m4.json)
+
+The hill-climb tracker reports zero regressions, 894 gains, and 29 missing or incomparable measurements against its accepted checkpoints. The tracker decision stays blocked. That checkpoint comparison and the Round 14-to-15 Windows timing comparison use different reference builds.
+
 ### Round 14
 
 | Build | Verified result |
