@@ -370,6 +370,24 @@ class ChromeButton: NSButton {
 }
 
 @MainActor
+final class ChromeCheckbox: ChromeButton {
+    init(_ title: String) {
+        let font = ShippedChrome.font(12)
+        let labelWidth = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        super.init(title, width: labelWidth + 28, height: 26, run: {})
+        self.font = font
+        setButtonType(.switch)
+        isBordered = false
+        checkbox = true
+        hoverFace = .clear
+        pressFace = .clear
+        setAccessibilityRole(.checkBox)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+@MainActor
 final class ChromeMenuButton: ChromeButton {
     private var choices: [String]
     private let changed: (Int) -> Void

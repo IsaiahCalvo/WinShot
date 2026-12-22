@@ -1052,7 +1052,7 @@ final class SelectorView: NSView {
             drawLoupe(in: context, image: image, cursor: cursor, x: x, y: y, detail: coordinates)
         } else if color, let value = ScreenColor.sample(image, x: x, y: y) {
             label(value.hex, at: readoutOrigin(cursor, size: pillSize(value.hex, swatch: true)), swatch: value)
-        } else if showsCrosshair || anchor != nil {
+        } else if !color {
             label(coordinates, at: readoutOrigin(cursor, size: pillSize(coordinates)))
         }
     }

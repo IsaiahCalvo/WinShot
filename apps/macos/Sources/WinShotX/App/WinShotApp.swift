@@ -1120,6 +1120,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func recognizeRegion(_ displays: [FrozenDisplay]) async throws {
         let selection = await FrozenOverlay().pick(displays, preferences: settings.selector ?? .standard, command: .ocr)
+        finishHintSession(selection)
         try Task.checkCancellation()
         guard case .region(let region, let image, _) = selection else { return }
         settings.previousRegion = region

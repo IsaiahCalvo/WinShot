@@ -63,6 +63,7 @@ final class MotionParityTests: XCTestCase {
                 let access = QuickAccess(displayFrames: { (area, area) })
                 defer { access.shutDown() }
                 let panel = try showCard(in: access, corner: corner)
+                XCTAssertEqual(panel.animationBehavior, .none)
                 try await until { WinShotMotion.Tween.activeCount == 0 }
                 let start = panel.frame.minX
                 let width = panel.frame.width
@@ -88,7 +89,7 @@ final class MotionParityTests: XCTestCase {
                 }
                 let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstFrameTime))
                 XCTAssertGreaterThanOrEqual(elapsed, 0.35)
-                XCTAssertLessThan(elapsed, 0.57)
+                XCTAssertLessThan(elapsed, 0.57, "\(corner.rawValue) Quick Access exit")
                 XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { pair in
                     corner.isLeft ? pair.0 >= pair.1 : pair.0 <= pair.1
                 })
