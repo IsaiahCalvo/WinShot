@@ -1619,6 +1619,11 @@
       "eval_type": "live-os-harness",
       "evidence": "Mac mini M4 Round 16, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppShowsWelcomeOnceAndDisplaysAbout. Launch Services started the ad-hoc app with a fresh isolated profile. Accessibility read the real welcome alert and pressed Open Settings and About. About displayed WinShot X, Kal Voe, the bundle version and the third-party notices link. After quit and relaunch, Settings opened without a welcome alert and the original marker persisted."
     },
+    "OS-021": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4, Swift debug and release, apps/macos/Tests/WinShotXTests/MacParityUITests.swift::testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. Launch Services issued winshot://exit to the packaged app during its visible countdown. The process and overlay disappeared. The app removed the zero-byte take marked with its own PID and retained the nonempty take, unrelated pending file, and exact completed history PNG. A fresh process re-registered all 11 hotkeys without conflicts. The harness used a countdown and on-disk fixtures, so active screen-recording shutdown was outside this run."
+    },
     "REC-008": {
       "status": "pass",
       "eval_type": "live-os-harness",
@@ -2490,10 +2495,12 @@
     "tested_commit": "ccb1fd19d09b26c6c1a0ca4e5e9922891259ff77",
     "macos_version": "26.3",
     "old_pass_count": 286,
-    "new_pass_count": 286,
+    "new_pass_count": 287,
     "required": 380,
     "desktop_required": 350,
-    "promoted": [],
+    "promoted": [
+      "OS-021"
+    ],
     "test_results": {
       "swift_debug": {
         "executed": 338,
@@ -2847,13 +2854,6 @@
         }
       }
     },
-    "verified_pending_scorecard": {
-      "OS-021": {
-        "eval_type": "live-os-harness",
-        "evidence": "Mac mini M4, Swift debug and release, MacParityUITests.testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess. Launch Services issued winshot://exit to the real packaged app during its visible countdown. The process and overlay disappeared. The app removed the zero-byte take marked with its own PID and retained the nonempty take, unrelated pending file, and exact completed history PNG. A fresh process re-registered all 11 hotkeys without conflicts. No active screen recording was used.",
-        "verification": "passed"
-      }
-    },
-    "publication_note": "OS-021 passed the packaged quit test in both configurations. The shared hill-climb suite pins the published macOS count to 286 and is owned by the scorecard publisher."
+    "publication_note": "The shared scorecard assertion still expects the Round 16 count of 286. The scorecard publisher will update it with the unified Round 17 scorecard."
   }
 }
