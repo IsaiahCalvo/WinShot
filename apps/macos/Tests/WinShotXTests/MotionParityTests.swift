@@ -66,7 +66,6 @@ final class MotionParityTests: XCTestCase {
                 try await until { WinShotMotion.Tween.activeCount == 0 }
                 let start = panel.frame.minX
                 let width = panel.frame.width
-                let startTime = ProcessInfo.processInfo.systemUptime
                 access.dismiss(panel)
                 XCTAssertNil(access.panel)
                 XCTAssertTrue(panel.isVisible)
@@ -74,12 +73,20 @@ final class MotionParityTests: XCTestCase {
                 XCTAssertEqual(panel.alphaValue, 1)
                 var positions: [CGFloat] = []
                 var alphas: [CGFloat] = []
+                var firstFrameTime: TimeInterval?
                 try await until {
+                    let alpha = panel.alphaValue
                     positions.append(panel.frame.minX)
-                    alphas.append(panel.alphaValue)
+                    alphas.append(alpha)
+                    if firstFrameTime == nil, alpha > 0.02, alpha < 1 {
+                        // The display link starts on its first frame. The linear alpha ramp
+                        // lets us recover that timestamp even if AppKit delays that frame.
+                        let elapsedOnRamp = Double(1 - alpha) * Double(WinShotMotion.exit) / 1000
+                        firstFrameTime = ProcessInfo.processInfo.systemUptime - elapsedOnRamp
+                    }
                     return !panel.isVisible
                 }
-                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+                let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstFrameTime))
                 XCTAssertGreaterThanOrEqual(elapsed, 0.35)
                 XCTAssertLessThan(elapsed, 0.57)
                 XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { pair in
