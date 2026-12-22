@@ -614,11 +614,14 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                           let window = content.windows.first(where: { $0.windowID == target.id }) else {
                         throw WinShotError.message("Select an area over a visible window to start scrolling capture.")
                     }
-                    // Restrict the compositor input to the chosen window even if another window
-                    // briefly crosses the selection between the visibility checks.
-                    let isolated = SCContentFilter(display: display, including: [window])
-                    isolated.includeMenuBar = false
-                    let session = try await ScrollingCapture(filter: isolated, pixels: region.pixels, rect: rect,
+                    // Capture the chosen window alone, so another window that briefly crosses the
+                    // selection never reaches the stitched image. A display filter that includes one
+                    // window moves it to the top-left of the output, so crop in window coordinates.
+                    let isolated = SCContentFilter(desktopIndependentWindow: window)
+                    let scale = CGFloat(isolated.pointPixelScale)
+                    let pixels = region.pixels.offsetBy(dx: (display.frame.minX - window.frame.minX) * scale,
+                                                        dy: (display.frame.minY - window.frame.minY) * scale)
+                    let session = try await ScrollingCapture(filter: isolated, pixels: pixels, rect: rect,
                                                              pointer: point, direction: mode, target: target.id)
                     if let stitched = try await session.run() {
                         try Task.checkCancellation()

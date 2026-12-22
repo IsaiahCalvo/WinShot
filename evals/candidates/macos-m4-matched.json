@@ -8378,5 +8378,128 @@
         "idle_no_regression_in_both_full_runs": false
       }
     }
+  },
+  "round_18_verification": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "os_build": "25D125",
+    "base_commit": "d6bac80",
+    "tested_commit": "e1795c9398f0886c77c8010172533977e38e6e97",
+    "bundle": {
+      "logical_bytes": 2927081,
+      "allocated_bytes": 2940928,
+      "executable_bytes": 110304,
+      "signature": "ad hoc"
+    },
+    "base_bundle": {
+      "logical_bytes": 2927049,
+      "allocated_bytes": 2940928,
+      "executable_bytes": 110304
+    },
+    "idle": {
+      "seconds_30": {
+        "launch": {
+          "elapsed_ms": 423.163167,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 338.818542,
+          "swift_entry_to_appkit_delegate_ms": 46.663333,
+          "status_item_menu_and_services_ms": 28.5495,
+          "hotkey_registration_ms": 0.710083,
+          "after_hotkey_registration_ms": 8.421709,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 30.0082485,
+            "cpu_percent_one_core": 0.0029937502017153717,
+            "footprint_peak_sample_mib": 11.063186645507812,
+            "footprint_end_mib": 10.563186645507812
+          },
+          {
+            "window": "settled",
+            "seconds": 30.009448334,
+            "cpu_percent_one_core": 9.40037273795491e-06,
+            "footprint_peak_sample_mib": 10.563186645507812,
+            "footprint_end_mib": 10.438186645507812
+          }
+        ]
+      },
+      "seconds_60": {
+        "launch": {
+          "elapsed_ms": 231.162959,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 77.560125,
+          "swift_entry_to_appkit_delegate_ms": 98.746292,
+          "status_item_menu_and_services_ms": 39.705833,
+          "hotkey_registration_ms": 3.329334,
+          "after_hotkey_registration_ms": 11.821375,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.002412292,
+            "cpu_percent_one_core": 0.0013846126651657453,
+            "footprint_peak_sample_mib": 11.219436645507812,
+            "footprint_end_mib": 10.485061645507812
+          },
+          {
+            "window": "settled",
+            "seconds": 60.009123542,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.485061645507812,
+            "footprint_end_mib": 10.485061645507812
+          }
+        ]
+      },
+      "base_seconds_60": {
+        "launch": {
+          "elapsed_ms": 508.319667,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 414.271833,
+          "swift_entry_to_appkit_delegate_ms": 45.529917,
+          "status_item_menu_and_services_ms": 37.082458,
+          "hotkey_registration_ms": 0.693375,
+          "after_hotkey_registration_ms": 10.742084,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.009448375,
+            "cpu_percent_one_core": 0.001503396589087543,
+            "footprint_peak_sample_mib": 11.141311645507812,
+            "footprint_end_mib": 10.406936645507812
+          },
+          {
+            "window": "settled",
+            "seconds": 60.00637375,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.406936645507812,
+            "footprint_end_mib": 10.406936645507812
+          }
+        ]
+      }
+    },
+    "round17_comparison": {
+      "reference": "round_17_verification",
+      "bundle_deltas": {
+        "logical_bytes_delta": 116594,
+        "allocated_bytes_delta": 122880,
+        "executable_bytes_delta": 17408
+      },
+      "bundle_no_regression": false,
+      "idle_no_regression": false
+    },
+    "round18_change_cost": {
+      "logical_bytes_delta": 32,
+      "allocated_bytes_delta": 0,
+      "executable_bytes_delta": 0
+    },
+    "note": "Growth over Round 17 is already present in the unchanged base d6bac80; this round adds 32 logical bytes. Accepted observations are not overwritten."
   }
 }
