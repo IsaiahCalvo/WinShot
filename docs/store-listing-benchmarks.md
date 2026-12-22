@@ -46,6 +46,16 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 14 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The Dell passes 129/129 release tests and the Mac mini M4 passes 127/127. Both validate 86/86 shared fixtures and report zero Rust compiler warnings. |
+| Dell XPS native Windows | 211/380 contract checks, 206/206 standalone self-tests, and 257/257 Rust-linked self-tests. The linked build reaches input readiness in a median of 130.499 ms over 20 launches and encodes a 120-frame 4K60 H.264/AAC clip at 48.3 fps with zero drops, down from 85.015 fps in Round 13. The end-to-end run records 50 passes and one failure on a Windows Share timeout. |
+| Mac mini M4 | 269/380 macOS contract checks. In 50 alternating pairs per size, Apple Screenshot takes 13.23× as long at the median and 6.37× at p95 to capture and save a 1080p PNG. For 800 × 600, the ratios are 13.98× and 5.27×. The live release suite records one recorder failure at 52.989132 fps against 60 ± 3 fps. The off-console computer-use preflight blocks. |
+
+[Round 14 benchmark methods and limits](benchmarks.md#round-14)
+
 ### Hill-Climb Round 13 development benchmarks
 
 | Build | Recorded result |

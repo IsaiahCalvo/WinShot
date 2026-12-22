@@ -4,6 +4,31 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 14
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | Holds at 102/102 contract checks. The merged Dell workspace passes 129/129 release tests and the Mac mini M4 passes 127/127. Both runs report zero compiler warnings and validate 86/86 shared fixtures. |
+| Dell XPS, native Windows | Passes 211/380 contract checks, up from 209/380. The two new passes cover Quick Access Open With and restoring recently closed captures (QAC-013, QAC-016). Standalone and Rust-linked self-tests pass 206/206 and 257/257. |
+| Mac mini M4, native macOS | Passes 269/380 contract checks, up from 253/380. The 16 new passes cover capture overlays and guides, capture and recording settings, History and Quick Access file actions, recording controls, and video output actions (CAP-013, CAP-014, CAP-028, CFG-057, CFG-058, CFG-063, CFG-064, CFG-077, CFG-085, HIS-009, HIS-010, QAC-013, QAC-014, QAC-015, REC-016, VID-009). Debug and standard release each pass all 283 enabled XCTests with 19 skipped and zero warnings. |
+
+The Windows end-to-end run records 50 PASS, 1 FAIL, and 0 BLOCKED. The Quick Access case opens the selected capture in Paint through Open With, verifies chooser cancellation and missing-file feedback, and completes reveal, recycle, and Save All. The case fails when the Windows Share window times out. A separate case restores the edited capture from Recently Closed. [Windows end-to-end results](../evals/windows-computer-use/windows-e2e-results.json)
+
+On the Dell, the benchmark uses 20 launches per build and a generated 120-frame 4K60 H.264/AAC clip. Launch to input readiness rises from 109.1701 / 121.7562 ms to 160.2512 / 292.3795 ms standalone and falls from 144.3949 / 250.2164 ms to 130.499 / 249.2927 ms with Rust linked, using median / p95. Encode throughput falls from 60.812 to 42.53 fps standalone and from 85.015 to 48.3 fps linked. Both builds record zero dropped frames. Encode CPU falls from 21.379% to 14.398% of one core standalone and from 32.102% to 22.641% linked. Idle private memory is 6.2539 MiB standalone and 6.2812 MiB linked at 0% idle CPU. The executables use 1,279,488 and 1,993,728 bytes, respectively. [Windows results](../evals/candidates/windows-native-wave4.json)
+
+The M4 live release suite records 295 passed, one failed, three skipped, three excluded, and zero warnings. The selected-region MP4 recorder measures 52.989132 fps against 60 ± 3 fps. The installed computer-use preflight blocks before launch because Isaiah (UID 502) is off console while Darius (UID 501) owns it. The suite excludes global hotkey dispatch, the live screenshot pointer settings check, and live Retina capture and recording. Both attached displays run at 1×. Offscreen visual checks verify capture overlays and recording controls at 2×. [M4 conformance results](../evals/candidates/macos-rust-linked.json)
+
+The M4 measures 50 fresh capture-and-save pairs per size against Apple Screenshot on macOS 26.3 at 1×, after four warmups per tool per size. Each tool goes first in 25 pairs. Apple timing includes process startup and exit. All 216 PNGs, including warmups, decode at the expected dimensions. All 108 WinShot files match their own fresh source captures pixel for pixel. The same-run comparison clears 10× at the median for both sizes. The p95 ratios are 6.37× and 5.27×.
+
+| PNG workload | WinShot median / p95 | Apple median / p95 | Apple time / WinShot time |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 full display | 19.901542 / 51.802208 ms | 263.2431665 / 330.233625 ms | **13.23× / 6.37×** |
+| 800 × 600 region | 14.2719165 / 50.962209 ms | 199.505521 / 268.358625 ms | **13.98× / 5.27×** |
+
+The M4 ad hoc signed bundle uses 2,754,763 logical bytes and 2,760,704 allocated bytes, with a 92,064-byte executable. All three sizes increase from Round 13. Shottr 1.10.0 uses 2.64× the logical bundle space, 2.67× the allocated space, and 64.60× the executable space. Over two consecutive 30-second windows, the existing Shottr process uses 15.29× and 15.48× the ending footprint of the fresh WinShot diagnostic launch with hotkeys disabled. The scorecard retains all 19 accepted M4 observations and all 21 M3 observations. [Mac mini M4 results](../evals/candidates/macos-m4-matched.json)
+
+The hill-climb tracker finds zero regressions and 854 gains against the accepted checkpoint. The assessment remains blocked by 21 missing and eight incomparable measurements against the released Windows v1.6.2 and macOS probe checkpoints. The accepted history stays in place.
+
 ### Round 13
 
 | Build | Verified result |
