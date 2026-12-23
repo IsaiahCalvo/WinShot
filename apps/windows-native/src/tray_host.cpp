@@ -147,6 +147,7 @@ struct Tray {
     bool hotkeys[std::size(Commands)]{};
     NativeSettings options;
     RECT previous{};
+    RecordingSession recording;
     HMENU menu{};
     std::vector<std::pair<UINT_PTR,CaptureCommand>> scheduled;
     UINT_PTR nextTimer{};
@@ -155,6 +156,7 @@ struct Tray {
             if (hotkeys[i]) UnregisterHotKey(nullptr, i + 1);
         if (window) {
             RemovePropW(window,L"WinShotX.BalloonVisible");
+            RemovePropW(window,L"WinShotX.LastShutter");
             if (iconAdded) Shell_NotifyIconW(NIM_DELETE, &icon);
             DestroyWindow(window);
         }
@@ -215,6 +217,17 @@ struct Tray {
         return menu;
     }
     UINT TrackMenu(POINT point) {
+        if (recording.controls) {
+            const auto controls=CreatePopupMenu();
+            if (!controls) return 0;
+            AppendMenuW(controls,MF_STRING,1,recording.paused ? L"Resume recording" : L"Pause recording");
+            AppendMenuW(controls,MF_STRING,2,L"Stop recording");
+            const auto action=TrackPopupMenu(controls,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
+            DestroyMenu(controls);
+            if (action==1) PostMessageW(recording.controls,WM_APPCOMMAND,0,APPCOMMAND_MEDIA_PLAY_PAUSE<<16);
+            if (action==2) PostMessageW(recording.controls,WM_CLOSE,0,0);
+            return 0;
+        }
         const auto root=Menu();
         if (!root) return 0;
         EnableMenuItem(root,MenuPinLast,MF_BYCOMMAND|(CanPinLastCapture() ? MF_ENABLED : MF_GRAYED));
@@ -319,6 +332,10 @@ struct Tray {
     void Dispatch(Action action) { Dispatch(CaptureCommand{action}); }
     void Dispatch(CaptureCommand command) {
         const auto action=command.action;
+        if (recording.controls && action==Action::Record) {
+            PostMessageW(recording.controls,WM_CLOSE,0,0);
+            return;
+        }
         if (action == Action::Exit) { quit = true; PostQuitMessage(0); return; }
         if (action == Action::None || busy || probe) return;
         if (action == Action::TogglePins) { TogglePins(); return; }
@@ -449,7 +466,7 @@ struct Tray {
             };
             switch (selection.action) {
             case Action::None: break;
-            case Action::Record: Record(*desktop, window, selection.area); break;
+            case Action::Record: Record(*desktop, window, selection.area,recording); break;
             case Action::Color: {
                 // The selector is hidden when Select returns. Wait for that frame before reading the desktop.
                 Check(DwmFlush());
@@ -467,18 +484,20 @@ struct Tray {
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
                 if (CopyOcrCapture(window,desktop->Crop(selection.area))) {
-                    if (Settings().playSounds) MessageBeep(MB_OK);
+                    PlayShutter(window);
                     NotifyCapture(window,Settings().notifyOcr,L"Copied recognized text to the clipboard.");
                 } else Error(L"No text or QR code found in the selection.");
                 break;
             }
             case Action::Copy:
                 CopyImage(window,screenshot());
+                PlayShutter(window);
                 NotifyCapture(window,Settings().notifyCopy,L"Image copied to the clipboard.");
                 break;
             case Action::Fullscreen:
                 if (!command.then) {
                     CopyImage(window,screenshot());
+                    PlayShutter(window);
                     NotifyCapture(window,Settings().notifyCopy,L"Image copied to the clipboard.");
                 }
                 else FinishScreenshot(window,screenshot(),command.then,foreground);

@@ -16,7 +16,7 @@ if ($RustLibrary) {
     $out += '-Rust'
 }
 $out = (New-Item -ItemType Directory -Force -Path $out).FullName
-$opt = if ($Optimize -eq 'Size') { '/O1 /Ob1' } else { '/O2' }
+$opt = if ($Optimize -eq 'Size') { '/O1 /Ob1 /GR- /Zc:inline' } else { '/O2' }
 $sources = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cpp' |
     ForEach-Object { '"' + $_.FullName + '"' }
 $rustFlags = if ($RustLibrary) {

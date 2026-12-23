@@ -105,6 +105,14 @@ constexpr NumberSetting NewSettings[]{
     {L"QuickActiveDisplay",&NativeSettings::quickActiveDisplay,0,1},
     {L"RecordingCursor",&NativeSettings::recordingCursor,0,1},
     {L"RecordingTimer",&NativeSettings::recordingTimer,0,1},
+    {L"RecordingCountdownSeconds",&NativeSettings::countdown,0,5},
+    {L"ShowRecordingControls",&NativeSettings::recordingControls,0,1},
+    {L"ScaleHiDpiVideo",&NativeSettings::scaleVideo,0,1},
+    {L"RecordingMaxResolution",&NativeSettings::maxResolution,0,3},
+    {L"RememberLastSelection",&NativeSettings::rememberRecording,0,1},
+    {L"KeystrokesCommandOnly",&NativeSettings::commandsOnly,0,1},
+    {L"KeystrokePosition",&NativeSettings::keyPosition,0,5},
+    {L"HideCursorWhenTyping",&NativeSettings::hideCursorTyping,0,1},
     {L"DownscaleHiDpi",&NativeSettings::downscaleHiDpi,0,1},
     {L"OcrDetectLinks",&NativeSettings::ocrDetectLinks,0,1},
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
@@ -209,6 +217,15 @@ void ReadShippedSnapshot(const std::wstring& path,NativeSettings& result,bool tr
         flag(L"CursorOnScreenshots",result.screenshotCursor);
         flag(L"CaptureCursor",result.recordingCursor);
         flag(L"ShowRecordingTimer",result.recordingTimer);
+        flag(L"ShowRecordingControls",result.recordingControls);
+        flag(L"ScaleHiDpiVideo",result.scaleVideo);
+        flag(L"RememberLastSelection",result.rememberRecording);
+        flag(L"HideCursorWhenTyping",result.hideCursorTyping);
+        flag(L"KeystrokesCommandOnly",result.commandsOnly);
+        number(L"RecordingCountdownSeconds",result.countdown,0,5);
+        choice(L"RecordingMaxResolution",result.maxResolution,{L"original",L"4K",L"1080p",L"720p"});
+        choice(L"KeystrokePosition",result.keyPosition,
+            {L"top-left",L"top-center",L"top-right",L"bottom-left",L"bottom-center",L"bottom-right"});
         flag(L"HistoryEnabled",result.historyEnabled);
         flag(L"OcrJoinLines",result.ocrJoin);
         flag(L"OcrDetectLinks",result.ocrDetectLinks);
@@ -277,6 +294,12 @@ __declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettin
         result.recordingInputs[i]=read(InputKeys[i],result.recordingInputs[i])!=0;
     GetPrivateProfileStringW(L"Native",L"OcrLanguage",result.ocrLanguage.c_str(),text,DWORD(std::size(text)),path.c_str());
     result.ocrLanguage=text;
+    GetPrivateProfileStringW(L"Native",L"LastRecordingRegion",L"",text,DWORD(std::size(text)),path.c_str());
+    LONG x{},y{},w{},h{};
+    wchar_t extra{};
+    if (swscanf_s(text,L"%ld,%ld,%ld,%ld%c",&x,&y,&w,&h,&extra,1u)==4 &&
+        w>=2 && h>=2 && w<=16384 && h<=16384 && x<=LONG_MAX-w && y<=LONG_MAX-h)
+        result.lastRecording={x,y,x+w,y+h};
 }
 NativeSettings ReadFile(const std::wstring& path, bool trayOnly=false) {
     auto result=DefaultSettings();
@@ -484,6 +507,9 @@ void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings)
     for (const auto& item : NewSettings) append(item.key,settings.*item.value);
     for (size_t i=0;i<std::size(InputKeys);++i) append(InputKeys[i],settings.recordingInputs[i]);
     text+=L"OcrLanguage="+settings.ocrLanguage+L"\r\n";
+    const auto r=settings.rememberRecording ? settings.lastRecording : RECT{};
+    text+=L"LastRecordingRegion="+std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L","+
+        std::to_wstring(Width(r))+L","+std::to_wstring(Height(r))+L"\r\n";
     for (size_t i=0;i<settings.screenshot.size();++i) {
         append(L"Screenshot"+std::to_wstring(i),settings.screenshot[i]);
         if (i!=2) append(L"Recording"+std::to_wstring(i),settings.recording[i]);

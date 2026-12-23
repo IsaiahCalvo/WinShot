@@ -24,6 +24,43 @@ public sealed class FileDropProbe
     }
 }
 
+// Every row has a stable, unique color, including across stitched seams.
+public sealed class ScrollFixture : Panel {
+    public int Offset, Limit=540, Rate=60, Wheels, MaxTicks;
+    public ScrollFixture() { DoubleBuffered=true; }
+    public static Color Row(int y) {
+        return Color.FromArgb((y*73)%256,(y*151)%256,20+y/8);
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        using (var pen=new Pen(Color.Black))
+            for (int y=0;y<Height;y++) {
+                pen.Color=Row(y+Offset);
+                e.Graphics.DrawLine(pen,0,y,Width-1,y);
+            }
+    }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg==0x20A) {
+            int ticks=-(short)(m.WParam.ToInt64()>>16)/120;
+            Wheels++;
+            MaxTicks=Math.Max(MaxTicks,ticks);
+            Offset=Math.Max(0,Math.Min(Limit,Offset+ticks*Rate));
+            Refresh();
+            return;
+        }
+        base.WndProc(ref m);
+    }
+    public static void Verify(Bitmap image,int height) {
+        if (image.Width!=360 || image.Height!=height)
+            throw new Exception("Unexpected scroll size "+image.Size+", expected 360 x "+height);
+        for (int y=0;y<height;y++)
+            foreach (int x in new int[]{0,179,359}) {
+                Color p=image.GetPixel(x,y), expected=Row(y);
+                if (Math.Abs(p.R-expected.R)>2 || Math.Abs(p.G-expected.G)>2 || Math.Abs(p.B-expected.B)>2)
+                    throw new Exception("Mismatched row "+y+" at "+x+": "+p+" expected "+expected);
+            }
+    }
+}
+
 public static class WindowsInput
 {
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int left, top, right, bottom; }
@@ -42,7 +79,19 @@ public static class WindowsInput
     [DllImport("user32")] static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32")] static extern bool ClientToScreen(IntPtr hwnd, ref Point point);
     [DllImport("user32")] static extern int GetSystemMetrics(int index);
-    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32")] public static extern bool ShowWindow(IntPtr hwnd,int show);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
+    public static IntPtr DesktopIcons() {
+        IntPtr icons=IntPtr.Zero;
+        EnumWindows((h,_) => {
+            if (Class(h)!="Progman" && Class(h)!="WorkerW") return true;
+            IntPtr view=FindWindowEx(h,IntPtr.Zero,"SHELLDLL_DefView",null);
+            if (view!=IntPtr.Zero) icons=FindWindowEx(view,IntPtr.Zero,"SysListView32",null);
+            return icons==IntPtr.Zero;
+        },IntPtr.Zero);
+        return icons;
+    }
     [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr hwnd,uint flags);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);

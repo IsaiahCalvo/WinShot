@@ -635,14 +635,16 @@ def write_output(path, content):
             temporary.unlink(missing_ok=True)
 
 
-def write_scorecard(score):
-    write_output(HERE / "latest-scorecard.json", json.dumps(score, indent=2, default=str) + "\n")
-    write_output(HERE / "SCORECARD.md", markdown(score))
+def write_scorecard(score, out_dir=HERE):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_output(out_dir / "latest-scorecard.json", json.dumps(score, indent=2, default=str) + "\n")
+    write_output(out_dir / "SCORECARD.md", markdown(score))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     input_arguments(parser)
+    parser.add_argument("--out-dir", type=Path, default=HERE, help="Directory for generated scorecard files")
     parser.add_argument("--previous", action="append", default=[], metavar="PLATFORM=PATH")
     parser.add_argument("--require-10x", action="store_true")
     args = parser.parse_args()
@@ -657,7 +659,7 @@ def main():
         score = scorecard_data(contract, inputs, previous, args.require_10x)
         baseline_only = (bool(inputs[2]) and not any(inputs[0].values()) and not previous and not args.require_10x)
         score["run_mode"] = "baseline-only" if baseline_only else "candidate"
-        write_scorecard(score)
+        write_scorecard(score, args.out_dir)
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as error:
         parser.exit(2, f"Invalid scorecard input: {error}\n")
     print(f"{score['decision']}: {score['feature_count']} features; wrote latest-scorecard.json and SCORECARD.md")

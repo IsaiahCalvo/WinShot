@@ -26,6 +26,9 @@ struct NativeSettings {
     unsigned quickSaveImmediately{}, quickDismissAction{}, quickActiveDisplay{1}, quickCloseAfterDrag{};
     unsigned pinCorners{}, pinShadow{}, pinBorder{};
     unsigned recordingQuality{}, cameraCorner{3}, recordingCursor{1}, recordingTimer{1};
+    unsigned countdown{}, recordingControls{1}, scaleVideo{}, maxResolution{}, rememberRecording{};
+    unsigned commandsOnly{1}, keyPosition{4}, hideCursorTyping{};
+    RECT lastRecording{};
     std::array<unsigned,5> recordingInputs{};
     unsigned autoExpandCanvas{}, gifQuality{}, gifSize{}, optimizeGif{1};
     unsigned selectorHintSessions{}, editorSnapping{}, editorZoomMode{}, editorDockRight{};

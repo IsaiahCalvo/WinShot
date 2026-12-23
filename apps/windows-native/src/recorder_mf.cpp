@@ -178,7 +178,8 @@ struct Encoder {
     bool hardware{};
     EncodeResult* profile{};
 
-    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate, unsigned quality=0,UINT* selectedBitrate=nullptr)
+    Encoder(ID3D11Device* device, const wchar_t* path, UINT w, UINT h, bool audio, UINT fps=Rate,
+        unsigned quality=0,UINT* selectedBitrate=nullptr,SIZE source={})
         : gpu(device), width(w), height(h), rate(fps) {
         ComPtr<ID3D11DeviceContext> immediate;
         gpu->GetImmediateContext(&immediate);
@@ -187,11 +188,17 @@ struct Encoder {
         ComPtr<ID3D11Multithread> threads;
         Check(immediate.As(&threads));
         threads->SetMultithreadProtected(TRUE);
+        const UINT sw=source.cx ? UINT(source.cx) : w, sh=source.cy ? UINT(source.cy) : h;
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc{D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-            {rate, 1}, w, h, {rate, 1}, w, h, D3D11_VIDEO_USAGE_OPTIMAL_SPEED};
+            {rate, 1}, sw, sh, {rate, 1}, w, h, D3D11_VIDEO_USAGE_OPTIMAL_SPEED};
         Check(video->CreateVideoProcessorEnumerator(&desc, &enumerator));
         Check(video->CreateVideoProcessor(enumerator.Get(), 0, &processor));
         context->VideoProcessorSetStreamAutoProcessingMode(processor.Get(), 0, FALSE);
+        if (sw!=w || sh!=h) {
+            const RECT src{0,0,LONG(sw),LONG(sh)}, dst{0,0,LONG(w),LONG(h)};
+            context->VideoProcessorSetStreamSourceRect(processor.Get(),0,TRUE,&src);
+            context->VideoProcessorSetStreamDestRect(processor.Get(),0,TRUE,&dst);
+        }
 
         UINT token{};
         Check(MFCreateDXGIDeviceManager(&token, &manager));
@@ -329,21 +336,33 @@ struct Encoder {
 
 struct RecordingFile {
     std::wstring temporary;
-    explicit RecordingFile(const wchar_t* destination) {
+    explicit RecordingFile(const wchar_t* destination, bool gif=false) {
         GUID guid{};
         Check(CoCreateGuid(&guid));
         wchar_t value[39]{};
         if (!StringFromGUID2(guid, value, static_cast<int>(std::size(value)))) Check(E_FAIL);
-        temporary = std::wstring(destination) + L"." + value + L".partial.mp4";
+        temporary = std::wstring(destination) + L"." + value + (gif ? L".partial.gif" : L".partial.mp4");
         Handle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL, nullptr));
         if (!file) Check(HRESULT_FROM_WIN32(GetLastError()));
     }
     ~RecordingFile() { if (!temporary.empty()) DeleteFileW(temporary.c_str()); }
-    void Commit(const wchar_t* destination) {
-        if (!MoveFileExW(temporary.c_str(), destination, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            Check(HRESULT_FROM_WIN32(GetLastError()));
-        temporary.clear();
+    std::wstring Commit(std::wstring destination) {
+        // Another writer may have completed a take while the Save dialog was open.
+        const auto dot=destination.find_last_of(L'.');
+        const auto extension=dot==destination.npos ? L"" : destination.substr(dot);
+        const auto stem=destination.substr(0,dot);
+        for (unsigned n=2; n<=10001; ++n) {
+            if (MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_WRITE_THROUGH)) {
+                temporary.clear();
+                return destination;
+            }
+            const auto error=GetLastError();
+            if (error!=ERROR_FILE_EXISTS && error!=ERROR_ALREADY_EXISTS) Check(HRESULT_FROM_WIN32(error));
+            destination=stem+L" ("+std::to_wstring(n)+L")"+extension;
+        }
+        Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
+        return {};
     }
 };
 
@@ -458,7 +477,7 @@ constexpr ui::RoundedPanel LivePanel{{0,0,LiveWidth,LiveHeight},20};
 constexpr PCWSTR HudOptions[]{L"Microphone",L"System audio",L"Webcam",L"Mouse clicks",L"Shortcut keys"};
 struct Hud {
     HWND window{};
-    unsigned ratio{}, seconds{};
+    unsigned ratio{}, seconds{}, countdown{};
     RECT area{}, desktop{};
     int focus=-1;
     bool gif{}, discard{}, showTimer{true};
@@ -497,7 +516,10 @@ Image HudPixels(Graphics& g,ID3D11Device* device,const Hud& hud) {
     return RenderPixels(g,device,size.cx,size.cy,[&] {
         g.draw->SetTransform(D2D1::Matrix3x2F::Scale(float(size.cx)/width,float(size.cy)/height));
         g.draw->Clear(ui::Canvas);
-        if (hud.recording) {
+        if (hud.countdown) {
+            ui::Text(g,L"Starting in "+std::to_wstring(hud.countdown)+L"  ·  Esc to cancel",
+                {0,0,LiveWidth,LiveHeight},centered.Get());
+        } else if (hud.recording) {
             const auto dot=D2D1::ColorF(hud.paused ? 0xFF9F0A : 0xFF453A);
             g.Round({11,16,19,24},4,dot);
             if (hud.showTimer) {
@@ -544,6 +566,12 @@ ui::RoundedFrame HudFrame(const Hud& hud, const Image& content) {
     return ui::RoundFrame(content,hud.Panels(panels),hud.Margin());
 }
 void RefreshHud(Hud& hud, const POINT* position=nullptr) {
+    const auto area=hud.ratio && !hud.recording ? Fit(hud.area,hud.desktop,hud.ratio) : hud.area;
+    const auto state=hud.countdown ? L"Starting in "+std::to_wstring(hud.countdown) :
+        !hud.recording ? std::wstring(L"Ready") : std::wstring(hud.paused ? L"Paused" : L"Recording")+
+        (hud.showTimer ? L" "+std::to_wstring(hud.seconds)+L"s" : L"");
+    SetWindowTextW(hud.window,(state+L" · "+(hud.gif ? L"GIF" : L"MP4")+L" · "+
+        std::to_wstring(Width(area))+L" × "+std::to_wstring(Height(area))).c_str());
     hud.frame=HudFrame(hud,HudPixels(hud.graphics,hud.device.Get(),hud));
     hud.layer.Present(hud.window,hud.frame,position);
 }
@@ -608,6 +636,7 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_LBUTTONUP: {
+            if (hud->countdown) return 0;
             const POINT p=HudClient(*hud,lp);
             if (hud->recording) {
                 if (p.x>=81 && p.x<233 && p.y>=0 && p.y<40) ActivateHud(*hud,(p.x-81)/38);
@@ -644,6 +673,7 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             if (wp==VK_RETURN && !hud->recording) { hud->gif=true; hud->begin=true; return 0; }
             break;
         case WM_KEYDOWN:
+            if (hud->countdown && wp!=VK_ESCAPE) return 0;
             if (wp==VK_ESCAPE) {
                 if (hud->recording && GetKeyState(VK_SHIFT)<0) ActivateHud(*hud,3);
                 else hud->closed=true;
@@ -656,6 +686,13 @@ LRESULT CALLBACK HudProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
                 RefreshHud(*hud);
             }
             return 0;
+        case WM_APPCOMMAND:
+            if (hud->recording && !hud->countdown && GET_APPCOMMAND_LPARAM(lp)==APPCOMMAND_MEDIA_PLAY_PAUSE) {
+                ActivateHud(*hud,0);
+                RefreshHud(*hud);
+                return TRUE;
+            }
+            break;
         case WM_CLOSE: hud->closed = true; return 0;
         }
     } catch (...) { hud->closed = true; }
@@ -692,6 +729,8 @@ void Pump(Hud& hud, bool blocking) {
             PostQuitMessage(static_cast<int>(msg.wParam));
             return;
         }
+        if (msg.message==WM_HOTKEY && !msg.hwnd)
+            SendMessageW(GetWindow(hud.window,GW_OWNER),WM_HOTKEY,msg.wParam,msg.lParam);
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         if (blocking) return;
@@ -706,26 +745,29 @@ struct InputOverlay {
     static inline InputOverlay* active{};
     HHOOK mouse{}, keyboard{};
     POINT click{};
-    Clock clicked{}, typed{};
+    Clock clicked{}, typed{}, typing{};
     wchar_t chord[64]{};
-    bool paused{};
+    bool paused{}, commandsOnly{}, renderKeys{};
     ~InputOverlay() {
         if (mouse) UnhookWindowsHookEx(mouse);
         if (keyboard) UnhookWindowsHookEx(keyboard);
         if (active == this) active = nullptr;
     }
-    void Open(bool clicks, bool keys) {
+    void Open(bool clicks, bool keys, const NativeSettings& settings) {
+        commandsOnly=settings.commandsOnly!=0;
+        renderKeys=keys;
         active = this;
         if (clicks && !(mouse = SetWindowsHookExW(WH_MOUSE_LL, Mouse, GetModuleHandleW(nullptr), 0)))
             Check(HRESULT_FROM_WIN32(GetLastError()));
-        if (keys && !(keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Key, GetModuleHandleW(nullptr), 0)))
+        if ((keys || settings.hideCursorTyping) &&
+            !(keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Key, GetModuleHandleW(nullptr), 0)))
             Check(HRESULT_FROM_WIN32(GetLastError()));
     }
     static LRESULT CALLBACK Mouse(int code, WPARAM message, LPARAM data) {
         if (code == HC_ACTION && active && !active->paused &&
             (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN)) {
             const auto input = reinterpret_cast<const MSLLHOOKSTRUCT*>(data);
-            if (!(input->flags & LLMHF_INJECTED)) {
+            if (!(input->flags & LLMHF_LOWER_IL_INJECTED)) {
                 active->click = input->pt;
                 active->clicked = Now();
             }
@@ -739,12 +781,21 @@ struct InputOverlay {
             const bool alt = (input->flags & LLKHF_ALTDOWN) != 0;
             const bool shift = (GetAsyncKeyState(VK_SHIFT) < 0);
             const auto key = input->vkCode;
-            // Exclude ordinary typing, modifiers on their own, and injected input.
-            if (!(input->flags & LLKHF_INJECTED) &&
+            if (input->flags & LLKHF_LOWER_IL_INJECTED) return CallNextHookEx(nullptr,code,message,data);
+            // Never place the contents of plain typing into a recording.
+            if (!ctrl && !alt && ((key>='A' && key<='Z') || (key>='0' && key<='9') ||
+                key==VK_PACKET || key==VK_SPACE || (key>=VK_OEM_1 && key<=VK_OEM_8))) {
+                active->typing=Now();
+                if (active->renderKeys && !active->commandsOnly) {
+                    wcscpy_s(active->chord,L"Typing");
+                    active->typed=active->typing;
+                }
+            } else if (active->renderKeys &&
                 (((ctrl || alt) && key >= 'A' && key <= 'Z') || (key >= VK_F1 && key <= VK_F24) ||
                     (key >= VK_PRIOR && key <= VK_DOWN) || key == VK_ESCAPE)) {
                 wchar_t name[28]{};
-                const LONG scan = LONG((input->scanCode << 16) | ((input->flags & LLKHF_EXTENDED) << 24));
+                const auto codePoint=input->scanCode ? input->scanCode : MapVirtualKeyW(key,MAPVK_VK_TO_VSC);
+                const LONG scan = LONG((codePoint << 16) | ((input->flags & LLKHF_EXTENDED) << 24));
                 if (GetKeyNameTextW(scan, name, static_cast<int>(std::size(name)))) {
                     swprintf_s(active->chord, L"%s%s%s%s", ctrl ? L"Ctrl+" : L"", alt ? L"Alt+" : L"",
                         shift ? L"Shift+" : L"", name);
@@ -756,6 +807,20 @@ struct InputOverlay {
     }
 };
 
+D2D1_RECT_F KeyBox(int width,int height,unsigned position) {
+    const int w=std::min(width,200), h=std::min(height,30);
+    const int x=std::clamp(position%3==0 ? 6 : position%3==1 ? (width-w)/2 : width-w-6,0,width-w);
+    const int y=std::clamp(position<3 ? 6 : height-h-6,0,height-h);
+    return {float(x),float(y),float(x+w),float(y+h)};
+}
+SIZE VideoDimensions(int width,int height,UINT dpi,const NativeSettings& settings) {
+    constexpr SIZE limits[]{{16384,16384},{3840,2160},{1920,1080},{1280,720}};
+    auto limit=limits[settings.maxResolution];
+    if (width<height) std::swap(limit.cx,limit.cy);
+    const double scale=std::min({1.,settings.scaleVideo ? 96./std::max(96u,dpi) : 1.,
+        double(limit.cx)/width,double(limit.cy)/height});
+    return {std::max(2L,std::lround(width*scale/2)*2),std::max(2L,std::lround(height*scale/2)*2)};
+}
 void DrawRecordingCursor(ID3D11DeviceContext1* context,ID3D11RenderTargetView* target,
     RECT area,POINT pointer,bool enabled) {
     if (!enabled || !PtInRect(&area,pointer)) return;
@@ -1036,7 +1101,7 @@ void TestRecordingAspects() {
     }
 }
 
-void Record(Desktop& desktop, HWND owner, RECT area) {
+void Record(Desktop& desktop, HWND owner, RECT area,RecordingSession& session) {
     Hud hud;
     const auto foreground=GetForegroundWindow();
     const auto& options=Settings();
@@ -1048,17 +1113,21 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     if (hud.closed) return;
     const auto ratio = hud.ratio;
     area = Fit(area, desktop.bounds, ratio);
-    if (Width(area) < 2 || Height(area) < 2 || Width(area) > 3840 || Height(area) > 2160) Check(E_INVALIDARG);
+    if (Width(area)<2 || Height(area)<2 || Width(area)>16384 || Height(area)>16384) Check(E_INVALIDARG);
     auto base = std::find_if(desktop.displays.begin(), desktop.displays.end(), [&](const Display& display) {
         RECT slice{};
         return IntersectRect(&slice, &area, &display.bounds);
     });
     if (base == desktop.displays.end()) Check(E_INVALIDARG);
     std::vector<RecordingDisplay> inputs;
+    UINT dpi=base->dpi;
+    int largest{};
     for (auto& display : desktop.displays) {
         RECT slice{};
         if (!IntersectRect(&slice, &area, &display.bounds)) continue;
         if (display.device.Get() != base->device.Get()) Check(DXGI_ERROR_UNSUPPORTED);
+        const int pixels=Width(slice)*Height(slice);
+        if (pixels>largest) { largest=pixels; dpi=display.dpi; }
         inputs.push_back({&display, slice, {}});
     }
     wchar_t path[32768]{};
@@ -1074,18 +1143,24 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     dialog.lpstrInitialDir = Settings().folder.empty() ? nullptr : Settings().folder.c_str();
     dialog.nMaxFile = static_cast<DWORD>(std::size(path));
     dialog.lpstrDefExt = hud.gif ? L"gif" : L"mp4";
-    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+    dialog.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&dialog)) return;
     const auto rate=hud.gif ? Rate : RecordingFps(options,false);
     const auto gifRate=RecordingFps(options,true);
     const auto gifFrameLimit=std::min(833ULL*rate,10000ULL*rate/gifRate);
+    const SIZE source{Width(area),Height(area)};
+    const auto encoded=hud.gif ? source : VideoDimensions(source.cx,source.cy,dpi,options);
+    struct SessionGuard {
+        RecordingSession& session;
+        ~SessionGuard() { session={}; }
+    } guard{session};
     do {
     hud.restart = hud.paused = false;
     std::unique_ptr<Loopback> audio;
     if (!hud.gif && (hud.options[0] || hud.options[1])) audio = std::make_unique<Loopback>(hud.options[0], hud.options[1]);
     RecordingFile output(path);
-    Encoder encoder(base->device.Get(),output.temporary.c_str(),Width(area),Height(area),
-        bool(audio),rate,options.recordingQuality);
+    Encoder encoder(base->device.Get(),output.temporary.c_str(),encoded.cx,encoded.cy,
+        bool(audio),rate,options.recordingQuality,nullptr,source);
     auto frame = Texture(base->device.Get(), Width(area), Height(area), DXGI_FORMAT_B8G8R8A8_UNORM,
         D3D11_BIND_RENDER_TARGET);
     auto frameInput = encoder.InputView(frame.Get());
@@ -1114,13 +1189,38 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         labelTarget = labels.Bitmap(frame.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
     }
     InputOverlay overlay;
-    overlay.Open(hud.options[3], hud.options[4]);
     Handle timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
     if (!timer) Check(HRESULT_FROM_WIN32(GetLastError()));
     hud.recording = true;
-    SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE);
+    const bool excluded=SetWindowDisplayAffinity(hud.window,WDA_EXCLUDEFROMCAPTURE)!=FALSE;
     hud.area=area; hud.seconds=0;
+    hud.focus=-1;
+    hud.countdown=options.countdown;
     PositionHud(hud);
+    if (hud.countdown) {
+        ShowWindow(hud.window,SW_SHOW);
+        const auto start=Now();
+        while (!hud.closed) {
+            const auto elapsed=unsigned(Milliseconds(start));
+            if (elapsed>=options.countdown*1000) break;
+            const auto left=options.countdown-elapsed/1000;
+            if (hud.countdown!=left) { hud.countdown=left; RefreshHud(hud); }
+            MsgWaitForMultipleObjectsEx(0,nullptr,1000-elapsed%1000,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            Pump(hud,false);
+        }
+        if (hud.closed) return;
+        hud.countdown=0;
+        RefreshHud(hud);
+    }
+    RECT bounds{}, overlap{};
+    GetWindowRect(hud.window,&bounds);
+    const bool visible=options.recordingControls || !options.showIcon;
+    if (visible && !excluded && IntersectRect(&overlap,&area,&bounds)) Check(E_ACCESSDENIED);
+    ShowWindow(hud.window,visible ? SW_SHOW : SW_HIDE);
+    Check(DwmFlush());
+    desktop.Freeze(150,true);
+    session={hud.window,false};
+    overlay.Open(hud.options[3],hud.options[4],options);
     if (audio) audio->Start();
     bool paused{};
     UINT64 index{};
@@ -1138,11 +1238,14 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         Pump(hud, false);
         if (hud.closed || hud.restart) break;
         if (hud.paused != paused) {
-            paused = hud.paused;
+            session.paused=paused=hud.paused;
             overlay.paused = paused;
-            overlay.clicked = overlay.typed = {};
+            overlay.clicked=overlay.typed=overlay.typing={};
             if (paused) {
-                if (audio) audio->Stop();
+                if (audio) {
+                    audio->Drain(encoder,index*AudioRate/rate,true);
+                    audio->Stop();
+                }
                 pauseAt = Milliseconds(epoch);
             } else {
                 LARGE_INTEGER frequency{};
@@ -1170,7 +1273,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
             context->CopySubresourceRegion(frame.Get(),0,x,y,0,webcam,0,nullptr);
         }
         POINT pointer{};
-        if (options.recordingCursor && GetCursorPos(&pointer))
+        const bool typing=options.hideCursorTyping && overlay.typing.QuadPart && Milliseconds(overlay.typing)<900;
+        if (options.recordingCursor && !typing && GetCursorPos(&pointer))
             DrawRecordingCursor(context.Get(),target.Get(),area,pointer,true);
         if (overlay.clicked.QuadPart && Milliseconds(overlay.clicked) < 340 && PtInRect(&area, overlay.click)) {
             const auto x = overlay.click.x - area.left, y = overlay.click.y - area.top;
@@ -1179,11 +1283,11 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
             context->ClearView(target.Get(), cyan, mark, static_cast<UINT>(std::size(mark)));
         }
         if (labelTarget && overlay.typed.QuadPart && Milliseconds(overlay.typed) < 900) {
-            const auto label = D2D1::RectF(6, 6, float(std::min(Width(area), 206)), 36);
+            const auto label=KeyBox(Width(area),Height(area),options.keyPosition);
             labels.draw->SetTarget(labelTarget.Get());
             labels.draw->BeginDraw();
             labels.Fill(label, D2D1::ColorF(0.07f, 0.10f, 0.14f));
-            labels.Label(overlay.chord, D2D1::RectF(12, 6, label.right, label.bottom));
+            labels.Label(overlay.chord,D2D1::RectF(label.left+6,label.top,label.right,label.bottom));
             const auto drawn = labels.draw->EndDraw();
             labels.draw->SetTarget(nullptr);
             Check(drawn);
@@ -1199,6 +1303,8 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
         if (hud.gif && index>=gifFrameLimit) hud.closed=true;
         if (audio) audio->Drain(encoder, index * AudioRate / rate);
     }
+    session={};
+    overlay.paused=true;
     if (audio && !paused) {
         if (!hud.restart) audio->Drain(encoder, index * AudioRate / rate, true);
         audio->Stop();
@@ -1206,17 +1312,93 @@ void Record(Desktop& desktop, HWND owner, RECT area) {
     encoder.Finish();
     if (index && !hud.restart && !hud.discard) {
         ShowWindow(hud.window,SW_HIDE);
+        std::wstring completed;
         if (hud.gif) {
             const auto count=UINT(std::min(10000ULL,(index*gifRate+rate-1)/rate));
-            ConvertVideoToGif(output.temporary.c_str(),path,count,gifRate,options);
+            RecordingFile gif(path,true);
+            ConvertVideoToGif(output.temporary.c_str(),gif.temporary.c_str(),count,gifRate,options);
+            completed=gif.Commit(path);
         }
-        else output.Commit(path);
-        RememberLocalFile(path);
-        FinishRecording(owner,path,hud.gif ? output.temporary.c_str() : path);
+        else completed=output.Commit(path);
+        if (options.rememberRecording) {
+            Settings().lastRecording=area;
+            try { StoreSettings(Settings()); } catch (...) { /* The recording is already complete. */ }
+        }
+        RememberLocalFile(completed.c_str());
+        FinishRecording(owner,completed.c_str(),hud.gif ? output.temporary.c_str() : completed.c_str());
     }
     } while (hud.restart && !hud.closed);
 }
 
+void TestRecordingHud(ID3D11Device* device) {
+    Hud hud;
+    hud.graphics.Open(device);
+    hud.graphics.Text();
+    hud.dpi=120;
+    hud.recording=true;
+    const auto plain=HudPixels(hud.graphics,device,hud);
+    for (int i=0;i<4;++i) {
+        hud.focus=i;
+        const auto focused=HudPixels(hud.graphics,device,hud);
+        unsigned changed{};
+        for (unsigned y=0;y<plain.height;++y) for (unsigned x=0;x<plain.width;++x) {
+            const size_t offset=(size_t(y)*plain.width+x)*4;
+            if (!memcmp(plain.pixels.data()+offset,focused.pixels.data()+offset,4)) continue;
+            if (int(x)<hud.Scale(81+38*i)-1 || int(x)>hud.Scale(119+38*i)+1) Check(E_FAIL);
+            ++changed;
+        }
+        if (changed<100) Check(E_FAIL);
+    }
+    hud.focus=-1;
+    hud.countdown=2;
+    const auto two=HudPixels(hud.graphics,device,hud);
+    hud.countdown=1;
+    const auto one=HudPixels(hud.graphics,device,hud);
+    if (two.pixels==one.pixels || one.pixels==plain.pixels) Check(E_FAIL);
+}
+void TestRecordingSession(PCWSTR base) {
+    const auto path=std::wstring(base)+L".session.ini";
+    auto settings=DefaultSettings();
+    settings.lastRecording={-1600,-40,-320,680};
+    settings.rememberRecording=1;
+    settings.countdown=3;
+    settings.recordingControls=0;
+    settings.scaleVideo=1;
+    settings.maxResolution=3;
+    settings.hideCursorTyping=1;
+    settings.commandsOnly=0;
+    settings.keyPosition=5;
+    WriteSettingsFile(path,settings);
+    const auto saved=ReadSettingsFile(path);
+    DeleteFileW(path.c_str());
+    if (!saved.rememberRecording || !EqualRect(&saved.lastRecording,&settings.lastRecording) ||
+        saved.countdown!=3 || saved.recordingControls || saved.maxResolution!=3 || !saved.scaleVideo ||
+        !saved.hideCursorTyping || saved.commandsOnly || saved.keyPosition!=5) Check(E_FAIL);
+    const auto high=VideoDimensions(1536,864,144,saved), tall=VideoDimensions(2160,3840,96,saved);
+    if (high.cx!=1024 || high.cy!=576 || tall.cx!=720 || tall.cy!=1280) Check(E_FAIL);
+    for (unsigned i=0;i<6;++i) {
+        const auto box=KeyBox(640,360,i), tiny=KeyBox(64,18,i);
+        if (box.left!=6+214*(i%3) || box.top!=(i<3 ? 6 : 324) ||
+            tiny.left!=0 || tiny.top!=0 || tiny.right!=64 || tiny.bottom!=18) Check(E_FAIL);
+    }
+}
+void TestRecordingCollision(PCWSTR base) {
+    RecordingFile existing(base), unrelated(base);
+    std::wstring failed;
+    {
+        RecordingFile take(base);
+        failed=take.temporary;
+        try { take.Commit(existing.temporary+L"\\missing.mp4"); }
+        catch (HRESULT) {}
+        if (take.temporary.empty()) Check(E_FAIL);
+    }
+    RecordingFile retry(base);
+    const auto result=retry.Commit(existing.temporary);
+    if (result==existing.temporary || !DeleteFileW(result.c_str()) ||
+        GetFileAttributesW(failed.c_str())!=INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(existing.temporary.c_str())==INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(unrelated.temporary.c_str())==INVALID_FILE_ATTRIBUTES) Check(E_FAIL);
+}
 void TestRecordingAudioMix() {
     if (MixSample(30000,10000) != SHRT_MAX || MixSample(-30000,-10000) != SHRT_MIN ||
         MixSample(3000,-1000) != 2000) Check(E_FAIL);

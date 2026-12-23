@@ -794,6 +794,7 @@ void SaveHistoryWindow(HWND window,bool list) {
 LRESULT CALLBACK HistoryProc(HWND window,UINT message,WPARAM wp,LPARAM lp) {
     const auto panel=reinterpret_cast<HistoryPanel*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if (!panel) return DefWindowProcW(window,message,wp,lp);
+    if (message==WM_TIMER && wp==ShareTimeout) { CheckShare(window,panel->share); return 0; }
     RECT client{};
     GetClientRect(window,&client);
     const float w=float(client.right), h=float(client.bottom);

@@ -75,7 +75,7 @@ struct Dialog {
         return found->amount.value;
     }
     int focus{-1}, editing{NoEdit};
-    bool captureOptions{}, accept{}, dragging{}, hardware{};
+    bool captureOptions{}, recordingOptions{}, accept{}, dragging{}, hardware{};
     HWND window{}, field{};
     HFONT editFont{};
     Graphics graphics;
@@ -344,7 +344,26 @@ Image SettingsPixels(Dialog& d) {
             row(L"Save images directly to the capture folder",558,v.quickSaveImmediately!=0,[&v]{v.quickSaveImmediately^=1;});
             card(580,666,L"Drag out");
             row(L"Close card after a successful drop",636,v.quickCloseAfterDrag!=0,[&v]{v.quickCloseAfterDrag^=1;});
+        } else if (d.page==RecordingPage && d.recordingOptions) {
+            pill(L"Video and audio",rect(692,75,192,30),[&d]{d.recordingOptions=false;});
+            card(116,314,L"Recording controls");
+            choices(L"Countdown",181,475,63,v.countdown,{L"Off",L"1 s",L"2 s",L"3 s",L"4 s",L"5 s"});
+            row(L"Show floating controls",230,v.recordingControls!=0,[&v]{v.recordingControls^=1;},
+                L"Stop from the tray when hidden");
+            row(L"Remember last recording area",276,v.rememberRecording!=0,[&v]{
+                if (!(v.rememberRecording^=1)) v.lastRecording={};
+            });
+            card(324,462,L"Video dimensions");
+            choices(L"Maximum resolution",390,492,93,v.maxResolution,{L"Original",L"4K",L"1080p",L"720p"});
+            row(L"Scale high-DPI video to 1x",434,v.scaleVideo!=0,[&v]{v.scaleVideo^=1;});
+            card(472,663,L"Input overlays");
+            row(L"Hide cursor while typing",534,v.hideCursorTyping!=0,[&v]{v.hideCursorTyping^=1;});
+            row(L"Show commands only",575,v.commandsOnly!=0,[&v]{v.commandsOnly^=1;},
+                L"Off also shows a typing indicator");
+            choices(L"Key position",627,350,84,v.keyPosition,
+                {L"Top left",L"Top",L"Top right",L"Lower left",L"Bottom",L"Lower right"});
         } else if (d.page==RecordingPage) {
+            pill(L"Controls and sizing",rect(692,75,192,30),[&d]{d.recordingOptions=true;});
             card(116,294,L"Video and GIF");
             const auto badge=rect(689,128,195,29);
             g.Round(badge,14,d.hardware ? ui::Color(0x233C31) : ui::Field);
@@ -535,6 +554,12 @@ Image SettingsPixels(Dialog& d) {
                 v.quickCloseAfterDrag=defaults.quickCloseAfterDrag;
                 break;
             case RecordingPage:
+                v.countdown=defaults.countdown; v.recordingControls=defaults.recordingControls;
+                v.scaleVideo=defaults.scaleVideo; v.maxResolution=defaults.maxResolution;
+                v.rememberRecording=defaults.rememberRecording; v.lastRecording={};
+                v.commandsOnly=defaults.commandsOnly; v.keyPosition=defaults.keyPosition;
+                v.hideCursorTyping=defaults.hideCursorTyping;
+                v.recordingCursor=defaults.recordingCursor; v.recordingTimer=defaults.recordingTimer;
                 v.recordingInputs=defaults.recordingInputs; v.cameraCorner=defaults.cameraCorner;
                 v.recordingQuality=defaults.recordingQuality;
                 v.gifQuality=defaults.gifQuality; v.gifSize=defaults.gifSize; v.optimizeGif=defaults.optimizeGif;

@@ -33,6 +33,8 @@ struct FileShare {
     using Manager=winrt::Windows::ApplicationModel::DataTransfer::DataTransferManager;
     Manager manager{nullptr};
     winrt::event_token token{};
+    std::atomic_bool requested{};
+    std::wstring path;
     ~FileShare() { try { if (token.value) manager.DataRequested(token); } catch (...) {} }
 };
 std::array<std::wstring, 4> ColorRows(const Image& image) {
@@ -978,6 +980,7 @@ LRESULT CALLBACK CardProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
+            if (wp==ShareTimeout) { CheckShare(window,card->share); return 0; }
             if (wp==motion::TimerId) { card->Tick(window); return 0; }
             if (wp==DismissCardTimer && !card->leaving && !card->hidden && !card->hover && !card->dragReady && !card->pendingDrag && !card->interacting &&
                 (!card->systemDialog || !*card->systemDialog) &&
@@ -1224,14 +1227,45 @@ struct ScrollWindow {
     unsigned command{};
     ~ScrollWindow() { if (window) DestroyWindow(window); }
 };
+struct ScrollTarget {
+    RECT area;
+    POINT center{area.left+Width(area)/2,area.top+Height(area)/2};
+    HWND pane=WindowFromPoint(center);
+    HWND root=GetAncestor(pane,GA_ROOT);
+    bool Clear() const {
+        RECT bounds{},intersection{};
+        if (!pane || WindowFromPoint(center)!=pane || !GetWindowRect(pane,&bounds) ||
+            !IntersectRect(&intersection,&bounds,&area) || !EqualRect(&intersection,&area)) return false;
+        // A small overlapping popup may cover none of the usual hit-test points.
+        for (auto above=GetWindow(root,GW_HWNDPREV);above;above=GetWindow(above,GW_HWNDPREV)) {
+            DWORD cloaked{};
+            if (!IsWindowVisible(above) || IsIconic(above) ||
+                (SUCCEEDED(DwmGetWindowAttribute(above,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) && cloaked))
+                continue;
+            if (FAILED(DwmGetWindowAttribute(above,DWMWA_EXTENDED_FRAME_BOUNDS,&bounds,sizeof(bounds))))
+                GetWindowRect(above,&bounds);
+            if (IntersectRect(&intersection,&bounds,&area)) return false;
+        }
+        return true;
+    }
+    Image Read(Desktop& desktop) const {
+        Check(DwmFlush());
+        if (!Clear()) return {};
+        for (auto& display : desktop.displays) {
+            RECT part{};
+            if (IntersectRect(&part,&display.bounds,&area)) desktop.Refresh(display,80,true);
+        }
+        return Clear() ? desktop.Crop(area) : Image{};
+    }
+};
 LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     if (message == WM_NCCREATE) {
         const auto create = reinterpret_cast<CREATESTRUCTW*>(lp);
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto state = reinterpret_cast<ScrollWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (state && (message == WM_COMMAND || message == WM_CLOSE)) {
-        state->command = message == WM_CLOSE ? 3 : LOWORD(wp);
+    if (state && (message == WM_COMMAND || message == WM_CLOSE || message == WM_TIMER)) {
+        state->command = message == WM_CLOSE ? 3 : message == WM_TIMER ? 5 : LOWORD(wp);
         return 0;
     }
     return DefWindowProcW(window, message, wp, lp);
@@ -1413,12 +1447,39 @@ void ShareLocalFile(HWND owner,std::wstring path,std::shared_ptr<FileShare>& ses
     winrt::check_hresult(interop->GetForWindow(owner,winrt::guid_of<FileShare::Manager>(),
         winrt::put_abi(next->manager)));
     session.reset();
-    next->token=next->manager.DataRequested([file](const auto&,const auto& args) {
+    next->path=std::move(path);
+    next->token=next->manager.DataRequested([file,weak=std::weak_ptr(next)](const auto&,const auto& args) {
+        const auto active=weak.lock();
+        if (!active) return;
+        active->requested=true;
         try { SetSharePayload(args.Request().Data(),file); }
         catch (...) { args.Request().FailWithDisplayText(L"WinShot X could not share the capture."); }
     });
-    Check(interop->ShowShareUIForWindow(owner));
     session=std::move(next);
+    const auto hr=interop->ShowShareUIForWindow(owner);
+    if (FAILED(hr) || !SetTimer(owner,ShareTimeout,5000,nullptr)) CheckShare(owner,session);
+}
+void CheckShare(HWND owner,std::shared_ptr<FileShare>& session) {
+    KillTimer(owner,ShareTimeout);
+    if (!session || session->requested) return;
+    // ShowShareUIForWindow can return S_OK without the shell ever requesting
+    // the file. Revoke the old request before offering another destination.
+    const auto path=std::move(session->path);
+    session.reset();
+    wchar_t local[MAX_PATH]{};
+    const auto length=GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
+    const auto blip=std::wstring(local,length<MAX_PATH ? length : 0)+L"\\Microsoft\\WindowsApps\\blip.exe";
+    if (!length || length>=MAX_PATH || GetFileAttributesW(blip.c_str())==INVALID_FILE_ATTRIBUTES) {
+        MessageBoxW(owner,L"Windows Share did not respond. Try sharing the file again.",L"Share capture",MB_ICONWARNING);
+        return;
+    }
+    const auto prompt=std::wstring(L"Windows Share did not respond. Choose a recipient in Blip for ")+
+        PathFindFileNameW(path.c_str())+L"?";
+    if (MessageBoxW(owner,prompt.c_str(),L"Share capture",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) return;
+    const auto args=L"--file \""+path+L"\"";
+    if (GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES ||
+        INT_PTR(ShellExecuteW(owner,L"open",blip.c_str(),args.c_str(),nullptr,SW_SHOWNORMAL))<=32)
+        MessageBoxW(owner,L"Could not open the selected capture in Blip.",L"Share capture",MB_ICONERROR);
 }
 
 void PrintLocalImage(HWND owner,const Image& image) {
@@ -1520,7 +1581,18 @@ void TestCardOpenWith(PCWSTR base) {
     if (!WriteFileAtomically(path.c_str(),png.data(),png.size())) Check(E_FAIL);
     TestOpenWithFile(path.c_str());
 }
+void PlayShutter(HWND owner) {
+    const auto& options=Settings();
+    constexpr UINT sounds[]{IDW_SHUTTER_DEFAULT,IDW_SHUTTER_CLASSIC,IDW_SHUTTER_SUBTLE};
+    if (owner) RemovePropW(owner,L"WinShotX.LastShutter");
+    if (!options.playSounds || options.shutterSound>=std::size(sounds)) return;
+    const auto sample=sounds[options.shutterSound];
+    if (PlaySoundW(MAKEINTRESOURCEW(sample),GetModuleHandleW(nullptr),SND_RESOURCE|SND_ASYNC|SND_NODEFAULT) && owner)
+        SetPropW(owner,L"WinShotX.LastShutter",HANDLE(UINT_PTR(sample)));
+}
 void FinishRecording(HWND owner,const std::wstring& path,PCWSTR previewSource) {
+    // The recorder has stopped loopback audio and finalized the file.
+    PlayShutter(owner);
     const auto actions=Settings().recording;
     NotifyCapture(owner,Settings().notifySave,L"Recording saved.");
     if (actions[1]) CopyFileList(owner,{path});
@@ -1535,10 +1607,7 @@ void ApplyCaptureOverride(NativeSettings& options,unsigned then) {
 void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
     auto options=Settings();
     ApplyCaptureOverride(options,then);
-    constexpr UINT sounds[]{IDW_SHUTTER_DEFAULT,IDW_SHUTTER_CLASSIC,IDW_SHUTTER_SUBTLE};
-    if (options.playSounds && options.shutterSound<std::size(sounds))
-        PlaySoundW(MAKEINTRESOURCEW(sounds[options.shutterSound]),GetModuleHandleW(nullptr),
-            SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
+    PlayShutter(owner);
     bool failed{};
     const auto run=[&](auto&& action) { try { action(); } catch (...) { failed=true; } };
     if (options.screenshot[1]) run([&] {
@@ -1633,8 +1702,16 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
         winshot_scroll_handle* value{};
         ~Stitcher() { winshot_scroll_free(value); }
     } stitcher;
-    if (winshot_scroll_begin(CoreImage(desktop.Crop(area)), WINSHOT_VERTICAL, 128u * 1024 * 1024, &stitcher.value) != WINSHOT_OK)
-        Check(E_FAIL);
+    const ScrollTarget target{area};
+    {
+        const auto first=target.Read(desktop);
+        if (first.pixels.empty()) {
+            MessageBoxW(owner,L"Select a rectangle inside one unobstructed scrolling pane.",L"Scrolling capture",MB_ICONINFORMATION);
+            return;
+        }
+        if (winshot_scroll_begin(CoreImage(first),WINSHOT_VERTICAL,128u*1024*1024,&stitcher.value)!=WINSHOT_OK)
+            Check(E_FAIL);
+    }
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto name = L"WinShotX.Native.Scroll";
     const WNDCLASSW cls{0, ScrollProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
@@ -1642,51 +1719,108 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         Check(HRESULT_FROM_WIN32(GetLastError()));
     ScrollWindow state;
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromRect(&area,MONITOR_DEFAULTTONEAREST),&monitor)) Check(E_FAIL);
+    const auto work=monitor.rcWork;
+    constexpr int width=434,height=142;
+    const auto x=std::max(work.left,std::min(area.left,work.right-width));
+    const auto y=area.bottom+height+8<=work.bottom ? area.bottom+8 : std::max(work.top,area.top-height-8);
     state.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name, L"Scrolling capture", WS_POPUP | WS_CAPTION | WS_SYSMENU,
-        area.left, area.top, 416, 130, owner, nullptr, instance, &state);
+        x,y,width,height,owner,nullptr,instance,&state);
     if (!state.window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(state.window);
-    const auto status = Control(state.window, L"STATIC", L"Scroll down, leaving some of the last frame visible.", SS_LEFT,
-        12, 10, 386, 32, 0);
-    Control(state.window, L"BUTTON", L"Add frame", BS_PUSHBUTTON, 12, 50, 117, 29, 1);
-    Control(state.window, L"BUTTON", L"Finish", BS_PUSHBUTTON, 137, 50, 117, 29, 2);
-    Control(state.window, L"BUTTON", L"Cancel", BS_PUSHBUTTON, 262, 50, 117, 29, 3);
+    const auto status=Control(state.window,L"STATIC",L"1 frame. Start automatic scrolling or scroll down and add a frame.",
+        SS_LEFT,12,10,398,42,10);
+    const auto start=Control(state.window,L"BUTTON",L"Start",BS_PUSHBUTTON,12,59,90,30,4);
+    Control(state.window,L"BUTTON",L"Add frame",BS_PUSHBUTTON,110,59,94,30,1);
+    const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,59,106,30,2);
+    Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,59,82,30,3);
     ShowWindow(state.window, SW_SHOWNOACTIVATE);
-    unsigned added = 1;
+    unsigned added=1,still=0;
+    int step=1;
+    bool running=false,partial=false;
+    const auto unobstructed=[&](auto read) {
+        RECT box{},overlap{};
+        const bool hide=GetWindowRect(state.window,&box) && IntersectRect(&overlap,&box,&area);
+        if (hide) ShowWindow(state.window,SW_HIDE);
+        auto result=read();
+        if (hide) ShowWindow(state.window,SW_SHOWNOACTIVATE);
+        return result;
+    };
+    const auto pause=[&](PCWSTR text,bool incomplete) {
+        KillTimer(state.window,1);
+        running=false;
+        partial=incomplete;
+        SetWindowTextW(start,L"Start");
+        SetWindowTextW(stop,partial ? L"Keep partial" : L"Finish");
+        SetWindowTextW(status,text);
+    };
+    const auto advance=[&] {
+        if (!unobstructed([&]{return target.Clear();}) || !PostMessageW(target.pane,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA*step),
+                MAKELPARAM(target.center.x,target.center.y))) {
+            pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
+            return;
+        }
+        if (!SetTimer(state.window,1,240,nullptr)) Check(E_FAIL);
+    };
     MSG message{};
     int received{};
     while ((received = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
-        switch (std::exchange(state.command, 0)) {
-        case 1: {
-            ShowWindow(state.window, SW_HIDE);
-            int32_t offset{};
-            int result{};
-            try {
-                Check(DwmFlush());
-                for (auto& display : desktop.displays) {
-                    RECT part{};
-                    if (IntersectRect(&part, &display.bounds, &area)) desktop.Refresh(display, 180, true);
-                }
-                result = winshot_scroll_feed(stitcher.value, CoreImage(desktop.Crop(area)), &offset);
-            } catch (...) { ShowWindow(state.window, SW_SHOWNOACTIVATE); throw; }
-            ShowWindow(state.window, SW_SHOWNOACTIVATE);
-            if (result == WINSHOT_OK && offset > 0) {
-                ++added;
-                SetWindowTextW(status, (std::to_wstring(added) + L" frames added.").c_str());
-            } else {
-                SetWindowTextW(status, result == WINSHOT_LIMIT ? L"Capture limit reached. Click Finish." :
-                    L"No new overlap found. Scroll a smaller amount and try again.");
+        switch (std::exchange(state.command,0)) {
+        case 4:
+            if (running) pause(L"Paused. Scroll manually and add a frame, or start again.",partial);
+            else {
+                running=true;
+                still=0;
+                SetWindowTextW(start,L"Pause");
+                SetWindowTextW(status,L"Measuring scroll distance...");
+                advance();
             }
+            break;
+        case 5:
+            if (!running) break;
+            [[fallthrough]];
+        case 1: {
+            KillTimer(state.window,1);
+            const auto frame=unobstructed([&]{return target.Read(desktop);});
+            if (frame.pixels.empty()) {
+                pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
+                break;
+            }
+            int32_t offset{};
+            const auto result=winshot_scroll_feed(stitcher.value,CoreImage(frame),&offset);
+            if (result!=WINSHOT_OK) {
+                pause(result==WINSHOT_LIMIT ? L"Capture limit reached. Keep the partial image or cancel." :
+                    L"Tracking lost. Scroll back to overlap the last frame, then click Add frame.",true);
+                step=1;
+                break;
+            }
+            if (offset) {
+                ++added;
+                still=0;
+                partial=false;
+                SetWindowTextW(stop,L"Finish");
+                SetWindowTextW(status,(std::to_wstring(added)+L" frames. Last movement: "+std::to_wstring(offset)+L" px.").c_str());
+                if (running) step=std::clamp(Height(area)*step/(2*abs(offset)),1,4);
+            } else if (!running) {
+                SetWindowTextW(status,L"No movement. Scroll a little further and add a frame.");
+            } else if (++still>=3) {
+                pause(added>1 ? L"End reached. Finish to use the captured frames." :
+                    L"No movement detected. Scroll manually and click Add frame.",partial);
+            } else step=1;
+            if (running) advance();
             break;
         }
         case 2: {
             struct Raster { winshot_raster value{}; ~Raster() { winshot_buffer_free(value.buffer); } } raster;
-            if (winshot_scroll_finish(std::exchange(stitcher.value, nullptr), &raster.value) != WINSHOT_OK) Check(E_FAIL);
-            const auto& out = raster.value;
-            if (out.stride != out.width * 4ull) Check(E_FAIL);
-            FinishScreenshot(owner,{out.width, out.height, {out.buffer.data, out.buffer.data + out.buffer.len}});
+            const auto finish=partial ? winshot_scroll_finish_partial : winshot_scroll_finish;
+            if (finish(std::exchange(stitcher.value,nullptr),&raster.value)!=WINSHOT_OK) Check(E_FAIL);
+            const auto& out=raster.value;
+            if (out.stride!=out.width*4ull) Check(E_FAIL);
+            ShowWindow(state.window,SW_HIDE);
+            FinishScreenshot(owner,{out.width,out.height,{out.buffer.data,out.buffer.data+out.buffer.len}});
             return;
         }
         case 3: return;

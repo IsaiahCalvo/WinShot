@@ -4,6 +4,7 @@
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <windowsx.h>
+#include <UIAutomationClient.h>
 #include <algorithm>
 #include <cmath>
 
@@ -99,6 +100,36 @@ int ToolbarHit(RECT bar, POINT p) {
 }
 
 struct WindowTarget { RECT bounds; HWND window{}; std::wstring name; };
+// The selector covers the screen. Walk the chosen app's subtree instead of
+// hit-testing the overlay, and retain the window bounds if UIA is unavailable.
+RECT AccessibleBounds(const WindowTarget& target,POINT point) {
+    RECT result=target.bounds;
+    ComPtr<IUIAutomation> automation;
+    ComPtr<IUIAutomationElement> parent;
+    ComPtr<IUIAutomationTreeWalker> walker;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&automation))) ||
+        FAILED(automation->ElementFromHandle(target.window,&parent)) ||
+        FAILED(automation->get_ControlViewWalker(&walker))) return result;
+    for (int remaining=128;remaining>0;) {
+        ComPtr<IUIAutomationElement> child;
+        if (FAILED(walker->GetFirstChildElement(parent.Get(),&child))) break;
+        while (child && remaining>0) {
+            --remaining;
+            RECT bounds{},visible{};
+            if (SUCCEEDED(child->get_CurrentBoundingRectangle(&bounds)) && PtInRect(&bounds,point) &&
+                IntersectRect(&visible,&bounds,&result)) {
+                result=visible;
+                parent=child;
+                break;
+            }
+            ComPtr<IUIAutomationElement> sibling;
+            if (FAILED(walker->GetNextSiblingElement(child.Get(),&sibling))) return result;
+            child=std::move(sibling);
+        }
+        if (!child) break;
+    }
+    return result;
+}
 
 D2D1_RECT_F Local(RECT r,const Pane& pane) {
     return {float(r.left-pane.bounds.left),float(r.top-pane.bounds.top),
@@ -369,7 +400,8 @@ struct Selector {
           measureTolerance(options.measureTolerance),showCrosshair(options.showCrosshair!=0), adjust(options.adjustSelection!=0),
           showHint(options.selectorHintSessions<5),livePreview(!options.freezeScreen &&
               (action==Action::Region || action==Action::All || action==Action::Window || action==Action::Ocr)) {
-        if (mode==Action::All && options.rememberAllInOne && HasArea(prior)) {
+        if (((mode==Action::All && options.rememberAllInOne) ||
+             (mode==Action::Record && options.rememberRecording)) && HasArea(prior)) {
             selected=prior;
             placed=true;
         }
@@ -598,7 +630,7 @@ struct Selector {
             const std::wstring_view hint=placed ? L"Arrows nudge, [ and ] resize, Enter captures." :
                 mode==Action::Color ? L"Click to sample. Esc cancels." :
                 mode==Action::Measure ? L"Drag from foreground to background to measure." :
-                mode==Action::Window ? L"Click a target or press Enter to capture it. Esc cancels." :
+                mode==Action::Window ? L"Click a window or press Tab to select a control. Enter captures." :
                 L"Drag to capture. Shift+Click combines regions, Alt toggles the magnifier, Esc cancels.";
             const auto label=PillSize(pane,hint);
             const auto top=HasArea(selected) && selected.top-pane.bounds.top<h/8+label.height &&
@@ -874,6 +906,15 @@ struct Selector {
             return;
         }
         if (key == VK_ESCAPE) { done = true; return; }
+        if (key==VK_TAB && !dragging && (mode==Action::Region || mode==Action::Window)) {
+            for (const auto& target : windows) if (PtInRect(&target.bounds,point)) {
+                selected=AccessibleBounds(target,point);
+                placed=true;
+                Move(point);
+                break;
+            }
+            return;
+        }
         if (placed && !dragging && HasArea(regionBar.bounds)) {
             if (key=='W' || key=='H') { dimension=key=='W' ? 3 : 4; Move(point); return; }
             if (key=='1') { ApplyRatio(1,1); return; }
@@ -1064,6 +1105,16 @@ RECT PreviousRegion(RECT previous,RECT desktop) {
     return region;
 }
 Selection Select(Desktop& desktop, Action mode,RECT initial) {
+    if (mode==Action::Record) {
+        const auto saved=Settings().lastRecording;
+        // A virtual desktop may contain holes after a display is unplugged or moved.
+        int64_t covered{};
+        for (const auto& display:desktop.displays) {
+            RECT slice{};
+            if (IntersectRect(&slice,&saved,&display.bounds)) covered+=int64_t(Width(slice))*Height(slice);
+        }
+        initial=Settings().rememberRecording && covered==int64_t(Width(saved))*Height(saved) ? saved : RECT{};
+    }
     Selector selector(mode,Settings(),initial);
     selector.desktop = &desktop;
     selector.controlHeld = GetKeyState(VK_CONTROL) < 0;

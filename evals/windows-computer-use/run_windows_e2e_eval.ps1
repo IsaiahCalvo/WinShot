@@ -102,6 +102,14 @@ function Clipboard-Text {
         if ($_.Exception.GetBaseException() -isnot [Runtime.InteropServices.ExternalException]) { throw }
     }
 }
+function Clipboard-Image {
+    # The producer can still hold the clipboard when the first poll arrives.
+    # Retry only transient clipboard access errors in the caller's Wait-Live.
+    try { [Windows.Forms.Clipboard]::GetImage() }
+    catch {
+        if ($_.Exception.GetBaseException() -isnot [Runtime.InteropServices.ExternalException]) { throw }
+    }
+}
 function Start-Native([string]$arguments='') {
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $Executable
@@ -378,6 +386,35 @@ function Has-AutomationName([IntPtr]$Window,[string[]]$Names) {
         return $false
     }
 }
+function Test-BlipFallback([IntPtr]$Dialog,[IO.FileInfo]$File) {
+    $process=$null
+    try {
+        $names=@(Automation-Names $Dialog)
+        Check ($names -contains "Windows Share did not respond. Choose a recipient in Blip for $($File.Name)?") 'No Blip fallback for the selected file.'
+        $existing=@(Get-Process Blip -ErrorAction SilentlyContinue | ForEach-Object Id)
+        Click-Point (Media-Control $Dialog 6) .5 .5
+        $process=Wait-Live {
+            Get-CimInstance Win32_Process -Filter "Name='Blip.exe'" | Where-Object {
+                $_.ProcessId -notin $existing -and $_.CommandLine.Contains('--file "'+$File.FullName+'"')
+            } | Select-Object -First 1
+        } 'Blip receiving the selected file' 9000
+        $picker=Wait-Live {
+            [WindowsInput]::Windows($process.ProcessId,$null,'Blip') |
+                Where-Object { [WindowsInput]::IsPresented($_) } | Select-Object -First 1
+        } 'the Blip picker' 15000
+        $proof=@{windowsShare='No DataRequested callback';destination='Blip';file=$File.FullName;pid=$process.ProcessId;window=[WindowsInput]::Class($picker)}
+        Owned-Close $picker
+        $proof
+    } finally {
+        if ([WindowsInput]::IsWindow($Dialog)) { Owned-Close $Dialog }
+        if ($process) {
+            $remaining=Get-CimInstance Win32_Process -Filter ("ProcessId="+$process.ProcessId)
+            if ($remaining -and $remaining.CommandLine -eq $process.CommandLine -and $remaining.CreationDate -eq $process.CreationDate) {
+                Stop-Process -Id $process.ProcessId
+            }
+        }
+    }
+}
 function Find-ShareSurface([IntPtr[]]$Before,[string[]]$FileNames,[IntPtr]$Owner) {
     $seen=[System.Collections.Generic.HashSet[string]]::new()
     try { Wait-Live {
@@ -386,7 +423,11 @@ function Find-ShareSurface([IntPtr[]]$Before,[string[]]$FileNames,[IntPtr]$Owner
             $process=Get-Process -Id ([WindowsInput]::ProcessId($window)) -ErrorAction SilentlyContinue
             $class=[WindowsInput]::Class($window)
             $existing=$window -in $Before
-            if ($existing -and $process.Name -eq 'explorer') { continue }
+            if ($class -eq 'CabinetWClass' -or ($existing -and $process.Name -eq 'explorer')) { continue }
+            if ($class -eq '#32770' -and [WindowsInput]::GetWindow($window,4) -eq $Owner -and
+                [WindowsInput]::Title($window) -eq 'Share capture') {
+                return @{fallback=$window}
+            }
             if (!$existing) { [void]$seen.Add("$($process.Name) [$class] '$([WindowsInput]::Title($window))'") }
             if ($window -ne $Owner -and
                 $process.Name -notmatch '^(ShellExperienceHost|ApplicationFrameHost|ShellHost|ShareHost|(?:Microsoft\.)?Windows\.Share|explorer)$') { continue }
@@ -988,7 +1029,7 @@ try {
         Click-Point $pin .52 .46
         $r=[WindowsInput]::Bounds($pin,$true)
         [WindowsInput]::Press([uint16[]]@(0x11,0x43))
-        $original=Wait-Live { [Windows.Forms.Clipboard]::GetImage() } 'the pinned source pixels on the clipboard'
+        $original=Wait-Live { Clipboard-Image } 'the pinned source pixels on the clipboard'
         $originalFile=Join-Path $evidenceDir 'pin-source-before.png'
         try { $original.Save($originalFile,[Drawing.Imaging.ImageFormat]::Png) }
         finally { $original.Dispose() }
@@ -1042,7 +1083,7 @@ try {
         Check ([WindowsInput]::Bounds($pin,$true).Width -gt $zoom.Width) 'The unlocked pin did not zoom.'
         [Windows.Forms.Clipboard]::Clear()
         [WindowsInput]::Press([uint16[]]@(0x11,0x43))
-        $ownedImage=Wait-Live { [Windows.Forms.Clipboard]::GetImage() } 'the resized pin source on the clipboard'
+        $ownedImage=Wait-Live { Clipboard-Image } 'the resized pin source on the clipboard'
         $afterFile=Join-Path $evidenceDir 'pin-source-after.png'
         try { $ownedImage.Save($afterFile,[Drawing.Imaging.ImageFormat]::Png) }
         finally { $ownedImage.Dispose() }
@@ -1052,6 +1093,11 @@ try {
         @{ widthBefore=$r.Width; widthAfter=$zoom.Width; opacityByte=$alpha; minimumOpacityByte=$faintest; largestBounds=$largest.ToString(); workArea=$area.ToString(); movedBounds=$moved.ToString(); unchangedSource=$afterFile; lockAndUnlock='verified by wheel, body click-through and the unlock chip' }
     } 'quick-access-keyboard-pin'
     Case 'pin-appearance-settings' {
+        # A failed lock or zoom assertion must not leave a topmost pin over the
+        # next fixture, its Settings window, or the subsequent History tests.
+        foreach ($previousPin in [WindowsInput]::Windows($hostProcess.Id,$prefix+'Editor','Pinned capture')) {
+            Owned-Close $previousPin
+        }
         $toggles='PinnedRoundedCorners','PinnedShadow','PinnedBorder'
         $screens=@(foreach ($enabled in @($false,$true)) {
             if ($enabled) {
@@ -1781,7 +1827,7 @@ try {
             Check ((Get-Content -LiteralPath (Join-Path $workLocal 'NativeHistory.txt') -TotalCount 1) -eq $renamed) 'History did not update the original index entry.'
             Choose-HistoryAction $window 'Copy'
             $pixels=Wait-Live {
-                $clipboardImage=[Windows.Forms.Clipboard]::GetImage()
+                $clipboardImage=Clipboard-Image
                 if (!$clipboardImage) { return }
                 try { if ($clipboardImage.Width -eq 96 -and $clipboardImage.Height -eq 184) { '96x184' } }
                 finally { $clipboardImage.Dispose() }
@@ -2487,7 +2533,7 @@ try {
                 Click-Point $window .55 .62
                 [WindowsInput]::Press([uint16[]]@(0x11,0x43))
                 Wait-Live {
-                    $clipboardImage=[Windows.Forms.Clipboard]::GetImage()
+                    $clipboardImage=Clipboard-Image
                     if (!$clipboardImage) { return }
                     try { $clipboardImage.Width -eq $Width -and $clipboardImage.Height -eq $Height }
                     finally { $clipboardImage.Dispose() }
@@ -2730,6 +2776,10 @@ try {
                 Choose-CardAction $send "Share$ellipsis"
                 $names=@($file.Name,$file.BaseName)
                 $share=Find-ShareSurface $before $names $send
+                if ($share.fallback) {
+                    $evidence.share=Test-BlipFallback $share.fallback $file
+                    throw 'Windows Share did not request the file. The Blip handoff was verified separately.'
+                }
                 $shareError=$null
                 try {
                     Wait-Live { Has-AutomationName $share.window $names } 'the selected capture in Windows Share' 12000 | Out-Null
@@ -3085,6 +3135,8 @@ try {
         }
     } 'isolated-app'
     . (Join-Path $PSScriptRoot 'round19-cases.ps1')
+    . (Join-Path $PSScriptRoot 'round20-cases.ps1')
+    . (Join-Path $PSScriptRoot 'round20b-cases.ps1')
     Case 'exit-releases-owned-resources' {
         Close-Cards
         Start-Sleep -Milliseconds 1500
