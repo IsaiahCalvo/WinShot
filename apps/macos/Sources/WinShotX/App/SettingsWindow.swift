@@ -328,7 +328,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             apply()
         }
         choices("Crosshair mode", CrosshairMode.allCases.map { ($0 == .command ? "With Command" : $0.rawValue, $0) },
-                selected: selector.crosshair ?? .command, in: selection) { mode in
+                selected: selector.crosshair ?? .always, in: selection) { mode in
             selectorPreference { $0.crosshair = mode }
         }
         choices("Measure tolerance", [("Low", 15), ("Medium", 30), ("High", 60)],
@@ -448,7 +448,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         switchRow(toggle("Trim window shadow", \.trimWindowShadow, fallback: true), in: selection)
         switchRow(toggle("Include desktop wallpaper", \.windowWallpaper, fallback: true), in: windowCapture)
         choices("Window padding", [0, 24, 48, 96].map { ("\($0) pt", $0) },
-                selected: settings.windowPadding ?? 24, in: windowCapture) { [weak self] padding in
+                selected: settings.windowPadding ?? 48, in: windowCapture) { [weak self] padding in
             self?.value.windowPadding = padding
             self?.apply()
         }

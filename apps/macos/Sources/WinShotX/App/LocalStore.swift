@@ -25,7 +25,7 @@ struct Settings: Codable {
     var windowWallpaper: Bool? = true
     var windowPadding: Int?
     var windowCaptureAppearance: WindowCaptureAppearance {
-        WindowCaptureAppearance(wallpaper: windowWallpaper ?? true, padding: windowPadding ?? 24)
+        WindowCaptureAppearance(wallpaper: windowWallpaper ?? true, padding: windowPadding ?? 48)
     }
     var rememberRecordingSelection: Bool?
     var previousRecordingRegion: CaptureRegion?
@@ -204,7 +204,7 @@ struct SelectorPreferences: Codable {
 
     var hintSessions: Int?
 
-    static let standard = Self(crosshair: .command, showCrosshair: true, showMagnifier: true,
+    static let standard = Self(crosshair: .always, showCrosshair: true, showMagnifier: true,
                                adjustSelection: false, rememberAllInOne: true, freezeScreen: true, hintSessions: 0)
 }
 

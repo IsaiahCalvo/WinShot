@@ -1,5 +1,11 @@
 import AppKit
 
+/// A surface that holds a frozen desktop and can let go of it when the step ends.
+@MainActor
+protocol FrameReleasing {
+    func releaseFrame()
+}
+
 /// Owns the wait and AppKit state for one interactive capture step.
 @MainActor
 final class SelectorSession<Value> {
@@ -12,6 +18,8 @@ final class SelectorSession<Value> {
     private var observers: [NSObjectProtocol] = []
     private var wasActive = false
     private let cancelled: Value
+    /// Returns true when Escape was used up inside the surface (Measure clears before it leaves).
+    var interceptEscape: (() -> Bool)?
 
     init(cancelled: Value) { self.cancelled = cancelled }
 
@@ -62,13 +70,13 @@ final class SelectorSession<Value> {
     private func installMonitors(keepOnFocusLoss: Bool) {
         if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return event }
-            self?.cancel()
+            if self?.interceptEscape?() != true { self?.cancel() }
             return nil
         }) { monitors.append(local) }
         // macOS delivers global key events only with Accessibility access.
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard event.keyCode == 53 else { return }
-            Task { @MainActor in self?.cancel() }
+            Task { @MainActor in if self?.interceptEscape?() != true { self?.cancel() } }
         }) { monitors.append(global) }
 
         observe(NSApplication.didChangeScreenParametersNotification) { $0.cancel() }
@@ -100,7 +108,7 @@ final class SelectorSession<Value> {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
         for panel in panels {
-            (panel.contentView as? SelectorView)?.releaseFrame()
+            (panel.contentView as? FrameReleasing)?.releaseFrame()
             panel.dismissSurface()
         }
         panels.removeAll()

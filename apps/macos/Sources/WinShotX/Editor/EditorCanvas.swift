@@ -143,6 +143,8 @@ final class EditorCanvas: NSView {
             commitInlineText()
             if pendingCrop != nil { cancelCrop() }
             if currentTool == .redact, selectedConceal == nil { selected.removeAll() }
+            // A selected shape would keep its handles up and hide the crop bar.
+            if currentTool == .crop { selected.removeAll() }
             polygon.removeAll()
             draft = nil
             toolChanged?(currentTool)

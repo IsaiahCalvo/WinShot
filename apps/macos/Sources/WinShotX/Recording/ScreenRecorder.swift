@@ -153,6 +153,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private let options: RecordingOptions
     private let interrupted: (Error) -> Void
     let url: URL
+    /// Live feedback for the person recording; the video gets the same effects composited in.
+    @MainActor var onClick: ((CGPoint) -> Void)?
+    @MainActor var onShortcut: ((CGImage) -> Void)?
 
     convenience init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL,
                      screenRegion: CGRect? = nil, interrupted: @escaping (Error) -> Void) throws {
@@ -319,11 +322,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
            event.characters?.unicodeScalars.contains(where: { !CharacterSet.controlCharacters.contains($0) }) == true {
             hideCursorBriefly()
         }
-        if options.shortcutOverlay, options.commandOnly == false || flags.contains(.command) || flags.contains(.control) {
+        if options.shortcutOverlay,
+           options.commandOnly == false || !flags.intersection([.command, .control, .option]).isEmpty {
             let modifiers = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
                 .filter { flags.contains($0.0) }.map(\.1).joined()
-            let key = (event.charactersIgnoringModifiers ?? "").uppercased()
-            guard key.count == 1, key.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) }) else { return }
+            guard let key = KeystrokeName.name(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers) else { return }
             setShortcut(modifiers + key)
         }
     }
@@ -356,18 +359,19 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor
     private func setShortcut(_ shortcut: String) {
         let animate = WinShotMotion.enabled
-        let context = Images.context(220, 54)
-        guard let context else { return }
-        context.setFillColor(NSColor.black.withAlphaComponent(0.8).cgColor)
-        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 220, height: 54), cornerWidth: 10, cornerHeight: 10, transform: nil))
-        context.fillPath()
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: shortcut, attributes: [
             .font: NSFont.systemFont(ofSize: 26, weight: .semibold), .foregroundColor: NSColor.white
         ]))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        context.textPosition = CGPoint(x: (220 - width) / 2, y: 17)
+        let pill = max(220, (width + 32).rounded(.up))
+        guard let context = Images.context(Int(pill), 54) else { return }
+        context.setFillColor(NSColor.black.withAlphaComponent(0.8).cgColor)
+        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: pill, height: 54), cornerWidth: 10, cornerHeight: 10, transform: nil))
+        context.fillPath()
+        context.textPosition = CGPoint(x: (pill - width) / 2, y: 17)
         CTLineDraw(line, context)
         guard let image = context.makeImage() else { return }
+        if !queue.sync(execute: { paused }) { onShortcut?(image) }
         queue.async {
             guard !self.paused else { return }
             self.shortcutImage = CIImage(cgImage: image)
@@ -396,6 +400,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor
     private func noteClick(_ point: CGPoint, in area: CGRect) {
         guard area.contains(point) else { return }
+        if !queue.sync(execute: { paused }) { onClick?(point) }
         let center = CGPoint(x: (point.x - area.minX) * renderBounds.width / area.width,
                              y: (point.y - area.minY) * renderBounds.height / area.height)
         let now = CMClockGetTime(CMClockGetHostTimeClock())

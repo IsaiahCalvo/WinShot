@@ -495,7 +495,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
 
     private func finishDismiss(_ panel: QuickAccessPanel) {
         departing.removeAll { $0 === panel }
-        (panel.contentView as? QuickAccessCard)?.releaseImage()
+        panel.card?.releaseImage()
         panel.dismissSurface()
         IdleMemory.schedule()
     }
@@ -513,21 +513,25 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         panel.travel.cancel()
         panel.opacityMotion.cancel()
         endHover(panel)
-        (panel.contentView as? QuickAccessCard)?.stopInteraction()
+        panel.card?.stopInteraction()
         if reflow { positionCards() }
         guard panel.isVisible, !card.screen.isEmpty, WinShotMotion.captureFeedbackEnabled else {
             finishDismiss(panel)
             return
         }
         departing.append(panel)
-        let start = panel.frame.origin
         let overshoot = max(16, floor(panel.frame.width / 6))
         let end = card.corner.isLeft ? card.screen.minX - panel.frame.width - overshoot : card.screen.maxX + overshoot
+        // Moving a window onto the next display stalls the window server, so the panel stays
+        // on its own display, stretched to that edge, and the card slides inside it.
+        let display = panel.screen?.frame ?? card.screen
+        let sled = panel.anchor(to: card.corner.isLeft ? display.minX : display.maxX)
+        let start = sled.frame.minX, finish = end - panel.frame.minX
         let alpha = panel.alphaValue
-        panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel] t in
-            guard let panel else { return }
-            let position = CGPoint(x: WinShotMotion.mix(start.x, end, WinShotMotion.easeInOutSine(t)), y: start.y)
-            if panel.frame.origin != position { panel.setFrameOrigin(position) }
+        panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel, weak sled] t in
+            guard let panel, let sled else { return }
+            sled.setFrameOrigin(CGPoint(x: WinShotMotion.mix(start, finish, WinShotMotion.easeInOutSine(t)),
+                                        y: sled.frame.minY))
             let opacity = max(0.02, alpha * (1 - t))
             if panel.alphaValue != opacity { panel.alphaValue = opacity }
         } done: { [weak self, weak panel] in
@@ -614,6 +618,38 @@ private final class QuickAccessPanel: NSPanel {
     private var destination: CGPoint?
     private(set) var entering = false
     var parked = false
+    /// The card while it slides out, when it is no longer the panel's content view.
+    private var departingCard: QuickAccessCard?
+    var card: QuickAccessCard? { departingCard ?? contentView as? QuickAccessCard }
+
+    /// Stretches the panel to a display edge without moving the card on screen, and returns
+    /// the view that now carries the card (and its shadow, which the window can no longer draw).
+    func anchor(to edge: CGFloat) -> NSView {
+        let start = frame
+        let wide = CGRect(x: min(start.minX, edge), y: start.minY,
+                          width: max(start.maxX, edge) - min(start.minX, edge), height: start.height)
+        let content = contentView
+        departingCard = content as? QuickAccessCard
+        let stage = NSView(frame: CGRect(origin: .zero, size: wide.size))
+        stage.wantsLayer = true
+        let sled = NSView(frame: CGRect(x: start.minX - wide.minX, y: 0, width: start.width, height: start.height))
+        sled.wantsLayer = true
+        sled.layer?.masksToBounds = false
+        sled.layer?.shadowOpacity = 0.35
+        sled.layer?.shadowRadius = 12
+        sled.layer?.shadowOffset = CGSize(width: 0, height: -5)
+        sled.layer?.shadowPath = CGPath(roundedRect: sled.bounds, cornerWidth: 12, cornerHeight: 12, transform: nil)
+        contentView = stage
+        if let content {
+            content.autoresizingMask = []
+            content.frame = sled.bounds
+            sled.addSubview(content)
+        }
+        stage.addSubview(sled)
+        hasShadow = false
+        setFrame(wide, display: true)
+        return sled
+    }
 
     /// Cards are placed exactly and slide past the screen edge, so AppKit's on-screen
     /// correction is unwanted, and it asks the window server a slow question on every frame.
@@ -630,7 +666,9 @@ private final class QuickAccessPanel: NSPanel {
         destination = target
         self.entering = entering
         travel.run(entering ? WinShotMotion.quickAccessEnter : WinShotMotion.restack, on: screen,
-                   ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic) { [weak self] t in
+                   ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic,
+                   // Drawing a new card can stall a frame for longer than the whole entrance.
+                   longestStep: entering ? 1.0 / 30 : .infinity) { [weak self] t in
             guard let self else { return }
             let origin = CGPoint(x: WinShotMotion.mix(from.x, target.x, t),
                                  y: WinShotMotion.mix(from.y, target.y, t))

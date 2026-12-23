@@ -27,30 +27,48 @@ struct CaptureWindow {
     var owner: pid_t? = nil
     var appName = ""
 
-    func elementFrame(at point: CGPoint) -> CGRect? {
-        guard let owner else { return nil }
+    /// The element under the point and each of its parents inside this window, innermost first.
+    /// Empty without Accessibility access.
+    /// With `scrollPanesOnly`, just the scroll areas big enough to stitch.
+    func elementChain(at point: CGPoint, scrollPanesOnly: Bool = false) -> [CGRect] {
+        guard let owner, AXIsProcessTrusted() else { return [] }
         let application = AXUIElementCreateApplication(owner)
         AXUIElementSetMessagingTimeout(application, 0.05)
         var found: AXUIElement?
         guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
-              let element = found else { return nil }
+              let first = found else { return [] }
         var actualOwner: pid_t = 0
-        guard AXUIElementGetPid(element, &actualOwner) == .success, actualOwner == owner else { return nil }
-        AXUIElementSetMessagingTimeout(element, 0.05)
-        func attribute(_ name: String) -> AXValue? {
+        guard AXUIElementGetPid(first, &actualOwner) == .success, actualOwner == owner else { return [] }
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
-                  let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-            return (value as! AXValue)
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
         }
-        var position = CGPoint.zero
-        var size = CGSize.zero
-        guard let location = attribute(kAXPositionAttribute), let dimensions = attribute(kAXSizeAttribute),
-              AXValueGetValue(location, .cgPoint, &position), AXValueGetValue(dimensions, .cgSize, &size),
-              position.x.isFinite, position.y.isFinite, size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0 else { return nil }
-        let child = CGRect(origin: position, size: size).intersection(frame)
-        return child.contains(point) ? child : nil
+        // A slow app must not freeze the selector while its tree is walked.
+        let deadline = ContinuousClock.now + .milliseconds(60)
+        var element: AXUIElement? = first
+        var rects: [CGRect] = []
+        for _ in 0..<24 {
+            guard let current = element, ContinuousClock.now < deadline else { break }
+            AXUIElementSetMessagingTimeout(current, 0.05)
+            let role = attribute(current, kAXRoleAttribute) as? String
+            if role == kAXWindowRole || role == kAXApplicationRole { break }
+            var position = CGPoint.zero
+            var size = CGSize.zero
+            if let location = attribute(current, kAXPositionAttribute), CFGetTypeID(location) == AXValueGetTypeID(),
+               let dimensions = attribute(current, kAXSizeAttribute), CFGetTypeID(dimensions) == AXValueGetTypeID(),
+               AXValueGetValue(location as! AXValue, .cgPoint, &position),
+               AXValueGetValue(dimensions as! AXValue, .cgSize, &size),
+               position.x.isFinite, position.y.isFinite, size.width.isFinite, size.height.isFinite,
+               size.width > 0, size.height > 0 {
+                let rect = CGRect(origin: position, size: size).intersection(frame)
+                let wanted = !scrollPanesOnly || role == kAXScrollAreaRole && rect.width >= 80 && rect.height >= 80
+                if wanted && rect.contains(point) { rects.append(rect) }
+            }
+            guard let parent = attribute(current, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            element = (parent as! AXUIElement)
+        }
+        return rects
     }
 }
 
@@ -99,6 +117,27 @@ enum ScreenCapture {
                 $0.windowLayer == Int(CGWindowLevelForKey(.desktopIconWindow))
         } : []
         return SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: finderIcons)
+    }
+
+    /// A display filter that is certain to leave this app out, including windows it opens later.
+    /// ScreenCaptureKit only lists an app that owns a window, shown or not, so one is made
+    /// (and never shown) before asking. Nil when the display is gone.
+    @MainActor
+    static func filterLeavingOutThisApp(displayID: CGDirectDisplayID, hideIcons: Bool,
+                                        hideNotifications: Bool) async throws -> SCContentFilter? {
+        let anchor = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.borderless],
+                             backing: .buffered, defer: false)
+        anchor.isReleasedWhenClosed = false
+        defer { anchor.close() }
+        _ = anchor.windowNumber
+        let content = try await CaptureReply.wait { reply in
+            SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, error in
+                reply(CaptureReply.value(content, error))
+            }
+        }
+        return content.displays.first { $0.displayID == displayID }.map {
+            filter($0, content: content, hideIcons: hideIcons, hideNotifications: hideNotifications)
+        }
     }
 
     @MainActor
@@ -260,6 +299,27 @@ enum ScreenCapture {
             return CaptureWindow(id: id, frame: frame, owner: (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                                  appName: info[kCGWindowOwnerName as String] as? String ?? "")
         }
+    }
+
+    /// Everything under a point that could be captured, smallest first, and which one to take:
+    /// the innermost element, or the topmost window when elements cannot be read.
+    static func elementCandidates(at point: CGPoint, windows: [CaptureWindow],
+                                  chain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1) })
+        -> (rects: [CGRect], resolved: Int) {
+        let under = windows.filter { $0.frame.contains(point) }
+        guard let top = under.first else { return ([], 0) }
+        let elements = chain(top, point)
+        // Two rectangles a few points apart read as one rung.
+        func near(_ a: CGRect, _ b: CGRect) -> Bool {
+            abs(a.minX - b.minX) <= 8 && abs(a.minY - b.minY) <= 8 && abs(a.maxX - b.maxX) <= 8 && abs(a.maxY - b.maxY) <= 8
+        }
+        var rects: [CGRect] = []
+        for rect in (elements + under.map(\.frame)).sorted(by: { area($0) < area($1) }) {
+            if let last = rects.last, near(last, rect) { continue }
+            rects.append(rect)
+        }
+        let wanted = elements.first ?? top.frame
+        return (rects, rects.firstIndex { near($0, wanted) } ?? 0)
     }
 
     static func window(_ id: CGWindowID, content: SCShareableContent, withBackground: Bool, hideIcons: Bool = false) async throws -> CGImage {

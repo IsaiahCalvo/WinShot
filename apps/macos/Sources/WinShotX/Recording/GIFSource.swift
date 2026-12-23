@@ -25,6 +25,11 @@ struct GIFSource {
         }
     }
 
+    var count: Int { ends.count }
+
+    /// When a frame starts.
+    func start(of index: Int) -> Double { index <= 0 ? 0 : ends[min(index, ends.count) - 1] }
+
     func index(at time: Double) -> Int {
         var low = 0
         var high = ends.count - 1

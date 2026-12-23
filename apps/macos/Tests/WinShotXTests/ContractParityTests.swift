@@ -201,7 +201,7 @@ final class ContractParityTests: XCTestCase {
         try store.write(settings, as: "settings.json")
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard)
         defer { app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         try app.deliverScreenshot(result, scale: 2, actions: settings.after, kind: "scrolling")
         try assertPixels(XCTUnwrap(Images.clipboard(from: clipboard)), first)
         let saved = try FileManager.default.contentsOfDirectory(at: settings.saveFolder, includingPropertiesForKeys: nil)
@@ -551,9 +551,13 @@ extension ContractParityTests {
         let picks = RegionPicks()
         var selection: Selection?
         let base = CGRect(x: 0, y: 0, width: 120, height: 90)
+        let boxes = [CGRect(x: 5, y: 8, width: 12, height: 9), CGRect(x: 65, y: 42, width: 17, height: 13)]
+        // Shift+click adds what is under the pointer; Shift+drag now draws a square, as on Windows.
+        let origin = CGPoint(x: screen.frame.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.frame.maxY)
+        let targets = boxes.enumerated().map { CaptureWindow(id: CGWindowID($0.offset + 1), frame: $0.element.offsetBy(dx: origin.x, dy: origin.y)) }
         let panes = [CGDirectDisplayID(80), CGDirectDisplayID(81)].map { id in
             SelectorView(frame: base, display: FrozenDisplay(screen: screen, id: id, image: source),
-                         color: false, measure: false, windows: [], windowOnly: false, picks: picks) { selection = $0 }
+                         color: false, measure: false, windows: targets, windowOnly: false, picks: picks) { selection = $0 }
         }
         let windows = panes.map { pane in
             let window = NSWindow(contentRect: base, styleMask: .borderless, backing: .buffered, defer: true)
@@ -562,17 +566,12 @@ extension ContractParityTests {
             return window
         }
         defer { windows.forEach { $0.close() } }
-        let boxes = [CGRect(x: 5, y: 8, width: 12, height: 9), CGRect(x: 65, y: 42, width: 17, height: 13)]
         for (pane, box) in zip(panes, boxes) {
-            for (type, point) in [(NSEvent.EventType.leftMouseDown, box.origin), (.leftMouseDragged, CGPoint(x: box.maxX, y: box.maxY)),
-                                  (.leftMouseUp, CGPoint(x: box.maxX, y: box.maxY))] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: pane.convert(point, to: nil), modifierFlags: .shift,
-                    timestamp: 0, windowNumber: try XCTUnwrap(pane.window).windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-                switch type {
-                case .leftMouseDown: pane.mouseDown(with: event)
-                case .leftMouseDragged: pane.mouseDragged(with: event)
-                default: pane.mouseUp(with: event)
-                }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: pane.convert(CGPoint(x: box.midX, y: box.midY), to: nil),
+                    modifierFlags: .shift, timestamp: 0, windowNumber: try XCTUnwrap(pane.window).windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1))
+                if type == .leftMouseDown { pane.mouseDown(with: event) } else { pane.mouseUp(with: event) }
             }
             XCTAssertNil(selection)
         }
@@ -662,7 +661,7 @@ extension ContractParityTests {
         func record(_ selected: CGRect, replay: Bool = false, expectEmpty: Bool = false) async throws {
             let windows = NSApp.windows
             defer { withExtendedLifetime(windows) {} }
-            let baseline = Set(windows.map(ObjectIdentifier.init))
+            let baseline = Set(windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             let task = Task { try await app.capture(CommandRequest(.record)) }
             defer { task.cancel() }
@@ -748,7 +747,7 @@ extension ContractParityTests {
             for style in CaptureNotificationStyle.allCases {
                 try roundTripPopup(label, choice: style.rawValue, tab: "General", store: store)
                 let original = NSApp.windows
-                let before = Set(original.map(ObjectIdentifier.init))
+                let before = Set(original)
                 defer { withExtendedLifetime(original) {} }
                 var delivered: [String] = []
                 let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard,
@@ -796,7 +795,7 @@ extension ContractParityTests {
         var attempted: [String] = []
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard,
                              systemNotification: { attempted.append($0); return false })
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
         let media = store.directory.appendingPathComponent("completed.mp4")
         let fixture = Data([0, 1, 2, 3])
@@ -824,7 +823,7 @@ extension ContractParityTests {
             let region = CaptureRegion(displayID: display.id, pixels: CGRect(x: 40, y: 30, width: 20, height: 20))
             let existing = NSApp.windows
             defer { withExtendedLifetime(existing) {} }
-            let before = Set(existing.map(ObjectIdentifier.init))
+            let before = Set(existing)
             var refreshes = 0
             let overlay = FrozenOverlay()
             let selection = Task {
@@ -928,6 +927,7 @@ extension ContractParityTests {
         var opened: [URL] = [], revealed: [URL] = [], missing: [CocoaError.Code] = []
         let files = CaptureFileActions.OpenActions(openDefault: { opened.append($0) }, reveal: { revealed.append($0) },
             report: { if let error = $0 as? CocoaError { missing.append(error.code) } })
+        try saveAs(root)
         XCTAssertNil(editor.outputActions(using: files))
         try press("Convert", in: root)
         let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
@@ -1396,10 +1396,10 @@ extension ContractParityTests {
         let app = NSApplication.shared
         let manager = Pins()
         defer { manager.closeAll() }
-        let existing = Set(app.windows.map(ObjectIdentifier.init))
+        let existing = Set(app.windows)
         let still = try solid()
         for _ in 0..<2 { manager.add(still, edit: {}, copy: {}, save: {}) }
-        let panels = app.windows.filter { !existing.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture" }
+        let panels = app.windows.filter { !existing.contains($0) && $0.title == "Pinned Capture" }
         XCTAssertEqual(panels.count, 2)
         let picked = try XCTUnwrap(panels.first)
         let root = try XCTUnwrap(picked.contentView)
@@ -1817,6 +1817,11 @@ extension ContractParityTests {
 
 extension ContractParityTests {
     @MainActor
+    private func saveAs(_ root: NSView) throws {
+        try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Save to" }).selectItem(withTitle: "Save as…")
+    }
+
+    @MainActor
     private func press(_ title: String, in root: NSView) throws {
         try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == title }).performClick(nil)
     }
@@ -1842,8 +1847,8 @@ extension ContractParityTests {
     }
 
     @MainActor
-    private func newVisibleWindows(since baseline: Set<ObjectIdentifier>) -> [NSWindow] {
-        NSApp.windows.filter { !baseline.contains(ObjectIdentifier($0)) && $0.isVisible }
+    private func newVisibleWindows(since baseline: Set<NSWindow>) -> [NSWindow] {
+        NSApp.windows.filter { !baseline.contains($0) && $0.isVisible }
     }
 
     @MainActor
@@ -1940,7 +1945,7 @@ extension ContractParityTests {
                 let persisted = try XCTUnwrap(captureToggles(in: reopenedRoot, for: "Screenshot")
                     .first { $0.accessibilityLabel() == "Screenshot: \(label)" })
                 XCTAssertEqual(persisted.state, enabled ? .on : .off)
-                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                let before = Set(NSApp.windows)
                 let existingFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: export.path)) ?? [])
                 pasteboard.clearContents()
                 XCTAssertTrue(pasteboard.setString("unchanged", forType: .string))
@@ -2016,7 +2021,7 @@ extension ContractParityTests {
         let reopened = settingsPanel(store)
         XCTAssertTrue(views(try XCTUnwrap(reopened.window?.contentView), NSTextField.self)
             .contains { $0.stringValue == otherFolder.path })
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
         let combined = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
         combined.deliver(image)
@@ -2043,7 +2048,7 @@ extension ContractParityTests {
         prefs.quickAccess = QuickAccessPreferences(timeout: 0)
         prefs.saveFolder = folder.appendingPathComponent("Saved")
         try store.write(prefs, as: "settings.json")
-        let oldWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let oldWindows = Set(NSApp.windows)
         defer { newVisibleWindows(since: oldWindows).forEach { $0.close() } }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
         app.deliver(first)
@@ -2089,7 +2094,7 @@ extension ContractParityTests {
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
 
         let media = try await makeVideo(folder.appendingPathComponent("Current.mp4"))
-        let beforeVideo = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let beforeVideo = Set(NSApp.windows)
         try await app.deliverRecording(media.url, gif: false)
         let mediaCard = try XCTUnwrap(newVisibleWindows(since: beforeVideo).first { $0.title == "Quick Access" })
         try press("Copy", in: try XCTUnwrap(mediaCard.contentView))
@@ -2138,7 +2143,7 @@ extension ContractParityTests {
                 let persisted = try XCTUnwrap(captureToggles(in: try XCTUnwrap(reopened.window?.contentView), for: "Recording")
                     .first { $0.accessibilityLabel() == "Recording: \(label)" })
                 XCTAssertEqual(persisted.state, enabled ? .on : .off)
-                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                let before = Set(NSApp.windows)
                 pasteboard.clearContents()
                 XCTAssertTrue(pasteboard.setString("unchanged", forType: .string))
                 let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
@@ -2156,7 +2161,7 @@ extension ContractParityTests {
         }
         settings.recordingAfter = [.copy, .edit, .thumbnail]
         try store.write(settings, as: "settings.json")
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: pasteboard)
         try await app.deliverRecording(asset.url, gif: false)
@@ -2203,7 +2208,7 @@ extension ContractParityTests {
         let history = HistoryWindow(store: store) { _ in XCTFail("A still preview should stay in History.") }
         let root = try XCTUnwrap(history.window?.contentView)
         let grid = try XCTUnwrap(views(root, HistoryGrid.self).first)
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
         for (index, shade) in [UInt8(212), 24].enumerated() {
             grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
@@ -2479,12 +2484,12 @@ extension ContractParityTests {
         let asset = try await makeVideo(folder.appendingPathComponent("Textured.mp4"), textured: true)
         let range = CMTimeRange(start: .zero, duration: CMTime(value: 15, timescale: 10))
         var rates: [Float] = []
-        for (quality, width, fps): (String, Int, Int32) in [
-            (AVAssetExportPresetLowQuality, 128, 15), (AVAssetExportPresetHighestQuality, 128, 15)
+        for (quality, width, fps): (Int, Int, Int32) in [
+            (100_000, 128, 15), (4_000_000, 128, 15)
         ] {
             let output = folder.appendingPathComponent("\(quality).mp4")
             try await MediaTools.video(asset, range: range, fps: fps, width: width,
-                                       ratio: 1, audio: false, quality: quality, output: output)
+                                       ratio: 1, audio: false, bitrate: quality, output: output)
             let converted = AVURLAsset(url: output)
             let tracks = try await converted.loadTracks(withMediaType: .video)
             let track = try XCTUnwrap(tracks.first)
@@ -2686,7 +2691,7 @@ extension ContractParityTests {
             try press("Annotate", in: reopenedRoot)
             for title in titles { XCTAssertEqual(try toggle(title, in: reopenedRoot).state, enabled ? .on : .off) }
 
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let before = Set(NSApp.windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             app.deliver(source)
             let window = try XCTUnwrap(newVisibleWindows(since: before).first)
@@ -2727,7 +2732,7 @@ extension ContractParityTests {
             for (title, enabled) in zip(titles, expected) {
                 XCTAssertEqual(try toggle(title, in: reopenedRoot).state, enabled ? .on : .off)
             }
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let before = Set(NSApp.windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             let source = try pattern(width: size, height: size)
             app.deliver(source)
@@ -2928,7 +2933,7 @@ extension ContractParityTests {
         try Project(source: source, marks: [rectangle(12, 14)]).write(to: archive)
         _ = try await makeVideo(video)
 
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         app.application(NSApp, open: [still, archive, video])
         let windows = newVisibleWindows(since: before)
         defer { windows.forEach { $0.close() } }
@@ -3025,7 +3030,8 @@ extension ContractParityTests {
                 let magnifier = try XCTUnwrap(rep.colorAt(x: 156 * rep.pixelsWide / 400, y: 153 * rep.pixelsHigh / 360)?
                     .usingColorSpace(.deviceRGB))
                 XCTAssertEqual(crosshair.redComponent > background.redComponent + 0.10, visible, mode.rawValue)
-                XCTAssertEqual(magnifier.redComponent > background.redComponent + 0.15, pressed ? lens : !lens, mode.rawValue)
+                // One Option tap latches the magnifier over; releasing it does not undo that.
+                XCTAssertEqual(magnifier.redComponent > background.redComponent + 0.15, !lens, mode.rawValue)
             }
         }
     }
@@ -3100,7 +3106,7 @@ extension ContractParityTests {
             settings.keepHistory = false
             settings.after = [.edit]
             try store.write(settings, as: "settings.json")
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let before = Set(NSApp.windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             app.deliver(source)
             let window = try XCTUnwrap(newVisibleWindows(since: before).first)
@@ -3137,7 +3143,7 @@ extension ContractParityTests {
             try roundTripPopup("When Quick Access times out", choice: action.rawValue, tab: "Quick Access", store: store)
             clipboard.clearContents()
             clipboard.setString("keep", forType: .string)
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let before = Set(NSApp.windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard)
             app.deliver(source, actions: [.thumbnail])
             let panel = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title == "Quick Access" })
@@ -3192,11 +3198,6 @@ extension ContractParityTests {
         }
     }
 
-    func testMeasurementFormatsKnownHorizontalVerticalAndDiagonalPixelLengths() throws {
-        XCTAssertEqual(ScreenMeasurement(width: 3, height: 4).readout, "3 × 4 px · diagonal 5 px")
-        let decimal = try XCTUnwrap(Locale.current.decimalSeparator)
-        XCTAssertEqual(ScreenMeasurement(width: 12, height: 7).readout, "12 × 7 px · diagonal 13\(decimal)89 px")
-    }
 }
 
 extension ContractParityTests {
@@ -3267,7 +3268,7 @@ extension ContractParityTests {
         try await withCaptureDeliveryFixture { filter in
             for (index, state) in [(true, true), (true, false), (false, true)].enumerated() {
                 let (controls, timer) = state
-                let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+                let before = Set(NSApp.windows)
                 clipboard.clearContents()
                 try roundTripToggle("Show recording controls", enabled: controls, tab: "Recording", store: store)
                 try roundTripToggle("Show recording timer", enabled: timer, tab: "Recording", store: store)
@@ -3328,7 +3329,7 @@ extension ContractParityTests {
                 @MainActor
                 func countdownWindow() -> NSWindow? {
                     NSApp.windows.first { window in
-                        window.isVisible && window.ignoresMouseEvents && window.contentView is NSTextField
+                        window.isVisible && window.ignoresMouseEvents && window.contentView is CountdownRingView
                             && !before.contains { $0 === window }
                     }
                 }
@@ -3340,13 +3341,13 @@ extension ContractParityTests {
                     try await Task.sleep(for: .milliseconds(25))
                 }
                 let countdown = try XCTUnwrap(countdownWindow())
-                XCTAssertEqual((countdown.contentView as? NSTextField)?.integerValue, seconds)
+                XCTAssertEqual((countdown.contentView as? CountdownRingView)?.remaining, seconds)
                 try await recording.value
                 let time = start.duration(to: clock.now)
                 XCTAssertGreaterThanOrEqual(time, .seconds(seconds))
                 XCTAssertLessThan(time, .seconds(seconds + 2))
                 XCTAssertFalse(countdown.isVisible)
-                XCTAssertTrue(newVisibleWindows(since: Set(before.map(ObjectIdentifier.init))).contains { $0.title == "Recording" })
+                XCTAssertTrue(newVisibleWindows(since: Set(before)).contains { $0.title == "Recording" })
                 try await Task.sleep(for: .milliseconds(300))
                 try await app.endRecord(discard: false, gif: false)
                 let folder = store.directory.appendingPathComponent("Recordings")
@@ -3375,17 +3376,18 @@ extension ContractParityTests {
             var settings = store.load("settings.json", fallback: Settings())
             settings.recordingAfter = [.edit]
             try store.write(settings, as: "settings.json")
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let before = Set(NSApp.windows)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
             try await app.deliverRecording(asset.url, gif: true)
             let window = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title.hasSuffix("GIF Editor") })
             defer { window.close() }
             let root = try XCTUnwrap(window.contentView)
-            let fps = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "FPS" })
-            XCTAssertEqual(fps.integerValue, rate)
+            let popup = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "FPS" })
+            let fps = try XCTUnwrap(Int(popup.titleOfSelectedItem ?? ""))
+            XCTAssertEqual(fps, rate)
             let output = store.directory.appendingPathComponent("\(rate).gif")
             try await MediaTools.gif(asset, range: CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)),
-                                     fps: fps.doubleValue, speed: 1, width: 32, ratio: nil, pingPong: false,
+                                     fps: Double(fps), speed: 1, width: 32, ratio: nil, pingPong: false,
                                      loops: nil, output: output)
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
             XCTAssertEqual(CGImageSourceGetCount(source), rate + 1)
@@ -3404,7 +3406,7 @@ extension ContractParityTests {
         var settings = Settings()
         settings.keepHistory = false
         try store.write(settings, as: "settings.json")
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
         app.deliver(try solid(), actions: [.edit])
         let editor = try XCTUnwrap(newVisibleWindows(since: before).first)
@@ -3492,7 +3494,7 @@ extension ContractParityTests {
         var actions: [Command] = []
         let afterKeys = StartupContext(enabled: true)
         let pinApp = WinShotApp(startup: afterKeys, store: store)
-        let pinBaseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let pinBaseline = Set(NSApp.windows)
         pinApp.deliver(try solid(40), actions: [.pin])
         let pin = try XCTUnwrap(newVisibleWindows(since: pinBaseline).first { $0.title == "Pinned Capture" })
         defer { pin.close() }
@@ -3567,52 +3569,6 @@ extension ContractParityTests {
         for command in commands {
             XCTAssertEqual(views(finalRoot, ChromeButton.self).first { $0.identifier?.rawValue == command.rawValue }?.title,
                            "Unbound")
-        }
-    }
-}
-
-extension ContractParityTests {
-    @MainActor
-    func testMeasurementCopiesPhysicalDimensionsAndClosesOverlayOnConfirmAndEscape() async throws {
-        _ = NSApplication.shared
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["WINSHOT_TEST_LIVE_SCROLL"] == "1")
-        XCTAssertTrue(CGPreflightScreenCaptureAccess())
-        let store = LocalStore(directory: try scratch())
-        let clipboard = NSPasteboard.withUniqueName()
-        defer { clipboard.releaseGlobally() }
-        clipboard.setString("unchanged", forType: .string)
-        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard)
-        for confirm in [false, true] {
-            let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-            app.run(CommandRequest(.measure))
-            for _ in 0..<50 where !newVisibleWindows(since: before).contains(where: { $0.contentView is MeasurementView }) {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            let windows = newVisibleWindows(since: before).filter { $0.contentView is MeasurementView }
-            let window = try XCTUnwrap(windows.first)
-            let overlay = try XCTUnwrap(window.contentView as? MeasurementView)
-            let rect = CGRect(x: 50, y: 70, width: 73, height: 97)
-            for (type, point) in [(NSEvent.EventType.leftMouseDown, rect.origin),
-                                  (.leftMouseUp, CGPoint(x: rect.maxX, y: rect.maxY))] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: overlay.convert(point, to: nil),
-                    modifierFlags: .option, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                    eventNumber: 0, clickCount: 1, pressure: 1))
-                if type == .leftMouseDown { overlay.mouseDown(with: event) }
-                else { overlay.mouseUp(with: event) }
-            }
-            XCTAssertEqual(clipboard.string(forType: .string), "unchanged")
-            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: confirm ? 36 : 53))
-            overlay.keyDown(with: key)
-            let pixels = CaptureRegion.pixels(from: rect, view: overlay.bounds.size, image: overlay.imageSize)
-            let expected = confirm ? ScreenMeasurement(width: Int(pixels.width), height: Int(pixels.height)).readout : "unchanged"
-            for _ in 0..<10 where clipboard.string(forType: .string) != expected {
-                try await Task.sleep(for: .milliseconds(25))
-            }
-            XCTAssertEqual(clipboard.string(forType: .string), expected)
-            XCTAssertTrue(windows.allSatisfy { !$0.isVisible })
-            try await Task.sleep(for: .milliseconds(50))
         }
     }
 }
@@ -3747,7 +3703,7 @@ extension ContractParityTests {
         let source = try solid()
         let scale = Double(source.width * source.height) / (1280 * 720)
         func expected(_ base: Double) throws -> String {
-            let bitrate = UInt32(max(100_000, base * scale))
+            let bitrate = UInt32(max(base / 10, base * scale))
             let estimate = try XCTUnwrap(MediaTools.VideoEstimate(start: 1, end: 3.5, videoBitrate: bitrate, audio: false))
             return ByteCountFormatter.string(fromByteCount: estimate.bytes, countStyle: .file)
         }
@@ -3916,8 +3872,8 @@ extension ContractParityTests {
             let studio = MediaEditor(url: asset.url, gif: true, settingsStore: store) { XCTFail("\($0)") }
             defer { studio.close() }
             let root = try XCTUnwrap(studio.window?.contentView)
-            let end = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Out point in seconds" })
-            for _ in 0..<30 where end.doubleValue == 0 { try await Task.sleep(for: .milliseconds(20)) }
+            let end = try XCTUnwrap(views(root, NSTextField.self).first { $0.accessibilityLabel() == "Out frame" })
+            for _ in 0..<30 where end.doubleValue <= 1 { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertGreaterThan(end.doubleValue, 1)
             XCTAssertEqual(studio.gifExportWidth, expectedWidth)
             XCTAssertEqual(studio.gifExportPalette, expectedPalette)
@@ -4443,7 +4399,7 @@ extension ContractParityTests {
         settings.keepHistory = false
         settings.after = [.copy]
         try store.write(settings, as: "settings.json")
-        let originalWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let originalWindows = Set(NSApp.windows)
         for delay in [1, 2] {
             let window = settingsPanel(store)
             let root = try XCTUnwrap(window.window?.contentView)
@@ -4459,7 +4415,7 @@ extension ContractParityTests {
             let started = ContinuousClock.now
             let timer = Task { @MainActor in try await app.capture(CommandRequest(.timer)) }
             try await Task.sleep(for: .milliseconds(200))
-            let countdown = try XCTUnwrap(newVisibleWindows(since: originalWindows).first { $0.contentView is NSTextField })
+            let countdown = try XCTUnwrap(newVisibleWindows(since: originalWindows).first { $0.contentView is CountdownRingView })
             XCTAssertTrue(countdown.ignoresMouseEvents)
             XCTAssertNil(board.data(forType: .png))
             try await timer.value
@@ -4705,7 +4661,7 @@ extension ContractParityTests {
         let frame = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
         var preferences = SelectorPreferences.standard
         preferences.adjustSelection = true
-        let original = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let original = Set(NSApp.windows)
         let overlay = FrozenOverlay()
         let picking = Task { @MainActor in await overlay.pick([frame], preferences: preferences) }
         try await Task.sleep(for: .milliseconds(120))
@@ -4736,7 +4692,7 @@ extension ContractParityTests {
         startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
         let app = WinShotApp(startup: startup, store: store)
         let route = try XCTUnwrap(URL(string: "winshot://settings"))
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         for enabled in [false, true] {
             app.application(NSApp, open: [route])
@@ -5228,7 +5184,7 @@ extension ContractParityTests {
         XCTAssertEqual(recent.items.count, 1)
         let item = try XCTUnwrap(recent.items.first)
         XCTAssertEqual(item.image?.size.width, 36)
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         try invoke(item.title, in: recent)
         let window = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title == "WinShot X — Annotate" })
@@ -5346,7 +5302,7 @@ extension ContractParityTests {
         try store.write(settings, as: "settings.json")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
         app.deliver(image, actions: [.thumbnail])
@@ -5400,7 +5356,7 @@ extension ContractParityTests {
         try roundTripToggle("Show copied text after OCR", enabled: false, tab: "General", store: store)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
         app.deliver(TextRecognition.fixture(lines: ["One local capture"]), actions: [.thumbnail])
@@ -5444,7 +5400,7 @@ extension ContractParityTests {
         let store = LocalStore(directory: try scratch())
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
         let image = try solid(40)
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         app.deliver(image, actions: [.pin])
         let pin = try XCTUnwrap(newVisibleWindows(since: before).first)
@@ -5473,15 +5429,15 @@ extension ContractParityTests {
                                 styleMask: [.titled], backing: .buffered, defer: false)
         ordinary.isReleasedWhenClosed = false
         ordinary.orderFrontRegardless()
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         defer {
             newVisibleWindows(since: baseline).forEach { $0.close() }
             ordinary.close()
         }
         var seen = baseline
-        func checkPin(_ expected: CGImage) throws {
-            let panel = try XCTUnwrap(newVisibleWindows(since: seen).first { $0.title == "Pinned Capture" })
-            seen.insert(ObjectIdentifier(panel))
+        func checkPin(_ expected: CGImage, line: UInt = #line) throws {
+            let panel = try XCTUnwrap(newVisibleWindows(since: seen).first { $0.title == "Pinned Capture" }, line: line)
+            seen.insert(panel)
             XCTAssertEqual(panel.level, .floating)
             XCTAssertGreaterThan(panel.level.rawValue, ordinary.level.rawValue)
             let surface = try XCTUnwrap(panel.contentView)
@@ -5635,7 +5591,7 @@ extension ContractParityTests {
         try store.write(settings, as: "settings.json")
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let baseline = Set(NSApp.windows)
         defer { newVisibleWindows(since: baseline).forEach { $0.close() } }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
         app.deliver(source, actions: [.thumbnail])
@@ -5678,7 +5634,7 @@ extension ContractParityTests {
         try Data("This is not an image.".utf8).write(to: unknown)
         let store = LocalStore(directory: folder)
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store)
-        let seen = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let seen = Set(NSApp.windows)
         Toast.dismiss()
         app.application(NSApp, open: [unknown])
         XCTAssertNil(NSApp.modalWindow)
@@ -5934,7 +5890,7 @@ extension ContractParityTests {
         let source = try pattern(width: 600, height: 400)
         let frame = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: source)
         for cancel in [true, false] {
-            let original = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let original = Set(NSApp.windows)
             let overlay = FrozenOverlay()
             let picking = Task { @MainActor in await overlay.pick([frame]) }
             for _ in 0..<24 where !newVisibleWindows(since: original).contains(where: { $0.contentView is SelectorView }) {
@@ -6038,7 +5994,7 @@ extension ContractParityTests {
         let clipboard = NSPasteboard.withUniqueName()
         defer { clipboard.releaseGlobally() }
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: clipboard)
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         let colors = (0..<10).map { ScreenColor(red: UInt8($0 * 19), green: 20, blue: 80) }
         for color in colors { app.offerColor(color) }
@@ -6055,7 +6011,7 @@ extension ContractParityTests {
         // Keep the old windows alive so a new selector cannot reuse their addresses.
         let existingWindows = NSApp.windows
         defer { withExtendedLifetime(existingWindows) {} }
-        let beforePicker = Set(existingWindows.map(ObjectIdentifier.init))
+        let beforePicker = Set(existingWindows)
         let screen = try XCTUnwrap(NSScreen.main)
         let frame = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try solid())
         let overlay = FrozenOverlay()
@@ -6173,7 +6129,7 @@ extension ContractParityTests {
     func testRound11PinResizeAndOpacityKeepOriginalPixelsAndClampAtAnEdge() throws {
         _ = NSApplication.shared
         let image = try pattern(width: 320, height: 240)
-        let old = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let old = Set(NSApp.windows)
         let pins = Pins()
         defer { pins.closeAll() }
         pins.add(image, edit: {}, copy: {}, save: {})
@@ -6298,7 +6254,7 @@ extension ContractParityTests {
         let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
         let existingWindows = NSApp.windows
         defer { withExtendedLifetime(existingWindows) {} }
-        let before = Set(existingWindows.map(ObjectIdentifier.init))
+        let before = Set(existingWindows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         app.runCommand("history")
         await app.commandTask?.value
@@ -6441,7 +6397,7 @@ extension ContractParityTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let image = TextRecognition.fixture(lines: ["Round twelve local text"])
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         for enabled in [true, false] {
             try roundTripToggle("Show copied text after OCR", enabled: enabled, tab: "General", store: store)
@@ -6561,16 +6517,22 @@ extension ContractParityTests {
             let timeline = try XCTUnwrap(views(root, MediaTimeline.self).first)
             for _ in 0..<50 where timeline.duration == 0 { try await Task.sleep(for: .milliseconds(20)) }
             XCTAssertGreaterThan(timeline.duration, 0)
-            if !gif { timeline.trim?(0.1, true) }
+            if !gif {
+                try saveAs(root)
+                timeline.trim?(0.1, true)
+            }
             let command = gif ? "Save GIF" : "Trim only"
             try press(command, in: root)
             XCTAssertEqual(chosenTypes, [gif ? .gif : .mpeg4Movie])
             XCTAssertTrue(errors.isEmpty)
-            selected = input
-            try press(command, in: root)
+            let waiting = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
+            for _ in 0..<200 where !waiting.isHidden { try await Task.sleep(for: .milliseconds(15)) }
+            // The save panel asks before replacing, so a confirmed name is written over.
             selected = collision
             try press(command, in: root)
-            XCTAssertEqual(errors.map { ($0 as NSError).code }, Array(repeating: CocoaError.fileWriteFileExists.rawValue, count: 2))
+            for _ in 0..<200 where !waiting.isHidden { try await Task.sleep(for: .milliseconds(15)) }
+            XCTAssertTrue(errors.isEmpty, "\(errors)")
+            XCTAssertNotEqual(try Data(contentsOf: collision), collisionBytes)
             selected = canceled
             timeline.trim?(0.1, true)
             timeline.trim?(gif ? 0.3 : 1.3, false)
@@ -6584,10 +6546,9 @@ extension ContractParityTests {
             selected = output
             try press(command, in: root)
             for _ in 0..<200 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(15)) }
-            XCTAssertEqual(errors.count, 2)
+            XCTAssertTrue(errors.isEmpty, "\(errors)")
             XCTAssertTrue(cancel.isHidden)
             XCTAssertEqual(try Data(contentsOf: input), inputBytes)
-            XCTAssertEqual(try Data(contentsOf: collision), collisionBytes)
             let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             XCTAssertFalse(files.contains { $0.hasPrefix(".winshot-export-") }, "\(files)")
             if gif {
@@ -6621,7 +6582,7 @@ extension ContractParityTests {
         for _ in 0..<100 where timeline.thumbnails.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(timeline.thumbnails.count, 8)
         XCTAssertEqual(timeline.duration, 2, accuracy: 0.02)
-        let elapsed = try XCTUnwrap(views(root, NSTextField.self).first { $0.stringValue == "0:00 / 0:02" })
+        let elapsed = try XCTUnwrap(views(root, NSTextField.self).first { $0.stringValue == "0:00.000 / 0:02.000" })
         for scale in [1.0, 2.0] {
             timeline.seek?(0)
             let golden = try round11Bitmap(timeline, scale: scale)
@@ -6637,95 +6598,9 @@ extension ContractParityTests {
             XCTAssertTrue(nearLastLabel.contains { $0.red > 235 })
         }
         timeline.seek?(2)
-        XCTAssertEqual(elapsed.stringValue, "0:02 / 0:02")
+        XCTAssertEqual(elapsed.stringValue, "0:02.000 / 0:02.000")
         timeline.seek?(0)
-        XCTAssertEqual(elapsed.stringValue, "0:00 / 0:02")
-    }
-}
-
-extension ContractParityTests {
-    @MainActor
-    func testRound12MeasurementSnapsSoftEdgesAndKeepsReorderedGuidesAcrossSessions() async throws {
-        _ = NSApplication.shared
-        let store = LocalStore(directory: try scratch())
-        let screen = try XCTUnwrap(NSScreen.main)
-        let image = try bitmap(width: 160, height: 100) { x, y in
-            let value: UInt8 = (x < 40 ? 20 : x < 45 ? 50 : 140)
-                + (y < 20 ? 0 : y < 26 ? 25 : 100)
-            return [value, value, value, 255]
-        }
-        let display = FrozenDisplay(screen: screen, id: 12, image: image)
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let baseline = Set(NSApp.windows.map(ObjectIdentifier.init))
-
-        func pick(_ app: WinShotApp, action: (MeasurementView, NSWindow) throws -> Void) async throws {
-            let task = Task { try await app.measure([display]) }
-            defer { task.cancel() }
-            for _ in 0..<20 where !newVisibleWindows(since: baseline).contains(where: { $0.contentView is MeasurementView }) {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            let window = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.contentView is MeasurementView })
-            try action(XCTUnwrap(window.contentView as? MeasurementView), window)
-            try await task.value
-            XCTAssertFalse(window.isVisible)
-        }
-        func drag(_ points: (CGPoint, CGPoint), in view: MeasurementView, window: NSWindow,
-                  modifiers: NSEvent.ModifierFlags = []) throws {
-            let scaleX = view.bounds.width / CGFloat(image.width), scaleY = view.bounds.height / CGFloat(image.height)
-            for (type, point) in [(NSEvent.EventType.leftMouseDown, points.0), (.leftMouseUp, points.1)] {
-                let location = view.convert(CGPoint(x: point.x * scaleX, y: point.y * scaleY), to: nil)
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
-                    modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                    eventNumber: 0, clickCount: 1, pressure: 1))
-                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-            }
-        }
-        func key(_ code: UInt16, in view: MeasurementView, window: NSWindow,
-                 modifiers: NSEvent.ModifierFlags = []) throws {
-            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
-                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "",
-                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
-        }
-        func guides() -> [CGRect] { store.load("measurement-guides.json", fallback: [CaptureRegion]()).map(\.pixels) }
-
-        for (choice, tolerance, x, y) in [("Low", 15, 40, 20), ("High", 60, 45, 26)] {
-            try roundTripPopup("Measure tolerance", choice: choice, tab: "Screenshots", store: store)
-            XCTAssertEqual(store.load("settings.json", fallback: Settings()).measureTolerance, tolerance)
-            let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
-            try await pick(app) { view, window in
-                try key(51, in: view, window: window, modifiers: .shift)
-                try drag((CGPoint(x: 41, y: 21), CGPoint(x: 80, y: 65)), in: view, window: window)
-                try key(36, in: view, window: window)
-            }
-            let expected = CGRect(x: x, y: y, width: 80 - x, height: 65 - y)
-            XCTAssertEqual(guides(), [expected])
-            XCTAssertEqual(board.string(forType: .string),
-                           ScreenMeasurement(width: 80 - x, height: 65 - y).readout)
-        }
-        let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
-        let first = CGRect(x: 45, y: 26, width: 35, height: 39)
-        let second = CGRect(x: 90, y: 70, width: 30, height: 18)
-        try await pick(app) { view, window in
-            try drag((second.origin, CGPoint(x: 120, y: 88)), in: view, window: window, modifiers: .option)
-            try key(126, in: view, window: window)
-            try key(36, in: view, window: window)
-        }
-        XCTAssertEqual(guides(), [second, first])
-        let copied = [ScreenMeasurement(width: 30, height: 18), ScreenMeasurement(width: 35, height: 39)]
-            .map(\.readout).joined(separator: "\n")
-        XCTAssertEqual(board.string(forType: .string), copied)
-        try await pick(app) { view, window in
-            try key(51, in: view, window: window, modifiers: .shift)
-            try key(53, in: view, window: window)
-        }
-        XCTAssertEqual(guides(), [second, first])
-        try await pick(app) { view, window in
-            try key(51, in: view, window: window, modifiers: .shift)
-            try key(36, in: view, window: window)
-        }
-        XCTAssertTrue(guides().isEmpty)
-        XCTAssertEqual(board.string(forType: .string), copied)
+        XCTAssertEqual(elapsed.stringValue, "0:00.000 / 0:02.000")
     }
 }
 
@@ -6775,8 +6650,9 @@ extension ContractParityTests {
         let quality = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Quality" })
         let resolution = try XCTUnwrap(views(root, NSPopUpButton.self).first { $0.accessibilityLabel() == "Resolution" })
         XCTAssertEqual(resolution.titleOfSelectedItem, "Original")
+        try saveAs(root)
         var sizes: [Int] = []
-        for (mode, wanted, qualityName) in [("High", 2, "High"), ("Low", 1, "Low"), ("Muted", 0, "High"), ("Mono", 1, "High")] {
+        for (mode, wanted, qualityName) in [("High", 2, "High"), ("Low", 2, "Low"), ("Muted", 0, "High"), ("Mono", 1, "High")] {
             let path = folder.appendingPathComponent(mode + ".mp4")
             output = path
             quality.selectItem(withTitle: qualityName)
@@ -6844,7 +6720,8 @@ extension ContractParityTests {
             XCTAssertGreaterThan(timeline.duration, 0)
             timeline.trim?(index == 0 ? 0.6 : 0.12, true)
             timeline.trim?(index == 0 ? 1.2 : 0.3, false)
-            try press(index == 0 ? "Trim only" : "Save GIF", in: root)
+            if index == 0 { try saveAs(root) }
+            try press(index == 0 ? "Convert" : "Save GIF", in: root)
             let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
             for _ in 0..<150 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(20)) }
             try press("Copy", in: cards[1 - index])

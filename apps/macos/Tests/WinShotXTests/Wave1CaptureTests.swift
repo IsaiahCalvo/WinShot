@@ -235,10 +235,10 @@ final class Wave1CaptureTests: XCTestCase {
 
     func testLockedPinUnlocksFromItsOwnBarAndResizesByCorner() throws {
         let pins = Pins()
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let before = Set(NSApp.windows)
         pins.add(try picture(300, 200), edit: {}, copy: {}, save: {})
         let window = try XCTUnwrap(NSApp.windows.first {
-            !before.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture"
+            !before.contains($0) && $0.title == "Pinned Capture"
         })
         defer { window.close() }
         let surface = try XCTUnwrap(window.contentView as? PinSurface)

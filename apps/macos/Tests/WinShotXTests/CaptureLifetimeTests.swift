@@ -55,7 +55,7 @@ final class CaptureLifetimeTests: XCTestCase {
         timer.delay = 60
         winshot.run(timer)
         let initial = try XCTUnwrap(winshot.commandTask)
-        let countdown = try await waitForWindow(in: app) { $0.isVisible && $0.contentView is NSTextField }
+        let countdown = try await waitForWindow(in: app) { $0.isVisible && $0.contentView is CountdownRingView }
         winshot.run(CommandRequest(.history))
         await initial.value
         await winshot.commandTask?.value

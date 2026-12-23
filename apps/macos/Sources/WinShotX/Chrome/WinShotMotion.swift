@@ -106,7 +106,7 @@ enum WinShotMotion {
         private func advance(_ time: Double) { callback?(time) }
 
         func run(_ milliseconds: Int, on screen: NSScreen? = nil, spatial: Bool = false,
-                 ease: @escaping (CGFloat) -> CGFloat, delay: Int = 0,
+                 ease: @escaping (CGFloat) -> CGFloat, delay: Int = 0, longestStep: Double = .infinity,
                  frame: @escaping (CGFloat) -> Void, done: (() -> Void)? = nil) {
             cancel()
             let run = generation
@@ -115,13 +115,15 @@ enum WinShotMotion {
                 if generation == run { done?() }
                 return
             }
-            var start: Double?
+            var last: Double?
+            var clock = 0.0
             let duration = Double(milliseconds) / 1000
             let wait = Double(delay) / 1000
             callback = { [weak self] time in
                 guard let self else { return }
-                if start == nil { start = time }
-                let elapsed = time - (start ?? time) - wait
+                clock += min(longestStep, time - (last ?? time))
+                last = time
+                let elapsed = clock - wait
                 guard elapsed >= 0 else { return }
                 if elapsed >= duration {
                     stop()

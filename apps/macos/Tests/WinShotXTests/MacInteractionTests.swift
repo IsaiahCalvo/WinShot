@@ -113,11 +113,11 @@ final class MacInteractionTests: XCTestCase {
         defer { pasteboard.releaseGlobally() }
         XCTAssertTrue(pasteboard.writeObjects([file as NSURL]))
         let app = WinShotApp(startup: StartupContext(enabled: false))
-        let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let previous = Set(NSApp.windows)
         var error: NSString?
         app.editWithWinShot(pasteboard, userData: nil, error: &error)
         XCTAssertNil(error)
-        let opened = NSApp.windows.first { !previous.contains(ObjectIdentifier($0)) && $0.isVisible }
+        let opened = NSApp.windows.first { !previous.contains($0) && $0.isVisible }
         defer { opened?.close() }
         XCTAssertTrue(opened?.firstResponder is EditorCanvas)
     }

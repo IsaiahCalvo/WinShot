@@ -52,6 +52,10 @@ final class RegionPicks {
     func removeLast() {
         if !items.isEmpty { items.removeLast(); changed?() }
     }
+
+    func clear() {
+        if !items.isEmpty { items.removeAll(); changed?() }
+    }
 }
 
 private final class OverlayPanel: NSPanel {
@@ -61,6 +65,10 @@ private final class OverlayPanel: NSPanel {
 @MainActor
 final class FrozenOverlay {
     private let session = SelectorSession(cancelled: Selection.cancelled)
+    /// Shift or a held D asked for the window or display without the backdrop.
+    private(set) var bareRequested = false
+    /// The colour pick was confirmed with the copy-CMYK shortcut.
+    private(set) var wantsCMYK = false
 
     func pick(_ displays: [FrozenDisplay], color: Bool = false, measure: Bool = false, windows: [CaptureWindow] = [], windowOnly: Bool = false, allInOne: Bool = false,
               preferences: SelectorPreferences = .standard, previousRegion: CaptureRegion? = nil, restoreRegion: Bool = false,
@@ -88,6 +96,10 @@ final class FrozenOverlay {
                                         windows: windows, windowOnly: windowOnly, allInOne: allInOne,
                                         preferences: preferences, previousRegion: previousRegion, restoreRegion: restoreRegion,
                                         command: command, liveColor: liveColor, picks: picks) { [weak session] in session?.finish($0) }
+                view.confirmed = { [weak self] bare, cmyk in
+                    self?.bareRequested = bare
+                    self?.wantsCMYK = cmyk
+                }
                 panel.contentView = view
                 panel.alphaValue = WinShotMotion.enabled ? 0 : 1
                 panel.orderFrontRegardless()
@@ -122,7 +134,7 @@ final class FrozenOverlay {
 
 }
 
-final class SelectorView: NSView {
+final class SelectorView: NSView, FrameReleasing {
     private let displayID: CGDirectDisplayID
     private let displayFrame: CGRect
     let imageSize: CGSize
@@ -133,6 +145,32 @@ final class SelectorView: NSView {
     let windowOnly: Bool
     private var hovered: CaptureWindow?
     private var hoveredElement: CGRect?
+    private var windowMode: Bool
+    private var candidates: (rects: [CGRect], resolved: Int) = ([], 0)
+    private var pinned: CGRect?
+    private var wheelDistance: CGFloat = 0
+    private var displayHeld = false
+    private var shiftAtPress = false
+    private var controlPress = false
+    private var cmykPick = false
+    private(set) var magnifierOn: Bool
+    private(set) var bareRequested = false
+    private(set) var message: String?
+    private var messageTask: Task<Void, Never>?
+    var confirmed: ((_ bare: Bool, _ cmyk: Bool) -> Void)?
+    var copy: (String) -> Void = {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString($0, forType: .string)
+    }
+    /// Every captureable element under a desktop point, inside one window.
+    var elementChain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1) }
+    /// The scroll areas under a desktop point, for picking what scrolling capture should follow.
+    var paneChain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1, scrollPanesOnly: true) }
+
+    var picksWindow: Bool { allInOne ? mode == .window : windowMode }
+    var hoverTarget: CGRect? { hoverRect }
+    var hoverAppName: String? { hovered?.appName }
+    var selectedPixels: CGRect? { selection.map(physicalRect) }
     private(set) var hoverPresentation: CGRect?
     private var hoverAmount: CGFloat = 0
     private let hoverGlide = WinShotMotion.Tween()
@@ -156,10 +194,10 @@ final class SelectorView: NSView {
     private var combinedBar: NSView?
     private var combinedLabel: NSTextField?
     private var adjustsSelection = false
-    private static let cardColor = ShippedChrome.color(0xF51C1C1E)
-    private static let pillColor = ShippedChrome.color(0xEB1C1C1E)
+    static let cardColor = ShippedChrome.color(0xF51C1C1E)
+    static let pillColor = ShippedChrome.color(0xEB1C1C1E)
     static let windowWashAlpha: CGFloat = 40 / 255
-    private static let frameColor = ShippedChrome.color(0x33FFFFFF)
+    static let frameColor = ShippedChrome.color(0x33FFFFFF)
     private var instructionsDismissed = false
     private let preferences: SelectorPreferences
     private var modifiers: NSEvent.ModifierFlags = []
@@ -218,6 +256,8 @@ final class SelectorView: NSView {
         self.measure = measure
         self.windows = windows
         self.windowOnly = windowOnly
+        windowMode = windowOnly
+        magnifierOn = preferences.showMagnifier != false
         self.finish = finish
         self.allInOne = allInOne
         self.command = command
@@ -238,6 +278,7 @@ final class SelectorView: NSView {
     func releaseFrame() {
         [hoverGlide, hoverFade, selectionGlide, edgeMotion, handlesMotion, instructionFade, dockMotion, hudMotion]
             .forEach { $0.cancel() }
+        messageTask?.cancel()
         image = nil
         layer?.contents = nil
     }
@@ -303,6 +344,7 @@ final class SelectorView: NSView {
                 if mode == item.2, selection != nil { confirm(); return }
                 mode = item.2
                 if mode == .window {
+                    pinned = nil
                     selectionGlide.cancel()
                     selectionPresentation = nil
                     selection = nil
@@ -450,7 +492,7 @@ final class SelectorView: NSView {
     }
 
     private func refreshActionBar() {
-        guard !allInOne, !windowOnly, !measure, !color, let selection, !selection.isEmpty, anchor == nil,
+        guard !allInOne, !picksWindow, !measure, !color, let selection, !selection.isEmpty, anchor == nil,
               [Command.region, .regionTimer, .ocr].contains(command),
               preferences.adjustSelection == true || adjustsSelection else {
             actionBar?.isHidden = true
@@ -514,7 +556,11 @@ final class SelectorView: NSView {
         combinedBar?.isHidden = false
     }
 
-    override func rightMouseDown(with event: NSEvent) { finish(.cancelled) }
+    override func rightMouseDown(with event: NSEvent) {
+        // Control-click is a retarget here, not the cancelling secondary click.
+        if event.modifierFlags.contains(.control) { mouseDown(with: event) }
+        else { finish(.cancelled) }
+    }
 
     func showProofSelection(dragging: Bool = false) {
         selection = CGRect(x: bounds.midX - 170, y: bounds.midY - 80, width: 340, height: 220)
@@ -573,9 +619,33 @@ final class SelectorView: NSView {
     override func mouseEntered(with event: NSEvent) { update(event) }
 
     override func flagsChanged(with event: NSEvent) {
+        let tappedOption = event.modifierFlags.contains(.option) && !modifiers.contains(.option)
         modifiers = event.modifierFlags
+        if tappedOption {
+            // One tap latches, so both hands are free while looking through the loupe.
+            if color { colorPreview = colorPreview == .loupe ? .swatch : .loupe }
+            else { magnifierOn.toggle() }
+        }
+        if anchor != nil, resize == nil, moving == nil { dragSelection() }
         updateHover()
         needsDisplay = true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard !color, !measure, anchor == nil, selection == nil, candidates.rects.count > 1 else { return }
+        var delta = event.scrollingDeltaY
+        if event.isDirectionInvertedFromDevice { delta = -delta }
+        guard delta != 0 else { return }
+        if event.hasPreciseScrollingDeltas {
+            wheelDistance += delta
+            guard abs(wheelDistance) >= 20 else { return }
+            delta = wheelDistance
+        }
+        wheelDistance = 0
+        let current = pinned.flatMap(candidates.rects.firstIndex) ?? candidates.resolved
+        // Away from the user widens to the parent; toward narrows.
+        pinned = candidates.rects[min(candidates.rects.count - 1, max(0, current + (delta > 0 ? 1 : -1)))]
+        updateHover()
     }
 
     func updatePointer() {
@@ -591,8 +661,19 @@ final class SelectorView: NSView {
     }
 
     private var hoverRect: CGRect? {
-        guard let frame = hoveredElement ?? hovered?.frame else { return nil }
-        return frame.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds)
+        if displayHeld { return bounds }
+        guard let frame = hoveredElement ?? hovered?.frame,
+              picksWindow || !modifiers.contains(.control) else { return nil }
+        return viewFrame(of: frame)
+    }
+
+    /// A desktop rectangle in this view's points.
+    private func viewFrame(of desktop: CGRect) -> CGRect {
+        desktop.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds)
+    }
+
+    private func desktopPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x + desktopOrigin.x, y: point.y + desktopOrigin.y)
     }
 
     private func updateHover() {
@@ -603,11 +684,23 @@ final class SelectorView: NSView {
             return
         }
         let previous = hoverRect
-        let point = CGPoint(x: cursor.x + desktopOrigin.x, y: cursor.y + desktopOrigin.y)
+        let point = desktopPoint(cursor)
         hovered = windows.first { $0.frame.contains(point) }
         hoveredElement = nil
-        if !windowOnly, modifiers.contains(.option), AXIsProcessTrusted() {
-            hoveredElement = hovered?.elementFrame(at: point)
+        if picksWindow {
+            let under = windows.filter { $0.frame.contains(point) }
+            candidates = (under.map(\.frame), 0)
+        } else {
+            let scrolling = [.scrolling, .scrollUp, .scrollHorizontal].contains(allInOne ? mode : command)
+            candidates = ScreenCapture.elementCandidates(at: point, windows: windows,
+                                                         chain: scrolling ? paneChain : elementChain)
+        }
+        // A level chosen with the wheel holds while the pointer stays inside it.
+        if let held = pinned, !held.contains(point) || !candidates.rects.contains(held) { pinned = nil }
+        if !candidates.rects.isEmpty {
+            let target = pinned ?? candidates.rects[candidates.resolved]
+            if let window = windows.first(where: { $0.frame == target }), picksWindow { hovered = window }
+            else if target != hovered?.frame { hoveredElement = target }
         }
         if previous != hoverRect { presentHover(from: hoverPresentation ?? previous, to: hoverRect) }
         needsDisplay = true
@@ -651,24 +744,111 @@ final class SelectorView: NSView {
         return near.min { distance($0) < distance($1) }
     }
 
+    /// Pixel rectangles an edge may line up with: every window, and the elements under these points.
+    private func snapRects(around points: [CGPoint]) -> [CGRect] {
+        let elements = points.flatMap {
+            ScreenCapture.elementCandidates(at: desktopPoint($0), windows: windows, chain: elementChain).rects
+        }
+        return (windows.map(\.frame) + elements).map { physicalRect(viewFrame(of: $0)) }.filter { !$0.isEmpty }
+    }
+
+    /// The nearest edge within reach of one side, or nil when nothing lines up with it.
+    private func snapped(_ region: CGRect, horizontal: Bool, minimum: Bool, rects: [CGRect]) -> CGFloat? {
+        let current = horizontal ? (minimum ? region.minX : region.maxX) : (minimum ? region.minY : region.maxY)
+        let opposite = horizontal ? (minimum ? region.maxX : region.minX) : (minimum ? region.maxY : region.minY)
+        var best: CGFloat?
+        for rect in rects {
+            let pair: [CGFloat] = horizontal ? [rect.minX, rect.maxX] : [rect.minY, rect.maxY]
+            for value in pair where abs(value - current) <= 48 && (minimum ? value < opposite : value > opposite) {
+                if best.map({ abs(value - current) < abs($0 - current) }) ?? true { best = value }
+            }
+        }
+        return best
+    }
+
     private func snap(_ edge: Handle, in selection: CGRect) {
         let region = physicalRect(selection)
         let horizontal = edge.horizontal != nil
         let minimum = edge.horizontal == .minimum || edge.vertical == .minimum
-        let current = horizontal ? (minimum ? region.minX : region.maxX) : (minimum ? region.minY : region.maxY)
-        let candidates = windows.map {
-            physicalRect($0.frame.offsetBy(dx: -desktopOrigin.x, dy: -desktopOrigin.y).intersection(bounds))
-        }.filter { !$0.isEmpty }.flatMap {
-            horizontal ? [$0.minX, $0.maxX] : [$0.minY, $0.maxY]
-        }.sorted()
-        guard let closest = candidates.min(by: { abs($0 - current) < abs($1 - current) }),
-              closest != current, abs(closest - current) <= 48 else { return }
-        let opposite = horizontal ? (minimum ? region.maxX : region.minX) : (minimum ? region.maxY : region.minY)
-        guard minimum ? closest < opposite : closest > opposite else { return }
+        guard let closest = snapped(region, horizontal: horizontal, minimum: minimum,
+                                    rects: snapRects(around: cursor.map { [$0] } ?? [])),
+              closest != (horizontal ? (minimum ? region.minX : region.maxX) : (minimum ? region.minY : region.maxY)) else {
+            flash("Nothing on screen to line that edge up with.")
+            return
+        }
         let target = CaptureGeometry.drag(region, horizontal: edge.horizontal, vertical: edge.vertical,
                                           toward: horizontal ? CGPoint(x: closest, y: 0) : CGPoint(x: 0, y: closest),
                                           in: pixelBounds)
         glideSelection(to: viewRect(target))
+    }
+
+    /// A lines all four edges up with nearby content, each on its own.
+    private func snapAll() {
+        guard let selection else { return }
+        let region = physicalRect(selection)
+        let corners = [CGPoint(x: selection.minX + 1, y: selection.minY + 1), CGPoint(x: selection.maxX - 1, y: selection.minY + 1),
+                       CGPoint(x: selection.minX + 1, y: selection.maxY - 1), CGPoint(x: selection.maxX - 1, y: selection.maxY - 1),
+                       CGPoint(x: selection.midX, y: selection.midY)]
+        let rects = snapRects(around: corners)
+        let left = snapped(region, horizontal: true, minimum: true, rects: rects)
+        let top = snapped(region, horizontal: false, minimum: true, rects: rects)
+        let right = snapped(region, horizontal: true, minimum: false, rects: rects)
+        let bottom = snapped(region, horizontal: false, minimum: false, rects: rects)
+        guard [left, top, right, bottom].contains(where: { $0 != nil }) else {
+            flash("Nothing to snap to near this selection.")
+            return
+        }
+        let x = left ?? region.minX, y = top ?? region.minY
+        let target = CGRect(x: x, y: y, width: (right ?? region.maxX) - x, height: (bottom ?? region.maxY) - y)
+        adjustsSelection = true
+        glideSelection(to: viewRect(target))
+    }
+
+    private func flash(_ text: String) {
+        message = text
+        needsDisplay = true
+        messageTask?.cancel()
+        messageTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
+            self?.message = nil
+            self?.needsDisplay = true
+        }
+    }
+
+    private func copyColor(_ value: ScreenColor, cmyk: Bool = false, kind: String? = nil) {
+        let text = cmyk ? value.cmyk : value.hex
+        copy(text)
+        flash(kind.map { "Copied \($0) color \(text)" } ?? "Copied \(text)")
+    }
+
+    /// The framed region's average when something is framed, else the pixel under the pointer.
+    private func copyHoveredColor(cmyk: Bool) {
+        guard let image, let cursor else { return }
+        if let frame = selection ?? hoverRect, !frame.isEmpty,
+           let average = ScreenColor.average(image, in: physicalRect(frame)) {
+            copyColor(average, cmyk: cmyk, kind: "average")
+            return
+        }
+        let (x, y) = pixel(at: cursor)
+        if let value = ScreenColor.sample(image, x: x, y: y) { copyColor(value, cmyk: cmyk) }
+    }
+
+    private func toggleWindowMode() {
+        guard !color, !measure, anchor == nil else { return }
+        picks?.clear()
+        pinned = nil
+        selectionGlide.cancel()
+        selectionPresentation = nil
+        selection = nil
+        if allInOne {
+            mode = mode == .window ? .region : .window
+            moveModeChip(to: mode == .window ? 2 : 0)
+        } else {
+            windowMode.toggle()
+        }
+        refreshSize()
+        updateHover()
+        needsDisplay = true
     }
 
     private func moveEdgeGlow(to edge: Handle?) {
@@ -689,8 +869,11 @@ final class SelectorView: NSView {
         window?.makeKey()
         window?.makeFirstResponder(self)
         update(event)
+        shiftAtPress = event.modifierFlags.contains(.shift)
+        controlPress = false
         if color { confirm(); return }
-        if windowOnly || (allInOne && mode == .window) { confirm(); return }
+        if picksWindow || displayHeld { confirm(); return }
+        if event.clickCount >= 2, let selection, let cursor, selection.contains(cursor) { confirm(); return }
         selectionGlide.cancel()
         selectionPresentation = nil
         if let selection, let cursor {
@@ -709,6 +892,7 @@ final class SelectorView: NSView {
                 return
             }
         }
+        controlPress = event.modifierFlags.contains(.control)
         anchor = cursor
         selection = nil
         refreshSize()
@@ -737,6 +921,22 @@ final class SelectorView: NSView {
             refreshSize()
             return
         }
+        dragSelection()
+    }
+
+    /// The marquee for the drag in flight: the chosen ratio, else a square while Shift is held.
+    private func dragSelection() {
+        guard let start = anchor, var end = cursor else { return }
+        if aspect == nil, modifiers.contains(.shift), start != end {
+            let dx = end.x - start.x, dy = end.y - start.y
+            let roomX: CGFloat = dx < 0 ? start.x : bounds.width - start.x
+            let roomY: CGFloat = dy < 0 ? start.y : bounds.height - start.y
+            let wanted: CGFloat = max(abs(dx), abs(dy))
+            let side: CGFloat = min(wanted, min(roomX, roomY))
+            let stepX: CGFloat = dx < 0 ? -side : side
+            let stepY: CGFloat = dy < 0 ? -side : side
+            end = CGPoint(x: start.x + stepX, y: start.y + stepY)
+        }
         let frame = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
                            width: abs(end.x - start.x), height: abs(end.y - start.y))
         selection = AspectPreset.crop(frame, ratio: aspect)
@@ -753,18 +953,32 @@ final class SelectorView: NSView {
             }
             return
         }
-        guard anchor != nil else { return }
+        guard let start = anchor else { return }
         mouseDragged(with: event)
         anchor = nil
-        if selection?.isEmpty == true { selection = nil; updateHover() }
-        if let picks, !windowOnly, !color, !measure, (allInOne ? mode : command) == .region,
-           event.modifierFlags.contains(.shift), let bounds = selection ?? hoverRect,
-           let image, let crop = image.cropping(to: physicalRect(bounds)) {
+        let travelled = cursor.map { hypot($0.x - start.x, $0.y - start.y) >= 3 } ?? false
+        // A click on a side handle that never moved is a click on that edge.
+        if let resize, !travelled, resize.handle.horizontal == nil || resize.handle.vertical == nil {
+            selection = viewRect(resize.pixels)
+            self.resize = nil
+            snap(resize.handle, in: viewRect(resize.pixels))
+            return
+        }
+        if !travelled, resize == nil, moving == nil { selection = nil }
+        if selection?.isEmpty == true { selection = nil }
+        if selection == nil { updateHover() }
+        let region = (allInOne ? mode : command)
+        if !travelled, controlPress {
+            retarget()
+        } else if let picks, !picksWindow, !color, !measure, [.region, .window, .windowBackground].contains(region),
+                  !travelled, shiftAtPress, let bounds = hoverRect,
+                  let image, let crop = image.cropping(to: physicalRect(bounds)) {
             picks.toggle(RegionPick(region: CaptureRegion(displayID: displayID, pixels: physicalRect(bounds)), image: crop))
             selection = nil
             refreshSize()
-        } else if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil
-            && !event.modifierFlags.contains(.shift) { confirm() }
+        } else if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil {
+            confirm()
+        }
         if selection?.isEmpty == false, resize == nil, moving == nil {
             handleAmount = 0
             handlesMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutBack) { [weak self] t in
@@ -779,9 +993,46 @@ final class SelectorView: NSView {
         updateCursor()
     }
 
+    /// Control-click takes the element under the pointer as an adjustable selection.
+    private func retarget() {
+        guard let cursor else { return }
+        let found = ScreenCapture.elementCandidates(at: desktopPoint(cursor), windows: windows, chain: elementChain)
+        guard !found.rects.isEmpty else { flash("Nothing under the pointer to snap to."); return }
+        adjustsSelection = true
+        glideSelection(to: viewFrame(of: found.rects[found.resolved]))
+    }
+
+    override func keyUp(with event: NSEvent) {
+        guard event.keyCode == 2, displayHeld else { super.keyUp(with: event); return }
+        displayHeld = false
+        updateHover()
+        needsDisplay = true
+    }
+
     override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
         switch event.keyCode {
         case 53: finish(.cancelled)
+        case 49 where flags.isEmpty: toggleWindowMode()
+        case 8 where flags == [.command, .shift]:
+            if color { cmykPick = true; confirm() }
+            else if let image, let cursor {
+                let (x, y) = pixel(at: cursor)
+                if let value = ScreenColor.sample(image, x: x, y: y) { copyColor(value, cmyk: true) }
+            }
+        case 8 where flags.isEmpty || flags == .control: copyHoveredColor(cmyk: false)
+        case 6 where flags == .command: picks?.removeLast()
+        case 0 where flags.isEmpty && !color: snapAll()
+        case 2 where flags.isEmpty && picksWindow:
+            guard !displayHeld else { return }
+            displayHeld = true
+            presentHover(from: hoverPresentation, to: bounds)
+            needsDisplay = true
+        case 48 where !color && flags == .shift:
+            if let image, let cursor {
+                let (x, y) = pixel(at: cursor)
+                if let value = ScreenColor.darkest(image, x: x, y: y, box: 20) { copyColor(value, kind: "text") }
+            }
         case 51 where picks?.items.isEmpty == false: picks?.removeLast()
         case 48 where color:
             colorPreview = colorPreview.next(backward: event.modifierFlags.contains(.shift))
@@ -862,25 +1113,30 @@ final class SelectorView: NSView {
 
     private func confirm() {
         guard let image else { return }
+        bareRequested = displayHeld || modifiers.contains(.shift)
+        confirmed?(bareRequested, cmykPick)
         if color, let cursor {
             let (x, y) = pixel(at: cursor)
             if liveColor { finish(.colorPoint(displayID, x: x, y: y)) }
             else if let value = ScreenColor.sample(image, x: x, y: y) { finish(.color(value)) }
             return
         }
-        if windowOnly || (allInOne && mode == .window) {
-            if let hovered { finish(.window(hovered.id)) }
-            return
-        }
-        if let items = picks?.items, !items.isEmpty, (allInOne ? mode : command) == .region {
+        let selected = measure ? .measure : (allInOne ? mode : command)
+        if picksWindow, !displayHeld {
+            guard let hovered else { return }
+            if [.region, .window, .windowBackground, .allInOne].contains(selected) || selected == mode && mode == .window {
+                finish(.window(hovered.id))
+                return
+            }
+        } else if let items = picks?.items, !items.isEmpty, [.region, .window, .windowBackground].contains(selected) {
             finish(.regions(items))
             return
         }
-        guard let selection = selection ?? hoverRect, !selection.isEmpty else { return }
-        let rect = physicalRect(selection)
+        let framed = displayHeld ? bounds : picksWindow ? hoverRect : selection ?? hoverRect
+        guard let framed, !framed.isEmpty else { return }
+        let rect = physicalRect(framed)
         guard !rect.isEmpty else { return }
         let region = CaptureRegion(displayID: displayID, pixels: rect)
-        let selected = measure ? .measure : (allInOne ? mode : command)
         switch selected {
         case .measure, .record, .gif, .regionTimer, .scrolling, .scrollUp, .scrollHorizontal:
             finish(.area(region, selected))
@@ -943,7 +1199,7 @@ final class SelectorView: NSView {
         if let selection = outline, !selection.isEmpty {
             let isHover = self.selection == nil
             let path = NSBezierPath(rect: selection.insetBy(dx: 0.5, dy: 0.5))
-            if isHover, windowOnly || (allInOne && mode == .window), hovered != nil {
+            if isHover, picksWindow, !displayHeld, hovered != nil {
                 ShippedChrome.accent.withAlphaComponent(highlight * Self.windowWashAlpha).setFill()
                 NSBezierPath(rect: selection).fill()
                 if let name = hovered?.appName, !name.isEmpty {
@@ -1002,13 +1258,18 @@ final class SelectorView: NSView {
         if instructionAmount > 0 {
             context.saveGState()
             context.setAlpha(instructionAmount)
-            let hint = windowOnly ? "Click a window to capture · Esc to cancel" : "Drag to select · Return to capture · Esc to cancel"
+            let hint = picksWindow ? "Click a window to capture · Space for area · Esc to cancel"
+                : "Drag to select · Space for windows · Return to capture · Esc to cancel"
             label(hint, at: CGPoint(x: bounds.midX - pillSize(hint, monospace: false).width / 2, y: bounds.height / 8),
                   monospace: false)
             context.restoreGState()
         }
+        if let message {
+            let size = pillSize(message, monospace: false)
+            label(message, at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.height * 0.78), monospace: false)
+        }
         guard let cursor else { return }
-        let mode = preferences.crosshair ?? .command
+        let mode = preferences.crosshair ?? .always
         let showsCrosshair = color ? colorPreview == .crosshair :
             preferences.showCrosshair != false && mode.shows(with: modifiers)
         if showsCrosshair {
@@ -1042,11 +1303,12 @@ final class SelectorView: NSView {
             path.stroke()
         }
         let (x, y) = pixel(at: cursor)
-        let showsLoupe = color ? colorPreview == .loupe : (modifiers.contains(.option) ? preferences.showMagnifier == false : preferences.showMagnifier != false)
+        let showsLoupe = color ? colorPreview == .loupe : magnifierOn
         let region = anchor == nil ? nil : selection.map(physicalRect)
         let coordinates = region.map { "\(Int($0.width)) × \(Int($0.height))" } ?? "\(x), \(y)"
         if showsLoupe {
-            drawLoupe(in: context, image: image, cursor: cursor, x: x, y: y, detail: coordinates)
+            SelectorLoupe(image: image, imageSize: imageSize, bounds: bounds)
+                .draw(in: context, cursor: cursor, x: x, y: y, detail: coordinates)
         } else if color, let value = ScreenColor.sample(image, x: x, y: y) {
             label(value.hex, at: readoutOrigin(cursor, size: pillSize(value.hex, swatch: true)), swatch: value)
         } else if !color {
@@ -1058,116 +1320,10 @@ final class SelectorView: NSView {
         min(max(lower, upper), max(lower, value))
     }
 
-    private func loupeFrame(at cursor: CGPoint) -> CGRect {
-        let edge: CGFloat = 120
-        let x = cursor.x + 24 + edge <= bounds.width ? cursor.x + 24 : cursor.x - 24 - edge
-        let y = cursor.y + 52 + edge + 58 <= bounds.height ? cursor.y + 52 : cursor.y - 56 - edge
-        return CGRect(x: clamp(x, upper: bounds.width - edge), y: clamp(y, upper: bounds.height - edge),
-                      width: edge, height: edge)
-    }
-
     private func readoutOrigin(_ cursor: CGPoint, size: CGSize) -> CGPoint {
         let x = cursor.x + 16 + size.width <= bounds.width ? cursor.x + 16 : cursor.x - 16 - size.width
         let y = cursor.y + 20 + size.height <= bounds.height ? cursor.y + 20 : cursor.y - 20 - size.height
         return CGPoint(x: x, y: y)
-    }
-
-    private func drawLoupe(in context: CGContext, image: CGImage, cursor: CGPoint, x: Int, y: Int, detail: String) {
-        let sample = CGRect(x: clamp(CGFloat(x - 7), upper: imageSize.width - 15),
-                            y: clamp(CGFloat(y - 7), upper: imageSize.height - 15),
-                            width: min(15, imageSize.width), height: min(15, imageSize.height))
-        guard let crop = image.cropping(to: sample) else { return }
-        let lens = loupeFrame(at: cursor)
-        let radius = min(14, max(6, lens.width * 0.075))
-        let cell: CGFloat = 8
-        let target = CGRect(x: lens.minX + (CGFloat(x) - sample.minX) * cell,
-                            y: lens.minY + (CGFloat(y) - sample.minY) * cell, width: cell, height: cell)
-        for ring in (1...5).reversed() {
-            let offset = CGFloat(ring)
-            let shadow = NSBezierPath(roundedRect: lens.insetBy(dx: -offset, dy: -offset).offsetBy(dx: 0, dy: 1),
-                                      xRadius: radius + offset, yRadius: radius + offset)
-            NSColor.black.withAlphaComponent(CGFloat(14 - ring * 2) / 255).setStroke()
-            shadow.lineWidth = 2
-            shadow.stroke()
-        }
-
-        let frame = NSBezierPath(roundedRect: lens, xRadius: radius, yRadius: radius)
-        context.saveGState()
-        frame.addClip()
-        context.setFillColor(Self.cardColor.cgColor)
-        context.fill(lens)
-        context.saveGState()
-        context.interpolationQuality = .none
-        context.translateBy(x: lens.minX, y: lens.minY + sample.height * cell)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(crop, in: CGRect(x: 0, y: 0, width: sample.width * cell, height: sample.height * cell))
-        context.restoreGState()
-
-        NSColor.black.withAlphaComponent(28 / 255).setStroke()
-        let grid = NSBezierPath()
-        for index in 1..<15 {
-            let offset = CGFloat(index) * cell
-            grid.move(to: CGPoint(x: lens.minX + offset, y: lens.minY))
-            grid.line(to: CGPoint(x: lens.minX + offset, y: lens.maxY))
-            grid.move(to: CGPoint(x: lens.minX, y: lens.minY + offset))
-            grid.line(to: CGPoint(x: lens.maxX, y: lens.minY + offset))
-        }
-        grid.stroke()
-
-        let guides = NSBezierPath()
-        guides.move(to: CGPoint(x: target.midX, y: lens.minY))
-        guides.line(to: CGPoint(x: target.midX, y: target.midY - cell))
-        guides.move(to: CGPoint(x: target.midX, y: target.midY + cell))
-        guides.line(to: CGPoint(x: target.midX, y: lens.maxY))
-        guides.move(to: CGPoint(x: lens.minX, y: target.midY))
-        guides.line(to: CGPoint(x: target.midX - cell, y: target.midY))
-        guides.move(to: CGPoint(x: target.midX + cell, y: target.midY))
-        guides.line(to: CGPoint(x: lens.maxX, y: target.midY))
-        guides.lineWidth = max(2, cell * 0.5)
-        ShippedChrome.color(0x965A5A5C).setStroke()
-        guides.stroke()
-        ShippedChrome.accent.withAlphaComponent(235 / 255).setStroke()
-        let targetBorder = NSBezierPath(rect: target)
-        targetBorder.lineWidth = 1.5
-        targetBorder.stroke()
-        context.restoreGState()
-
-        ShippedChrome.color(0xBE1C1C1E).setStroke()
-        frame.lineWidth = 1.5
-        frame.stroke()
-        NSColor.white.withAlphaComponent(60 / 255).setStroke()
-        NSBezierPath(roundedRect: lens.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1).stroke()
-        if let value = ScreenColor.sample(image, x: x, y: y) {
-            drawLoupeReadout(detail: detail, color: value, lens: lens)
-        }
-    }
-
-    private func drawLoupeReadout(detail: String, color: ScreenColor, lens: CGRect) {
-        let detailAttributes: [NSAttributedString.Key: Any] = [
-            .font: ShippedChrome.font(11), .foregroundColor: ShippedChrome.muted
-        ]
-        let hexAttributes = pillAttributes(monospace: true)
-        let detailSize = (detail as NSString).size(withAttributes: detailAttributes)
-        let hexSize = (color.hex as NSString).size(withAttributes: hexAttributes)
-        let size = CGSize(width: max(100, ceil(max(detailSize.width + 12, hexSize.width + 40))), height: 52)
-        let below = lens.maxY + 6
-        let x = clamp(lens.minX, upper: bounds.width - size.width)
-        let y = clamp(below + size.height <= bounds.height ? below : lens.minY - 6 - size.height,
-                      upper: bounds.height - size.height)
-        let pill = NSBezierPath(roundedRect: CGRect(origin: CGPoint(x: x, y: y), size: size),
-                                xRadius: 8, yRadius: 8)
-        Self.pillColor.setFill()
-        pill.fill()
-        Self.frameColor.setStroke()
-        pill.stroke()
-        (detail as NSString).draw(at: CGPoint(x: x + 6, y: y + 4), withAttributes: detailAttributes)
-        let swatch = NSBezierPath(roundedRect: CGRect(x: x + 6, y: y + 24, width: 22, height: 22),
-                                  xRadius: 5, yRadius: 5)
-        color.appKit.setFill()
-        swatch.fill()
-        swatch.stroke()
-        (color.hex as NSString).draw(at: CGPoint(x: x + 34, y: y + 35 - hexSize.height / 2),
-                                     withAttributes: hexAttributes)
     }
 
     private func pillAttributes(monospace: Bool) -> [NSAttributedString.Key: Any] {

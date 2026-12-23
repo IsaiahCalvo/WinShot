@@ -82,7 +82,7 @@ final class RemainingParityTests: XCTestCase {
         let store = LocalStore(directory: try scratch())
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let owner = WinShotApp(startup: StartupContext(enabled: false), store: store)
-        let existing = Set(application.windows.map(ObjectIdentifier.init))
+        let existing = Set(application.windows)
         let menu = NSMenu()
         func invoke(_ title: String) throws {
             owner.menuNeedsUpdate(menu)
@@ -91,7 +91,7 @@ final class RemainingParityTests: XCTestCase {
         }
         func ownedCovers() -> [NSWindow] {
             application.windows.filter {
-                !existing.contains(ObjectIdentifier($0)) && $0.isVisible
+                !existing.contains($0) && $0.isVisible
                     && $0.level.rawValue == Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
             }
         }

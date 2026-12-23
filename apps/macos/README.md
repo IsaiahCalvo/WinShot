@@ -89,10 +89,25 @@ signing identity for updates. Changing a shortcut does not change access.
 
 Open the menu bar icon or use a default Control+Shift+number shortcut. Region
 capture draws from a frozen display image. Click a highlighted window to use
-its bounds. Hold Control for the crosshair and live pixel loupe. Hold Shift
-when releasing a region to resize it by its corners or move it by one physical
-pixel with each arrow key press. Return captures it and Escape
-cancels. In Measure, Return copies the width and height.
+its bounds, scroll to widen or narrow to a parent or child element, and press
+Space to switch between area and window. Shift while dragging keeps a square;
+Shift-click combines several windows or elements. A snaps the edges to nearby
+content, C copies the color under the frame or pointer (Command-Shift-C for
+CMYK), and Option toggles the loupe. Return captures and Escape cancels.
+
+Measure reads the distance between edges as you move. The scroll wheel sets how
+sensitive it is, H and V hold a width or height, Shift-H and Shift-V place
+guides, Option-click two points checks contrast, and Return captures. Escape
+clears the marks first, then leaves.
+
+Scrolling capture waits for **Start**. Pause, pick a speed, or press Return to
+finish; a manual capture left for ten minutes finishes and keeps the result.
+
+Before a recording starts, drag or resize its outlined region on screen. The
+outline stays up while recording, and Restart and Discard ask first.
+
+A video export is saved beside the original (or in the chosen folder) under a
+new name. Choose **Save as…** to pick the file, including one to replace.
 
 Select an arrow to drag its bend handle. Click each point of a polygon or
 polyline, then press Return or double-click to finish. Shift-click to add to the
