@@ -95,7 +95,7 @@ final class Round18CaptureTests: Round18LiveCase {
         let started = ContinuousClock.now
         try drag(view, selection)
         func countdown() -> Bool {
-            NSApp.windows.contains { $0.isVisible && $0.frame.size == CGSize(width: 130, height: 86) }
+            NSApp.windows.contains { $0.isVisible && $0.contentView is CountdownRingView }
         }
         try await wait("the countdown") { countdown() }
         XCTAssertNil(Images.clipboard(from: board))
@@ -152,7 +152,8 @@ final class Round18CaptureTests: Round18LiveCase {
     @MainActor
     func testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow() async throws {
         try liveSetUp()
-        let store = try captureStore()
+        // Wallpaper framing is on by default; this checks the bare window pixels.
+        let store = try captureStore { $0.windowWallpaper = false }
         let screen = try XCTUnwrap(NSScreen.main)
         let back = CGRect(x: screen.frame.minX + 200, y: screen.frame.minY + 250, width: 420, height: 320)
         let front = CGRect(x: screen.frame.minX + 480, y: screen.frame.minY + 180, width: 360, height: 260)
@@ -270,15 +271,17 @@ final class Round18CaptureTests: Round18LiveCase {
 
         var board = try await recognize(language: nil, text: false)
         XCTAssertEqual(board.string(forType: .string), "keep this selection")
-        XCTAssertEqual(alerts.messages.count, 1)
-        XCTAssertTrue(alerts.messages.last?.contains("No text or QR code was found.") == true, "\(alerts.messages)")
+        XCTAssertEqual(Toast.current?.title, "Nothing found")
+        Toast.dismiss()
         board = try await recognize(language: "zz-ZZ", text: true)
         XCTAssertEqual(board.string(forType: .string), "keep this selection")
-        XCTAssertEqual(alerts.messages.count, 2)
-        XCTAssertTrue(alerts.messages.last?.contains("OCR language zz-ZZ is unavailable.") == true, "\(alerts.messages)")
+        XCTAssertTrue(Toast.current?.message.contains("OCR language zz-ZZ is unavailable.") == true,
+                      Toast.current?.message ?? "no banner")
+        Toast.dismiss()
         board = try await recognize(language: nil, text: true)
         XCTAssertEqual(board.string(forType: .string), "Readable fixture text")
-        XCTAssertEqual(alerts.messages.count, 2)
+        XCTAssertNil(Toast.current)
+        XCTAssertEqual(alerts.messages, [])
     }
 
     /// The fixture moves its own content, which is what a person's manual scroll
@@ -308,7 +311,7 @@ final class Round18CaptureTests: Round18LiveCase {
 
         app.application(NSApp, open: [try XCTUnwrap(URL(string: "winshot://scrolling"))])
         try drag(try await selector(on: screen), area)
-        try await wait("the scrolling panel") { self.button("Start capture") != nil }
+        try await wait("the scrolling panel; banner: \(Toast.current?.message ?? "none")") { self.button("Start capture") != nil }
         XCTAssertNotNil(button("Auto-Scroll"))
         XCTAssertNotNil(button("Cancel · Esc"))
         try await click("Start capture")

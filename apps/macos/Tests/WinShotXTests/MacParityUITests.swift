@@ -194,15 +194,12 @@ final class MacParityUITests: XCTestCase {
         XCTAssertFalse(entry.contains("private fixture payload"))
         let logAttributes = try FileManager.default.attributesOfItem(atPath: log.path)
         XCTAssertEqual(logAttributes[.posixPermissions] as? Int, 0o600)
-        var dismiss: AXUIElement?
+        // The failure shows as a banner that closes by itself, so the app stays usable.
         try await waitFor {
-            dismiss = windows().flatMap { elements($0) }.first {
-                attribute($0, kAXRoleAttribute) as? String == kAXButtonRole
-                    && attribute($0, kAXTitleAttribute) as? String == "OK"
+            windows().flatMap { elements($0) }.contains {
+                (attribute($0, kAXValueAttribute) as? String) == "Something went wrong"
             }
-            return dismiss != nil
         }
-        XCTAssertEqual(AXUIElementPerformAction(try XCTUnwrap(dismiss), kAXPressAction as CFString), .success)
         let timer = try XCTUnwrap(URL(string: "winshot://self-timer?delayed=60"))
         let countdown = try await NSWorkspace.shared.open([timer], withApplicationAt: bundle, configuration: reuse)
         XCTAssertEqual(countdown.processIdentifier, pid)

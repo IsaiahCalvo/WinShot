@@ -234,8 +234,15 @@ final class Round18PackagedTests: Round18LiveCase {
                 probe.surfaces().filter { $0.layer == Int(CGWindowLevelForKey(.floatingWindow)) && $0.bounds.size != CGSize(width: 130, height: 86) }
             }
 
-            try await expect(.pin, alert: "Take a screenshot before pinning it.", button: "OK")
-            try await expect(.restore, alert: "There is no recent capture.", button: "OK")
+            // Routine failures are banners with no button. Each closes by itself.
+            func expectBanner(_ command: Command, _ text: String) async throws {
+                try await send(command)
+                try await wait("\(command.rawValue) banner", seconds: 10) { probe.contains(text) }
+                try await wait("\(command.rawValue) banner to close", seconds: 12) { !probe.contains(text) }
+                passed(command, text)
+            }
+            try await expectBanner(.pin, "Take a screenshot before pinning it.")
+            try await expectBanner(.restore, "There is no recent capture.")
 
             try await send(.history)
             try await wait("History") { probe.surfaces().contains { $0.title.hasSuffix("History") } }
@@ -278,7 +285,7 @@ final class Round18PackagedTests: Round18LiveCase {
             try await send(.closePins)
             try await wait("pins to close") { pins().isEmpty }
             try await send(.timer)
-            try await wait("the countdown") { probe.surfaces().contains { $0.bounds.size == CGSize(width: 130, height: 86) } }
+            try await wait("the countdown") { probe.surfaces().contains { $0.bounds.size == CGSize(width: CountdownRing.side, height: CountdownRing.side) } }
             try await wait("the timed pin", seconds: 10) { pins().count == 1 }
             passed(.timer, "countdown then pinned capture")
             try await send(.closePins)
@@ -297,8 +304,7 @@ final class Round18PackagedTests: Round18LiveCase {
             try await wait("the clipboard result", seconds: 10) {
                 probe.contains(missing) || probe.surfaces().contains { $0.layer == 0 && $0.bounds.width > 500 }
             }
-            passed(.clipboard, probe.contains(missing) ? "no-image alert" : "editor opened")
-            if probe.contains(missing) { XCTAssertTrue(probe.press("OK")) }
+            passed(.clipboard, probe.contains(missing) ? "no-image banner" : "editor opened")
 
             try await send(.exit)
             try await wait("the packaged app to exit", seconds: 10) { !app.isRunning }
@@ -358,7 +364,8 @@ final class Round18PackagedTests: Round18LiveCase {
                     try mouse(.mouseMoved, view, center)
                     try mouse(.leftMouseDown, view, center)
                     try await finishCommand(app)
-                    let inset = command == .windowBackground ? 24 * 2 : 0
+                    // Both forms sit on the wallpaper unless the setting is off or Shift asks for the bare window.
+                    let inset = 24 * 2
                     XCTAssertEqual(try imageSize(), [Int((frame.width + CGFloat(inset)) * scale),
                                                      Int((frame.height + CGFloat(inset)) * scale)], command.rawValue)
                 case .allInOne:
@@ -372,7 +379,7 @@ final class Round18PackagedTests: Round18LiveCase {
                 case .regionTimer:
                     try drag(view, area)
                     try await wait("the countdown") {
-                        NSApp.windows.contains { $0.isVisible && $0.frame.size == CGSize(width: 130, height: 86) }
+                        NSApp.windows.contains { $0.isVisible && $0.contentView is CountdownRingView }
                     }
                     XCTAssertNil(Images.clipboard(from: board))
                     try await finishCommand(app)
@@ -412,19 +419,17 @@ final class Round18PackagedTests: Round18LiveCase {
         }
         try await wait("the measurement overlay") { overlay() != nil }
         let view = try XCTUnwrap(overlay()), window = try XCTUnwrap(view.window)
-        for (type, point) in [(NSEvent.EventType.leftMouseDown, area.origin),
-                              (.leftMouseUp, CGPoint(x: area.maxX, y: area.maxY))] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(
-                with: type, location: view.convert(point, to: nil), modifierFlags: .option, timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
-        }
+        let click = view.convert(CGPoint(x: area.midX, y: area.midY), to: nil)
+        view.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: click, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        let measured = try XCTUnwrap(view.measured)
+        XCTAssertEqual(board.string(forType: .string),
+                       MeasureFormat.crossLabel(measured.size, scale: scale).replacingOccurrences(of: "\n", with: " · "))
+        // Measure stays open after a copy. Nothing is held, so one Escape leaves.
         view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
-            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)))
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)))
         try await finishCommand(app)
-        // Guides are retained between sessions, so only the newest line is this drag.
-        XCTAssertEqual(board.string(forType: .string)?.components(separatedBy: "\n").last,
-                       ScreenMeasurement(width: Int(area.width * scale), height: Int(area.height * scale)).readout)
     }
 }
