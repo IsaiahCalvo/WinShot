@@ -11,4 +11,15 @@ cask "winshot-x" do
   depends_on macos: ">= :sequoia"
 
   app "WinShot X.app"
+
+  uninstall quit:      "com.kalvoe.winshotx",
+            launchctl: "com.kalvoe.winshotx.login",
+            delete:    "~/Library/LaunchAgents/com.kalvoe.winshotx.login.plist"
+
+  zap trash: [
+    "~/Library/Application Support/WinShotX",
+    "~/Library/Caches/com.kalvoe.winshotx",
+    "~/Library/Preferences/com.kalvoe.winshotx.plist",
+    "~/Library/Saved Application State/com.kalvoe.winshotx.savedState",
+  ]
 end

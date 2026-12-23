@@ -2,7 +2,6 @@ import WinShotCoreBridge
 import AppKit
 import WinShotStartup
 import Carbon
-import ServiceManagement
 
 @MainActor
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
@@ -24,10 +23,22 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     var installChannel: ReleaseCheck.InstallChannel = .detect()
 
     private var logsFolder: URL
+    private let loginItems: LoginItemManager
+    private let permissions: CapturePermissions.Provider
+    private let availableMicrophones: [RecordingDevices.DeviceDescriptor]?
+    private let availableCameras: [RecordingDevices.DeviceDescriptor]?
 
     init(settings: Settings, conflicts: [Command], dataFolder: URL = LocalStore().directory,
+         loginItems: LoginItemManager = .live,
+         permissions: CapturePermissions.Provider? = nil,
+         availableMicrophones: [RecordingDevices.DeviceDescriptor]? = nil,
+         availableCameras: [RecordingDevices.DeviceDescriptor]? = nil,
          update: @escaping (Settings) -> [Command]) {
         logsFolder = dataFolder.appendingPathComponent("Logs", isDirectory: true)
+        self.loginItems = loginItems
+        self.permissions = permissions ?? .live
+        self.availableMicrophones = availableMicrophones
+        self.availableCameras = availableCameras
         value = settings
         self.update = update
         let window = MotionWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 740),
@@ -119,13 +130,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let annotate = card("Editor behavior", in: annotateTab)
         let access = card("macOS permissions", in: advancedTab)
         let about = card("WinShot X", in: aboutTab)
-        let service = SMAppService.mainApp
-        let login = ToggleButton("Start WinShot at login", isOn: service.status == .enabled || service.status == .requiresApproval) { enabled in
+        let loginInitial = settings.launchAtStartup ?? loginItems.isEnabled
+        let loginManager = loginItems
+        let login = ToggleButton("Start WinShot at login", isOn: loginInitial) { [weak self] enabled in
             do {
-                if enabled { try service.register() }
-                else { try service.unregister() }
-                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-            } catch { Toast.report(error) }
+                try loginManager.setEnabled(enabled)
+                self?.value.launchAtStartup = enabled
+                self?.apply()
+            } catch {
+                Toast.report(error)
+            }
         }
         @inline(never) func toggle(_ title: String, _ key: WritableKeyPath<Settings, Bool?>, fallback: Bool = false) -> ToggleButton {
             ToggleButton(title, isOn: settings[keyPath: key] ?? fallback) { [weak self] enabled in
@@ -546,8 +560,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 self?.changeRecording { $0[keyPath: key] = enabled; updateVideoSummary($0) }
             }, in: index < 3 ? recordingInputs : recordingOverlay)
         }
-        var microphones = [("System default", "")] + RecordingDevices.microphones().map { ($0.localizedName, $0.uniqueID) }
-        var cameras = [("System default", "")] + RecordingDevices.cameras().map { ($0.localizedName, $0.uniqueID) }
+        let micDevices = availableMicrophones ?? RecordingDevices.microphoneDescriptors()
+        let camDevices = availableCameras ?? RecordingDevices.cameraDescriptors()
+        var microphones = [("System default", "")] + micDevices.map { ($0.name, $0.id) }
+        var cameras = [("System default", "")] + camDevices.map { ($0.name, $0.id) }
         if let id = initial.microphoneID, !microphones.contains(where: { $0.1 == id }) {
             microphones.append(("Unavailable · using system default", id))
         }
@@ -653,7 +669,15 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }, in: diagnostics)
 
         for kind in CapturePermissions.Kind.allCases {
-            row(kind.title, ActionButton("Open System Settings") { kind.openSettings() }, in: access)
+            let stateText = permissions.state(kind) == .granted ? "Granted" : "Not granted"
+            let badge = ShippedChrome.label(stateText, size: 12,
+                                            color: permissions.state(kind) == .granted ? ShippedChrome.accent : ShippedChrome.muted)
+            badge.setAccessibilityLabel("\(kind.title) status")
+            let open = ActionButton("Open System Settings") { [permissions] in permissions.openSettings(kind) }
+            let controls = NSStackView(views: [badge, open])
+            controls.spacing = 10
+            controls.alignment = .centerY
+            row(kind.title, controls, in: access)
             access.addArrangedSubview(ShippedChrome.label(kind.purpose, size: 12, color: ShippedChrome.muted))
             rule(in: access)
         }
@@ -872,10 +896,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.notifyCopy = nil
             value.notifySave = nil
             value.ocrLanguage = nil
-            let login = SMAppService.mainApp
-            if login.status == .enabled || login.status == .requiresApproval {
-                do { try login.unregister() } catch { Toast.report(error) }
-            }
+            value.launchAtStartup = false
+            do { try loginItems.setEnabled(false) } catch { Toast.report(error) }
             value.saveFolder = baseline.saveFolder
         case "Shortcuts": value.shortcuts = baseline.shortcuts
         case "Quick Access": value.quickAccess = nil

@@ -11,7 +11,18 @@ if [[ -n "${NOTARY_PROFILE:-}" && -z "${DEVELOPER_ID_APP:-}" ]]; then
     exit 1
 fi
 
-app="$(scripts/build-app.sh)"
+adhoc=false
+out_dir="$PWD/dist"
+if [[ "${1:-}" == "--ad-hoc-eval" ]]; then
+    adhoc=true
+    out_dir="$PWD/dist/ad-hoc-eval"
+    mkdir -p "$out_dir"
+fi
+if $adhoc; then
+    app="$(scripts/build-app.sh --ad-hoc-eval)"
+else
+    app="$(scripts/build-app.sh)"
+fi
 [[ -d "$app" ]] || { echo "The app build did not produce a bundle." >&2; exit 1; }
 stage="$(mktemp -d "$PWD/dist/.dmg-build.XXXXXX")"
 mount="$stage/mounted"
@@ -39,7 +50,9 @@ hdiutil detach "$mount" >&2
 mounted=false
 hdiutil convert "$writable" -format UDZO -imagekey zlib-level=9 -o "$dmg" >&2
 
-if [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
+if $adhoc; then
+    codesign --sign - --timestamp=none "$dmg"
+elif [[ -n "${DEVELOPER_ID_APP:-}" ]]; then
     codesign --sign "$DEVELOPER_ID_APP" --timestamp "$dmg"
 else
     codesign --sign "$(scripts/signing-identity.sh)" --timestamp=none "$dmg"
@@ -63,5 +76,5 @@ fi
 
 hdiutil verify "$dmg" >&2
 (cd "$stage" && shasum -a 256 "$name") > "$stage/$name.sha256"
-mv "$dmg" "$stage/$name.sha256" "$PWD/dist/"
-cat "$PWD/dist/$name.sha256"
+mv "$dmg" "$stage/$name.sha256" "$out_dir/"
+cat "$out_dir/$name.sha256"

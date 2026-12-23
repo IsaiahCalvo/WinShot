@@ -103,6 +103,16 @@ struct RecordingOptions: Codable {
 }
 
 enum RecordingDevices {
+    struct DeviceDescriptor: Equatable, Hashable {
+        let id: String
+        let name: String
+    }
+
+    struct DeviceResolution: Equatable {
+        let selected: DeviceDescriptor?
+        let usedFallback: Bool
+    }
+
     static func microphones() -> [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
     }
@@ -111,14 +121,62 @@ enum RecordingDevices {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
                                          mediaType: .video, position: .unspecified).devices
     }
+
+    static func microphoneDescriptors() -> [DeviceDescriptor] {
+        microphones().map { DeviceDescriptor(id: $0.uniqueID, name: $0.localizedName) }
+    }
+
+    static func cameraDescriptors() -> [DeviceDescriptor] {
+        cameras().map { DeviceDescriptor(id: $0.uniqueID, name: $0.localizedName) }
+    }
+
+    static func resolveDevice(preferredID: String?, available: [DeviceDescriptor], defaultID: String?) -> DeviceResolution {
+        guard !available.isEmpty else { return DeviceResolution(selected: nil, usedFallback: false) }
+        if let preferredID, !preferredID.isEmpty {
+            if let match = available.first(where: { $0.id == preferredID }) {
+                return DeviceResolution(selected: match, usedFallback: false)
+            }
+            let fallback = defaultID.flatMap { id in available.first { $0.id == id } } ?? available[0]
+            return DeviceResolution(selected: fallback, usedFallback: true)
+        }
+        let chosen = defaultID.flatMap { id in available.first { $0.id == id } } ?? available[0]
+        return DeviceResolution(selected: chosen, usedFallback: false)
+    }
+
+    static func resolveMicrophone(preferredID: String?,
+                                  available: [DeviceDescriptor]? = nil,
+                                  defaultID: String? = nil) -> DeviceResolution {
+        let list = available ?? microphoneDescriptors()
+        let fallbackDefault = defaultID ?? AVCaptureDevice.default(for: .audio)?.uniqueID
+        return resolveDevice(preferredID: preferredID, available: list, defaultID: fallbackDefault)
+    }
+
+    static func resolveCamera(preferredID: String?,
+                              available: [DeviceDescriptor]? = nil,
+                              defaultID: String? = nil) -> DeviceResolution {
+        let list = available ?? cameraDescriptors()
+        let fallbackDefault = defaultID ?? AVCaptureDevice.default(for: .video)?.uniqueID
+        return resolveDevice(preferredID: preferredID, available: list, defaultID: fallbackDefault)
+    }
 }
 
 // Screen and camera callbacks, writer updates and pause state share one serial queue.
 final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    enum RenderBackend {
+        case automatic
+        case softwareFallback
+    }
+
     private let queue = DispatchQueue(label: "com.kalvoe.winshotx.record")
     private let writer: AVAssetWriter
     private let video: AVAssetWriterInput
     private let adapter: AVAssetWriterInputPixelBufferAdaptor
+    private let renderBackend: RenderBackend
+    private(set) var activeMicrophoneID: String?
+    private(set) var usedMicrophoneFallback = false
+    private(set) var activeCameraID: String?
+    private(set) var usedCameraFallback = false
+    private(set) var usedSoftwareRenderFallback = false
     private var audio: AVAssetWriterInput?
     private var mixer: RecordingAudio?
     private var stream: SCStream!
@@ -159,16 +217,19 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor var onShortcut: ((CGImage) -> Void)?
 
     convenience init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL,
-                     screenRegion: CGRect? = nil, interrupted: @escaping (Error) -> Void) throws {
+                     screenRegion: CGRect? = nil, renderBackend: RenderBackend = .automatic,
+                     interrupted: @escaping (Error) -> Void) throws {
         try self.init(pixelScale: CGFloat(filter.pointPixelScale), rect: rect, options: options, url: url,
-                      interrupted: interrupted)
+                      renderBackend: renderBackend, interrupted: interrupted)
         if options.clicks, let screenRegion { clickArea = AspectPreset.crop(screenRegion, ratio: options.ratio) }
         try connect(to: filter, rect: rect)
     }
 
-    init(pixelScale: CGFloat, rect: CGRect, options: RecordingOptions, url: URL, interrupted: @escaping (Error) -> Void) throws {
+    init(pixelScale: CGFloat, rect: CGRect, options: RecordingOptions, url: URL,
+         renderBackend: RenderBackend = .automatic, interrupted: @escaping (Error) -> Void) throws {
         self.url = url
         self.options = options
+        self.renderBackend = renderBackend
         self.interrupted = interrupted
         let scale = options.scaleHiDPI == true ? 1 : pixelScale
         let crop = AspectPreset.crop(rect, ratio: options.ratio)
@@ -180,9 +241,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
-        video = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        var videoSettings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true],
             AVVideoCompressionPropertiesKey: [
                 AVVideoExpectedSourceFrameRateKey: options.fps,
                 AVVideoAllowFrameReorderingKey: false,
@@ -190,7 +250,13 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                 AVVideoAverageBitRateKey: RecordingVideoQuality.bitrate(width: width, height: height,
                                                                         fps: options.fps, quality: options.videoQuality)
             ]
-        ])
+        ]
+        if renderBackend == .automatic {
+            videoSettings[AVVideoEncoderSpecificationKey] = [
+                kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true
+            ]
+        }
+        video = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
@@ -229,22 +295,27 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         config.sampleRate = 48_000
         config.channelCount = 2
         config.captureMicrophone = options.microphone
-        if options.microphone, let id = options.microphoneID,
-           RecordingDevices.microphones().contains(where: { $0.uniqueID == id }) {
-            config.microphoneCaptureDeviceID = id
+        if options.microphone {
+            let resolvedMic = RecordingDevices.resolveMicrophone(preferredID: options.microphoneID)
+            guard let selectedMic = resolvedMic.selected else {
+                throw WinShotError.message("No microphone is available.")
+            }
+            activeMicrophoneID = selectedMic.id
+            usedMicrophoneFallback = resolvedMic.usedFallback
+            if options.microphoneID != nil, !resolvedMic.usedFallback {
+                config.microphoneCaptureDeviceID = selectedMic.id
+            }
         }
-        config.excludesCurrentProcessAudio = true
-        streamConfiguration = config
-        stream = SCStream(filter: filter, configuration: config, delegate: self)
-        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        for (enabled, type) in [(options.systemAudio, SCStreamOutputType.audio), (options.microphone, .microphone)] where enabled {
-            try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue)
-        }
+        var preparedCamera: AVCaptureSession?
         if options.camera {
-            let chosen = RecordingDevices.cameras().first { $0.uniqueID == options.cameraID }
-            guard let device = chosen ?? AVCaptureDevice.default(for: .video) else {
+            let resolvedCam = RecordingDevices.resolveCamera(preferredID: options.cameraID)
+            guard let selectedCam = resolvedCam.selected,
+                  let device = RecordingDevices.cameras().first(where: { $0.uniqueID == selectedCam.id })
+                    ?? AVCaptureDevice.default(for: .video) else {
                 throw WinShotError.message("No camera is available.")
             }
+            activeCameraID = device.uniqueID
+            usedCameraFallback = resolvedCam.usedFallback
             let capture = AVCaptureSession()
             let input = try AVCaptureDeviceInput(device: device)
             let output = AVCaptureVideoDataOutput()
@@ -255,8 +326,16 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             capture.sessionPreset = .vga640x480
             capture.addInput(input)
             capture.addOutput(output)
-            cameraSession = capture
+            preparedCamera = capture
         }
+        config.excludesCurrentProcessAudio = true
+        streamConfiguration = config
+        stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        for (enabled, type) in [(options.systemAudio, SCStreamOutputType.audio), (options.microphone, .microphone)] where enabled {
+            try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue)
+        }
+        cameraSession = preparedCamera
     }
 
     @MainActor
@@ -296,6 +375,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
 
     func writeAudio(_ sample: CMSampleBuffer, from type: SCStreamOutputType) {
         queue.sync { appendAudio(sample, from: type) }
+    }
+
+    func writeCameraFrame(_ buffer: CVPixelBuffer?) {
+        queue.sync {
+            cameraImage = buffer.map { CIImage(cvPixelBuffer: $0) }
+        }
     }
 
     var outputSize: CGSize { renderBounds.size }
@@ -502,7 +587,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         if !drewOverlay && clicks.isEmpty && shortcutImage == nil {
             stopOverlayTimer()
         }
-        let needsRender = cameraImage != nil || drewOverlay
+        let activeCamera = options.camera ? cameraImage : nil
+        let needsRender = activeCamera != nil || drewOverlay
             || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         if needsRender {
             guard let pool = adapter.pixelBufferPool else { return }
@@ -511,7 +597,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             // Core Image converts the composite directly into the writer's NV12 surface.
             CVBufferSetAttachment(target, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
             var frame = CIImage(cvPixelBuffer: buffer)
-            if let camera = cameraImage {
+            if let camera = activeCamera {
                 frame = compositeCamera(camera, over: frame)
             }
             for ring in rings { frame = ring.composited(over: frame) }
@@ -527,11 +613,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                     .composited(over: frame)
             }
             if imageContext == nil {
-                let options: [CIContextOption: Any] = [.cacheIntermediates: false]
-                if let device = MTLCreateSystemDefaultDevice() {
-                    imageContext = CIContext(mtlDevice: device, options: options)
+                if renderBackend == .automatic, let device = MTLCreateSystemDefaultDevice() {
+                    imageContext = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
                 } else {
-                    imageContext = CIContext(options: options)
+                    usedSoftwareRenderFallback = true
+                    imageContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
                 }
             }
             imageContext?.render(frame, to: target, bounds: renderBounds, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
@@ -586,25 +672,40 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
     }
 
-    private func compositeCamera(_ camera: CIImage, over frame: CIImage) -> CIImage {
-        guard !camera.extent.isEmpty else { return frame }
-        let fullscreen = options.cameraFullscreen == true
+    static func cameraLayout(cameraSize: CGSize, in bounds: CGRect, options: RecordingOptions) -> CGRect? {
+        guard options.camera, cameraSize.width > 0, cameraSize.height > 0, !bounds.isEmpty else { return nil }
+        if options.cameraFullscreen == true {
+            let scale = max(bounds.width / cameraSize.width, bounds.height / cameraSize.height)
+            let size = CGSize(width: cameraSize.width * scale, height: cameraSize.height * scale)
+            return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                          width: size.width, height: size.height)
+        }
         let fraction = CGFloat(min(60, max(10, options.cameraSize ?? 20))) / 100
-        let inset = min(renderBounds.width, renderBounds.height) * 0.025
-        let maxWidth = renderBounds.width * fraction
-        let maxHeight = max(1, renderBounds.height - 2 * inset)
-        let scale = fullscreen ? max(renderBounds.width / camera.extent.width, renderBounds.height / camera.extent.height)
-            : min(maxWidth / camera.extent.width, maxHeight / camera.extent.height)
-        let size = CGSize(width: camera.extent.width * scale, height: camera.extent.height * scale)
+        let inset = min(bounds.width, bounds.height) * 0.025
+        let maxWidth = bounds.width * fraction
+        let maxHeight = max(1, bounds.height - 2 * inset)
+        let scale = min(maxWidth / cameraSize.width, maxHeight / cameraSize.height)
+        let size = CGSize(width: cameraSize.width * scale, height: cameraSize.height * scale)
         let corner = options.cameraCorner ?? .bottomRight
-        let origin = fullscreen ? CGPoint(x: renderBounds.midX - size.width / 2, y: renderBounds.midY - size.height / 2)
-            : corner.origin(in: renderBounds, size: size, inset: inset)
-        let preview = camera.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(translationX: origin.x, y: origin.y))
-        if fullscreen { return preview.cropped(to: renderBounds) }
+        let origin = corner.origin(in: bounds, size: size, inset: inset)
+        return CGRect(origin: origin, size: size)
+    }
+
+    private func compositeCamera(_ camera: CIImage, over frame: CIImage) -> CIImage {
+        guard let layout = Self.cameraLayout(cameraSize: camera.extent.size, in: renderBounds, options: options) else {
+            return frame
+        }
+        let normalized = camera.extent.origin == .zero
+            ? camera
+            : camera.transformed(by: CGAffineTransform(translationX: -camera.extent.minX, y: -camera.extent.minY))
+        let scaleX = layout.width / camera.extent.width
+        let scaleY = layout.height / camera.extent.height
+        let preview = normalized.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .transformed(by: CGAffineTransform(translationX: layout.minX, y: layout.minY))
+        if options.cameraFullscreen == true { return preview.cropped(to: renderBounds) }
         let mask = CIFilter.roundedRectangleGenerator()
         mask.extent = preview.extent
-        mask.radius = Float(min(size.width, size.height) * 0.12)
+        mask.radius = Float(min(layout.width, layout.height) * 0.12)
         let blend = CIFilter.blendWithMask()
         blend.inputImage = preview
         blend.backgroundImage = frame
