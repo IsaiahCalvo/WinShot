@@ -4,6 +4,36 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 20
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures across 66 files and report zero compiler warnings. |
+| Dell XPS, native Windows | 311/380 contract checks, including 311/350 desktop checks, up 38 from Round 19 (14 in Round 20 and 24 in Round 20B). Scrolling reaches 15/15, and Round 20B adds 13 Recording and 11 Settings checks. The new passes are CAP-011, CAP-020, CFG-025 through CFG-032, CFG-047 through CFG-049, CFG-082, CFG-084, CFG-085, CFG-088, HIS-009, OS-015, OS-017, REC-001, REC-005, REC-007, REC-010 through REC-016, REC-018, REC-019, REC-023, SCR-008 through SCR-011, and SCR-014. Standalone (`MT-Size`) and Rust-linked (`MT-Size-Rust`) builds pass 217/217 and 268/268 self-tests with zero compiler warnings. |
+| Mac mini M4, native macOS | 350/380 contract checks, including 350/350 desktop checks (100% of all non-browser native contracts and 100/100 `CFG-*` controls), up 16 from Round 19. The new passes are CFG-019, CFG-020, CFG-034 through CFG-037, CFG-096, CFG-097, OS-003, OS-013, OS-020, REC-006, REC-009, REC-020, REC-021, and SET-002. Only the 30 companion browser extension checks remain open. |
+
+The Dell end-to-end run records 103 passes, one Windows Share broker failure (`quick-access-each-menu-command`), and one cross-monitor check blocked by the single display (`color-sample-each-connected-display`). All 99 prior passes and all four Round 20B cases pass in one unbroken 105-case run without reference images. [Dell desktop audit](../evals/windows-computer-use/round20-desktop-audit.md) · [Dell end-to-end results](../evals/windows-computer-use/round20-windows-e2e-results.json)
+
+On the M4, debug and release each execute 513 XCTests: 467 pass, 46 skip, and none fail, with zero compiler warnings. All 11 packaged Round 20 parity tests and the packaged TCC denial test pass, and `hdiutil verify` marks the 1,688,709-byte ad hoc signed DMG valid. Four new 2× Retina Settings proofs pass visual review. The installed computer-use preflight blocks all 65 cases before launch because the console belongs to user 501 and the runner is user 502. [M4 computer-use results](../evals/macos-computer-use/round20-m4.json)
+
+[Dell measurements](../evals/candidates/windows-native-wave4.json)
+
+| Dell measurement | Standalone, Round 19 → 20B | Rust-linked, Round 19 → 20B |
+| --- | ---: | ---: |
+| Launch readiness, median / p95 (ms) | 188.6696 / 211.3368 → 186.2919 / 196.4734 | 196.8952 / 269.0177 → 188.5562 / 206.5357 |
+| 4K60 encode throughput (fps) | 69.469 → 75.668 | 76.740 → 79.154 |
+| Encode CPU, percent of one core | 19.900% → 24.631% | 24.981% → 24.736% |
+| Idle private memory (bytes) | 6,594,560 → 6,606,848 (6.30 MiB) | 6,578,176 → 6,586,368 (6.28 MiB) |
+| Idle CPU | 0% | 0% |
+| Dropped frames | 0 | 0 |
+| Executable size (bytes) | 1,535,488 → 1,536,512 | 2,242,048 → 2,247,168 |
+
+Across 20 launches per build, Round 20B cuts launch p95 by 14.8634 ms standalone and 62.4820 ms Rust-linked relative to Round 19, while 4K60 H.264/AAC encode throughput rises by 6.199 and 2.414 fps with zero drops. Compared with Round 19, the standalone executable grows by 1,024 bytes and the linked executable by 5,120 bytes (after shrinking in Round 20 and growing in Round 20B for the recording HUD, countdown/pause controls, scaling, and keystroke/cursor overlays).
+
+The M4 ad hoc signed diagnostic bundle is 3,329,625 logical bytes (3.175 MiB), 3,350,528 allocated bytes, and keeps the same 110,640-byte executable as Round 19. Its settled 60-second idle footprint holds at 10.172 MiB at 0.0% CPU (no regression). The M4 media suite encodes 4K60 H.264 via VideoToolbox at 60.91 fps with zero dropped frames at 1.68% CPU and passes 20/20 exact 12-line Vision OCR runs (46.99 ms warm median). The scorecard keeps the earlier accepted M4 matched measurements. [M4 conformance results](../evals/candidates/macos-rust-linked.json) · [M4 resource results](../evals/candidates/macos-m4-matched.json)
+
+Against `b9d860b2`, the hill-climb tracker reports zero regressions, 98 gains, and zero missing comparisons. The gains include 54 newly passing platform checks (+38 Windows, +16 macOS) and 44 new Windows measurements across Round 20 and Round 20B. Against the accepted checkpoints, the four Round 20 candidates report 1,036 gains and the full tracker reports 1,149 gains. Both report zero regressions and 29 missing or incomparable measurements. The checkpoint gate remains blocked.
+
 ### Round 19
 
 | Build | Verified result |

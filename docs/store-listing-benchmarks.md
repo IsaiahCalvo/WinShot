@@ -46,6 +46,16 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 20 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
+| Dell XPS native Windows | 311/380 contract checks, including 311/350 desktop checks, up 38 from Round 19 (Scrolling 15/15; Recording +13 and Settings +11 in Round 20B). Standalone (`MT-Size`) and Rust-linked (`MT-Size-Rust`) self-tests pass 217/217 and 268/268. The end-to-end run records 103 passes, one Windows Share broker failure, and one cross-monitor check blocked by the single display. Launch readiness drops to 186.29 ms median / 196.47 ms p95 standalone and 188.56 ms median / 206.54 ms p95 linked. 4K60 H.264+AAC encode reaches 75.668 and 79.154 fps (24.736% linked CPU) with zero drops. Idle private memory is 6.30 and 6.28 MiB at 0% CPU, and executables are 1,536,512 and 2,247,168 bytes. |
+| Mac mini M4 | 350/380 contract checks, including 350/350 desktop checks (100% of all non-browser native contracts and 100/100 `CFG-*` controls), up 16 from Round 19. Debug and release each execute 513 XCTests (467 passed, 46 skipped, zero failures, zero warnings). Four new 2× Retina Settings proofs pass visual review, and the off-console preflight blocks all 65 installed computer-use cases. The 110,640-byte executable and 3.175 MiB logical bundle hold 10.172 MiB settled 60-second idle footprint at 0.0% CPU, encode 4K60 H.264 at 60.91 fps with zero drops at 1.68% CPU, and pass 20/20 exact 12-line Vision OCR runs. |
+
+These figures describe development builds. The released Microsoft Store listing uses its own package and feature scope. [Round 20 benchmark methods and limits](benchmarks.md#round-20)
+
 ### Hill-Climb Round 19 development benchmarks
 
 | Build | Recorded result |
