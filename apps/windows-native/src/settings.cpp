@@ -77,6 +77,17 @@ const Option Options[]{
 };
 struct NumberSetting { PCWSTR key; unsigned NativeSettings::*value; unsigned low, high; };
 constexpr NumberSetting NewSettings[]{
+    {L"ScreenshotBackground",&NativeSettings::screenshotBackground,0,1},
+    {L"BackgroundColor",&NativeSettings::backgroundColor,0,3},
+    {L"BackgroundShadow",&NativeSettings::backgroundShadow,0,1},
+    {L"TrimWindowShadow",&NativeSettings::trimWindowShadow,0,1},
+    {L"WindowBackground",&NativeSettings::windowBackground,0,1},
+    {L"WindowPadding",&NativeSettings::windowPadding,0,2},
+    {L"FreezeScreen",&NativeSettings::freezeScreen,0,1},
+    {L"AskForName",&NativeSettings::askForName,0,1},
+    {L"NotifyOcr",&NativeSettings::notifyOcr,0,2},
+    {L"NotifyCopy",&NativeSettings::notifyCopy,0,2},
+    {L"NotifySave",&NativeSettings::notifySave,0,2},
     {L"AutoExpandCanvas",&NativeSettings::autoExpandCanvas,0,1},
     {L"GifQuality",&NativeSettings::gifQuality,0,2},
     {L"GifSize",&NativeSettings::gifSize,0,3},

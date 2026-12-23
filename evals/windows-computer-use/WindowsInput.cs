@@ -95,6 +95,7 @@ public static class WindowsInput
     [DllImport("user32")] static extern IntPtr FindWindow(string cls,string title);
     [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int value,int size);
 
+    [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr hwnd,string name);
     public static void Close(IntPtr hwnd) { PostMessage(hwnd,0x10,IntPtr.Zero,IntPtr.Zero); }
     public static bool IsWindowAt(IntPtr hwnd,int x,int y) {
         return GetAncestor(WindowFromPoint(new Point(x,y)),2)==hwnd; // GA_ROOT
@@ -173,7 +174,7 @@ public static class WindowsInput
     }
     public static string Title(IntPtr h) { var b=new StringBuilder(512); GetWindowText(h,b,b.Capacity); return b.ToString(); }
     public static string ControlText(IntPtr h) {
-        var text=new StringBuilder(512);
+        var text=new StringBuilder(8192);
         IntPtr count;
         SendListText(h,0x000D,(IntPtr)text.Capacity,text,2,500,out count);
         return text.ToString();

@@ -50,7 +50,7 @@ $compile = Join-Path $out 'compile.cmd'
 Set-Content -LiteralPath $compile -Value $batch -Encoding Ascii
 Push-Location -LiteralPath $out
 try {
-    & $env:ComSpec /d /c compile.cmd | Out-Host
+    & $env:ComSpec /d /c .\compile.cmd | Out-Host
     if ($LASTEXITCODE) { throw "MSVC exited with code $LASTEXITCODE." }
     Get-Item -LiteralPath 'WinShotX.Native.exe'
 } finally { Pop-Location }

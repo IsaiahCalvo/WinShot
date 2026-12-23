@@ -3084,6 +3084,7 @@ try {
             Start-Host
         }
     } 'isolated-app'
+    . (Join-Path $PSScriptRoot 'round19-cases.ps1')
     Case 'exit-releases-owned-resources' {
         Close-Cards
         Start-Sleep -Milliseconds 1500

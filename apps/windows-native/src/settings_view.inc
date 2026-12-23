@@ -1,3 +1,29 @@
+INT_PTR CALLBACK NoticesProc(HWND window,UINT message,WPARAM wp,LPARAM) {
+    if (message==WM_INITDIALOG) {
+        const auto module=GetModuleHandleW(nullptr);
+        const auto resource=FindResourceW(module,MAKEINTRESOURCEW(IDR_NOTICES),RT_RCDATA);
+        const auto bytes=static_cast<const char*>(LockResource(LoadResource(module,resource)));
+        const auto count=int(SizeofResource(module,resource));
+        if (bytes && count) {
+            std::wstring value(count,L'\0');
+            value.resize(MultiByteToWideChar(CP_UTF8,0,bytes,count,value.data(),count));
+            std::wstring lines;
+            for (auto c : value) {
+                if (c==L'\r') continue;
+                if (c==L'\n') lines+=L'\r';
+                lines+=c;
+            }
+            SetDlgItemTextW(window,IDC_NOTICES,lines.c_str());
+        }
+        return TRUE;
+    }
+    if (message==WM_COMMAND && (LOWORD(wp)==IDOK || LOWORD(wp)==IDCANCEL)) {
+        EndDialog(window,LOWORD(wp));
+        return TRUE;
+    }
+    return FALSE;
+}
+
 constexpr int SettingsWidth=760, SettingsHeight=740;
 constexpr float SettingsPageScale=712.f/672.f;
 constexpr float TabWidth=(712.f-21.f)/8.f;
@@ -49,7 +75,7 @@ struct Dialog {
         return found->amount.value;
     }
     int focus{-1}, editing{NoEdit};
-    bool accept{}, dragging{}, hardware{};
+    bool captureOptions{}, accept{}, dragging{}, hardware{};
     HWND window{}, field{};
     HFONT editFont{};
     Graphics graphics;
@@ -350,7 +376,22 @@ Image SettingsPixels(Dialog& d) {
             line(597);
             row(L"Show elapsed time",614,v.recordingTimer!=0,[&v]{v.recordingTimer^=1;});
             row(L"Optimize GIF palettes",641,v.optimizeGif!=0,[&v]{v.optimizeGif^=1;});
+        } else if (d.page==Screenshots && d.captureOptions) {
+            pill(L"File settings",rect(720,75,164,30),[&d]{d.captureOptions=false;});
+            card(116,304,L"Screenshot background");
+            choices(L"Background",175,585,146,v.screenshotBackground,{L"None",L"Solid color"});
+            choices(L"Color",219,464,100,v.backgroundColor,{L"Sky",L"Coral",L"Charcoal",L"White"});
+            row(L"Add a shadow on the background",266,v.backgroundShadow!=0,[&v]{v.backgroundShadow^=1;});
+            card(315,487,L"Window captures");
+            row(L"Use desktop wallpaper as the background",372,v.windowBackground!=0,[&v]{v.windowBackground^=1;});
+            choices(L"Wallpaper padding",414,571,100,v.windowPadding,{L"16 px",L"32 px",L"64 px"});
+            row(L"Trim shadows outside rounded corners",455,v.trimWindowShadow!=0,[&v]{v.trimWindowShadow^=1;});
+            card(498,666,L"Notifications");
+            choices(L"Text copied",551,571,100,v.notifyOcr,{L"In app",L"System",L"Off"});
+            choices(L"Image copied",593,571,100,v.notifyCopy,{L"In app",L"System",L"Off"});
+            choices(L"Image saved",635,571,100,v.notifySave,{L"In app",L"System",L"Off"});
         } else if (d.page==Screenshots) {
+            pill(L"Background and notifications",rect(632,75,252,30),[&d]{d.captureOptions=true;});
             card(116,222,L"Image files");
             constexpr unsigned webp=unsigned(ImageFormat::WebP);
             if (v.imageFormat==unsigned(ImageFormat::Bmp))
@@ -374,6 +415,8 @@ Image SettingsPixels(Dialog& d) {
             text(L"Filename preview",rect(253,369,156,30),caption.Get(),ui::Muted);
             const auto sample=CaptureFilename(v.name,L"capture",ScreenshotExtension(v.imageFormat),{2026,12,0,20,14,32,8,0});
             text(sample,rect(410,369,473,30),mono.Get());
+            row(L"Ask for a name when saving after capture",435,v.askForName!=0,[&v]{v.askForName^=1;});
+            row(L"Freeze screen during selection",479,v.freezeScreen!=0,[&v]{v.freezeScreen^=1;});
             card(517,666,L"Capture timer and history");
             row(L"Keep local history",567,v.historyEnabled!=0,[&v]{v.historyEnabled^=1;});
             choices(L"Keep history for days",602,500,91,v.historyAge,{L"No time limit",L"7 days",L"30 days",L"90 days"});
@@ -452,6 +495,9 @@ Image SettingsPixels(Dialog& d) {
             const auto abi=CoreVersion();
             text(abi ? L"Shared Rust core · ABI "+std::to_wstring(abi) : L"Standalone Windows build",
                 badge,middle.Get(),ui::Color(0xA3CEFF));
+            pill(L"Third-party notices",rect(457,535,222,30),[&d] {
+                if (d.window) DialogBoxW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDD_NOTICES),d.window,NoticesProc);
+            });
             pill(L"View benchmarks ↗",rect(391,493,170,35),[&d] {
                 if (d.window) ShellExecuteW(d.window,L"open",
                     L"https://github.com/Kal-Voe/WinShot/blob/xplat-rust-hillclimb/apps/windows-native/native-baseline.json",
@@ -493,7 +539,14 @@ Image SettingsPixels(Dialog& d) {
                 v.recordingQuality=defaults.recordingQuality;
                 v.gifQuality=defaults.gifQuality; v.gifSize=defaults.gifSize; v.optimizeGif=defaults.optimizeGif;
                 break;
-            case Screenshots: v.name=defaults.name; v.folder=defaults.folder; break;
+            case Screenshots:
+                v.name=defaults.name; v.folder=defaults.folder; v.askForName=defaults.askForName;
+                v.freezeScreen=defaults.freezeScreen; v.screenshotBackground=defaults.screenshotBackground;
+                v.backgroundColor=defaults.backgroundColor; v.backgroundShadow=defaults.backgroundShadow;
+                v.windowBackground=defaults.windowBackground; v.windowPadding=defaults.windowPadding;
+                v.trimWindowShadow=defaults.trimWindowShadow; v.notifyOcr=defaults.notifyOcr;
+                v.notifyCopy=defaults.notifyCopy; v.notifySave=defaults.notifySave;
+                break;
             case Annotate:
                 v.autoExpandCanvas=defaults.autoExpandCanvas;
                 v.annotateColor=defaults.annotateColor; v.annotateStroke=defaults.annotateStroke;

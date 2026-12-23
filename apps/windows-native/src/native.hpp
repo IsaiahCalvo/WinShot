@@ -121,6 +121,7 @@ struct CaptureCommand {
 };
 struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; std::vector<RECT> regions{}; HWND window{}, interrupted{}; };
 void ShowToast(PCWSTR message);
+void NotifyCapture(HWND host,unsigned style,PCWSTR message);
 void ShowCountdown(unsigned seconds,RECT area);
 void CloseFeedback();
 void DeleteOwnedTemporaries();

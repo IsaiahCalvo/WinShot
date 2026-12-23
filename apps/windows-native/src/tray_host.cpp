@@ -154,6 +154,7 @@ struct Tray {
         for (UINT i = 0; i < std::size(Commands); ++i)
             if (hotkeys[i]) UnregisterHotKey(nullptr, i + 1);
         if (window) {
+            RemovePropW(window,L"WinShotX.BalloonVisible");
             if (iconAdded) Shell_NotifyIconW(NIM_DELETE, &icon);
             DestroyWindow(window);
         }
@@ -417,6 +418,11 @@ struct Tray {
                     selection={};
                 }
             }
+            if (selection.action!=Action::None && !Settings().freezeScreen && !selection.window &&
+                (action==Action::Region || action==Action::All || action==Action::Ocr || action==Action::Window)) {
+                Check(DwmFlush());
+                desktop->Freeze(200,true);
+            }
             if (selection.window) {
                 // The chosen window is now in front: read the screen again so overlapping windows are not in its image.
                 DwmFlush();
@@ -427,7 +433,8 @@ struct Tray {
             const auto screenshot=[&] {
                 const auto& options=Settings();
                 if (selection.regions.empty())
-                    return desktop->Screenshot(selection.area,options.downscaleHiDpi!=0,options.screenshotCursor!=0);
+                    return FrameScreenshot(desktop->Screenshot(selection.area,options.downscaleHiDpi!=0,
+                        options.screenshotCursor!=0),selection.window,selection.area,options);
                 Image image{UINT(Width(selection.area)),UINT(Height(selection.area)),{}};
                 image.pixels.resize(size_t(image.width)*image.height*4);
                 for (const auto& region : selection.regions) {
@@ -438,7 +445,7 @@ struct Tray {
                         memcpy(image.pixels.data()+dest,tile.pixels.data()+size_t(row)*tile.width*4,size_t(tile.width)*4);
                     }
                 }
-                return image;
+                return FrameScreenshot(std::move(image),nullptr,selection.area,options);
             };
             switch (selection.action) {
             case Action::None: break;
@@ -461,14 +468,19 @@ struct Tray {
             case Action::Ocr: {
                 if (CopyOcrCapture(window,desktop->Crop(selection.area))) {
                     if (Settings().playSounds) MessageBeep(MB_OK);
-                    Error(L"Copied recognized text to the clipboard.");
+                    NotifyCapture(window,Settings().notifyOcr,L"Copied recognized text to the clipboard.");
                 } else Error(L"No text or QR code found in the selection.");
                 break;
             }
             case Action::Copy:
-                CopyImage(window,screenshot()); break;
+                CopyImage(window,screenshot());
+                NotifyCapture(window,Settings().notifyCopy,L"Image copied to the clipboard.");
+                break;
             case Action::Fullscreen:
-                if (!command.then) CopyImage(window,screenshot());
+                if (!command.then) {
+                    CopyImage(window,screenshot());
+                    NotifyCapture(window,Settings().notifyCopy,L"Image copied to the clipboard.");
+                }
                 else FinishScreenshot(window,screenshot(),command.then,foreground);
                 break;
             case Action::Edit: Edit(screenshot()); break;
@@ -575,6 +587,10 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         }
     }
     if (message == TrayEvent) {
+        // Reflect the shell's actual balloon lifecycle, including asynchronous dismissal.
+        if (lp==NIN_BALLOONSHOW) SetPropW(hwnd,L"WinShotX.BalloonVisible",HANDLE(INT_PTR(1)));
+        if (lp==NIN_BALLOONHIDE || lp==NIN_BALLOONTIMEOUT || lp==NIN_BALLOONUSERCLICK)
+            RemovePropW(hwnd,L"WinShotX.BalloonVisible");
         if (lp == WM_RBUTTONUP) {
             POINT point{};
             GetCursorPos(&point);
@@ -700,6 +716,21 @@ struct PipeServer {
         return {};
     }
 };
+}
+
+void NotifyCapture(HWND host,unsigned style,PCWSTR message) {
+    if (style==2) return;
+    if (style==1 && host) {
+        NOTIFYICONDATAW data{sizeof(data)};
+        data.hWnd=host;
+        data.uID=TrayId;
+        data.uFlags=NIF_INFO;
+        data.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
+        wcscpy_s(data.szInfoTitle,L"WinShot X");
+        wcscpy_s(data.szInfo,message);
+        if (Shell_NotifyIconW(NIM_MODIFY,&data)) return;
+    }
+    ShowToast(message);
 }
 
 void TestSelfTimer(PCWSTR base) {
@@ -926,6 +957,14 @@ int RunTray(CaptureCommand initial, const wchar_t* readyEvent, bool probe, Clock
     IconStartup icon{trace, tray.icon, Handle{}};
     icon.thread.value = CreateThread(nullptr, 0, IconStartup::Add, &icon, 0, nullptr);
     if (!icon.thread) return 5;
+    if (!probe && initial.action==Action::None && !registrationFailures) {
+        const auto folder=SettingsFolder();
+        if (!folder.empty() && GetFileAttributesW((folder+L"\\Native.ini").c_str())==INVALID_FILE_ATTRIBUTES &&
+            GetFileAttributesW((folder+L"\\settings.json").c_str())==INVALID_FILE_ATTRIBUTES) {
+            ShowToast(L"Welcome to WinShot X. Press Ctrl+Alt+Shift+1 to select an area or right-click the tray icon for more tools.");
+            try { StoreSettings(Settings()); } catch (...) {}
+        }
+    }
     tray.Dispatch(initial);
     while (!tray.quit) {
         const HANDLE handles[]{server.event.value, icon.thread ? icon.thread.value : stop.value, stop.value};

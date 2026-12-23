@@ -17,6 +17,9 @@ struct NativeSettings {
     std::array<bool,4> screenshot{true,true,false,false};
     std::array<bool,4> recording{true,false,true,false};
     unsigned screenshotCursor{}, imageFormat{}, downscaleHiDpi{}, historyAge{}, recordingRate{}, gifRate{};
+    unsigned screenshotBackground{}, backgroundColor{}, backgroundShadow{}, trimWindowShadow{};
+    unsigned windowBackground{}, windowPadding{1}, freezeScreen{1}, askForName{};
+    unsigned notifyOcr{}, notifyCopy{2}, notifySave{2};
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
     unsigned measureTolerance{}, historyEnabled{1}, ocrJoin{}, ocrDetectLinks{}, editorTopmost{}, screenshotPin{};
     unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
@@ -30,6 +33,7 @@ struct NativeSettings {
     std::wstring ocrLanguage;
     std::wstring name{L"WinShot X {kind} {date} {time}"};
 };
+Image FrameScreenshot(Image source,HWND window,RECT area,const NativeSettings& settings);
 NativeSettings ReadSettingsFile(const std::wstring& path);
 void WriteSettingsFile(const std::wstring& path, const NativeSettings& settings);
 unsigned RecordingFps(const NativeSettings& settings, bool gif);

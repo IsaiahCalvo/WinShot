@@ -56,7 +56,7 @@ constexpr UINT PrintId=59, OpenId=60, OpenWithId=61, ShowInFolderId=62, RecycleI
     ShareId=64, CloseAllId=65, HideAllId=66;
 std::wstring SaveCardImage(HWND owner,const Image& image,LPOFNHOOKPROC hook=nullptr);
 std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook,
-    std::wstring_view suggested={});
+    std::wstring_view suggested={},const NativeSettings* capture=nullptr);
 void SaveFlatImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook);
 std::wstring MaterializeCapture(const Image& image);
 struct ClosedCapture {
@@ -71,27 +71,12 @@ std::vector<std::wstring> ownedTemporaries;
 constexpr UINT CardShellCommand=WM_APP+2;
 constexpr UINT CardDragComplete=WM_APP+3;
 using ShareFile=winrt::Windows::Storage::StorageFile;
-using ShareRequest=winrt::Windows::ApplicationModel::DataTransfer::DataRequest;
 
 void SetSharePayload(const winrt::Windows::ApplicationModel::DataTransfer::DataPackage& data,
     const ShareFile& file) {
     data.Properties().Title(file.Name());
     data.RequestedOperation(winrt::Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
     data.SetStorageItems({file},true);
-}
-
-winrt::fire_and_forget LoadSharePayload(ShareRequest request,std::wstring path) {
-    try {
-        const auto deferral=request.GetDeferral();
-        try {
-            const auto file=co_await ShareFile::GetFileFromPathAsync(path);
-            SetSharePayload(request.Data(),file);
-        } catch (...) {
-            try { request.FailWithDisplayText(L"WinShot X could not read the capture for sharing."); }
-            catch (...) {}
-        }
-        deferral.Complete();
-    } catch (...) {}
 }
 
 RECT FitPrintedImage(const Image& image,int width,int height) {
@@ -1316,12 +1301,39 @@ static std::wstring ExportScreenshot(const NativeSettings& settings,const Image&
     Check(HRESULT_FROM_WIN32(ERROR_FILE_EXISTS));
     return {};
 }
+static std::wstring DefaultExportFolder() {
+    wchar_t root[32768]{};
+    const auto length=GetEnvironmentVariableW(L"WINSHOT_X_LOCAL_ROOT",root,DWORD(std::size(root)));
+    std::wstring folder;
+    if (length && length<std::size(root)) folder=std::wstring(root)+L"\\Captures";
+    else {
+        PWSTR pictures{};
+        Check(SHGetKnownFolderPath(FOLDERID_Pictures,KF_FLAG_CREATE,nullptr,&pictures));
+        struct Free { PWSTR value; ~Free() { CoTaskMemFree(value); } } free{pictures};
+        folder=std::wstring(pictures)+L"\\WinShot X";
+    }
+    if (!CreateDirectoryW(folder.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
+        Check(HRESULT_FROM_WIN32(GetLastError()));
+    return folder;
+}
 static std::wstring SaveAfterCapture(HWND owner, const NativeSettings& settings, const Image& image, SYSTEMTIME time,HWND foreground=nullptr) {
     if (!settings.screenshot[2]) return {};
-    if (!settings.folder.empty()) return ExportScreenshot(settings,image,time,nullptr,foreground);
     auto chosen=settings;
-    chosen.folder=PickFolder(owner,L"Choose an export folder in Settings to save captures automatically");
-    return chosen.folder.empty() ? std::wstring{} : ExportScreenshot(chosen,image,time,nullptr,foreground);
+    if (chosen.folder.empty()) chosen.folder=DefaultExportFolder();
+    if (!chosen.askForName) {
+        try { return ExportScreenshot(chosen,image,time,nullptr,foreground); }
+        catch (HRESULT error) {
+            if (error!=HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) && error!=HRESULT_FROM_WIN32(ERROR_DIRECTORY) &&
+                error!=E_ACCESSDENIED && error!=HRESULT_FROM_WIN32(ERROR_WRITE_PROTECT) &&
+                error!=HRESULT_FROM_WIN32(ERROR_INVALID_DRIVE)) throw;
+            // Let the user pick another destination without changing their preferred folder.
+            chosen.folder=DefaultExportFolder();
+        }
+    }
+    const auto attributes=GetFileAttributesW(chosen.folder.c_str());
+    if (attributes==INVALID_FILE_ATTRIBUTES || !(attributes&FILE_ATTRIBUTE_DIRECTORY)) chosen.folder=DefaultExportFolder();
+    return SaveImageDialog(owner,image,false,nullptr,
+        CaptureFilenameForSave(chosen.name,L"capture",L"",time,foreground),&chosen);
 }
 namespace {
 void SaveCaptureStack(const std::wstring& folder) {
@@ -1355,14 +1367,7 @@ void Card::AutoDismiss(HWND window) {
         else CopyFileList(window,{recording});
     } else if (dismissAction==1 && recording.empty()) {
         auto settings=Settings();
-        if (settings.folder.empty()) {
-            PWSTR pictures{};
-            Check(SHGetKnownFolderPath(FOLDERID_Pictures,KF_FLAG_CREATE,nullptr,&pictures));
-            struct Free { PWSTR value; ~Free() { CoTaskMemFree(value); } } free{pictures};
-            settings.folder=std::wstring(pictures)+L"\\WinShot X";
-            if (!CreateDirectoryW(settings.folder.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)
-                Check(HRESULT_FROM_WIN32(GetLastError()));
-        }
+        if (settings.folder.empty()) settings.folder=DefaultExportFolder();
         SYSTEMTIME time{};
         GetLocalTime(&time);
         RememberLocalFile(ExportScreenshot(settings,image,time));
@@ -1399,15 +1404,19 @@ void DeleteOwnedTemporaries() {
     ownedTemporaries.clear();
 }
 void ShareLocalFile(HWND owner,std::wstring path,std::shared_ptr<FileShare>& session) {
+    // Resolve storage on the MTA before asking the shell to open. DataRequested
+    // can now supply the complete package synchronously on the foreground window.
+    const auto file=ShareFile::GetFileFromPathAsync(path).get();
+    SetForegroundWindow(owner);
     const auto interop=winrt::get_activation_factory<FileShare::Manager>().as<IDataTransferManagerInterop>();
     auto next=std::make_shared<FileShare>();
     winrt::check_hresult(interop->GetForWindow(owner,winrt::guid_of<FileShare::Manager>(),
         winrt::put_abi(next->manager)));
     session.reset();
-    next->token=next->manager.DataRequested([path=std::move(path)](const auto&,const auto& args) {
-        LoadSharePayload(args.Request(),path);
+    next->token=next->manager.DataRequested([file](const auto&,const auto& args) {
+        try { SetSharePayload(args.Request().Data(),file); }
+        catch (...) { args.Request().FailWithDisplayText(L"WinShot X could not share the capture."); }
     });
-    SetForegroundWindow(owner);
     Check(interop->ShowShareUIForWindow(owner));
     session=std::move(next);
 }
@@ -1513,6 +1522,7 @@ void TestCardOpenWith(PCWSTR base) {
 }
 void FinishRecording(HWND owner,const std::wstring& path,PCWSTR previewSource) {
     const auto actions=Settings().recording;
+    NotifyCapture(owner,Settings().notifySave,L"Recording saved.");
     if (actions[1]) CopyFileList(owner,{path});
     if (actions[0]) RecordingCard(VideoFrame(previewSource,0),path);
     if (actions[3]) EditMediaFile(path.c_str(),false);
@@ -1531,13 +1541,19 @@ void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
             SND_RESOURCE|SND_ASYNC|SND_NODEFAULT);
     bool failed{};
     const auto run=[&](auto&& action) { try { action(); } catch (...) { failed=true; } };
-    if (options.screenshot[1]) run([&] { CopyImage(owner,image); });
+    if (options.screenshot[1]) run([&] {
+        CopyImage(owner,image);
+        NotifyCapture(owner,options.notifyCopy,L"Image copied to the clipboard.");
+    });
     std::wstring savedFile;
     run([&] {
         SYSTEMTIME time{};
         GetLocalTime(&time);
         savedFile=SaveAfterCapture(owner,options,image,time,foreground);
-        if (!savedFile.empty()) RememberLocalFile(savedFile);
+        if (!savedFile.empty()) {
+            RememberLocalFile(savedFile);
+            NotifyCapture(owner,options.notifySave,L"Screenshot saved.");
+        }
     });
     run([&] {
         lastScreenshotPath=savedFile;
@@ -1570,7 +1586,7 @@ std::wstring WriteDialogImage(HWND owner,const Image& image,ImageFormat format,P
         return {};
     return WriteFileAtomically(chosen.c_str(),bytes.data(),bytes.size()) ? chosen : std::wstring{};
 }
-std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook, std::wstring_view suggested) {
+std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPROC hook, std::wstring_view suggested,const NativeSettings* capture) {
     // Put the requested type first so the existing PNG and WebP commands keep their defaults.
     constexpr PCWSTR png=L"PNG image\0*.png\0JPEG image\0*.jpg;*.jpeg\0Bitmap image\0*.bmp\0Lossless WebP\0*.webp\0\0";
     constexpr PCWSTR standalone=L"PNG image\0*.png\0JPEG image\0*.jpg;*.jpeg\0Bitmap image\0*.bmp\0\0";
@@ -1578,19 +1594,22 @@ std::wstring SaveImageDialog(HWND owner,const Image& image,bool webp,LPOFNHOOKPR
     wchar_t path[32768]{};
     SYSTEMTIME time{};
     GetLocalTime(&time);
-    const auto extension=webp ? L".webp" : L".png";
+    const auto& options=capture ? *capture : Settings();
+    const auto requested=capture ? EffectiveImageFormat(options.imageFormat) :
+        webp && WebPExportAvailable() ? ImageFormat::WebP : ImageFormat::Png;
+    const auto extension=ScreenshotExtension(unsigned(requested));
     const auto stem=suggested.empty() ? CaptureFilenameForSave(Settings().name,L"capture",L"",time,GetForegroundWindow()) :
         std::wstring(suggested);
-    auto name=SuggestCaptureName(Settings().folder,stem,extension);
+    auto name=SuggestCaptureName(options.folder,stem,extension);
     if (name.ends_with(extension)) name.resize(name.size()-wcslen(extension));
     wcscpy_s(path,name.c_str());
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner=owner;
     dialog.lpstrTitle=L"Save capture";
     dialog.lpstrFilter=WebPExportAvailable() ? png : standalone;
-    dialog.nFilterIndex=webp && WebPExportAvailable() ? 4 : 1;
+    dialog.nFilterIndex=DWORD(std::find(std::begin(formats),std::end(formats),requested)-formats)+1;
     dialog.lpstrFile=path;
-    dialog.lpstrInitialDir=Settings().folder.empty() ? nullptr : Settings().folder.c_str();
+    dialog.lpstrInitialDir=options.folder.empty() ? nullptr : options.folder.c_str();
     dialog.nMaxFile=DWORD(std::size(path));
     dialog.Flags=OFN_OVERWRITEPROMPT|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_EXPLORER;
     if (hook) { dialog.Flags|=OFN_ENABLEHOOK; dialog.lpfnHook=hook; }

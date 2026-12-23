@@ -6762,6 +6762,132 @@
       "valid": true,
       "profile": "windows-round18-linked-h264-aac-4k-dropped-frames",
       "evidence": "evals/candidates/windows-native-wave4.json#/round18_measurements/linked/h264_aac_4k_dropped_frames"
+    },
+    "exe_bytes_standalone_round19": {
+      "value": 1535488,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-standalone-exe-bytes",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/build/bytes"
+    },
+    "idle_private_bytes_standalone_round19": {
+      "value": 6594560,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-standalone-idle-private-bytes",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/idle/private_bytes"
+    },
+    "idle_cpu_standalone_round19": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-standalone-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_standalone_round19": {
+      "value": 69.469,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-standalone-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/mf_encode/fps_including_finalize"
+    },
+    "self_test_passed_standalone_round19": {
+      "value": 214,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-standalone-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/self_test_passed"
+    },
+    "self_test_total_standalone_round19": {
+      "value": 214,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-standalone-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/self_test_total"
+    },
+    "h264_aac_4k_dropped_frames_standalone_round19": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-standalone-h264-aac-4k-dropped-frames",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/standalone/h264_aac_4k_dropped_frames"
+    },
+    "exe_bytes_linked_round19": {
+      "value": 2242048,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-linked-exe-bytes",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/build/bytes"
+    },
+    "idle_private_bytes_linked_round19": {
+      "value": 6578176,
+      "unit": "bytes",
+      "statistic": "size",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-linked-idle-private-bytes",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/idle/private_bytes"
+    },
+    "idle_cpu_linked_round19": {
+      "value": 0,
+      "unit": "core_percent",
+      "statistic": "mean",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-linked-idle-cpu",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/idle/cpu_percent_of_one_core"
+    },
+    "h264_aac_4k_fps_linked_round19": {
+      "value": 76.74,
+      "unit": "fps",
+      "statistic": "throughput",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-linked-h264-aac-4k-fps",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/mf_encode/fps_including_finalize"
+    },
+    "self_test_passed_linked_round19": {
+      "value": 265,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-linked-self-test-passed",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/self_test_passed"
+    },
+    "self_test_total_linked_round19": {
+      "value": 265,
+      "unit": "checks",
+      "statistic": "count",
+      "direction": "higher",
+      "valid": true,
+      "profile": "windows-round19-linked-self-test-total",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/self_test_total"
+    },
+    "h264_aac_4k_dropped_frames_linked_round19": {
+      "value": 0,
+      "unit": "frames",
+      "statistic": "count",
+      "direction": "lower",
+      "valid": true,
+      "profile": "windows-round19-linked-h264-aac-4k-dropped-frames",
+      "evidence": "evals/candidates/windows-native-wave4.json#/round19_measurements/linked/h264_aac_4k_dropped_frames"
     }
   },
   "features": {
@@ -8029,6 +8155,106 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "evals/windows-computer-use/round18-windows-e2e-results.json#/features/exit-releases-owned-resources"
+    },
+    "CFG-054": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/screenshot-background-pixels"
+    },
+    "CFG-055": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/screenshot-background-pixels"
+    },
+    "CFG-056": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/screenshot-background-pixels"
+    },
+    "CAP-007": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/window-wallpaper-padding-and-trim"
+    },
+    "CAP-025": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/window-wallpaper-padding-and-trim"
+    },
+    "CFG-057": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/window-wallpaper-padding-and-trim"
+    },
+    "CFG-063": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/window-wallpaper-padding-and-trim"
+    },
+    "CFG-064": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/window-wallpaper-padding-and-trim"
+    },
+    "CFG-058": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/selector-moving-marker"
+    },
+    "CAP-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/selector-multiple-regions"
+    },
+    "CAP-006": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/all-in-one-restore-and-route"
+    },
+    "CFG-098": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/pin-last-bind-conflict-and-unbind"
+    },
+    "CFG-050": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/capture-name-and-folder"
+    },
+    "SET-007": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/capture-name-and-folder"
+    },
+    "CAP-027": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/selector-size-and-edge-guide"
+    },
+    "CAP-028": {
+      "status": "pass",
+      "eval_type": "visual-golden",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/selector-size-and-edge-guide"
+    },
+    "OS-018": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/welcome-about-and-notices"
+    },
+    "CFG-051": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/notification-Ocr"
+    },
+    "CFG-052": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/notification-Copy"
+    },
+    "CFG-053": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "evals/windows-computer-use/round19-windows-e2e-results.json#/features/notification-Save"
     }
   },
   "round8_conformance": {
@@ -29828,6 +30054,5612 @@
     "round17_encode_fps_delta": {
       "standalone": 16.536,
       "linked": 40.289
+    }
+  },
+  "round19_measurements": {
+    "standalone": {
+      "timestamp_utc": "2026-12-23T08:00:03.1300626Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "apps/windows-native/out/round19/MT-Size/WinShotX.Native.exe",
+        "bytes": 1535488,
+        "kib": 1499.5,
+        "mib": 1.464355,
+        "sha256": "6ad7bbdcc5949b6bbc09ec50d0a1a839111fc11f7b2277539089ddda1c1481d1"
+      },
+      "idle": {
+        "method": "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+        "private_bytes": 6594560,
+        "private_mib": 6.2891,
+        "working_set_bytes": 20242432,
+        "working_set_mib": 19.3047,
+        "trimmed_private_bytes": 6594560,
+        "trimmed_working_set_bytes": 0,
+        "trimmed_private_mib": 6.2891,
+        "trimmed_working_set_mib": 0,
+        "loaded_modules": [
+          "ADVAPI32.dll",
+          "bcryptPrimitives.dll",
+          "combase.dll",
+          "COMCTL32.dll",
+          "FLTLIB.DLL",
+          "GDI32.dll",
+          "gdi32full.dll",
+          "IconCodecService.dll",
+          "IMM32.DLL",
+          "InProcessClient64.dll",
+          "kern3l32.dll",
+          "KERNEL32.DLL",
+          "KERNELBASE.dll",
+          "MSCTF.dll",
+          "msvcp_win.dll",
+          "msvcrt.dll",
+          "ntd1l.dll",
+          "ntdll.dll",
+          "RPCRT4.dll",
+          "sechost.dll",
+          "shcore.dll",
+          "shell32.dll",
+          "SHLWAPI.dll",
+          "ucrtbase.dll",
+          "USER32.dll",
+          "uxtheme.dll",
+          "VERSION.dll",
+          "win32u.dll",
+          "windows.storage.dll",
+          "WindowsCodecs.dll",
+          "WinShotX.Native.exe"
+        ],
+        "cpu_sample_ms": 3015.542,
+        "cpu_time_ms": 0,
+        "cpu_percent_of_one_core": 0
+      },
+      "self_test_passed": 214,
+      "self_test_total": 214,
+      "startup": {
+        "method": "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+        "ready": {
+          "count": 20,
+          "min_ms": 166.875,
+          "median_ms": 188.6696,
+          "p95_ms": 211.3368,
+          "max_ms": 223.8523
+        },
+        "samples_ms": [
+          223.8523,
+          187.5511,
+          202.1692,
+          191.5672,
+          186.8572,
+          181.1958,
+          189.7882,
+          166.875,
+          211.3368,
+          184.2422,
+          208.3195,
+          205.5446,
+          179.1571,
+          185.2505,
+          204.5169,
+          174.8465,
+          193.6152,
+          195.7307,
+          187.2831,
+          181.9609
+        ],
+        "inputs_method": "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 98.2342,
+          "median_ms": 119.2997,
+          "p95_ms": 138.2805,
+          "max_ms": 138.7824
+        },
+        "inputs_samples_ms": [
+          138.7824,
+          110.0499,
+          126.753,
+          122.4945,
+          118.5102,
+          117.4298,
+          122.2426,
+          106.1956,
+          138.2805,
+          119.1148,
+          130.5308,
+          130.0479,
+          115.5109,
+          116.4403,
+          127.473,
+          98.2342,
+          127.9408,
+          119.4846,
+          117.7153,
+          116.525
+        ],
+        "hotkey_conflict_retries": 0,
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 9.7278,
+          "median_ms": 14.6394,
+          "p95_ms": 18.9098,
+          "max_ms": 24.4119
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 4.6088,
+            "median_ms": 5.8374,
+            "p95_ms": 6.8602,
+            "max_ms": 6.9568
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 36.4342,
+            "median_ms": 43.3659,
+            "p95_ms": 48.8985,
+            "max_ms": 51.1837
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 4.723,
+            "median_ms": 5.9544,
+            "p95_ms": 6.9738,
+            "max_ms": 7.0746
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 41.3371,
+            "median_ms": 48.8534,
+            "p95_ms": 53.6907,
+            "max_ms": 56.0729
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 63.505,
+            "median_ms": 73.4478,
+            "p95_ms": 82.2607,
+            "max_ms": 88.0979
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 66.3178,
+            "median_ms": 75.9608,
+            "p95_ms": 85.0262,
+            "max_ms": 90.5676
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 88.0737,
+            "median_ms": 107.419,
+            "p95_ms": 121.3993,
+            "max_ms": 125.2591
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 4.8162,
+            "median_ms": 6.0548,
+            "p95_ms": 7.0633,
+            "max_ms": 7.1646
+          }
+        },
+        "shell_load_duration": {
+          "count": 20,
+          "min_ms": 36.1305,
+          "median_ms": 43.2874,
+          "p95_ms": 46.6161,
+          "max_ms": 50.1145
+        },
+        "tray_ipc_duration": {
+          "count": 20,
+          "min_ms": 21.5734,
+          "median_ms": 25.0054,
+          "p95_ms": 30.8886,
+          "max_ms": 36.8051
+        },
+        "launch_traces": [
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.7823,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 46.2445,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 4.9024,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 51.2928,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 88.0979,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 90.5676,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 121.3993,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 4.9976,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.9568,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 47.4144,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 7.0746,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 53.6907,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 82.2287,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 85.0262,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 96.7063,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 7.1646,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.4993,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 45.6781,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.6229,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 51.193,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 80.0006,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 82.5556,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 113.4638,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.7262,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.2815,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.7767,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.3988,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.2575,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 73.3233,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 75.9317,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 110.5313,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.49,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.8602,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 42.8093,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.9738,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 48.359,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 73.5723,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 75.8459,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 105.433,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 7.0633,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.4055,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 41.9442,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.765,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.429,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 68.0024,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 70.8001,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 105.004,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.9326,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.1018,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 43.6591,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.2449,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 48.5051,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 71.0674,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 73.173,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 111.9708,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.3488,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.0644,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 36.4342,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.2066,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 41.3371,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 63.505,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 66.3178,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 94.7973,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.3122,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.5595,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 48.8985,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.6768,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 53.1813,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 77.9787,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 80.1204,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 125.2591,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.7681,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.4706,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 43.0727,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.6044,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 47.659,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 69.7562,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 72.3171,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 106.9881,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.7082,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.5332,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 45.8978,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.6468,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 53.1069,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 82.2607,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 84.8642,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 118.6785,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.7341,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.7676,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 43.928,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.8871,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 49.2018,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 79.5558,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 81.9116,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 118.5583,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.9772,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.6088,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 36.7002,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 4.723,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 42.0239,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 66.6668,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 68.9793,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 105.2685,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 4.8162,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.6645,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 36.4989,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 4.7999,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 41.9076,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 71.2795,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 73.9814,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 104.1618,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 4.9041,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.7655,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 42.6227,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 4.9,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 49.3883,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 80.2769,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 82.3229,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 116.6419,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.004,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.8421,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 51.1837,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.9584,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 56.0729,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 79.7631,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 83.1258,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 88.0737,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.049,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.6178,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.4579,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.7264,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.5665,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 70.2301,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 72.8252,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 109.0847,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.8364,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.5,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 43.9245,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.6097,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 49.4207,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 79.7264,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 82.311,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 107.8499,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.6986,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.8326,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 44.8617,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.9503,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 49.7881,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 73.0616,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 75.9899,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 106.0064,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.0607,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.775,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 41.6072,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.8834,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.7311,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 69.565,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 71.7528,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 104.1663,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.9704,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          }
+        ]
+      },
+      "self_test_status": "passed",
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 69.469,
+        "process_cpu_percent_of_one_core": 19.9,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 216.482,
+        "gpu_fixture_process_cpu_ms": 31.25,
+        "video_submit_wall_ms": 1580.309,
+        "audio_submit_wall_ms": 1.261,
+        "finalize_wall_ms": 145.807,
+        "fps_excluding_finalize": 75.874,
+        "sample_allocate_wall_ms": 1258.938,
+        "gpu_conversion_submit_wall_ms": 92.067,
+        "video_writer_wall_ms": 228.136
+      },
+      "h264_aac_4k_dropped_frames": 0,
+      "checks": {
+        "shipped_motion_parity_and_idle_timer_release": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "hardware_d3d11": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "negative_origin_crop_hex_and_png": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "synthetic_gpu_portrait_rotation": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dcomp_hidden_commit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_fixture_and_opaque_pixel": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "ocr_horizontal_and_rotated_fixture": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "mf_hardware_h264_aac_4k60": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "native_four_format_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "winrt_text_conceal_and_background_erase": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "flattened_redaction_pixels_and_png_chunks": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wgc_monitor_gpu_frame": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recording_13_aspects_and_freeform": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_paths_counters_erasers_undo_redo": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_image_layer_spotlight_background_crop": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_magnifier_does_not_duplicate_redacted_pixels": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wic_image_import_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_edit_and_history_url_routes": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_history_order_and_deduplication": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "gif_ping_pong_loop_cumulative_delay_and_decode": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "video_preview_trim_resolution_fps_and_audio": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_resize_and_move_across_negative_origin": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_action_bar_hit_and_copy": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "card_hit_targets_and_recent_swatches": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "editor_bend_endpoint_resize_and_hit_testing": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recorder_hud_targets_and_saturating_mix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_editor_toolbar_and_document": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_recording_hud": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_hotkey_and_filename_template": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_general_settings_and_capture_matrix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_bulk_selection_and_render": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_recorder_setup_and_live_pill": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "app_icon_resource_16_32_48_256": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_general": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_shortcuts": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_quick_access": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_recording": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_screenshots": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_annotate": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_advanced": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_about": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_jpeg": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "quick_access_print_fit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_large_library_selection_rotate_rename_and_bounds": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "pin_smaller_work_area": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "windows_share_storage_payload": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-SHIPPED": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-FRAME-0": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-CHROME": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-PIN-LAST": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-020": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-083": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-026": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-027": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-028": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-032": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-046": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-047": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-049": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-020": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-025": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-048": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-050": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-051": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-055": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-057": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-058": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-063": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-064": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-090": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-091": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-092": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-070": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-072": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-074": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-075": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-076": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-078": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-100": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-035": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-036": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-052": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-053": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-054": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-056": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "clipboard_image_png_and_text": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-079": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "benchmark_report": "apps/windows-native/out/round19/standalone-bench.json",
+      "self_test_report": "apps/windows-native/out/round19/st-standalone/self-test.json"
+    },
+    "linked": {
+      "timestamp_utc": "2026-12-23T08:02:31.2780696Z",
+      "machine": {
+        "Manufacturer": "Dell Inc.",
+        "Model": "XPS 14 DA14260",
+        "NumberOfLogicalProcessors": 16
+      },
+      "windows": {
+        "version": "26H2",
+        "build": "26300.10253"
+      },
+      "gpu": [
+        "Intel(R) Arc(TM) B390 GPU"
+      ],
+      "build": {
+        "runtime": "MT",
+        "optimize": "Size",
+        "binary": "apps/windows-native/out/round19/MT-Size-Rust/WinShotX.Native.exe",
+        "bytes": 2242048,
+        "kib": 2189.5,
+        "mib": 2.138184,
+        "sha256": "bdcb4543649c43d29f90f28a9ee1cd29a8cbf48bf5ea0be0482f6a560d3079d9"
+      },
+      "idle": {
+        "method": "Hidden tray-only process for 10 seconds before any capture or editor GPU initialization.",
+        "private_bytes": 6578176,
+        "private_mib": 6.2734,
+        "working_set_bytes": 20246528,
+        "working_set_mib": 19.3086,
+        "trimmed_private_bytes": 6578176,
+        "trimmed_working_set_bytes": 0,
+        "trimmed_private_mib": 6.2734,
+        "trimmed_working_set_mib": 0,
+        "loaded_modules": [
+          "ADVAPI32.dll",
+          "bcryptPrimitives.dll",
+          "combase.dll",
+          "COMCTL32.dll",
+          "FLTLIB.DLL",
+          "GDI32.dll",
+          "gdi32full.dll",
+          "IconCodecService.dll",
+          "IMM32.DLL",
+          "InProcessClient64.dll",
+          "kern3l32.dll",
+          "KERNEL32.DLL",
+          "KERNELBASE.dll",
+          "MSCTF.dll",
+          "msvcp_win.dll",
+          "msvcrt.dll",
+          "ntd1l.dll",
+          "ntdll.dll",
+          "RPCRT4.dll",
+          "sechost.dll",
+          "shcore.dll",
+          "shell32.dll",
+          "SHLWAPI.dll",
+          "ucrtbase.dll",
+          "USER32.dll",
+          "uxtheme.dll",
+          "VERSION.dll",
+          "win32u.dll",
+          "windows.storage.dll",
+          "WindowsCodecs.dll",
+          "WinShotX.Native.exe"
+        ],
+        "cpu_sample_ms": 3005.162,
+        "cpu_time_ms": 0,
+        "cpu_percent_of_one_core": 0
+      },
+      "self_test_passed": 265,
+      "self_test_total": 265,
+      "startup": {
+        "method": "Process launch to hidden Shell_NotifyIconW success and all global hotkeys registered. Each run starts a new process with caches as found.",
+        "ready": {
+          "count": 20,
+          "min_ms": 175.273,
+          "median_ms": 196.8952,
+          "p95_ms": 269.0177,
+          "max_ms": 432.2922
+        },
+        "samples_ms": [
+          206.5272,
+          198.2739,
+          176.0195,
+          213.2907,
+          195.5164,
+          248.6344,
+          204.6954,
+          180.7114,
+          180.0576,
+          180.524,
+          198.5801,
+          175.273,
+          182.0475,
+          183.5722,
+          194.304,
+          186.6628,
+          213.078,
+          269.0177,
+          432.2922,
+          203.1434
+        ],
+        "inputs_method": "Process launch to global hotkey registration and command pipe listening, with icon setup on a separate thread.",
+        "inputs_ready": {
+          "count": 20,
+          "min_ms": 108.111,
+          "median_ms": 120.1051,
+          "p95_ms": 146.8363,
+          "max_ms": 284.5588
+        },
+        "inputs_samples_ms": [
+          108.111,
+          128.9202,
+          108.1826,
+          125.4447,
+          115.4993,
+          146.8363,
+          135.9476,
+          110.295,
+          112.8076,
+          120.8283,
+          124.1149,
+          109.2239,
+          118.1238,
+          119.3819,
+          124.5028,
+          113.4382,
+          135.2971,
+          116.3024,
+          284.5588,
+          128.6627
+        ],
+        "hotkey_conflict_retries": 0,
+        "process_start_return": {
+          "count": 20,
+          "min_ms": 11.4799,
+          "median_ms": 13.7645,
+          "p95_ms": 17.1142,
+          "max_ms": 30.0538
+        },
+        "phases_ms_from_entry": {
+          "entry": {
+            "count": 20,
+            "min_ms": 0,
+            "median_ms": 0,
+            "p95_ms": 0,
+            "max_ms": 0
+          },
+          "pipe_listening": {
+            "count": 20,
+            "min_ms": 4.2973,
+            "median_ms": 5.8967,
+            "p95_ms": 6.6918,
+            "max_ms": 11.8716
+          },
+          "window_created": {
+            "count": 20,
+            "min_ms": 34.0351,
+            "median_ms": 42.4304,
+            "p95_ms": 77.8054,
+            "max_ms": 103.0558
+          },
+          "hotkeys_registered": {
+            "count": 20,
+            "min_ms": 4.4389,
+            "median_ms": 6.0816,
+            "p95_ms": 9.115,
+            "max_ms": 11.9506
+          },
+          "shell_loaded": {
+            "count": 20,
+            "min_ms": 38.3398,
+            "median_ms": 47.9002,
+            "p95_ms": 83.0682,
+            "max_ms": 107.7301
+          },
+          "tray_added": {
+            "count": 20,
+            "min_ms": 63.4192,
+            "median_ms": 74.7551,
+            "p95_ms": 147.2354,
+            "max_ms": 154.5848
+          },
+          "ready_signal_prepared": {
+            "count": 20,
+            "min_ms": 65.5692,
+            "median_ms": 77.2927,
+            "p95_ms": 159.4769,
+            "max_ms": 159.9726
+          },
+          "entry_since_process_creation": {
+            "count": 20,
+            "min_ms": 94.3887,
+            "median_ms": 107.0424,
+            "p95_ms": 133.4368,
+            "max_ms": 265.292
+          },
+          "inputs_ready": {
+            "count": 20,
+            "min_ms": 4.5415,
+            "median_ms": 6.1818,
+            "p95_ms": 9.2253,
+            "max_ms": 12.0068
+          }
+        },
+        "shell_load_duration": {
+          "count": 20,
+          "min_ms": 33.107,
+          "median_ms": 41.7418,
+          "p95_ms": 73.9532,
+          "max_ms": 95.7795
+        },
+        "tray_ipc_duration": {
+          "count": 20,
+          "min_ms": 22.4737,
+          "median_ms": 26.6613,
+          "p95_ms": 47.2681,
+          "max_ms": 106.5107
+        },
+        "launch_traces": [
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.0902,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 42.9599,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.2355,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 48.9635,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 96.2316,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 101.1347,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 94.3887,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.3366,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.6918,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 45.853,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.8206,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 50.5936,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 74.0814,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 76.7662,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 114.7697,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.9108,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.2973,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 37.2229,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 4.4389,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 42.7405,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 69.9038,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 72.6974,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 99.1089,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 4.5415,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.9725,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 45.8726,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.1129,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 50.5156,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 91.7884,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 94.5486,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 113.7475,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.1949,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.6647,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 42.2026,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.8112,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 47.7264,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 81.1619,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 85.9126,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 103.8432,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.9147,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.6034,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 77.8054,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 9.115,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 83.0682,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 109.2275,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 111.328,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 133.4368,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 9.2253,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.1239,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 45.8787,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.2502,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 50.6345,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 73.302,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 75.5376,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 121.5338,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.3385,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 4.7611,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 41.5115,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.66,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.1943,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 74.4591,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 76.5663,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 100.0216,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.7783,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.901,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 42.6581,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.0208,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 47.5892,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 71.6528,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 73.7489,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 101.0612,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.1087,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.0886,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 34.0351,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.2328,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 38.3398,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 63.4192,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 65.5692,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 110.0742,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.3582,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.2006,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 52.1475,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.3218,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 56.5008,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 79.2189,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 81.318,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 111.9929,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.4327,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.926,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.7467,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.0799,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 46.6331,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 69.8439,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 72.5703,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 97.5423,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.1965,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.8924,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 39.7804,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.012,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 45.3717,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 67.8454,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 70.4261,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 105.6588,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.1018,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.5725,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.9382,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.9769,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 45.818,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 69.1172,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 71.5039,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 108.4261,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 7.0952,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.1442,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 44.1344,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.2648,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 48.974,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 74.3972,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 76.5296,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 113.5811,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.3515,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.4242,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.7107,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.5952,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 45.5534,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 75.051,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 77.8192,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 102.5563,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 5.7049,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.9602,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 46.0906,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.0833,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 52.3127,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 79.4906,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 84.349,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 123.4479,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.1688,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 6.5509,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 40.8401,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 6.7107,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 48.0741,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 154.5848,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 159.4769,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 103.4196,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.8116,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 11.8716,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 103.0558,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 11.9506,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 107.7301,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 147.2354,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 159.9726,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 265.292,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 12.0068,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          },
+          {
+            "entry": {
+              "ms_from_entry": 0,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "pipe_listening": {
+              "ms_from_entry": 5.379,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "window_created": {
+              "ms_from_entry": 39.3943,
+              "modules": [
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "hotkeys_registered": {
+              "ms_from_entry": 5.9604,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "shell_loaded": {
+              "ms_from_entry": 45.8276,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "tray_added": {
+              "ms_from_entry": 78.2592,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "ready_signal_prepared": {
+              "ms_from_entry": 81.0097,
+              "modules": [
+                "shell32.dll",
+                "combase.dll",
+                "windows.storage.dll",
+                "shlwapi.dll",
+                "MSCTF.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "entry_since_process_creation": {
+              "ms_from_entry": 104.8035,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            },
+            "inputs_ready": {
+              "ms_from_entry": 6.0365,
+              "modules": [
+                "shlwapi.dll",
+                "ucrtbase.dll"
+              ]
+            }
+          }
+        ]
+      },
+      "self_test_status": "passed",
+      "mf_encode": {
+        "frames": 120,
+        "width": 3840,
+        "height": 2160,
+        "target_fps": 60,
+        "fps_including_finalize": 76.74,
+        "process_cpu_percent_of_one_core": 24.981,
+        "hardware_verified": true,
+        "gpu_fixture_wall_ms": 42.198,
+        "gpu_fixture_process_cpu_ms": 0.0,
+        "video_submit_wall_ms": 1421.115,
+        "audio_submit_wall_ms": 1.638,
+        "finalize_wall_ms": 140.949,
+        "fps_excluding_finalize": 84.344,
+        "sample_allocate_wall_ms": 1221.866,
+        "gpu_conversion_submit_wall_ms": 80.109,
+        "video_writer_wall_ms": 118.021
+      },
+      "h264_aac_4k_dropped_frames": 0,
+      "checks": {
+        "shipped_motion_parity_and_idle_timer_release": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "hardware_d3d11": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "negative_origin_crop_hex_and_png": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "synthetic_gpu_portrait_rotation": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dxgi_20_frames_with_reopen": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "dcomp_hidden_commit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_fixture_and_opaque_pixel": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "ocr_horizontal_and_rotated_fixture": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "mf_hardware_h264_aac_4k60": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "native_four_format_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "winrt_text_conceal_and_background_erase": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "flattened_redaction_pixels_and_png_chunks": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wgc_monitor_gpu_frame": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recording_13_aspects_and_freeform": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_paths_counters_erasers_undo_redo": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_image_layer_spotlight_background_crop": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "d2d_magnifier_does_not_duplicate_redacted_pixels": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "wic_image_import_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_edit_and_history_url_routes": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "local_history_order_and_deduplication": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "gif_ping_pong_loop_cumulative_delay_and_decode": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "video_preview_trim_resolution_fps_and_audio": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_resize_and_move_across_negative_origin": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "selector_action_bar_hit_and_copy": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "card_hit_targets_and_recent_swatches": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "editor_bend_endpoint_resize_and_hit_testing": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "recorder_hud_targets_and_saturating_mix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_editor_toolbar_and_document": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_recording_hud": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_hotkey_and_filename_template": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "offscreen_general_settings_and_capture_matrix": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_bulk_selection_and_render": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_scroll_document_webp_gif_bridge": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_v1_project_editable_round_trip": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-029": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-031": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-034": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-037": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "rust_gdiplus_bilinear_sampling": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SCR-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_quick_access_and_color_picker": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "antialiased_recorder_setup_and_live_pill": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "app_icon_resource_16_32_48_256": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_general": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_shortcuts": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_quick_access": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_recording": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_screenshots": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_annotate": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_advanced": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_about": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_jpeg": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "settings_v2_export_webp": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-096": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-097": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "PIN-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "quick_access_print_fit": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "history_large_library_selection_rotate_rename_and_bounds": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "pin_smaller_work_area": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "windows_share_storage_payload": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-SHIPPED": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-FRAME-0": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-CHROME": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-PIN-LAST": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-020": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-081": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-083": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-007": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-013": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-016": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-017": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-026": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-027": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-028": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-032": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-040": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-046": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-047": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-049": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-015": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-019": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-020": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-022": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-023": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-025": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-030": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-042": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-043": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-048": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-050": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-051": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-055": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-057": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-058": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-063": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-064": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CLR-009": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-038": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-039": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-041": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-090": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-091": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-092": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-044": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-045": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-059": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-060": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-061": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-062": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-065": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-070": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-072": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-074": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-075": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-076": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-078": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CAP-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-100": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-099": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-004": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-010": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-011": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-033": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-035": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-036": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-052": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-053": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-054": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-056": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "HIS-003": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OCR-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-008": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-012": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-021": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "VID-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "GIF-001": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-066": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-067": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-071": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-073": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "SET-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "REC-024": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-068": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-069": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "EDT-002": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "MSR-005": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-006": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "clipboard_image_png_and_text": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "OS-014": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "CFG-079": {
+          "ok": true,
+          "hresult": "0x00000000"
+        },
+        "QAC-018": {
+          "ok": true,
+          "hresult": "0x00000000"
+        }
+      },
+      "encoded_mp4_streams": [
+        {
+          "codec_name": "h264",
+          "width": 3840,
+          "height": 2160,
+          "avg_frame_rate": "60/1",
+          "nb_read_packets": "120"
+        },
+        {
+          "codec_name": "aac",
+          "avg_frame_rate": "0/0",
+          "nb_read_packets": "94"
+        }
+      ],
+      "benchmark_report": "apps/windows-native/out/round19/linked-bench.json",
+      "self_test_report": "apps/windows-native/out/round19/st-linked/self-test.json"
+    }
+  },
+  "round19_conformance": {
+    "base_passed": 253,
+    "verified_with_round19": 273,
+    "required": 380,
+    "desktop_required": 350,
+    "desktop_open": 77,
+    "promoted": [
+      "CFG-054",
+      "CFG-055",
+      "CFG-056",
+      "CAP-007",
+      "CAP-025",
+      "CFG-057",
+      "CFG-063",
+      "CFG-064",
+      "CFG-058",
+      "CAP-018",
+      "CAP-006",
+      "CFG-098",
+      "CFG-050",
+      "SET-007",
+      "CAP-027",
+      "CAP-028",
+      "OS-018",
+      "CFG-051",
+      "CFG-052",
+      "CFG-053"
+    ],
+    "rust_workspace_release_tests": 129,
+    "shared_fixture_cases": 86,
+    "windows_e2e": {
+      "PASS": 92,
+      "FAIL": 1,
+      "BLOCKED": 1
+    },
+    "round18_executable_growth_bytes": {
+      "standalone": 16384,
+      "linked": 15360
+    },
+    "round18_encode_fps_delta": {
+      "standalone": -5.613,
+      "linked": -2.155
     }
   }
 }

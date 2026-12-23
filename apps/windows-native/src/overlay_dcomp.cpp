@@ -140,17 +140,18 @@ void Pill(Pane& pane,std::wstring_view text,float x,float y,float opacity=1) {
     g.Round(rect,Px(6,scale),ui::Color(0x1C1C1E,opacity*235/255));
     ui::Text(g,text,rect,PillFormat(pane),ui::Color(0xF2F2F4,opacity));
 }
-constexpr PCWSTR AdjustLabels[]{L"Pad edges",L"Cancel",L"Done"};
-struct AdjustBar { RECT bounds{}; std::array<RECT,3> buttons{}; };
+constexpr PCWSTR AdjustLabels[]{L"Pad edges",L"Cancel",L"Done",L"W 00000",L"H 00000",L"Ratio 16:9"};
+struct AdjustBar { RECT bounds{}; std::array<RECT,std::size(AdjustLabels)> buttons{}; };
 AdjustBar RegionBar(RECT selected,Pane& pane) {
     const auto monitor=pane.bounds;
     const float scale=pane.dpi/96.f;
     const LONG pad=LONG(Px(6,scale)),gap=LONG(Px(8,scale)),height=LONG(Px(30,scale)),margin=8;
-    std::array<LONG,3> sizes{};
+    std::array<LONG,std::size(AdjustLabels)> sizes{};
     for (size_t i=0;i<sizes.size();++i)
         sizes[i]=LONG(PillSize(pane,AdjustLabels[i]).width+Px(12,scale));
     sizes[2]=std::max(sizes[1],sizes[2]);
-    const auto width=2*pad+sizes[0]+sizes[1]+sizes[2]+2*gap;
+    LONG width=2*pad-gap;
+    for (const auto size : sizes) width+=size+gap;
     const auto totalH=height+2*pad;
     if (Width(monitor)<width+2*margin || Height(monitor)<totalH+2*margin) return {};
     const auto left=std::clamp(selected.left+(Width(selected)-width)/2,monitor.left+margin,monitor.right-width-margin);
@@ -366,7 +367,8 @@ struct Selector {
     explicit Selector(Action action,const NativeSettings& options=DefaultSettings(),RECT prior={})
         : mode(action), crosshairMode(options.crosshairMode), magnifierMode(options.showMagnifier),
           measureTolerance(options.measureTolerance),showCrosshair(options.showCrosshair!=0), adjust(options.adjustSelection!=0),
-          showHint(options.selectorHintSessions<5) {
+          showHint(options.selectorHintSessions<5),livePreview(!options.freezeScreen &&
+              (action==Action::Region || action==Action::All || action==Action::Window || action==Action::Ocr)) {
         if (mode==Action::All && options.rememberAllInOne && HasArea(prior)) {
             selected=prior;
             placed=true;
@@ -374,12 +376,32 @@ struct Selector {
     }
     Action mode;
     unsigned crosshairMode{}, magnifierMode{}, measureTolerance{};
-    bool showCrosshair{}, adjust{}, controlHeld{}, showHint{}, hintDismissed{};
+    bool showCrosshair{}, adjust{}, controlHeld{}, showHint{}, hintDismissed{}, livePreview{};
     Selection result;
     POINT point{}, start{};
     POINT samplePoint{LONG_MIN, LONG_MIN}, measureInput{LONG_MIN,LONG_MIN}, measurePoint{};
     RECT selected{}, bounds{}, original{}, bar{}, combinedBar{}, captureButton{};
     AdjustBar regionBar;
+    unsigned dimension{}, typed{};
+    std::wstring RatioLabel() const {
+        const auto w=Width(selected),h=Height(selected);
+        if (w==h) return L"1:1";
+        if (3*w==4*h) return L"4:3";
+        if (9*w==16*h) return L"16:9";
+        return L"Ratio";
+    }
+    void SetSize(LONG w,LONG h) {
+        w=std::clamp(w,1L,LONG(Width(bounds)));
+        h=std::clamp(h,1L,LONG(Height(bounds)));
+        const auto x=std::min(selected.left,bounds.right-w);
+        const auto y=std::min(selected.top,bounds.bottom-h);
+        selected={x,y,x+w,y+h};
+        Move(point);
+    }
+    void ApplyRatio(int x,int y) {
+        const auto units=std::min({std::max(1,Width(selected)/x),Width(bounds)/x,Height(bounds)/y});
+        if (units) SetSize(units*x,units*y);
+    }
     std::vector<RECT> combined;
     bool appendRegion{};
     bool dragging{}, done{}, placed{}, showLoupe{}, altHeld{};
@@ -478,9 +500,9 @@ struct Selector {
         auto& g = pane.graphics;
         const auto w = static_cast<float>(Width(pane.bounds)), h = static_cast<float>(Height(pane.bounds));
         const auto x = static_cast<float>(point.x - pane.bounds.left), y = static_cast<float>(point.y - pane.bounds.top);
-        g.draw->Clear(D2D1::ColorF(0, 0, 0, 1));
+        g.draw->Clear(D2D1::ColorF(0, 0, 0, livePreview ? 0.f : 1.f));
         const auto full = D2D1::RectF(0, 0, w, h);
-        g.draw->DrawBitmap(pane.frozen.Get(), full, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (!livePreview) g.draw->DrawBitmap(pane.frozen.Get(), full, 1, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
         const D2D1::ColorF shade(0,0,0,mode==Action::Color ? 0.0f : 115.f/255);
         const bool onPane=PtInRect(&pane.bounds,point);
         const float scale=pane.dpi/96.f;
@@ -543,7 +565,7 @@ struct Selector {
                 g.Round({hx-4,hy-4,hx+4,hy+4},4,Border);
             }
         }
-        const auto readout=dragging && HasArea(selected) ?
+        const auto readout=(dragging || placed) && HasArea(selected) ?
             std::to_wstring(Width(selected))+L" \u00D7 "+std::to_wstring(Height(selected)) :
             std::to_wstring(point.x)+L", "+std::to_wstring(point.y);
         if (onPane && CrosshairVisible()) {
@@ -566,7 +588,7 @@ struct Selector {
                 const auto lens=LoupeLayout(pane,bounds,point);
                 DrawLoupe(pane,lens,lensPane==&pane ? lensTile.Get() : nullptr,color[0],readout);
             }
-        } else if (onPane && CrosshairVisible()) {
+        } else if (onPane && (CrosshairVisible() || dragging)) {
             const auto label=PillSize(pane,readout);
             const float dx=Px(16,scale),dy=Px(20,scale);
             Pill(pane,readout,x+dx+label.width<=w ? x+dx : x-dx-label.width,
@@ -579,14 +601,20 @@ struct Selector {
                 mode==Action::Window ? L"Click a target or press Enter to capture it. Esc cancels." :
                 L"Drag to capture. Shift+Click combines regions, Alt toggles the magnifier, Esc cancels.";
             const auto label=PillSize(pane,hint);
-            Pill(pane,hint,std::nearbyint((w-label.width)/2),std::floor(h/8),float(instruction.value));
+            const auto top=HasArea(selected) && selected.top-pane.bounds.top<h/8+label.height &&
+                selected.bottom-pane.bounds.top>h/8 ? h-label.height-Px(16,scale) : std::floor(h/8);
+            Pill(pane,hint,std::nearbyint((w-label.width)/2),top,float(instruction.value));
         }
         RECT visibleBar{};
         for (const auto& region : combined) {
             RECT visible{};
             if (!IntersectRect(&visible,&region,&pane.bounds)) continue;
             const auto rect=Local(visible,pane);
-            g.draw->DrawBitmap(pane.frozen.Get(),rect,1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,&rect);
+            if (livePreview) {
+                g.draw->PushAxisAlignedClip(rect,D2D1_ANTIALIAS_MODE_ALIASED);
+                g.draw->Clear(D2D1::ColorF(0,0,0,0));
+                g.draw->PopAxisAlignedClip();
+            } else g.draw->DrawBitmap(pane.frozen.Get(),rect,1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,&rect);
             const auto outline=Inset(Local(region,pane),2.5f);
             if (outline.right>outline.left && outline.bottom>outline.top) {
                 Outline(g,outline,0,ui::Color(0,180.f/255),3);
@@ -612,7 +640,16 @@ struct Selector {
                 const bool hover=PtInRect(&regionBar.buttons[i],point);
                 const auto fill=i==2 ? (hover ? 0x0056C8 : 0x0060DF) : (hover ? 0x45454A : 0x38383B);
                 g.Round(cell,Px(6,scale),ui::Color(fill));
-                ui::Text(g,AdjustLabels[i],cell,PillFormat(pane));
+                std::wstring label=AdjustLabels[i];
+                if (i==3 || i==4) {
+                    const bool editing=dimension==i;
+                    label=i==3 ? L"W " : L"H ";
+                    if (editing) {
+                        label+=(typed ? std::to_wstring(typed) : L"")+L"|";
+                        Outline(g,cell,Px(6,scale),Accent);
+                    } else label+=std::to_wstring(i==3 ? Width(selected) : Height(selected));
+                } else if (i==5) label=RatioLabel();
+                ui::Text(g,label,cell,PillFormat(pane));
             }
         }
         if (IntersectRect(&visibleBar, &bar, &pane.bounds)) {
@@ -733,7 +770,7 @@ struct Selector {
     }
 
     int ButtonHit(POINT p) const {
-        if (PtInRect(&captureButton,p)) return int(std::size(Actions))+3;
+        if (PtInRect(&captureButton,p)) return int(std::size(Actions)+regionBar.buttons.size());
         for (size_t i=0;i<regionBar.buttons.size();++i)
             if (PtInRect(&regionBar.buttons[i],p)) return int(std::size(Actions)+i);
         return ToolbarHit(bar,p);
@@ -744,6 +781,7 @@ struct Selector {
         if (std::none_of(combined.begin(),combined.end(),same)) combined.push_back(region);
     }
     void Press(HWND hwnd, POINT p,bool shift=false) {
+        dimension=typed=0;
         pressed = ButtonHit(p);
         appendRegion=pressed<0 && shift && (mode==Action::Region || mode==Action::Window || mode==Action::All);
         if (appendRegion && placed) {
@@ -777,7 +815,15 @@ struct Selector {
                     if (IntersectRect(&clipped,&padded,&bounds) && EqualRect(&padded,&clipped)) selected=padded;
                     Move(p);
                 } else if (hit==count+1) done=true;
-                else Confirm(mode==Action::All ? Action::Region : mode);
+                else if (hit==count+3 || hit==count+4) {
+                    dimension=unsigned(hit-count);
+                    Move(p);
+                } else if (hit==count+5) {
+                    const auto ratio=RatioLabel();
+                    if (ratio==L"1:1") ApplyRatio(4,3);
+                    else if (ratio==L"4:3") ApplyRatio(16,9);
+                    else ApplyRatio(1,1);
+                } else Confirm(mode==Action::All ? Action::Region : mode);
             }
             pressed = -1;
             return;
@@ -813,7 +859,27 @@ struct Selector {
     }
 
     void Key(WPARAM key, bool shift = false, bool control = false) {
+        if (dimension) {
+            if (key>=VK_NUMPAD0 && key<=VK_NUMPAD9) key=key-VK_NUMPAD0+'0';
+            if (key>='0' && key<='9' && typed<10000) typed=typed*10+unsigned(key-'0');
+            if (key==VK_BACK) typed/=10;
+            if (key==VK_ESCAPE) dimension=typed=0;
+            if (key==VK_RETURN || key==VK_TAB) {
+                const auto field=dimension,value=typed;
+                dimension=key==VK_TAB ? 7-field : 0;
+                typed=0;
+                if (value) SetSize(field==3 ? LONG(value) : Width(selected),field==4 ? LONG(value) : Height(selected));
+            }
+            Move(point);
+            return;
+        }
         if (key == VK_ESCAPE) { done = true; return; }
+        if (placed && !dragging && HasArea(regionBar.bounds)) {
+            if (key=='W' || key=='H') { dimension=key=='W' ? 3 : 4; Move(point); return; }
+            if (key=='1') { ApplyRatio(1,1); return; }
+            if (key=='2') { ApplyRatio(4,3); return; }
+            if (key=='3') { ApplyRatio(16,9); return; }
+        }
         if (key==VK_SPACE && !dragging && (mode==Action::Region || mode==Action::Window)) {
             mode=mode==Action::Region ? Action::Window : Action::Region;
             placed=false;
