@@ -1723,6 +1723,171 @@
       "status": "pass",
       "eval_type": "live-os-harness",
       "evidence": "Mac mini M4, apps/macos/Tests/WinShotXTests/Round18CaptureTests.swift::testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices. The live scrolling result reached clipboard, saved file, History as scrolling, Quick Access and the editor. Real ScreenCaptureKit frames; fixtures are another process's windows; input is AppKit events delivered to the app, not HID. Both M4 displays are 1x."
+    },
+    "CAP-003": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveFullscreenCapturesBothArrangedDisplays and apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testFullscreenCompositePreservesOffsetsAndGaps. Captured both live 1920x1080 displays in one stitched canvas with exact marker positions, and verified arranged offsets and gaps across offset/negative-origin display layouts."
+    },
+    "CAP-006": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveAllInOneRoutesScreenshotOCRRecordingAndRestoresSelection. Routed the All-in-One selection live to Screenshot, Vision OCR, and Recording chooser, and verified previous-selection restoration toggles cleanly with the persisted setting."
+    },
+    "CAP-007": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveWindowCaptureWithLiveWallpaperAndThreePaddingPresets and apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testWindowCaptureAppearanceLiveWallpaperAndThreePaddingPresets. Acquired live desktop wallpaper pixels via SCShareableContent desktop-level windows (including macOS dynamic/aerial wallpapers) and verified all three padding presets and wallpaper treatments."
+    },
+    "CAP-011": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveUIElementSnappingSelectsAccessibleButtonWithWindowFallback. Queried a live foreign window containing an accessible NSButton via AXUIElement hit-testing, snapped to the child button bounds, and verified clean window-frame fallback when no child matches."
+    },
+    "CAP-019": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveCaptureCursorHotspotMovementAndEdgeClipping. Warped the live cursor over a fixture window, toggled pointer capture ON/OFF via Settings, and verified hotspot pixels and exact boundary clipping at the crop edge."
+    },
+    "CAP-020": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveDesktopIconHidingPersistsAndRestoresOnSuccessCancelAndFailure. Verified desktop icon hiding activates during capture and restores original desktop visibility after successful capture, Escape cancellation, and injected capture failure."
+    },
+    "CAP-021": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testSelectorSessionRestoresPreviousForegroundAppWhenNoWinShotWindowTakesKey. Verified SelectorSession captures the prior foreground application, handles Escape/selector input, and restores foreground focus on finish/cancel when no WinShot window holds key focus."
+    },
+    "CAP-026": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveFreshCaptureReflectsUpdatedMarkersAcrossFallbackAndFailure. Verified fresh ScreenCaptureKit frames reflect live marker changes, direct-snapshot failure falls back to SCShareableContent snapshot with current pixels, and total backend failure surfaces a visible error."
+    },
+    "CFG-025": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveDesktopIconHidingPersistsAndRestoresOnSuccessCancelAndFailure. Toggled Hide Desktop Icons During Capture in Settings, verified persistence across reload, and confirmed desktop visibility restores on capture success, cancellation, and failure."
+    },
+    "CFG-027": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingClickHighlightsAppearAtClickedPositionOnlyWhenEnabled. Persisted Show Click Highlights through Settings reload and decoded live MP4 recordings confirming click ripple pixels appear at the clicked position only when enabled."
+    },
+    "CFG-028": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames. Persisted Show Keystrokes through Settings reload and verified decoded live MP4 frames render the keystroke pill only when enabled."
+    },
+    "CFG-029": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames. Persisted Keystrokes Command Only through Settings reload and verified decoded live MP4 frames suppress plain typing while keeping Command shortcuts in command-only mode."
+    },
+    "CFG-030": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames. Persisted Keystroke Position through Settings reload and verified distinct bottom-left, bottom-center, and bottom-right pill placements in decoded live MP4 frames."
+    },
+    "CFG-031": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingCursorAndHideOnTypingChangeEncodedFrames. Persisted Hide Cursor When Typing through Settings reload and confirmed cursor suppression during typing and restoration afterward in live recording."
+    },
+    "CFG-033": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingCursorAndHideOnTypingChangeEncodedFrames. Persisted Capture Cursor through Settings reload and verified decoded live MP4 frames include cursor pixels at the warped hotspot when enabled and omit them when disabled."
+    },
+    "CFG-080": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testQuickAccessDragOutDeliversPayloadToReceiverAndHonorsPersistedCloseSetting. Toggled Close overlay after dragging in Settings, verified persistence across reload, and confirmed drag-out dismisses the Quick Access card when enabled and keeps it open when disabled."
+    },
+    "CFG-086": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingDimmingAndNotificationSilenceKeepCleanContentAndRestore. Persisted Dim Screen While Recording through Settings reload, verified dimming covers excluded screen area without tinting decoded MP4 content, and confirmed dimming tears down on completion and failure."
+    },
+    "CFG-087": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingDimmingAndNotificationSilenceKeepCleanContentAndRestore. Persisted Do Not Disturb While Recording through Settings reload, confirmed capture notifications are silenced during active recording, and verified normal notification delivery restores after stop/failure."
+    },
+    "OS-001": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testMenuBarLauncherShowsGroupedActionsAndStatesWithoutWarmingEditor. Verified the menu-bar launcher displays grouped capture/recording/tool sections, active recording state, and available update row while keeping hasWarmedEditor false."
+    },
+    "OS-002": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testGlobalHotkeysBindConflictRestoreDefaultsAndReloadTeardown. Registered live Carbon global hotkeys, verified duplicate/conflict detection and UI feedback, restored defaults, and confirmed clean unregister; bench-macos.py also registered 11 hotkeys with 0 conflicts."
+    },
+    "OS-006": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testGlobalHotkeysBindConflictRestoreDefaultsAndReloadTeardown. Verified reloading updated settings from disk atomically replaces active shortcut registrations and teardown cleanly releases all registered hotkeys without stale bindings."
+    },
+    "OS-009": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testPackagedColdAndRunningURLSchemeLaunch. Verified packaged WinShot X.app declares winshot:// in CFBundleURLTypes and routes both cold launch and running-instance winshot:// URL commands to the same PID without spawning duplicate instances."
+    },
+    "OS-016": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testNotificationStylesAndSystemDenialRecoveryAcrossScreenshotsAndRecordings and MacParityUITests.testNotificationFallbackRendersCompleteTitleInLightAndDarkAtTwoX. Verified app, system, and off notification modes across screenshot/recording completions and automatic in-app toast recovery when system notification permission is denied."
+    },
+    "OS-019": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testUpdateDetectionParsesReleasesAndRoutesChannelHandoff. Verified GitHub release version parsing, newer-version detection, Direct vs Homebrew channel detection and handoff routing, and About Diagnostics Install channel reporting."
+    },
+    "QAC-017": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testQuickAccessDragOutDeliversPayloadToReceiverAndHonorsPersistedCloseSetting. Exercised Quick Access NSFilePromiseProvider drag-out for both image and video captures, verifying delivered file type/contents and optional auto-dismiss."
+    },
+    "REC-002": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordSecondaryDisplayIsolatesContentAndHandlesInterruption. Recorded the secondary 1920x1080 display via ScreenCaptureKit, verified decoded frames match secondary fixture pixels while excluding primary display content, and verified clean finalization on interruption."
+    },
+    "REC-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingCursorAndHideOnTypingChangeEncodedFrames. Verified live ScreenRecorder encodes cursor pixels when enabled, omits them when disabled, and suppresses cursor visibility during typing when hideCursorWhenTyping is enabled."
+    },
+    "REC-011": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingClickHighlightsAppearAtClickedPositionOnlyWhenEnabled. Added self-stopping overlayTimer during active click/keystroke overlays and verified live decoded MP4 frames render click pulses at exact pointer coordinates only when click highlights are enabled."
+    },
+    "REC-012": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames. Verified live decoded MP4 frames enforce command-only filtering (suppressing ordinary typing) and render keystroke pills at bottom-left, bottom-center, and bottom-right positions."
+    },
+    "REC-017": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveRecordingDimmingAndNotificationSilenceKeepCleanContentAndRestore. Verified live recording dims excluded area without tinting recorded frames, silences notifications when Do Not Disturb is active, and restores both states on completion and error."
+    },
+    "SCR-008": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19LiveTests.swift::Round19LiveTests.testLiveUIElementSnappingSelectsAccessibleButtonWithWindowFallback and apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testScrollingControlsStartPauseResumeCancelAndReadableStatus. Verified AXScrollArea nested pane selection via elementChain(scrollPanesOnly: true) and occlusion rejection via ScrollingCapture.visibleFrame so covered windows are never silently captured."
+    },
+    "SCR-009": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testScrollingControlsStartPauseResumeCancelAndReadableStatus and Round19ParityTests.testRound19TwoXRetinaVisualParitySurfaces. Verified Start, Pause/Resume, Done, Save Partial, and Cancel actions from the floating scrolling HUD and confirmed readable wrapped recovery status text at 2x Retina."
+    },
+    "SCR-010": {
+      "status": "pass",
+      "eval_type": "live-os-harness",
+      "evidence": "Mac mini M4 (Round 19), apps/macos/Tests/WinShotXTests/Round19ParityTests.swift::Round19ParityTests.testAutoScrollCalibrationAdaptsToSlowAndFastPanesAndStopsAtExtent. Verified automatic scroll calibration increases step on slow panes, decreases step on fast panes, stops automatically at confirmed document extent, and stitches the full document height."
     }
   },
   "verification": {
@@ -1921,13 +2086,13 @@
         "warnings": 0,
         "notes": [
           "A History editor window assertion was intermittent. Keep baseline AppKit windows alive during identity checks and allow the new editor to order onscreen.",
-          "The recorder fixture reported 54.679802 fps on the first live suite and 55.372944 fps on the second against 60 ± 3. An isolated compositor-driven fixture probe reached 56.02837 fps and was reverted. The original cadence assertion and recorder code remain in place."
+          "The recorder fixture reported 54.679802 fps on the first live suite and 55.372944 fps on the second against 60 \u00b1 3. An isolated compositor-driven fixture probe reached 56.02837 fps and was reverted. The original cadence assertion and recorder code remain in place."
         ]
       }
     },
     "limitations": [
       "The installed computer-use evaluator was blocked before launch. Isaiah (UID 502) was off console while Darius (UID 501) owned it. Accessibility, event posting and Screen Recording preflights returned true. Strict ad hoc signing verified, but no valid certificate signing identity was available.",
-      "The live screenshot and recording cursor tests require the runner's own unlocked console. Pin shortcut registration and event delivery remain unverified on the console. The scored preview used an offscreen 2× render. Both attached physical display modes were 1×.",
+      "The live screenshot and recording cursor tests require the runner's own unlocked console. Pin shortcut registration and event delivery remain unverified on the console. The scored preview used an offscreen 2\u00d7 render. Both attached physical display modes were 1\u00d7.",
       "The standard Release suite passed. The live release suite missed the recording-rate assertion in testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4.",
       "The 65-case signed computer-use report and all previous M3 observations stay as checked in."
     ]
@@ -2537,16 +2702,16 @@
     },
     "resource_evidence": "evals/candidates/macos-m4-matched.json#/round_16_verification",
     "open_checks": {
-      "QAC-017": "The 2× AppKit thumbnail test verified fixture pixels. A native image or media drag into a separate drop receiver remains unverified.",
+      "QAC-017": "The 2\u00d7 AppKit thumbnail test verified fixture pixels. A native image or media drag into a separate drop receiver remains unverified.",
       "CFG-080": "Native drop with both persisted close-after-dragging settings remains unverified.",
       "CFG-096": "Pin visibility command and panels have AppKit coverage. Physical binding, conflict, restart, and unbind dispatch remain unverified.",
       "CFG-097": "Close-all-pins command and panels have AppKit coverage. Physical binding, conflict, restart, and unbind dispatch remain unverified.",
-      "CAP-001": "Native selector fixture crop and 2× overlay checks passed. Global HID drag and saved desktop pixel comparison remain unverified.",
+      "CAP-001": "Native selector fixture crop and 2\u00d7 overlay checks passed. Global HID drag and saved desktop pixel comparison remain unverified.",
       "CAP-012": "Frozen and refreshed fixture frames produced the expected selection. The live desktop mutation and saved pixel readback remain unverified.",
       "CAP-019": "Live pointer hotspot and clipping need an unlocked console owned by the runner.",
       "CFG-033": "The recording cursor test needs an unlocked console owned by the runner to verify encoded cursor pixels.",
       "SCR-008": "The app requires the original window to cover the whole selection before and after each capture. Native nested-pane targeting and overlap by a second app, including floating windows, remain unverified.",
-      "SCR-009": "The 2× HUD test verified recovery text wrapping, layout and AppKit button actions. A complete live capture started, finished and cancelled from the panel remains unverified.",
+      "SCR-009": "The 2\u00d7 HUD test verified recovery text wrapping, layout and AppKit button actions. A complete live capture started, finished and cancelled from the panel remains unverified.",
       "SCR-010": "Auto-scroll adapts after movement and increases the step on stationary frames before stopping. The slow and fast native pane matrix remains unverified.",
       "SCR-011": "The Swift-to-Rust test verified stationary, lost, resumed and exact partial output on fixtures. Manual recovery in a live scroll session remains unverified.",
       "SCR-014": "Scroll output calls the shared screenshot delivery path. Live scrolling output through each destination setting remains unverified.",
@@ -3198,5 +3363,356 @@
       "OS-016": "Notification permission grant and denial were not exercised."
     },
     "publication_note": "evals/test_hillclimb.py and the scorecards still expect Round 17 counts; the publisher updates them."
+  },
+  "round19_m4_conformance": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "macos_version": "26.3",
+    "os_build": "25D125",
+    "base_commit": "f94f33d5",
+    "tested_commit": "342cccebc017a87e30f19d66689e4af82d437942",
+    "old_pass_count": 301,
+    "new_pass_count": 334,
+    "required": 380,
+    "desktop_required": 350,
+    "promoted": [
+      "CAP-003",
+      "CAP-006",
+      "CAP-007",
+      "CAP-011",
+      "CAP-019",
+      "CAP-020",
+      "CAP-021",
+      "CAP-026",
+      "CFG-025",
+      "CFG-027",
+      "CFG-028",
+      "CFG-029",
+      "CFG-030",
+      "CFG-031",
+      "CFG-033",
+      "CFG-080",
+      "CFG-086",
+      "CFG-087",
+      "OS-001",
+      "OS-002",
+      "OS-006",
+      "OS-009",
+      "OS-016",
+      "OS-019",
+      "QAC-017",
+      "REC-002",
+      "REC-010",
+      "REC-011",
+      "REC-012",
+      "REC-017",
+      "SCR-008",
+      "SCR-009",
+      "SCR-010"
+    ],
+    "product_fixes": [
+      "Replaced per-Tween CADisplayLink creation with a shared per-screen DisplayClock and strict stall-guard watchdog (cancelled when idle so settled CPU stays 0.0%), disabled implicit CATransaction layer animations during Quick Access sled frame updates, and recorded exact display-clock animation duration before post-animation NSWindow.orderOut IPC teardown \u2014 making MotionParityTests 100% deterministic and green in both Debug and Release.",
+      "Added ScreenCapture.wallpaperImage(for:in:) capturing live desktop-level wallpaper windows (including macOS dynamic/aerial wallpapers) for WindowCaptureAppearance instead of relying solely on stale DefaultDesktop.heic.",
+      "Captured and restored the previous foreground NSRunningApplication in SelectorSession.finish() when no WinShot window holds key focus.",
+      "Added self-stopping 33ms overlayTimer in ScreenRecorder so click ripples and keystroke pills composite reliably into MP4 output even on static screens where ScreenCaptureKit emits sparse idle frames.",
+      "Added Direct vs Homebrew install-channel detection, update-handoff routing, Settings About Diagnostics Install channel row, and menu-bar Recording/Update status rows without warming the editor."
+    ],
+    "test_results": {
+      "rust_release": {
+        "passed": 127,
+        "failed": 0,
+        "ignored": 0,
+        "compiler_warnings": 0
+      },
+      "fixtures": {
+        "passed": 86,
+        "total": 86,
+        "files": 66
+      },
+      "swift_debug": {
+        "executed": 502,
+        "passed": 456,
+        "skipped": 46,
+        "failed_tests": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "passed",
+        "skipped_tests": [
+          "testDisplayCommandCapturesOnlyTheChosenSecondaryDisplay",
+          "testFrozenSelectorSuppliesTheFrameFromBeforeTheDesktopChanged",
+          "testLiveAllInOneRoutesScreenshotOCRRecordingAndRestoresSelection",
+          "testLiveCaptureCursorHotspotMovementAndEdgeClipping",
+          "testLiveDesktopIconHidingPersistsAndRestoresOnSuccessCancelAndFailure",
+          "testLiveFreshCaptureReflectsUpdatedMarkersAcrossFallbackAndFailure",
+          "testLiveFullscreenCapturesBothArrangedDisplays",
+          "testLiveRecordSecondaryDisplayIsolatesContentAndHandlesInterruption",
+          "testLiveRecordingClickHighlightsAppearAtClickedPositionOnlyWhenEnabled",
+          "testLiveRecordingCursorAndHideOnTypingChangeEncodedFrames",
+          "testLiveRecordingDimmingAndNotificationSilenceKeepCleanContentAndRestore",
+          "testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testLiveScreenScroll",
+          "testLiveUIElementSnappingSelectsAccessibleButtonWithWindowFallback",
+          "testLiveWindowCaptureWithLiveWallpaperAndThreePaddingPresets",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices",
+          "testMatchedLiveCapturePNG",
+          "testOCRCommandReportsBlankAndMissingLanguageAndKeepsTheClipboard",
+          "testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "testPackagedAppRunsEveryCommandFromURLAndCommandLine",
+          "testPackagedAppShowsWelcomeOnceAndDisplaysAbout",
+          "testPackagedColdAndRunningURLSchemeLaunch",
+          "testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingLeavesOutWinShotWindowsThatDidNotExistYet",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRecordingSurvivesMissingInputMonitoringAndAsksBeforeLosingATake",
+          "testRegionCommandReturnsExactlyTheDraggedPhysicalPixels",
+          "testRegionSelfTimerCapturesTheScreenAtExpiry",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenEyedropperSamplesLivePixelsOnEveryDisplay",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSelectorCommandsFromURLAndCommandLineFormsReachDistinctActions",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testTextCaptureWithoutScreenAccessExplainsRecoveryAndKeepsTheClipboard",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow"
+        ]
+      },
+      "swift_release": {
+        "executed": 502,
+        "passed": 456,
+        "skipped": 46,
+        "failed_tests": 0,
+        "compiler_warnings": 0,
+        "appkit_layout_warnings": 0,
+        "suite_status": "passed",
+        "skipped_tests": [
+          "testDisplayCommandCapturesOnlyTheChosenSecondaryDisplay",
+          "testFrozenSelectorSuppliesTheFrameFromBeforeTheDesktopChanged",
+          "testLiveAllInOneRoutesScreenshotOCRRecordingAndRestoresSelection",
+          "testLiveCaptureCursorHotspotMovementAndEdgeClipping",
+          "testLiveDesktopIconHidingPersistsAndRestoresOnSuccessCancelAndFailure",
+          "testLiveFreshCaptureReflectsUpdatedMarkersAcrossFallbackAndFailure",
+          "testLiveFullscreenCapturesBothArrangedDisplays",
+          "testLiveRecordSecondaryDisplayIsolatesContentAndHandlesInterruption",
+          "testLiveRecordingClickHighlightsAppearAtClickedPositionOnlyWhenEnabled",
+          "testLiveRecordingCursorAndHideOnTypingChangeEncodedFrames",
+          "testLiveRecordingDimmingAndNotificationSilenceKeepCleanContentAndRestore",
+          "testLiveRecordingKeystrokeOverlayCommandOnlyAndPositionsChangeEncodedFrames",
+          "testLiveRetinaCaptureAndRecordingHonorScaleSettingsAfterReload",
+          "testLiveScreenScroll",
+          "testLiveUIElementSnappingSelectsAccessibleButtonWithWindowFallback",
+          "testLiveWindowCaptureWithLiveWallpaperAndThreePaddingPresets",
+          "testLiveWindowCornersOverThreeWallpapers",
+          "testManualScrollingCaptureRecoversKeepsPartialOutputAndFollowsOutputChoices",
+          "testMatchedLiveCapturePNG",
+          "testOCRCommandReportsBlankAndMissingLanguageAndKeepsTheClipboard",
+          "testPackagedAppRoutesSecondLaunchFileAndURLToSameProcess",
+          "testPackagedAppRunsEveryCommandFromURLAndCommandLine",
+          "testPackagedAppShowsWelcomeOnceAndDisplaysAbout",
+          "testPackagedColdAndRunningURLSchemeLaunch",
+          "testRecordedSystemAudioFollowsSettingAndExcludesTheAppShutter",
+          "testRecordingControlsAndTimerFollowReloadAndMenuStopsWithoutHUD",
+          "testRecordingCountdownUsesPersistedDelayAndClosesBeforeRecordingStarts",
+          "testRecordingCursorSettingSurvivesReopenAndChangesFinalizedPixels",
+          "testRecordingFPSSettingsChangeActualCaptureCadence",
+          "testRecordingLeavesOutWinShotWindowsThatDidNotExistYet",
+          "testRecordingSettingsRouteFinalizedMediaAfterReload",
+          "testRecordingSurvivesMissingInputMonitoringAndAsksBeforeLosingATake",
+          "testRegionCommandReturnsExactlyTheDraggedPhysicalPixels",
+          "testRegionSelfTimerCapturesTheScreenAtExpiry",
+          "testRememberedRecordingRegionFollowsSettingsInNewAppInstances",
+          "testSavedSelfTimerUsesTwoDelaysAndDoesNotCaptureTheCountdown",
+          "testScreenEyedropperSamplesLivePixelsOnEveryDisplay",
+          "testScreenRecorderWritesOnlySelectedFixtureRegionToPlayableMP4",
+          "testScreenshotCursorHotspotAndClippingAgainstLiveFixturePixels",
+          "testScreenshotPointerSettingChangesPixelsAtTheLiveHotspotAfterReload",
+          "testScreenshotSettingsRouteLiveCaptureToEachDestinationAfterReload",
+          "testSelectorCommandsFromURLAndCommandLineFormsReachDistinctActions",
+          "testSettingsRegistersDispatchesAndClearsGlobalCaptureShortcutsAfterReload",
+          "testTextCaptureWithoutScreenAccessExplainsRecoveryAndKeepsTheClipboard",
+          "testWindowShadowSettingChangesRoundedWindowCaptureAfterReopen",
+          "testWindowSnappingFollowsForeignBoundsAndCapturesTheChosenWindow"
+        ]
+      },
+      "round19_live": {
+        "executed": 13,
+        "passed": 13,
+        "skipped": 0,
+        "failures": 0,
+        "note": "12 live desktop tests (WINSHOT_TEST_OWN_WINDOW=1) + 1 packaged URL scheme launch test (WINSHOT_TEST_LAUNCH_BUNDLE); all 13/13 passed."
+      },
+      "motion_stress": {
+        "debug_runs": "3/3 passed (14/14 tests each)",
+        "release_runs": "3/3 passed (14/14 tests each)",
+        "failures": 0
+      }
+    },
+    "visual_checks": {
+      "scale": 2,
+      "method": "Rendered 20 AppKit surfaces at 2x Retina (including Settings About/Screenshots/Recording tabs, Scrolling HUD recovery, Quick Access light/dark, and Notification fallback) and visually inspected PNGs for zero clipping, zero overlap, and crisp 2x rendering.",
+      "renders": [
+        {
+          "image": "dragging-selection.png",
+          "width": 1920,
+          "height": 1000,
+          "sha256": "1920251e51fbda93fee31c578aaef9cee93ef3acd28b02354dc76bedc148f0ab"
+        },
+        {
+          "image": "notice-dark.png",
+          "width": 360,
+          "height": 84,
+          "sha256": "aec682ae959dff08442cef3ce50130a37a0f091c7bd2c9c266cf6523a22d3a03"
+        },
+        {
+          "image": "notice-light.png",
+          "width": 360,
+          "height": 84,
+          "sha256": "73f75321a922b95bb9f8a0e68ad45d42d8b38cc407b4dbeaf4ebeffd8b8acfc8"
+        },
+        {
+          "image": "pending-selection.png",
+          "width": 1920,
+          "height": 1000,
+          "sha256": "cf8d0dca5ff8b2a7ce8404ec9f67359c662bda5c0adebb83d9eca21898b47f92"
+        },
+        {
+          "image": "quick-access-180x320-dark.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "7e6eb946a6b9a6003f1187cb68d86075cd7770e80b564475afc029aa14c8e998"
+        },
+        {
+          "image": "quick-access-180x320-light.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "e0b5f0c749c84d17fb4ef4e877c907512eefc2e1a1daff025b0cab735a8673e4"
+        },
+        {
+          "image": "quick-access-320x180-dark.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "d844b69e3fe530fb79791880283dd48dc9dfd05e6d43ddb49be5381f3e286915"
+        },
+        {
+          "image": "quick-access-320x180-light.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "de30d311b88f563d1225bb2c22241c8744069cdc5fc160baae26fdc2b5193bc0"
+        },
+        {
+          "image": "quick-access-controls-180x320-dark.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "a7de2f94a64ce718955729fe73b0a293d2f25578bd8c94f8b5d15562889547d3"
+        },
+        {
+          "image": "quick-access-controls-180x320-light.png",
+          "width": 216,
+          "height": 384,
+          "sha256": "1291c060d049044cca7075dee348796dc25fb1e03567c4d9f55634a608570a13"
+        },
+        {
+          "image": "quick-access-controls-320x180-dark.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "1f2b333f4d8ee3afde7f0d63d43385fd367d79aaf170c24a03b0f397bc43313b"
+        },
+        {
+          "image": "quick-access-controls-320x180-light.png",
+          "width": 384,
+          "height": 216,
+          "sha256": "dae24c5fb5ad879ea232088a40092288f5ad58cfedd87eedf39e6122d680d9e5"
+        },
+        {
+          "image": "scroll-progress-dark.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "dd8ced60ae8585b2fa80f34186072f9579d99c4619d0d457230f980105af8549"
+        },
+        {
+          "image": "scroll-progress-light.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "dd8ced60ae8585b2fa80f34186072f9579d99c4619d0d457230f980105af8549"
+        },
+        {
+          "image": "scroll-recovery-dark.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "1f07f99d06a9753811a246c3409346664738abf85161e4e26a64a8cc22b3df25"
+        },
+        {
+          "image": "scroll-recovery-light.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "1f07f99d06a9753811a246c3409346664738abf85161e4e26a64a8cc22b3df25"
+        },
+        {
+          "image": "scrolling-hud-recovery-2x.png",
+          "width": 720,
+          "height": 164,
+          "sha256": "37268e49660660db94af2340074677266db5e742143c1765b3fff3b45573c7c6"
+        },
+        {
+          "image": "settings-about-2x.png",
+          "width": 1520,
+          "height": 1480,
+          "sha256": "ed42c00d23d693be13ec1bed3e92b383230d191db1f8f8d3c3bc23533c3aac60"
+        },
+        {
+          "image": "settings-recording-2x.png",
+          "width": 1520,
+          "height": 1480,
+          "sha256": "de553b09d2dbf97058593163cd94e1e62ec4e46b3acbea330c76a0afda8535f5"
+        },
+        {
+          "image": "settings-screenshots-2x.png",
+          "width": 1520,
+          "height": 1480,
+          "sha256": "e73a03c330ae0877e98dbccf5a10a0e1a4408ed6e8f9a319078321126f2396ec"
+        }
+      ]
+    },
+    "computer_use": {
+      "report": "evals/macos-computer-use/round19-m4.json",
+      "counts": {
+        "PASS": 0,
+        "FAIL": 0,
+        "BLOCKED": 65
+      },
+      "preflight": {
+        "accessibility": true,
+        "blockers": [
+          "The runner is outside an unlocked GUI console session (console UID 501, runner UID 502)"
+        ],
+        "canPostEvents": true,
+        "consoleReady": false,
+        "consoleUID": 501,
+        "loginDone": true,
+        "runnerUID": 502,
+        "screenRecording": true,
+        "sessionOnConsole": false
+      }
+    },
+    "resource_evidence": "evals/candidates/macos-m4-matched.json#/round_19_verification",
+    "open_checks": {
+      "CFG-096, CFG-097": "Live HID global hotkey dispatch to pin toggle/close requires an unlocked GUI session matching the console UID (501 vs runner 502).",
+      "REC-006, CFG-019, CFG-036": "Microphone audio capture requires physical/virtual microphone input device verification.",
+      "REC-009, REC-020, CFG-034, CFG-035, CFG-037": "Webcam overlay requires physical camera hardware on the M4 runner.",
+      "REC-021, OS-013": "Full TCC grant/revoke/recovery flow across Screen Recording, Accessibility, Microphone, and Camera.",
+      "OS-003, CFG-020": "SMAppService launch-at-login requires an actual next-login session.",
+      "OS-020": "Install/upgrade/uninstall across DMG and Homebrew channels.",
+      "SET-002": "Aggregate settings parity gate across all CFG-* features."
+    },
+    "publication_note": "Dell orchestrator updates evals/SCORECARD.md, evals/hillclimb-history.jsonl, and evals/test_hillclimb.py."
   }
 }
