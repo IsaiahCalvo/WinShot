@@ -308,16 +308,22 @@ final class Round18CaptureTests: Round18LiveCase {
 
         app.application(NSApp, open: [try XCTUnwrap(URL(string: "winshot://scrolling"))])
         try drag(try await selector(on: screen), area)
-        try await wait("the scrolling panel") { self.button("Done") != nil }
-        XCTAssertNotNil(button("Start Auto-scroll"))
-        XCTAssertNotNil(button("Cancel"))
+        try await wait("the scrolling panel") { self.button("Start capture") != nil }
+        XCTAssertNotNil(button("Auto-Scroll"))
+        XCTAssertNotNil(button("Cancel · Esc"))
+        try await click("Start capture")
         XCTAssertEqual(status(), "Scroll slowly within the selected area.")
+        // The first frame is grabbed after Start. Scroll only once it is held.
+        try await wait("the first frame") {
+            NSApp.windows.compactMap(\.contentView)
+                .contains { self.views($0, ScrollPreviewView.self).contains { $0.extent > 0 } }
+        }
         try await scroll(to: 72, expecting: "1 matched")
         try await scroll(to: 144, expecting: "2 matched")
         try await scroll(to: 3000, expecting: "Lost overlap")
         XCTAssertNotNil(button("Save Partial"))
         try await scroll(to: 216, expecting: "3 matched")
-        XCTAssertNotNil(button("Done"))
+        XCTAssertNotNil(button("Done · Enter"))
         XCTAssertNil(button("Save Partial"))
         try await scroll(to: 6000, expecting: "Lost overlap")
         XCTAssertNil(Images.clipboard(from: board))

@@ -384,9 +384,9 @@ final class Round18PackagedTests: Round18LiveCase {
                     XCTAssertNil(Images.clipboard(from: board))
                 case .scrolling, .scrollUp, .scrollHorizontal:
                     try drag(view, area)
-                    try await wait("\(url): scroll controls") { self.button("Cancel") != nil || !alerts.messages.isEmpty }
+                    try await wait("\(url): scroll controls") { self.button("Cancel · Esc") != nil || !alerts.messages.isEmpty }
                     XCTAssertEqual(alerts.messages, [], "\(url)")
-                    try await click("Cancel")
+                    try await click("Cancel · Esc")
                     try await finishCommand(app)
                     XCTAssertNil(Images.clipboard(from: board))
                 case .record, .gif:
