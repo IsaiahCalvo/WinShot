@@ -34,6 +34,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private var recordingDimming: RecordingDimming?
     private var recordingOverlay: RecordingLiveOverlay?
     var isRecording: Bool { recorder != nil }
+    var activeRecorder: ScreenRecorder? { recorder }
+    var hasWarmedEditor: Bool { spareEditorWindow != nil || windows.contains { $0 is AnnotationEditor } }
+    var directSnapshot: (CGDirectDisplayID, CGRect?) async -> CGImage? = ScreenCapture.directSnapshot
+    var shareableContent: () async throws -> SCShareableContent = ScreenCapture.shareable
     var listenAccess: () -> Bool = { CGPreflightListenEventAccess() }
     /// Adds WinShot X to the Input Monitoring list in System Settings. It does not wait for an answer.
     var requestListenAccess: () -> Void = { _ = CGRequestListenEventAccess() }
@@ -84,6 +88,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         menu.removeAllItems()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         menu.addItem(withTitle: "WinShot X \(version)", action: nil, keyEquivalent: "")
+        if recorder != nil {
+            menu.addItem(withTitle: "Status: Recording", action: nil, keyEquivalent: "")
+        }
+        if let available = startup.availableUpdateVersion {
+            let handoff = ReleaseCheck.handoff(for: available)
+            menu.addItem(PropertyMenuItem(title: "Update available: WinShot X \(available)…") { [weak self] in
+                self?.openURL(handoff.url)
+            })
+        }
         menu.addItem(.separator())
         add([
             (.region, "Capture region"),
@@ -368,6 +381,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }.first : nil
         var image = try await windowScreenshot(filter, cursor: cursor, backdrop: backdrop)
         if background {
+            let display = content.displays.max { overlap($0.frame, window.frame) < overlap($1.frame, window.frame) }
+            let liveWallpaper = if let display { await ScreenCapture.wallpaperImage(for: display, in: content) } else { nil as CGImage? }
             let screen = NSScreen.screens.max { a, b in
                 func covered(_ screen: NSScreen) -> CGFloat {
                     guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return 0 }
@@ -376,7 +391,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 return covered(a) < covered(b)
             }
             let backgroundURL = screen.flatMap(NSWorkspace.shared.desktopImageURL(for:))
-            image = try settings.windowCaptureAppearance.render(image, scale: scale, wallpaperURL: backgroundURL)
+            image = try settings.windowCaptureAppearance.render(image, scale: scale, wallpaperURL: backgroundURL,
+                                                                wallpaperImage: liveWallpaper)
         }
         try deliverScreenshot(image, scale: scale, actions: actions, foreground: foreground)
     }
@@ -386,6 +402,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts,
                                             dataFolder: store.directory) { [weak self] value in
                 self?.applySettings(value) ?? []
+            }
+            controller.onUpdateAvailable = { [weak self] version in
+                self?.startup.availableUpdateVersion = version
+                self?.menuNeedsItems = true
             }
             show(controller)
             return controller
@@ -449,7 +469,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let previous = command == .previous ? settings.previousRegion : nil
         if command == .previous && previous == nil { throw WinShotError.message("Select a region first.") }
         if !hideIcons, !cursor, (command == .fullscreen || command == .timer), NSScreen.screens.count == 1,
-           let image = await ScreenCapture.directSnapshot(displayID: CGMainDisplayID()) {
+           let image = await directSnapshot(CGMainDisplayID(), nil) {
             try deliverScreenshot(image, scale: NSScreen.screens.first?.backingScaleFactor ?? 1,
                                   actions: actions, foreground: foreground)
             return
@@ -457,12 +477,12 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         if !hideIcons, !cursor, let previous, let mode = CGDisplayCopyDisplayMode(previous.displayID),
            let region = previous.clamped(to: previous.displayID,
                                          size: CGSize(width: mode.pixelWidth, height: mode.pixelHeight)),
-           let image = await ScreenCapture.directSnapshot(displayID: region.displayID, pixels: region.pixels) {
+           let image = await directSnapshot(region.displayID, region.pixels) {
             let scale = CGFloat(mode.pixelWidth) / CGDisplayBounds(region.displayID).width
             try deliverScreenshot(image, scale: scale, actions: actions, foreground: foreground)
             return
         }
-        let content = try await ScreenCapture.shareable()
+        let content = try await shareableContent()
         switch command {
         case .fullscreen, .timer:
             let frames = try await freezeScreens(content, hideIcons: hideIcons, cursor: cursor)
@@ -474,7 +494,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
             if command == .display {
                 let image: CGImage
-                if !hideIcons, !cursor, let direct = await ScreenCapture.directSnapshot(displayID: display.displayID) {
+                if !hideIcons, !cursor, let direct = await directSnapshot(display.displayID, nil) {
                     image = direct
                 } else {
                     image = try await screenshot(filter, cursor: cursor)

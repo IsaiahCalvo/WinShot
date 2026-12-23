@@ -532,8 +532,11 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         let alpha = panel.alphaValue
         panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel, weak sled] t in
             guard let panel, let sled else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             sled.setFrameOrigin(CGPoint(x: WinShotMotion.mix(start, finish, WinShotMotion.easeInOutSine(t)),
                                         y: sled.frame.minY))
+            CATransaction.commit()
             let opacity = max(0.02, alpha * (1 - t))
             if panel.alphaValue != opacity { panel.alphaValue = opacity }
         } done: { [weak self, weak panel] in

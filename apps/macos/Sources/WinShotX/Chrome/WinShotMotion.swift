@@ -66,27 +66,126 @@ enum WinShotMotion {
                       height: max(0, edge(start.maxY, end.maxY) - y))
     }
 
+    /// Shared display clock per screen so concurrent animations stay phase-locked on one
+    /// CADisplayLink and recover smoothly if WindowServer stalls VSync delivery.
+    @MainActor
+    private final class DisplayClock: NSObject {
+        private static var clocks: [CGDirectDisplayID: DisplayClock] = [:]
+        private static let fallbackID: CGDirectDisplayID = 0
+
+        private let displayID: CGDirectDisplayID
+        private var link: CADisplayLink?
+        private var watchdog: DispatchSourceTimer?
+        private var nextToken: UInt64 = 0
+        private var tickSubscribers: [UInt64: (Double) -> Void] = [:]
+        private var startedAt: Double = 0
+        private var lastDisplayLinkTick: Double?
+        private var lastTick: Double?
+        private var interval: Double = 1.0 / 60.0
+
+        private init(displayID: CGDirectDisplayID) {
+            self.displayID = displayID
+            super.init()
+        }
+
+        static func clock(for screen: NSScreen?) -> DisplayClock {
+            let resolved = screen ?? NSScreen.main
+            let id = (resolved?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+                ?? fallbackID
+            if let existing = clocks[id] { return existing }
+            let created = DisplayClock(displayID: id)
+            clocks[id] = created
+            return created
+        }
+
+        func subscribe(screen: NSScreen?, onFrame: @escaping (Double) -> Void) -> UInt64 {
+            nextToken &+= 1
+            let token = nextToken
+            let wasEmpty = tickSubscribers.isEmpty
+            tickSubscribers[token] = onFrame
+            if wasEmpty { start(screen: screen ?? NSScreen.main) }
+            return token
+        }
+
+        func unsubscribe(token: UInt64) {
+            tickSubscribers.removeValue(forKey: token)
+            if tickSubscribers.isEmpty { stop() }
+        }
+
+        private func start(screen: NSScreen?) {
+            stop()
+            let fps = Double(min(120, max(60, screen?.maximumFramesPerSecond ?? 60)))
+            interval = 1.0 / fps
+            startedAt = CACurrentMediaTime()
+            lastDisplayLinkTick = nil
+            lastTick = nil
+            if let screen {
+                let displayLink = screen.displayLink(target: self, selector: #selector(displayLinkFrame(_:)))
+                displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+                displayLink.add(to: .main, forMode: .common)
+                link = displayLink
+            }
+            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+            timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(1))
+            timer.setEventHandler { [weak self] in
+                MainActor.assumeIsolated { self?.watchdogTick() }
+            }
+            timer.resume()
+            watchdog = timer
+        }
+
+        private func stop() {
+            link?.invalidate()
+            link = nil
+            watchdog?.cancel()
+            watchdog = nil
+            lastDisplayLinkTick = nil
+            lastTick = nil
+        }
+
+        @objc private func displayLinkFrame(_ link: CADisplayLink) {
+            let now = CACurrentMediaTime()
+            lastDisplayLinkTick = now
+            if let lastTick, now - lastTick < interval * 0.5 { return }
+            lastTick = now
+            dispatch(now)
+        }
+
+        private func watchdogTick() {
+            let now = CACurrentMediaTime()
+            if link != nil {
+                let reference = lastDisplayLinkTick ?? startedAt
+                guard now - reference >= interval * 2.0 else { return }
+            }
+            if let lastTick, now - lastTick < interval * 0.75 { return }
+            lastTick = now
+            dispatch(now)
+        }
+
+        private func dispatch(_ time: Double) {
+            let current = Array(tickSubscribers.values)
+            for callback in current { callback(time) }
+        }
+    }
+
     /// A replaceable animation. Releasing its owner or cancelling it drops the frame source.
     @MainActor
     final class Tween {
-        private final class DisplayTarget: NSObject {
-            weak var tween: Tween?
-            @MainActor @objc func frame(_ link: CADisplayLink) {
-                tween?.advance(CACurrentMediaTime())
-            }
-        }
-
-        private var link: CADisplayLink?
-        private var timer: Timer?
+        private var clockSource: DisplayClock?
+        private var subscriptionToken: UInt64?
         private var callback: ((Double) -> Void)?
         private var generation = 0
         private(set) var isRunning = false
         static var activeCount: Int { active.allObjects.filter(\.isRunning).count }
+        private(set) static var lastCompletedDuration: TimeInterval = 0
         private static let active = NSHashTable<Tween>.weakObjects()
 
         deinit {
-            link?.invalidate()
-            timer?.invalidate()
+            if let clockSource, let token = subscriptionToken {
+                Task { @MainActor in
+                    clockSource.unsubscribe(token: token)
+                }
+            }
         }
 
         func cancel() {
@@ -95,10 +194,11 @@ enum WinShotMotion {
         }
 
         private func stop() {
-            link?.invalidate()
-            link = nil
-            timer?.invalidate()
-            timer = nil
+            if let token = subscriptionToken {
+                clockSource?.unsubscribe(token: token)
+                subscriptionToken = nil
+            }
+            clockSource = nil
             callback = nil
             isRunning = false
         }
@@ -115,17 +215,20 @@ enum WinShotMotion {
                 if generation == run { done?() }
                 return
             }
+            var first: Double?
             var last: Double?
             var clock = 0.0
             let duration = Double(milliseconds) / 1000
             let wait = Double(delay) / 1000
             callback = { [weak self] time in
                 guard let self else { return }
+                if first == nil { first = time }
                 clock += min(longestStep, time - (last ?? time))
                 last = time
                 let elapsed = clock - wait
                 guard elapsed >= 0 else { return }
                 if elapsed >= duration {
+                    Self.lastCompletedDuration = time - (first ?? time)
                     stop()
                     frame(1)
                     if generation == run { done?() }
@@ -135,19 +238,10 @@ enum WinShotMotion {
             }
             isRunning = true
             Self.active.add(self)
-            if let screen = screen ?? NSScreen.main {
-                let target = DisplayTarget()
-                target.tween = self
-                let displayLink = screen.displayLink(target: target, selector: #selector(DisplayTarget.frame(_:)))
-                displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-                displayLink.add(to: .main, forMode: .common)
-                link = displayLink
-            } else {
-                let fallback = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.advance(CACurrentMediaTime()) }
-                }
-                RunLoop.main.add(fallback, forMode: .common)
-                timer = fallback
+            let source = DisplayClock.clock(for: screen)
+            clockSource = source
+            subscriptionToken = source.subscribe(screen: screen) { [weak self] time in
+                self?.advance(time)
             }
         }
     }

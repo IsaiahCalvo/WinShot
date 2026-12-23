@@ -132,6 +132,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var clicks: [(center: CGPoint, start: CMTime)] = []
     private var latestOverlaySource: CVPixelBuffer?
     private var drewOverlay = false
+    private var overlayTimer: DispatchSourceTimer?
     private var keyMonitor: Any?
     private var localKeyMonitor: Any?
     private var cursorTask: Task<Void, Never>?
@@ -298,6 +299,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     }
 
     var outputSize: CGSize { renderBounds.size }
+    @MainActor var currentShowsCursor: Bool { streamConfiguration?.showsCursor ?? options.cursor }
 
     @MainActor
     func watchShortcuts() throws {
@@ -315,7 +317,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     }
 
     @MainActor
-    private func handleKey(_ event: NSEvent) {
+    func handleKey(_ event: NSEvent) {
         let flags = event.modifierFlags
         if options.cursor, options.hideCursorOnTyping == true,
            flags.intersection([.command, .control, .function]).isEmpty,
@@ -377,6 +379,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             self.shortcutImage = CIImage(cgImage: image)
             self.shortcutStart = CMClockGetTime(CMClockGetHostTimeClock())
             self.animateShortcut = animate
+            self.ensureOverlayTimer()
         }
     }
 
@@ -385,7 +388,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         guard let area = clickArea, !area.isEmpty else { return }
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            self?.noteClick(NSEvent.mouseLocation, in: area)
+            let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+            self?.noteClick(point, in: area)
             return event
         }) { clickMonitors.append(monitor) }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] event in
@@ -398,7 +402,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     }
 
     @MainActor
-    private func noteClick(_ point: CGPoint, in area: CGRect) {
+    func noteClick(_ point: CGPoint, in area: CGRect) {
         guard area.contains(point) else { return }
         if !queue.sync(execute: { paused }) { onClick?(point) }
         let center = CGPoint(x: (point.x - area.minX) * renderBounds.width / area.width,
@@ -408,6 +412,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             guard !self.paused else { return }
             self.clicks.removeAll { (now - $0.start).seconds >= RecordingOverlayMotion.ringLife }
             if self.clicks.count < 24 { self.clicks.append((center, now)) }
+            self.ensureOverlayTimer()
         }
     }
 
@@ -494,6 +499,9 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                                               scale: renderBounds.width / (clickArea?.width ?? renderBounds.width))
         }
         drewOverlay = keyOpacity > 0 || !rings.isEmpty
+        if !drewOverlay && clicks.isEmpty && shortcutImage == nil {
+            stopOverlayTimer()
+        }
         let needsRender = cameraImage != nil || drewOverlay
             || CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         if needsRender {
@@ -604,7 +612,35 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         return blend.outputImage ?? preview.composited(over: frame)
     }
 
+    private func ensureOverlayTimer() {
+        guard overlayTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(33), repeating: .milliseconds(33))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            guard self.canWrite, let source = self.latestOverlaySource else {
+                if !self.canWrite { self.stopOverlayTimer() }
+                return
+            }
+            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            if let last = self.lastVideo, (now - last).seconds < 0.028 { return }
+            if !self.clicks.isEmpty || self.shortcutImage != nil || self.drewOverlay {
+                self.appendVideo(source, at: now)
+            } else {
+                self.stopOverlayTimer()
+            }
+        }
+        timer.resume()
+        overlayTimer = timer
+    }
+
+    private func stopOverlayTimer() {
+        overlayTimer?.cancel()
+        overlayTimer = nil
+    }
+
     private func releaseFrameResources() {
+        stopOverlayTimer()
         cameraSession?.stopRunning()
         cameraSession = nil
         cameraImage = nil

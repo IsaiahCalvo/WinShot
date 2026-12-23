@@ -6,13 +6,13 @@ struct WindowCaptureAppearance {
     let wallpaper: Bool
     let padding: Int
 
-    func render(_ image: CGImage, scale: CGFloat, wallpaperURL: URL?) throws -> CGImage {
+    func render(_ image: CGImage, scale: CGFloat, wallpaperURL: URL?, wallpaperImage: CGImage? = nil) throws -> CGImage {
         let inset = Int((CGFloat(min(256, max(0, padding))) * scale).rounded())
         if inset == 0, !wallpaper { return image }
         let width = image.width + inset * 2, height = image.height + inset * 2
         guard let context = Images.context(width, height) else { throw WinShotError.message("The padded window is too large.") }
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        if wallpaper, let wallpaperURL, let backdrop = Self.load(wallpaperURL, pixels: max(width, height)) {
+        if wallpaper, let backdrop = wallpaperImage ?? wallpaperURL.flatMap({ Self.load($0, pixels: max(width, height)) }) {
             context.draw(backdrop, in: Self.cover(backdrop, in: bounds))
         }
         context.saveGState()
