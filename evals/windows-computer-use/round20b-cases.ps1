@@ -246,14 +246,21 @@ Case 'recording-size-area-and-collision' {
             $existing=Join-Path $exports 'r20b-collision.mp4'
             $unrelatedName='r20b-collision.mp4.{00000000-0000-0000-0000-000000000001}.partial.mp4'
             $unrelated=Join-Path $exports $unrelatedName
-            [IO.File]::WriteAllText($existing,'existing-recording-sentinel')
+            # Collide with a decoded H.264 take. Verify its contents again after
+            # publishing the next take, independently of the new file's name.
+            [IO.File]::Copy($t1.final,$existing)
+            $originalHash=(Get-FileHash -LiteralPath $existing).Hash
             [IO.File]::WriteAllText($unrelated,'unrelated-partial-sentinel')
             $t4=Start-Take 'r20b-collision.mp4' -Region $oversize
             $t4.settings=$s2
             Start-Sleep -Milliseconds 500
             $renamed=Join-Path $exports 'r20b-collision (2).mp4'
             Stop-Take $t4 -Destination $renamed -KeepPartials @($unrelatedName)
-            Check ([IO.File]::ReadAllText($existing) -eq 'existing-recording-sentinel') 'Collision overwrote existing recording.'
+            $t4.preservedHash=(Get-FileHash -LiteralPath $existing).Hash
+            Check ($t4.preservedHash -eq $originalHash) 'Collision overwrote existing recording.'
+            $preserved=@{final=$existing}
+            Inspect-Take $preserved size @('640','360','30')
+            $t4.preserved=$preserved
             Check ([IO.File]::ReadAllText($unrelated) -eq 'unrelated-partial-sentinel') 'Unrelated partial file was modified or deleted.'
             Inspect-Take $t4 size @('1280','720','30')
 
@@ -268,7 +275,26 @@ Case 'recording-size-area-and-collision' {
             Stop-Take $t5
             Inspect-Take $t5 size @('1440','810','30')
 
-            @{native30=$t1;scaled60=$t2;restored=$t3;collision720p=$t4;oversizeOrig=$t5;offScreenRecovered=$true;disabledCleared=$true}
+            # The 1200-pixel panel can exceed the 1080p height limit. At 4K
+            # the same source must be left at its native size, never upscaled.
+            $tall=[Drawing.Rectangle]::new(80,40,1600,1100)
+            if (!$fixture.Bounds.Contains($tall)) { Block 'Requires 1680 x 1140 to exercise the 1080p limit.' }
+            $extra=foreach ($cap in 2,1) {
+                $settings=Set-TakeOptions "limit-$cap" @{RecordingRate=2;RecordingMaxResolution=$cap} {
+                    param($win)
+                    Click-Setting $win 840 177
+                    Click-Setting $win 790 90
+                    Click-Setting $win (538+99*$cap) 390
+                }
+                $take=Start-Take "limit-$cap.mp4" -Region $tall
+                $take.settings=$settings
+                Start-Sleep -Milliseconds 800
+                Stop-Take $take
+                if ($cap -eq 2) { Inspect-Take $take size @('1570','1080','24') }
+                else { Inspect-Take $take size @('1600','1100','24') }
+                $take
+            }
+            @{native30=$t1;scaled60=$t2;restored=$t3;collision720p=$t4;oversizeOrig=$t5;limits24=$extra;offScreenRecovered=$true;disabledCleared=$true}
         } finally { $panel.Dispose() }
     }
 } 'isolated-app'
@@ -323,6 +349,21 @@ Case 'recording-overlays-and-cursor' {
             Stop-Take $t2
             Inspect-Take $t2 overlay @('typing',"$cx","$cy")
 
+            $positions=foreach ($position in 1..4) {
+                $settings=Set-TakeOptions "anchor-$position" @{KeystrokePosition=$position} {
+                    param($win)
+                    Click-Setting $win 790 90
+                    Click-Setting $win (392+90*$position) 627
+                }
+                $take=Start-Take "anchor-$position.mp4"
+                $take.settings=$settings
+                Focus-Surface $fixture.Handle
+                [WindowsInput]::Press(113)
+                Start-Sleep -Milliseconds 650
+                Stop-Take $take
+                Inspect-Take $take overlay @('anchor',"$cx","$cy","$position")
+                $take
+            }
             $s3=Set-TakeOptions 'overlay-off' @{RecordClicks=0;RecordKeystrokes=0;RecordingCursor=0} {
                 param($win)
                 Click-Setting $win 864 548
@@ -340,7 +381,7 @@ Case 'recording-overlays-and-cursor' {
             Stop-Take $t3
             Inspect-Take $t3 overlay @('off',"$cx","$cy")
 
-            @{cmd=$t1;typing=$t2;off=$t3}
+            @{cmd=$t1;typing=$t2;otherPositions=$positions;off=$t3}
         } finally { $panel.Dispose() }
     }
 } 'isolated-app'

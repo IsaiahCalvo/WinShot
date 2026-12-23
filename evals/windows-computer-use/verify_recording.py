@@ -124,6 +124,23 @@ def verify(path, mode, *options):
         has_ring = ring_counts >= 40
         has_tl = top_left >= 1500
         has_br = bottom_right >= 1500
+        if variant != "off":
+            position = {"cmd": 0, "typing": 5}.get(variant)
+            if position is None:
+                require(variant == "anchor", f"Unknown overlay variant {variant}")
+                position = int(options[3])
+            # Find the entire badge, including misplaced pixels outside its expected
+            # anchor. Check for contrasting glyphs as well as the dark background.
+            visible = dark.sum(axis=(1, 2)) > 4000
+            require(visible.sum() >= 5, f"Missing key badge at {position}")
+            y, x = np.where(dark[visible].any(axis=0))
+            box = [int(x.min()), int(y.min()), int(x.max()) + 1, int(y.max()) + 1]
+            left, top = (6, 220, 434)[position % 3], (6, 324)[position // 3]
+            expected = [left, top, left + 200, top + 30]
+            require(max(abs(a-b) for a, b in zip(box, expected)) <= 2, f"Badge {box} expected {expected}")
+            label = frames[visible, top:top+30, left:left+200]
+            require(np.all((label > 165).all(axis=3).sum(axis=(1, 2)) > 6), "Empty key badge")
+            result.update(badgeBounds=box, badgeFrames=int(visible.sum()))
         result.update(
             cursorFrames=int(has_cursor.sum()),
             ringFrames=int(has_ring.sum()),
@@ -155,8 +172,6 @@ def verify(path, mode, *options):
             require(int(has_cursor.sum()) == 0 and int(has_ring.sum()) == 0 and
                     int(has_tl.sum()) == 0 and int(has_br.sum()) == 0,
                     f"Overlay appeared when all overlays disabled {result}")
-        else:
-            raise ValueError(f"Unknown overlay variant {variant}")
     return result
 
 

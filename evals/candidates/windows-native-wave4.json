@@ -8770,7 +8770,7 @@
     "REC-016": {
       "status": "pass",
       "eval_type": "visual-golden",
-      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-countdown-pause-and-stop"
+      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-countdown-pause-and-stop; evals/candidates/windows-native-wave4.json#/round20b_measurements/linked/checks/REC-016; evals/candidates/windows-native-wave4.json#/round20b_measurements/linked/checks/CFG-083"
     },
     "REC-018": {
       "status": "pass",
@@ -8780,12 +8780,12 @@
     "REC-019": {
       "status": "pass",
       "eval_type": "live-os-harness",
-      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-size-area-and-collision"
+      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-size-area-and-collision; evals/candidates/windows-native-wave4.json#/round20b_measurements/linked/checks/CFG-038"
     },
     "REC-023": {
       "status": "pass",
       "eval_type": "live-os-harness",
-      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-size-area-and-collision"
+      "evidence": "evals/windows-computer-use/round20-windows-e2e-results.json#/features/recording-size-area-and-collision; evals/candidates/windows-native-wave4.json#/round20b_measurements/linked/checks/REC-023"
     },
     "CFG-026": {
       "status": "pass",
