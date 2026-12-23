@@ -45,6 +45,45 @@ struct ScreenColor: Codable, Equatable {
 
     private func percent(_ component: Double) -> Int { Int((component * 100).rounded()) }
 
+    /// The mean colour of a pixel rectangle.
+    static func average(_ image: CGImage, in rect: CGRect) -> ScreenColor? {
+        var sum = (0, 0, 0)
+        let count = each(image, in: rect) { red, green, blue in
+            sum = (sum.0 + Int(red), sum.1 + Int(green), sum.2 + Int(blue))
+        }
+        guard count > 0 else { return nil }
+        return ScreenColor(red: UInt8((sum.0 + count / 2) / count), green: UInt8((sum.1 + count / 2) / count),
+                           blue: UInt8((sum.2 + count / 2) / count))
+    }
+
+    /// The darkest pixel in a small box: the colour of a line of type without landing on a stroke.
+    static func darkest(_ image: CGImage, x: Int, y: Int, box: Int) -> ScreenColor? {
+        var best: (Int, ScreenColor)?
+        _ = each(image, in: CGRect(x: x - box / 2, y: y - box / 2, width: box + 1, height: box + 1)) { red, green, blue in
+            let light = 299 * Int(red) + 587 * Int(green) + 114 * Int(blue)
+            if light < best?.0 ?? .max { best = (light, ScreenColor(red: red, green: green, blue: blue)) }
+        }
+        return best?.1
+    }
+
+    /// Visits the pixels of a rectangle, clipped to the image, and returns how many there were.
+    private static func each(_ image: CGImage, in rect: CGRect, _ visit: (UInt8, UInt8, UInt8) -> Void) -> Int {
+        let box = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !box.isEmpty, let crop = image.cropping(to: box),
+              let context = CGContext(data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        for y in 0..<crop.height {
+            for x in 0..<crop.width {
+                let at = y * context.bytesPerRow + x * 4
+                visit(data[at], data[at + 1], data[at + 2])
+            }
+        }
+        return crop.width * crop.height
+    }
+
     static func sample(_ image: CGImage, x: Int, y: Int) -> ScreenColor? {
         guard x >= 0, y >= 0, x < image.width, y < image.height,
               let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
@@ -58,7 +97,8 @@ struct ScreenColor: Codable, Equatable {
 @MainActor
 final class ColorPickerPanel: NSWindowController {
     init(color: ScreenColor, recent: [ScreenColor], copy: @escaping (String) -> Void,
-         settings: @escaping () -> Void = {}, pick: @escaping () -> Void) {
+         settings: @escaping () -> Void = {}, copied: String? = nil, screen: NSScreen? = nil,
+         pick: @escaping () -> Void) {
         let frame = CGRect(x: 0, y: 0, width: 440, height: 292)
         let panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable, .utilityWindow],
                             backing: .buffered, defer: false)
@@ -77,7 +117,7 @@ final class ColorPickerPanel: NSWindowController {
         }
 
         let again = ChromeButton("New", glyph: "Plus", width: 61, height: 28) { [weak panel] in
-            panel?.close()
+            panel?.orderOut(nil)
             pick()
         }
         again.face = ShippedChrome.raised
@@ -158,7 +198,12 @@ final class ColorPickerPanel: NSWindowController {
         escape.isBordered = false
         root.addSubview(escape)
         panel.contentView = root
+        if let copied { status.stringValue = "Copied \(copied)" }
         panel.center()
+        if let area = screen?.visibleFrame {
+            panel.setFrameOrigin(CGPoint(x: (area.midX - panel.frame.width / 2).rounded(),
+                                         y: (area.midY - panel.frame.height / 2).rounded()))
+        }
     }
 
     required init?(coder: NSCoder) { nil }

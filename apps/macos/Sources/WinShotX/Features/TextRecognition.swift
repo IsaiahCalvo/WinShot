@@ -8,11 +8,37 @@ struct RecognizedLine {
     let confidence: Float
 }
 
+struct NothingRecognized: LocalizedError {
+    var errorDescription: String? { "No text or QR code was found." }
+}
+
 struct TextResult {
     let text: String
     let codes: [String]
     let links: [String]
     let linksEnabled: Bool
+    var lines: [String] = []
+
+    /// What goes on the clipboard: the text, then any decoded codes underneath.
+    func clipboardText(joined: Bool) -> String {
+        let body = lines.joined(separator: joined ? " " : "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return [body, codes.joined(separator: "\n")].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    var copiedTitle: String {
+        if !lines.isEmpty && !codes.isEmpty { return codes.count == 1 ? "Text + QR code copied" : "Text + codes copied" }
+        if !codes.isEmpty { return codes.count == 1 ? "QR code copied" : "Codes copied" }
+        return "Text copied to clipboard"
+    }
+
+    /// Offered only when everything copied is one web address.
+    static func openableLink(_ text: String) -> URL? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host != nil else { return nil }
+        return url
+    }
 
     @MainActor func copyView() -> NSTextView {
         let view = NSTextView(frame: CGRect(x: 0, y: 0, width: 460, height: 220))
@@ -258,7 +284,7 @@ enum TextRecognition {
             codes.append(decoded)
         }
         return TextResult(text: string, codes: codes, links: detectLinks ? linkSpans(in: string).map(\.url) : [],
-                          linksEnabled: detectLinks)
+                          linksEnabled: detectLinks, lines: chosen.map(\.text))
     }
 
     private static let linkPattern = try! NSRegularExpression(pattern: #"(?i)\b(?:https?://|www\.)[^\s<>()]+"#)

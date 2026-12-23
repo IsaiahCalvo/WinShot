@@ -15,10 +15,10 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
 
         let pins = Pins()
         defer { pins.closeAll() }
-        let known = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let known = Set(NSApp.windows)
         pins.add(source, border: true, edit: {}, copy: {}, save: {})
         let pin = try XCTUnwrap(NSApp.windows.first {
-            $0.title == "Pinned Capture" && !known.contains(ObjectIdentifier($0))
+            $0.title == "Pinned Capture" && !known.contains($0)
         } as? RecordingPanel)
         try checkSurface(pin, radius: 7)
         pin.resizeSurface(to: CGSize(width: 220, height: 137))
@@ -29,8 +29,8 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
         let hud = RecordingPanel.controlBar(timer: NSTextField(labelWithString: "00:24"),
                                             pause: {}, restart: {}, stop: {}, discard: {})
         try checkSurface(hud, radius: 20)
-        let countdown = RecordingPanel.countdown(label: NSTextField(labelWithString: "3"))
-        try checkSurface(countdown, radius: 16)
+        let countdown = CountdownRing(seconds: 3).panel
+        try checkSurface(countdown, radius: 75)
         let choice = RecordingChoice(pixels: CGSize(width: 640, height: 400), defaults: .standard, preferGIF: false)
         XCTAssertFalse(choice.panel.isOpaque)
         XCTAssertEqual(choice.panel.backgroundColor, .clear)
@@ -119,10 +119,10 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
 
         let pins = Pins()
         defer { pins.closeAll() }
-        let known = Set(app.windows.map(ObjectIdentifier.init))
+        let known = Set(app.windows)
         pins.add(source, border: true, edit: {}, copy: {}, save: {})
         let pin = try XCTUnwrap(app.windows.first {
-            $0.title == "Pinned Capture" && !known.contains(ObjectIdentifier($0))
+            $0.title == "Pinned Capture" && !known.contains($0)
         } as? RecordingPanel)
         try await checkWindow(pin, name: "pin", radius: 7, brightThumbnail: true, folder: folder)
         pin.resizeSurface(to: CGSize(width: 384, height: 240))
@@ -131,11 +131,11 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
 
         let hud = RecordingPanel.controlBar(timer: NSTextField(labelWithString: "00:24"),
                                             pause: {}, restart: {}, stop: {}, discard: {})
-        let countdown = RecordingPanel.countdown(label: NSTextField(labelWithString: "3"))
+        let countdown = CountdownRing(seconds: 3).panel
         let scrolling = ScrollingCapture.makeHUD(status: NSTextField(labelWithString: "Scroll slowly within the selected area."),
             buttons: ["Auto-scroll", "Done", "Cancel"].map { NSButton(title: $0, target: nil, action: nil) })
         XCTAssertTrue(scrolling.styleMask.contains(.titled))
-        for (panel, name, radius) in [(hud, "recording", CGFloat(20)), (countdown, "countdown", 16), (scrolling, "scrolling", 0)] {
+        for (panel, name, radius) in [(hud, "recording", CGFloat(20)), (countdown as NSPanel, "countdown", 75), (scrolling, "scrolling", 0)] {
             defer { panel.close() }
             panel.center()
             panel.hidesOnDeactivate = false
@@ -152,7 +152,7 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
         let content = try XCTUnwrap(panel.contentView)
         XCTAssertTrue(content.wantsLayer)
         XCTAssertEqual(content.layer?.cornerRadius, radius)
-        XCTAssertEqual(content.layer?.cornerCurve, .continuous)
+        XCTAssertEqual(content.layer?.cornerCurve, radius == 75 ? .circular : .continuous)
         XCTAssertEqual(content.layer?.masksToBounds, true)
     }
 

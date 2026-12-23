@@ -7,6 +7,7 @@ enum VisualProof {
         let previous = NSApp.appearance
         defer { NSApp.appearance = previous }
         try write(to: folder, appearance: .darkAqua)
+        try writeFeatures(to: folder)
         let light = folder.appendingPathComponent("Light", isDirectory: true)
         try FileManager.default.createDirectory(at: light, withIntermediateDirectories: true)
         let card = QuickAccess()
@@ -73,11 +74,11 @@ enum VisualProof {
         let hud = WinShotApp.makeRecordingHUD(timer: NSTextField(labelWithString: "00:24"), togglePause: {},
                                               stop: {}, restart: {}, discard: {})
         let scrollHUD = ScrollingCapture.makeHUD(status: NSTextField(labelWithString: "Scroll to capture more"),
-            buttons: [ChromeButton("Start Auto-scroll", width: 128, height: 26) {},
+            buttons: [ChromeButton("Start capture", width: 128, height: 26) {},
                       ChromeButton("Cancel", width: 62, height: 26) {},
                       ChromeButton("Done", width: 62, height: 26) {}])
         let demo = scratch.appendingPathComponent("Preview.mp4")
-        let gif = MediaEditor(url: demo, gif: true, proofImage: source, settingsStore: historyStore, report: { _ in })
+        let gif = MediaEditor(url: demo, gif: true, proofImage: try fixture(width: 1280, height: 720), settingsStore: historyStore, report: { _ in })
         let video = MediaEditor(url: demo, gif: false, proofImage: source, settingsStore: historyStore, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
                        ("Settings", settings.window), ("RecordingHUD", choice.panel), ("RecordingActive", hud), ("History", history.window),
@@ -235,6 +236,215 @@ enum VisualProof {
             }
         }
         withExtendedLifetime([editor, quick, color, settings, history, gif, video, choice] as [AnyObject]) {}
+    }
+
+    /// Capture, Measure, recording, scrolling and media surfaces over synthetic pages.
+    private static func writeFeatures(to folder: URL) throws {
+        func save(_ data: Data, _ name: String) throws {
+            try data.write(to: folder.appendingPathComponent("\(name).png"), options: .atomic)
+        }
+        func host(_ view: NSView) -> NSWindow {
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            return window
+        }
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint, in view: NSView) throws -> NSEvent {
+            guard let event = NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                                                 timestamp: 0, windowNumber: view.window?.windowNumber ?? 0,
+                                                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else {
+                throw WinShotError.message("Could not build a pointer event.")
+            }
+            return event
+        }
+        guard let screen = NSScreen.main else { return }
+        let id = CGMainDisplayID()
+
+        // Measure: a live reading inside a card, plus guides with their gaps.
+        let page = try fixture(width: 1240, height: 652)
+        let measurement = MeasurementOverlay(tolerance: 6, magnifier: false) { _ in }
+        for (vertical, at) in [(true, 588), (true, 644), (false, 234), (false, 456)] {
+            _ = measurement.session.addGuide(.init(display: id, vertical: vertical, at: at))
+        }
+        let ruler = MeasurementView(frame: CGRect(x: 0, y: 0, width: 620, height: 326),
+                                    display: FrozenDisplay(screen: screen, id: id, image: page), overlay: measurement)
+        let rulerHost = host(ruler)
+        ruler.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: 214, y: 212), in: ruler))
+        try save(bitmap(ruler), "Measure")
+        rulerHost.close()
+
+        // Recording setup: the region with its handles and the setup bar under it.
+        let stage = CGRect(x: 0, y: 0, width: 960, height: 620)
+        let desk = try Images.appKit(fixture(width: 1920, height: 1240))
+        let region = CGRect(x: 230, y: 250, width: 500, height: 280)
+        let backdrop = NSImageView(frame: stage)
+        backdrop.image = desk
+        backdrop.imageScaling = .scaleAxesIndependently
+        let setup = RecordingChoice(pixels: CGSize(width: 1000, height: 560), defaults: .standard, preferGIF: false)
+        var setupLayers: [(Data, CGRect)] = [(try bitmap(backdrop), stage),
+            (try bitmap(RecordingRegionView(screen: stage, region: region)), stage)]
+        if let bar = setup.panel.contentView {
+            let size = bar.bounds.size
+            setupLayers.append((try bitmap(bar), CGRect(origin: RecordingPlacement.origin(near: region, size: size, in: stage),
+                                                        size: size)))
+        }
+        setup.close()
+        try save(compose(stage.size, setupLayers), "RecordingSetup")
+
+        // Scrolling: the real controls and growing preview around a dimmed region.
+        let tall = try longPage(width: 620, height: 1400)
+        let view = CGRect(x: 0, y: 0, width: 620, height: 326)
+        let area = screen.visibleFrame
+        let target = CGRect(x: area.midX - 310, y: area.midY - 130, width: 620, height: 326)
+        let scrolling = ScrollingCapture(source: ScrollSource(image: { tall }, isVisible: { true },
+                                                              pointerInside: { true }, canAutoScroll: { false },
+                                                              post: { _, _ in }),
+                                         rect: view, region: target, direction: .down)
+        let windows = scrolling.makeChrome()
+        func strip(_ offset: Int) throws -> CGImage {
+            guard let image = tall.cropping(to: CGRect(x: 0, y: offset, width: 620, height: 326)) else {
+                throw WinShotError.message("Could not crop the scrolling fixture.")
+            }
+            return image
+        }
+        scrolling.preview.begin(try strip(0), horizontal: false)
+        for offset in stride(from: 179, through: 1074, by: 179) { scrolling.preview.add(try strip(offset), displacement: 179) }
+        scrolling.start()
+        if let controls = scrolling.panel, let side = scrolling.previewPanel, let bar = controls.contentView,
+           let card = side.contentView {
+            let union = target.union(controls.frame).union(side.frame).insetBy(dx: -40, dy: -40)
+            func local(_ rect: CGRect) -> CGRect { rect.offsetBy(dx: -union.minX, dy: -union.minY) }
+            let under = NSImageView(frame: CGRect(origin: .zero, size: union.size))
+            under.image = desk
+            under.imageScaling = .scaleAxesIndependently
+            let shot = NSImageView(frame: view)
+            shot.image = Images.appKit(try strip(1074))
+            let shade = DimProof(frame: under.frame, gap: local(target))
+            try save(compose(union.size, [(try bitmap(under), under.frame), (try bitmap(shade), under.frame),
+                                          (try bitmap(shot), local(target)), (try bitmap(bar), local(controls.frame)),
+                                          (try bitmap(card), local(side.frame))]), "ScrollingCapture")
+        }
+        scrolling.cancel()
+        windows.forEach { $0.orderOut(nil) }
+        scrolling.previewPanel?.orderOut(nil)
+
+        // Video trimmer part way through an export.
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let video = MediaEditor(url: scratch.appendingPathComponent("Preview.mp4"), gif: false,
+                                proofImage: try fixture(width: 1280, height: 720),
+                                settingsStore: LocalStore(directory: scratch), report: { _ in })
+        video.progress.isHidden = false
+        video.progress.doubleValue = 0.62
+        if let content = video.window?.contentView {
+            let root = content.superview ?? content
+            root.layoutSubtreeIfNeeded()
+            try save(bitmap(root), "VideoTrimmerExporting")
+        }
+
+        // Editor: the eight selection handles, then a pending crop with its bar.
+        let window = AnnotationEditor.makeWindow()
+        let editor = AnnotationEditor(project: Project(source: try fixture(), marks: [
+            Mark(fields: ["type": "rectangle", "rect": [150, 90, 280, 150], "color": "#E34B62", "thickness": 4])
+        ]), window: window, pin: { _ in }, report: { _ in })
+        if let content = window.contentView, let canvas = window.scroller.documentView as? EditorCanvas {
+            let root = content.superview ?? content
+            root.layoutSubtreeIfNeeded()
+            func drag(_ from: CGPoint, _ to: CGPoint) throws {
+                let a = canvas.displayRect(CGRect(origin: from, size: .zero)).origin
+                let b = canvas.displayRect(CGRect(origin: to, size: .zero)).origin
+                canvas.mouseDown(with: try mouse(.leftMouseDown, a, in: canvas))
+                if from != to { canvas.mouseDragged(with: try mouse(.leftMouseDragged, b, in: canvas)) }
+                canvas.mouseUp(with: try mouse(.leftMouseUp, b, in: canvas))
+            }
+            canvas.currentTool = .select
+            try drag(CGPoint(x: 150, y: 165), CGPoint(x: 150, y: 165))
+            root.layoutSubtreeIfNeeded()
+            try save(bitmap(root), "EditorHandles")
+            canvas.currentTool = .crop
+            try drag(CGPoint(x: 90, y: 60), CGPoint(x: 520, y: 270))
+            root.layoutSubtreeIfNeeded()
+            try save(bitmap(root), "EditorCrop")
+        }
+        withExtendedLifetime(editor) {}
+
+        // Countdown ring and the padded window shot with its shadow.
+        let countdown = CountdownRing(seconds: 3)
+        if let ring = countdown.panel.contentView {
+            (ring as? CountdownRingView)?.fraction = 0.4
+            try save(bitmap(ring), "CountdownRing")
+        }
+        let wallpaper = scratch.appendingPathComponent("wallpaper.png")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        if let cg = Images.context(1200, 800),
+           let gradient = CGGradient(colorsSpace: nil, colors: [
+               CGColor(srgbRed: 0.16, green: 0.36, blue: 0.86, alpha: 1),
+               CGColor(srgbRed: 0.93, green: 0.55, blue: 0.62, alpha: 1)] as CFArray, locations: [0, 1]) {
+            cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 1200, y: 800), options: [])
+            if let image = cg.makeImage() {
+                try Images.png(image).write(to: wallpaper)
+                try save(Images.png(WindowCaptureAppearance(wallpaper: true, padding: 48)
+                    .render(fixture(), scale: 2, wallpaperURL: wallpaper)), "WindowBackdrop")
+            }
+        }
+    }
+
+    /// A page of numbered rows, so stitched progress is easy to read.
+    private static func longPage(width: Int, height: Int) throws -> CGImage {
+        guard let cg = Images.context(width, height) else { throw WinShotError.message("Could not create the fixture.") }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        cg.translateBy(x: 0, y: CGFloat(height))
+        cg.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+        NSColor(srgbRed: 0.95, green: 0.96, blue: 0.98, alpha: 1).setFill()
+        CGRect(x: 0, y: 0, width: width, height: height).fill()
+        let ink = NSColor(srgbRed: 0.11, green: 0.17, blue: 0.30, alpha: 1)
+        for row in 0..<(height / 70) {
+            let top = CGFloat(row * 70 + 10)
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: CGRect(x: 24, y: top, width: CGFloat(width - 48), height: 58),
+                         xRadius: 10, yRadius: 10).fill()
+            ("Synthetic row \(row + 1)" as NSString).draw(at: CGPoint(x: 44, y: top + 17), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: ink
+            ])
+        }
+        guard let image = cg.makeImage() else { throw WinShotError.message("Could not render the fixture.") }
+        return image
+    }
+
+    private final class DimProof: NSView {
+        private let gap: CGRect
+        init(frame: CGRect, gap: CGRect) {
+            self.gap = gap
+            super.init(frame: frame)
+        }
+        required init?(coder: NSCoder) { nil }
+        override func draw(_ dirtyRect: NSRect) {
+            let mask = NSBezierPath(rect: bounds)
+            mask.appendRect(gap)
+            mask.windingRule = .evenOdd
+            NSColor.black.withAlphaComponent(110 / 255).setFill()
+            mask.fill()
+            ShippedChrome.accent.setStroke()
+            let outline = NSBezierPath(rect: gap.insetBy(dx: -1, dy: -1))
+            outline.lineWidth = 2
+            outline.stroke()
+        }
+    }
+
+    /// Stacks rendered surfaces, bottom first, at 2x.
+    private static func compose(_ size: CGSize, _ layers: [(Data, CGRect)]) throws -> Data {
+        guard let context = Images.context(Int(size.width * 2), Int(size.height * 2)) else {
+            throw WinShotError.message("Could not allocate the proof image.")
+        }
+        context.scaleBy(x: 2, y: 2)
+        for (data, frame) in layers {
+            guard let image = NSBitmapImageRep(data: data)?.cgImage else { continue }
+            context.draw(image, in: frame)
+        }
+        guard let image = context.makeImage() else { throw WinShotError.message("Could not render the proof image.") }
+        return try Images.png(image)
     }
 
     private static func menuView(_ menu: NSMenu) -> NSView {

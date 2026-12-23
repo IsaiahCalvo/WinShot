@@ -19,14 +19,25 @@ enum Renderer {
     @inline(never) static func canvasBounds(_ project: Project) -> CGRect {
         let content = contentBounds(project)
         guard let backdrop = project.backdrop else { return content }
-        let padding = CGFloat(min(512, max(0, backdrop["padding"] as? Int ?? 0)))
-        let inset = padding + frameWidth(backdrop)
-        var rect = content.insetBy(dx: -inset, dy: -inset)
+        let padding = min(512, max(0, backdrop["padding"] as? Int ?? 0))
+        let balanced = (backdrop["margins"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue }
+        let margins = (balanced?.count == 4 ? balanced! : [padding, padding, padding, padding])
+            .map { CGFloat(min(2048, max(0, $0))) + frameWidth(backdrop) }
+        var rect = CGRect(x: content.minX - margins[0], y: content.minY - margins[1],
+                          width: content.width + margins[0] + margins[2],
+                          height: content.height + margins[1] + margins[3])
         if let ratio = backdrop["ratio"] as? Double, ratio.isFinite, ratio > 0.05, ratio < 20 {
+            // The anchor says where the shot sits, so the spare room goes to the other side.
+            let anchor = Array(backdrop["align"] as? String ?? "CC")
+            let vertical = anchor.first, horizontal = anchor.count > 1 ? anchor[1] : "C"
             if rect.width / rect.height < ratio {
-                rect = rect.insetBy(dx: -(rect.height * ratio - rect.width) / 2, dy: 0)
+                let extra = rect.height * ratio - rect.width
+                rect.origin.x -= extra * (horizontal == "L" ? 0 : horizontal == "R" ? 1 : 0.5)
+                rect.size.width += extra
             } else {
-                rect = rect.insetBy(dx: 0, dy: -(rect.width / ratio - rect.height) / 2)
+                let extra = rect.width / ratio - rect.height
+                rect.origin.y -= extra * (vertical == "T" ? 0 : vertical == "B" ? 1 : 0.5)
+                rect.size.height += extra
             }
         }
         return rect.integral
@@ -178,7 +189,11 @@ enum Renderer {
 
     static func exportImage(_ project: Project, to url: URL) throws {
         let image = try flattened(project)
-        let data = try url.pathExtension.lowercased() == "webp" ? RustCore.encodeWebP(image) : Images.png(image)
+        let data = switch url.pathExtension.lowercased() {
+        case "webp": try RustCore.encodeWebP(image)
+        case "jpg", "jpeg": try Images.jpeg(image)
+        default: try Images.png(image)
+        }
         try data.write(to: url, options: .atomic)
     }
 
@@ -344,6 +359,7 @@ enum Renderer {
                 path.close()
                 if let fill = mark.fields["fillColor"] as? String { color(fill).setFill(); path.fill() }
                 else if mark.fields["fill"] as? String == "Solid" { path.fill() }
+                else if mark.fields["fill"] as? String == "Quarter" { stroke.withAlphaComponent(0.25).setFill(); path.fill() }
             }
             path.stroke()
             if ["arrow", "curvedArrow"].contains(mark.kind), points.count >= 2, let tip = points.last {
@@ -357,11 +373,27 @@ enum Renderer {
         }
     }
 
-    private static func drawText(_ mark: Mark, in rect: CGRect, color foreground: NSColor) {
+    private static func textFont(_ mark: Mark) -> NSFont {
         let size = min(512, max(4, mark.number("fontSize", default: 24)))
         var font = (mark.fields["fontFamily"] as? String).flatMap { NSFont(name: $0, size: size) } ?? NSFont.systemFont(ofSize: size)
         if mark.fields["bold"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
         if mark.fields["italic"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        return font
+    }
+
+    /// Grows a text box downward so every typed line is drawn.
+    static func fitHeight(_ mark: inout Mark) {
+        guard var box = mark.rect, box.width > 12 else { return }
+        let needed = ceil((mark.text as NSString).boundingRect(
+            with: CGSize(width: box.width - 12, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: textFont(mark)]).height) + 10
+        guard needed > box.height else { return }
+        box.size.height = needed
+        mark.fields["rect"] = Mark.rectangle(box)
+    }
+
+    private static func drawText(_ mark: Mark, in rect: CGRect, color foreground: NSColor) {
+        let font = textFont(mark)
         let paragraph = NSMutableParagraphStyle()
         switch (mark.fields["align"] as? String)?.lowercased() {
         case "center": paragraph.alignment = .center

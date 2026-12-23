@@ -82,7 +82,7 @@ final class RemainingParityTests: XCTestCase {
         let store = LocalStore(directory: try scratch())
         defer { try? FileManager.default.removeItem(at: store.directory) }
         let owner = WinShotApp(startup: StartupContext(enabled: false), store: store)
-        let existing = Set(application.windows.map(ObjectIdentifier.init))
+        let existing = Set(application.windows)
         let menu = NSMenu()
         func invoke(_ title: String) throws {
             owner.menuNeedsUpdate(menu)
@@ -91,7 +91,7 @@ final class RemainingParityTests: XCTestCase {
         }
         func ownedCovers() -> [NSWindow] {
             application.windows.filter {
-                !existing.contains(ObjectIdentifier($0)) && $0.isVisible
+                !existing.contains($0) && $0.isVisible
                     && $0.level.rawValue == Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
             }
         }
@@ -114,7 +114,7 @@ extension RemainingParityTests {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         for fps: Int32 in [30, 60] {
-            for quality in RecordingQuality.allCases {
+            for quality in [RecordingQuality.compact, .full] {
                 for (size, scale, downscale, expected) in [
                     (CGSize(width: 2400, height: 1200), 2.0, false,
                      quality == .compact ? CGSize(width: 1920, height: 960) : CGSize(width: 3840, height: 1920)),

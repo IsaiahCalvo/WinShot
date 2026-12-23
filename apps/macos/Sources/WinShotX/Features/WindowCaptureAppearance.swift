@@ -15,7 +15,15 @@ struct WindowCaptureAppearance {
         if wallpaper, let wallpaperURL, let backdrop = Self.load(wallpaperURL, pixels: max(width, height)) {
             context.draw(backdrop, in: Self.cover(backdrop, in: bounds))
         }
+        context.saveGState()
+        if inset > 0 {
+            // A soft shadow cast downward, as far as the shipped backdrop spreads it.
+            let spread = min(40, max(6, CGFloat(padding) / 2)) * scale
+            context.setShadow(offset: CGSize(width: 0, height: -spread / 3), blur: spread,
+                              color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5))
+        }
         context.draw(image, in: CGRect(x: inset, y: inset, width: image.width, height: image.height))
+        context.restoreGState()
         guard let result = context.makeImage() else { throw WinShotError.message("Could not render the selected window.") }
         return result
     }

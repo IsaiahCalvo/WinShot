@@ -28,9 +28,11 @@ final class RecordingDimming {
     private var observer: NSObjectProtocol?
     private let dimMotion = WinShotMotion.Tween()
 
-    func show(outside area: CGRect) {
+    /// Dims everything but `area`, which `outline` frames from outside so it never enters the capture.
+    func show(outside area: CGRect, on screens: [NSScreen] = NSScreen.screens, shade: CGFloat = 0.42,
+              outline: NSColor? = nil) {
         close(immediate: true)
-        for screen in NSScreen.screens {
+        for screen in screens {
             let bounds = screen.frame
             let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
             panel.setFrame(bounds, display: false)
@@ -43,12 +45,23 @@ final class RecordingDimming {
             mask.addRect(view.bounds)
             let gap = area.intersection(bounds)
             if !gap.isEmpty { mask.addRect(gap.offsetBy(dx: -bounds.minX, dy: -bounds.minY)) }
-            let shade = CAShapeLayer()
-            shade.frame = view.bounds
-            shade.path = mask
-            shade.fillRule = .evenOdd
-            shade.fillColor = NSColor.black.withAlphaComponent(0.42).cgColor
-            view.layer?.addSublayer(shade)
+            let dim = CAShapeLayer()
+            dim.frame = view.bounds
+            dim.path = mask
+            dim.fillRule = .evenOdd
+            dim.fillColor = NSColor.black.withAlphaComponent(shade).cgColor
+            view.layer?.addSublayer(dim)
+            if let outline, !gap.isEmpty {
+                let border = CAShapeLayer()
+                border.name = "region-outline"
+                border.frame = view.bounds
+                border.path = CGPath(rect: area.offsetBy(dx: -bounds.minX, dy: -bounds.minY).insetBy(dx: -1, dy: -1),
+                                     transform: nil)
+                border.fillColor = nil
+                border.strokeColor = outline.cgColor
+                border.lineWidth = 2
+                view.layer?.addSublayer(border)
+            }
             panel.installSurface(view)
             panels.append(panel)
             panel.alphaValue = WinShotMotion.enabled ? 0 : 1
@@ -62,6 +75,8 @@ final class RecordingDimming {
             MainActor.assumeIsolated { self?.close(immediate: true) }
         }
     }
+
+    static let marker = ShippedChrome.color(0xFFFF453A)
 
     func close(immediate: Bool = false) {
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
@@ -115,6 +130,11 @@ enum RecordingOverlayMotion {
 
 class RecordingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    var onKey: ((NSEvent) -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        if onKey?(event) != true { super.keyDown(with: event) }
+    }
 
     required override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask,
                            backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
@@ -150,18 +170,18 @@ class RecordingPanel: NSPanel {
         invalidateShadow()
     }
 
-    static func countdown(label: NSTextField) -> RecordingPanel {
-        let size = CGSize(width: 130, height: 86)
-        let panel = floating(size: size, canActivate: false)
-        panel.ignoresMouseEvents = true
-        ShippedChrome.clipCorners(of: label, radius: 16)
-        label.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
-        label.frame = CGRect(origin: .zero, size: size)
-        label.alignment = .center
-        label.font = .monospacedDigitSystemFont(ofSize: 52, weight: .semibold)
-        label.textColor = .white
-        panel.installSurface(label)
-        return panel
+    /// Swaps the control bar's buttons for a row that says the file is being written.
+    static func showSaving(on panel: NSPanel) {
+        guard let root = panel.contentView else { return }
+        root.subviews.forEach { $0.removeFromSuperview() }
+        let spinner = NSProgressIndicator(frame: CGRect(x: 70, y: 12, width: 16, height: 16))
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.startAnimation(nil)
+        root.addSubview(spinner)
+        let label = ShippedChrome.label("Saving…", size: 13, weight: .medium)
+        label.frame = CGRect(x: 94, y: 11, width: 90, height: 18)
+        root.addSubview(label)
     }
 
     static func controlBar(timer: NSTextField, pause: @escaping () -> Void, restart: @escaping () -> Void,
@@ -235,12 +255,19 @@ final class RecordingChoice {
     let panel: RecordingPanel
     private var options: RecordingOptions
     private let pixelSize: CGSize
+    private let pointPixels: CGFloat
+    private let screen: CGRect?
+    private(set) var editor: RecordingRegionView?
+    private var editorPanel: RecordingPanel?
     private let gifFPS: Int32?
     private let dimensions = ShippedChrome.label("", size: 15, weight: .semibold)
     private let session = SelectorSession<(RecordingOptions, Bool)?>(cancelled: nil)
 
-    init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool, gifFPS: Int32? = nil) {
+    init(pixels: CGSize, defaults: RecordingOptions, preferGIF: Bool, gifFPS: Int32? = nil,
+         region: CGRect? = nil, screen: CGRect? = nil) {
         options = defaults
+        self.screen = screen
+        pointPixels = region.map { pixels.width / max(1, $0.width) } ?? 1
         self.gifFPS = gifFPS
         pixelSize = pixels
         let size = CGSize(width: 476, height: 185)
@@ -264,10 +291,7 @@ final class RecordingChoice {
         aspect.font = ShippedChrome.font(12)
         let menu = NSMenu()
         for (title, ratio) in Self.ratios {
-            menu.addItem(PropertyMenuItem(title: title) { [weak self] in
-                self?.options.ratio = ratio
-                self?.updateDimensions()
-            })
+            menu.addItem(PropertyMenuItem(title: title) { [weak self] in self?.select(ratio: ratio) })
         }
         aspect.menu = menu
         if let index = Self.ratios.firstIndex(where: { $0.1 == options.ratio }) { aspect.selectItem(at: index) }
@@ -329,12 +353,69 @@ final class RecordingChoice {
         root.addSubview(cancel)
         panel.installSurface(root)
         panel.initialFirstResponder = preferGIF ? gif : video
+        if let region, let screen { frame(region, on: screen, preferGIF: preferGIF) }
+    }
+
+    /// The draggable outline behind the options, so the region can be adjusted before recording.
+    private func frame(_ region: CGRect, on screen: CGRect, preferGIF: Bool) {
+        let view = RecordingRegionView(screen: screen, region: region)
+        let surface = RecordingPanel.floating(size: screen.size, canActivate: true)
+        surface.setFrame(screen, display: false)
+        surface.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        surface.hasShadow = false
+        surface.ignoresMouseEvents = false
+        surface.installSurface(view)
+        editor = view
+        editorPanel = surface
+        view.ratio = options.ratio
+        view.set(view.region)
+        view.changed = { [weak self] in
+            self?.updateDimensions()
+            self?.position(near: $0)
+        }
+        view.confirm = { [weak self] in self?.finish(gif: preferGIF) }
+        panel.onKey = { [weak view] in view?.handle($0) == true }
+        // Return and Escape also work while the region itself has the keyboard.
+        surface.onKey = { [weak self] event in
+            switch event.keyCode {
+            case 36, 76: self?.finish(gif: event.modifierFlags.contains(.option))
+            default: return false
+            }
+            return true
+        }
+        updateDimensions()
+    }
+
+    var region: CGRect? { editor?.region }
+    var dimensionsText: String { dimensions.stringValue }
+
+    func select(ratio: Double?) {
+        options.ratio = ratio
+        if let editor {
+            editor.ratio = ratio
+            editor.set(editor.region)
+        }
+        updateDimensions()
+    }
+
+    func close() {
+        session.cancel()
+        editorPanel?.dismissSurface()
+        editorPanel = nil
+    }
+
+    private func position(near region: CGRect) {
+        let visible = NSScreen.screens.first { $0.frame.intersects(region) }?.visibleFrame
+        guard let work = visible ?? screen else { return }
+        panel.setFrameOrigin(RecordingPlacement.origin(near: region, size: panel.frame.size, in: work))
     }
 
     private func updateDimensions() {
-        let rect = AspectPreset.crop(CGRect(origin: .zero, size: pixelSize), ratio: options.ratio)
-        let shrink = min(1, (options.quality ?? .full).maximumPixels / max(rect.width, rect.height))
-        dimensions.stringValue = "\(max(2, Int(rect.width * shrink) / 2 * 2)) × \(max(2, Int(rect.height * shrink) / 2 * 2)) px"
+        let source = editor.map { CGSize(width: $0.region.width * pointPixels, height: $0.region.height * pointPixels) }
+            ?? pixelSize
+        let rect = AspectPreset.crop(CGRect(origin: .zero, size: source), ratio: options.ratio)
+        let shrink = (options.quality ?? .full).shrink(rect.size)
+        dimensions.stringValue = "\(max(2, Int(rect.width * shrink + 0.001) / 2 * 2)) × \(max(2, Int(rect.height * shrink + 0.001) / 2 * 2)) px"
     }
 
     private func finish(gif: Bool) {
@@ -350,18 +431,15 @@ final class RecordingChoice {
     }
 
     func run(near region: CGRect?) async throws -> (RecordingOptions, Bool) {
-        if let region, let screen = NSScreen.screens.first(where: { $0.frame.intersects(region) }) {
-            let work = screen.visibleFrame
-            let size = panel.frame.size
-            let below = region.minY - size.height - 12
-            let above = region.maxY + 12
-            let y = below >= work.minY ? below : above + size.height <= work.maxY ? above : region.minY + 12
-            panel.setFrameOrigin(CGPoint(x: max(work.minX, min(work.maxX - size.width, region.midX - size.width / 2)),
-                                          y: max(work.minY, min(work.maxY - size.height, y))))
-        } else {
-            panel.center()
+        if let region = self.region ?? region { position(near: region) }
+        else { panel.center() }
+        defer {
+            editorPanel?.dismissSurface()
+            editorPanel = nil
         }
-        guard let result = await session.run(present: {
+        // Framing a shot takes longer than choosing from a selector.
+        guard let result = await session.run(timeout: .seconds(600), present: {
+            editorPanel?.orderFrontRegardless()
             panel.makeKeyAndOrderFront(nil)
             return [panel]
         }) else { throw CancellationError() }

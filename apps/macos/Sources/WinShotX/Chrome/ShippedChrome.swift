@@ -521,7 +521,33 @@ final class ChromeColorPicker: NSPopover {
         NSColor(hue: hue.doubleValue, saturation: saturation.doubleValue, brightness: brightness.doubleValue, alpha: 1)
     }
 
-    init(color: NSColor, apply: @escaping (NSColor) -> Void) {
+    /// The user's own colours, most recent first.
+    static let savedKey = "editorSavedColors"
+    static let savedLimit = 10
+    private let hex = NSTextField(string: "")
+    private let preferences: UserDefaults
+    private let savedRows = NSStackView()
+    private let apply: (NSColor) -> Void
+
+    static func saved(in preferences: UserDefaults) -> [String] {
+        Array((preferences.stringArray(forKey: savedKey) ?? []).filter { parse($0) != nil }.prefix(savedLimit))
+    }
+
+    static func parse(_ text: String) -> NSColor? {
+        var value = text.trimmingCharacters(in: .whitespaces)
+        if !value.hasPrefix("#") { value = "#" + value }
+        guard value.count == 7, let number = UInt32(value.dropFirst(), radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((number >> 16) & 0xFF) / 255, green: CGFloat((number >> 8) & 0xFF) / 255,
+                       blue: CGFloat(number & 0xFF) / 255, alpha: 1)
+    }
+
+    init(color: NSColor, preferences: UserDefaults = .standard,
+         eyedropper: @escaping (@escaping (NSColor?) -> Void) -> Void = { done in
+             NSColorSampler().show { picked in MainActor.assumeIsolated { done(picked) } }
+         },
+         apply: @escaping (NSColor) -> Void) {
+        self.preferences = preferences
+        self.apply = apply
         super.init()
         behavior = .transient
         appearance = NSAppearance(named: .darkAqua)
@@ -542,10 +568,36 @@ final class ChromeColorPicker: NSPopover {
             slider.action = #selector(update)
             stack.addArrangedSubview(slider)
         }
+        hex.setAccessibilityLabel("Hex color")
+        hex.placeholderString = "#RRGGBB"
+        hex.font = ShippedChrome.font(12)
+        hex.target = self
+        hex.action = #selector(typeHex)
+        stack.addArrangedSubview(hex)
+        let save = ChromeButton("Save color", width: 84, height: 26) { [weak self] in self?.saveColor() }
+        let pick = ChromeButton("Eyedropper", width: 84, height: 26) { [weak self] in
+            eyedropper { picked in
+                guard let self, let picked else { return }
+                self.performClose(nil)
+                apply(picked)
+            }
+        }
+        for button in [save, pick] {
+            button.face = ShippedChrome.raised
+            button.font = ShippedChrome.font(12)
+        }
+        let row = NSStackView(views: [save, pick])
+        row.spacing = 4
+        stack.addArrangedSubview(row)
+        savedRows.orientation = .vertical
+        savedRows.alignment = .leading
+        savedRows.spacing = 4
+        stack.addArrangedSubview(savedRows)
+        rebuildSaved()
         let done = ChromeButton("Use color", width: 172) { [weak self] in
             guard let self else { return }
             performClose(nil)
-            apply(self.color)
+            apply(Self.parse(hex.stringValue) ?? self.color)
         }
         done.makePrimary()
         stack.addArrangedSubview(done)
@@ -558,5 +610,58 @@ final class ChromeColorPicker: NSPopover {
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func update() { sample.layer?.backgroundColor = color.cgColor }
+    @objc private func update() {
+        sample.layer?.backgroundColor = color.cgColor
+        hex.stringValue = Self.hexString(color)
+    }
+
+    private static func hexString(_ color: NSColor) -> String {
+        let value = color.usingColorSpace(.sRGB) ?? .black
+        return String(format: "#%02X%02X%02X", Int((value.redComponent * 255).rounded()),
+                      Int((value.greenComponent * 255).rounded()), Int((value.blueComponent * 255).rounded()))
+    }
+
+    @objc private func typeHex() {
+        guard let typed = Self.parse(hex.stringValue) else { return update() }
+        let text = Self.hexString(typed)
+        let rgb = typed.usingColorSpace(.deviceRGB) ?? typed
+        hue.doubleValue = rgb.hueComponent
+        saturation.doubleValue = rgb.saturationComponent
+        brightness.doubleValue = rgb.brightnessComponent
+        sample.layer?.backgroundColor = typed.cgColor
+        // Keep exactly what was typed; the sliders only approximate it.
+        hex.stringValue = text
+    }
+
+    private func saveColor() {
+        let value = Self.parse(hex.stringValue).map(Self.hexString) ?? Self.hexString(color)
+        var values = Self.saved(in: preferences).filter { $0.caseInsensitiveCompare(value) != .orderedSame }
+        values.insert(value, at: 0)
+        preferences.set(Array(values.prefix(Self.savedLimit)), forKey: Self.savedKey)
+        rebuildSaved()
+        if let content = contentViewController {
+            content.view.layoutSubtreeIfNeeded()
+            content.preferredContentSize = CGSize(width: 196, height: content.view.fittingSize.height)
+        }
+    }
+
+    private func rebuildSaved() {
+        for view in savedRows.arrangedSubviews { savedRows.removeArrangedSubview(view); view.removeFromSuperview() }
+        let values = Self.saved(in: preferences)
+        savedRows.isHidden = values.isEmpty
+        guard !values.isEmpty else { return }
+        savedRows.addArrangedSubview(ShippedChrome.label("My colors", size: 11))
+        for start in stride(from: 0, to: values.count, by: 5) {
+            let swatches = values[start..<min(start + 5, values.count)].map { value in
+                ChromeSwatch("Saved color \(value)", color: Self.parse(value) ?? .black) { [weak self] in
+                    guard let self, let color = Self.parse(value) else { return }
+                    performClose(nil)
+                    apply(color)
+                }
+            }
+            let row = NSStackView(views: swatches)
+            row.spacing = 8
+            savedRows.addArrangedSubview(row)
+        }
+    }
 }

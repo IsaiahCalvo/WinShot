@@ -24,6 +24,26 @@ enum ConcealMode: String, CaseIterable {
 
     var textOnly: Bool { self == .blurText || self == .pixelateText || self == .eraseText }
 
+    /// The same covering applied to whole regions.
+    var wholeRegion: ConcealMode {
+        switch self {
+        case .blurText: .blur
+        case .pixelateText: .pixelate
+        case .eraseText: .erase
+        default: self
+        }
+    }
+
+    /// The same covering applied to words only, where one exists.
+    var textVariant: ConcealMode? {
+        switch wholeRegion {
+        case .blur: .blurText
+        case .pixelate: .pixelateText
+        case .erase: .eraseText
+        default: nil
+        }
+    }
+
     var redactionTitle: String {
         switch self {
         case .blur: "Blur (smooth)"
@@ -58,6 +78,14 @@ struct Mark {
     var dx: CGFloat { number("tx") }
     var dy: CGFloat { number("ty") }
     @inline(never) var bounds: CGRect { localBounds.isNull ? .null : localBounds.applying(transform) }
+
+    /// The drawn shape without the room left around it for its stroke.
+    var shapeBounds: CGRect {
+        if let rect, kind != "callout" { return rect.applying(transform) }
+        guard kind == "freehand" || kind == "highlighter" else { return bounds }
+        let box = points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        return box.isNull ? bounds : box.applying(transform)
+    }
 
     @inline(never) var localBounds: CGRect {
         let line = max(0.5, number("thickness", default: 4))
@@ -222,7 +250,10 @@ struct Project {
             }
             return fields
         }
-        root["macBackdrop"] = backdrop
+        // The picture is embedded, so its path on this Mac stays out of shared project files.
+        var savedBackdrop = backdrop
+        savedBackdrop?.removeValue(forKey: "wallpaperPath")
+        root["macBackdrop"] = savedBackdrop
         if indices != Array(indices.indices) { root["macImageIndices"] = indices }
         try rust.setSchema(JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
         return rust

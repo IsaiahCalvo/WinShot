@@ -16,7 +16,7 @@ enum CaptureFileActions {
     static func saveAs(_ image: CGImage, folder: URL?, named: String,
                        choose: @MainActor (NSSavePanel) -> URL? = { $0.runModal() == .OK ? $0.url : nil }) throws -> URL? {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png, .webP]
+        panel.allowedContentTypes = [.png, .jpeg, .webP]
         panel.directoryURL = folder
         panel.nameFieldStringValue = named
         guard let url = choose(panel) else { return nil }
@@ -49,7 +49,7 @@ enum CaptureFileActions {
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         do { try apply(resized(source, width: width.integerValue, height: height.integerValue, keepRatio: fit.state == .on)) }
-        catch { NSApp.presentError(error) }
+        catch { Toast.report(error) }
     }
 
     static func resized(_ source: CGImage, width: Int, height: Int, keepRatio: Bool) throws -> CGImage {
@@ -87,13 +87,13 @@ enum CaptureFileActions {
 
     static func openInDefaultApplication(_ url: URL) {
         if !NSWorkspace.shared.open(url) {
-            NSApp.presentError(WinShotError.message("Could not open \(url.lastPathComponent) in its default application."))
+            Toast.report(WinShotError.message("Could not open \(url.lastPathComponent) in its default application."))
         }
     }
 
     static func open(_ url: URL, with application: URL) {
         NSWorkspace.shared.open([url], withApplicationAt: application, configuration: .init()) { _, error in
-            if let error { Task { @MainActor in NSApp.presentError(error) } }
+            if let error { Task { @MainActor in Toast.report(error) } }
         }
     }
 
@@ -102,7 +102,7 @@ enum CaptureFileActions {
         var applications: (URL) -> [URL] = { NSWorkspace.shared.urlsForApplications(toOpen: $0) }
         var openWith: (URL, URL) -> Void = CaptureFileActions.open
         var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
-        var report: (Error) -> Void = { NSApp.presentError($0) }
+        var report: (Error) -> Void = { Toast.report($0) }
     }
 
     static func addOpenActions(for url: URL, to menu: NSMenu, using provided: OpenActions? = nil) {

@@ -212,7 +212,7 @@ final class MacParityUITests: XCTestCase {
                 guard row[kCGWindowOwnerPID as String] as? pid_t == pid,
                       let values = row[kCGWindowBounds as String] as? NSDictionary,
                       let rect = CGRect(dictionaryRepresentation: values) else { return false }
-                return rect.size == CGSize(width: 130, height: 86)
+                return rect.size == CGSize(width: 150, height: 150)
             }
         }
         try await waitFor { countdownIsVisible() }
@@ -551,6 +551,7 @@ final class MacParityUITests: XCTestCase {
         let region = CGRect(x: 660, y: 628, width: 120, height: 72)
         var selected: CGRect?
         let view = SelectorView(frame: frame, display: display, color: false, measure: false, windows: [], windowOnly: false,
+                                preferences: SelectorPreferences(crosshair: .command, showCrosshair: true, showMagnifier: true),
                                 previousRegion: CaptureRegion(displayID: display.id, pixels: region), restoreRegion: true) {
             if case .region(let choice, _, _) = $0 { selected = choice.pixels }
         }
@@ -856,7 +857,7 @@ final class MacParityUITests: XCTestCase {
         defer { pins.closeAll() }
         var editor: AnnotationEditor?
         defer { editor?.close() }
-        let baseline = Set(app.windows.map(ObjectIdentifier.init))
+        let baseline = Set(app.windows)
         pins.add(image, edit: {
             let window = AnnotationEditor.makeWindow(prepared: true)
             let controller = AnnotationEditor(project: Project(source: image), window: window,
@@ -864,7 +865,7 @@ final class MacParityUITests: XCTestCase {
             controller.showWindow(nil)
             editor = controller
         }, copy: {}, save: {})
-        let panel = try XCTUnwrap(app.windows.first { !baseline.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture" })
+        let panel = try XCTUnwrap(app.windows.first { !baseline.contains($0) && $0.title == "Pinned Capture" })
         let pin = try XCTUnwrap(panel.contentView as? PinSurface)
         pin.setHovered(true)
         let toolbar = views(pin).compactMap { $0 as? ContextChromeButton }
@@ -916,7 +917,7 @@ final class MacParityUITests: XCTestCase {
         let redact = try XCTUnwrap(views(root).compactMap { $0 as? ChromeMenuButton }.first {
             $0.accessibilityLabel() == "Redaction style"
         })
-        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out"])
+        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out", "Erase"])
     }
 
     @MainActor
@@ -960,7 +961,7 @@ final class MacParityUITests: XCTestCase {
         defer { editor.close() }
         let root = try XCTUnwrap(editor.window?.contentView)
         let labels = views(root).compactMap { ($0 as? NSTextField)?.stringValue }
-        for label in ["In 0:00", "Out 0:04", "0:04", "0:01 / 0:04"] {
+        for label in ["In 0:00.000", "Out 0:04.000", "0:04.000", "0:01.300 / 0:04.000"] {
             XCTAssertTrue(labels.contains(label), label)
         }
         XCTAssertFalse(views(root).compactMap { $0 as? NSTextField }.contains(where: \.isEditable))

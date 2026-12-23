@@ -89,10 +89,26 @@ signing identity for updates. Changing a shortcut does not change access.
 
 Open the menu bar icon or use a default Control+Shift+number shortcut. Region
 capture draws from a frozen display image. Click a highlighted window to use
-its bounds. Hold Control for the crosshair and live pixel loupe. Hold Shift
-when releasing a region to resize it by its corners or move it by one physical
-pixel with each arrow key press. Return captures it and Escape
-cancels. In Measure, Return copies the width and height.
+its bounds, scroll to widen or narrow to a parent or child element, and press
+Space to switch between area and window. Shift while dragging keeps a square;
+Shift-click combines several windows or elements. A snaps the edges to nearby
+content, C copies the color under the frame or pointer (Command-Shift-C for
+CMYK), and Option toggles the loupe. Return captures and Escape cancels.
+
+Measure reads the distance between edges as you move. The scroll wheel sets how
+sensitive it is, H and V hold a width or height, Shift-H and Shift-V place
+guides, Option-click two points checks contrast, and Return captures. Escape
+clears the marks first, then leaves.
+
+Scrolling capture waits for **Start**. Pause, pick a speed, or press Return to
+finish; a manual capture left for ten minutes, or paused for an hour, finishes
+and keeps the result.
+
+Before a recording starts, drag or resize its outlined region on screen. The
+outline stays up while recording, and Restart and Discard ask first.
+
+A video export is saved beside the original (or in the chosen folder) under a
+new name. Choose **Save as…** to pick the file, including one to replace.
 
 Select an arrow to drag its bend handle. Click each point of a polygon or
 polyline, then press Return or double-click to finish. Shift-click to add to the
@@ -111,14 +127,27 @@ open 'winshot://capture-area?then=copy,edit'
 ```
 
 Use **Save Project** to keep the source, layers, and annotations editable in a
-v1 `.winshot` file. **Export Image** saves PNG or lossless WebP. It flattens the visible canvas and keeps the
+v1 `.winshot` file. **Export Image** saves PNG, JPG or lossless WebP. It flattens the visible canvas and keeps the
 appearance of editable blur and pixelation. Choose **Irreversible Sanitized
 Export** to replace opaque, blur, and pixelate regions with black and save only
 the flattened PNG with no metadata or editable layers. The **Before/After GIF**
 uses aligned frames and covers marked redactions in both frames.
 
-Recording options are opt-in for audio, camera, and keyboard shortcuts. The
-keyboard overlay shows modified shortcuts while recording. Camera and microphone
+Crop keeps an adjustable box until you press Return or **Apply crop**. Escape or
+**Don't crop** drops it. Right-click a mark for cut, copy, paste, lock, order and
+group commands. Text boxes take several lines; Command-Return finishes them.
+
+While the pointer rests on a Quick Access card, Command-C copies and Command-E
+opens Annotate without clicking it. Once the card is clicked, C, S, E, P, O, B,
+Command-S and Command-W work too. Middle-click closes a pinned capture. In History, Space opens and closes
+the preview, the arrow keys step through it, Delete removes the selection, and
+captures can be dragged out to other apps.
+
+Recording options are opt-in for audio, camera, and keyboard shortcuts. **Silence
+notifications while recording** keeps banners out of a full-screen video; they
+still appear on screen. The
+keyboard overlay shows modified shortcuts while recording; the first such
+recording adds WinShot X to Input Monitoring. Camera and microphone
 access use their macOS prompts. Screen capture, auto-scroll, and the shortcut
 overlay depend on the relevant Privacy & Security grants. A GIF recording opens
 the GIF editor from the captured video. In the repeat field, zero loops forever

@@ -1,0 +1,151 @@
+import AppKit
+
+/// Non-blocking dark banner. It never activates WinShot or takes keyboard focus.
+@MainActor
+final class Toast: NSObject {
+    struct Action {
+        let title: String
+        var primary = false
+        let run: () -> Void
+    }
+
+    private(set) static var current: Toast?
+    nonisolated static let defaultDuration: TimeInterval = 4
+
+    let panel: NSPanel
+    let title: String
+    let message: String
+    private(set) var buttons: [ChromeButton] = []
+    private(set) var checkbox: ChromeCheckbox?
+    private var checked: ((Bool) -> Void)?
+    private var timer: Timer?
+
+    /// Shows one banner, replacing the previous one. A nil duration keeps it until dismissed.
+    @discardableResult
+    static func show(_ title: String, message: String = "", actions: [Action] = [],
+                     checkbox: (title: String, changed: (Bool) -> Void)? = nil,
+                     duration: TimeInterval? = defaultDuration, above anchor: CGRect? = nil) -> Toast {
+        current?.close()
+        let toast = Toast(title: title, message: message, actions: actions, checkbox: checkbox)
+        current = toast
+        toast.present(above: anchor)
+        if let duration {
+            toast.timer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak toast] _ in
+                MainActor.assumeIsolated { toast?.close() }
+            }
+        }
+        return toast
+    }
+
+    static func dismiss() { current?.close() }
+
+    /// Routine failures: say what happened without stopping the user.
+    static func report(_ error: Error, actions: [Action] = []) {
+        guard !(error is CancellationError) else { return }
+        if error is NothingRecognized {
+            show("Nothing found", message: "No text or codes in the selection.")
+        } else {
+            show("Something went wrong", message: error.localizedDescription, actions: actions, duration: 8)
+        }
+    }
+
+    private init(title: String, message: String, actions: [Action],
+                 checkbox box: (title: String, changed: (Bool) -> Void)?) {
+        self.title = title
+        self.message = message
+        panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 60),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init()
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.title = title
+        panel.setAccessibilityLabel(message.isEmpty ? title : "\(title). \(message)")
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let heading = ShippedChrome.label(title, size: 13, weight: .semibold)
+        heading.lineBreakMode = .byTruncatingTail
+        stack.addArrangedSubview(heading)
+        heading.widthAnchor.constraint(lessThanOrEqualToConstant: 332).isActive = true
+        if !message.isEmpty {
+            let body = ShippedChrome.label(message, size: 12, color: ShippedChrome.muted)
+            body.lineBreakMode = .byTruncatingTail
+            body.maximumNumberOfLines = 4
+            body.cell?.wraps = true
+            body.cell?.truncatesLastVisibleLine = true
+            body.preferredMaxLayoutWidth = 332
+            stack.addArrangedSubview(body)
+            body.widthAnchor.constraint(equalToConstant: 332).isActive = true
+        }
+        if !actions.isEmpty {
+            let row = NSStackView()
+            row.spacing = 8
+            for action in actions {
+                let width = ceil((action.title as NSString).size(withAttributes: [.font: ShippedChrome.font(12)]).width) + 28
+                let button = ChromeButton(action.title, width: width, height: 26) { [weak self] in
+                    self?.close()
+                    action.run()
+                }
+                button.font = ShippedChrome.font(12)
+                if action.primary { button.makePrimary() } else { button.face = ShippedChrome.raised }
+                buttons.append(button)
+                row.addArrangedSubview(button)
+            }
+            stack.addArrangedSubview(row)
+        }
+        if let box {
+            let control = ChromeCheckbox(box.title)
+            checked = box.changed
+            control.target = self
+            control.action = #selector(toggle(_:))
+            checkbox = control
+            stack.addArrangedSubview(control)
+        }
+
+        let root = ShippedChrome.surface(ShippedChrome.chrome, radius: 12, border: ShippedChrome.line)
+        root.appearance = NSAppearance(named: .darkAqua)
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            stack.topAnchor.constraint(equalTo: root.topAnchor),
+            stack.widthAnchor.constraint(equalToConstant: 360)
+        ])
+        let size = CGSize(width: 360, height: ceil(stack.fittingSize.height))
+        root.frame = CGRect(origin: .zero, size: size)
+        stack.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
+        panel.setContentSize(size)
+        panel.contentView = root
+    }
+
+    private func present(above anchor: CGRect?) {
+        let screen = anchor.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } } ?? NSScreen.main
+        let area = screen?.visibleFrame ?? .zero
+        let size = panel.frame.size
+        var origin = CGPoint(x: area.midX - size.width / 2, y: area.minY + 24)
+        if let anchor {
+            origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + 10)
+        }
+        origin.x = max(area.minX + 8, min(area.maxX - size.width - 8, origin.x))
+        origin.y = max(area.minY + 8, min(area.maxY - size.height - 8, origin.y))
+        panel.setFrameOrigin(origin)
+        panel.orderFrontRegardless()
+    }
+
+    @objc private func toggle(_ sender: NSButton) { checked?(sender.state == .on) }
+
+    func close() {
+        timer?.invalidate()
+        timer = nil
+        panel.orderOut(nil)
+        if Toast.current === self { Toast.current = nil }
+    }
+}

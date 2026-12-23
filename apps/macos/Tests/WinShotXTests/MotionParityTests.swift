@@ -70,14 +70,19 @@ final class MotionParityTests: XCTestCase {
                 access.dismiss(panel)
                 XCTAssertNil(access.panel)
                 XCTAssertTrue(panel.isVisible)
-                XCTAssertEqual(panel.frame.minX, start)
+                // The card slides inside its panel, so follow the card rather than the window.
+                let sled = try XCTUnwrap(panel.contentView?.subviews.first)
+                @MainActor func position() -> CGFloat { panel.frame.minX + sled.frame.minX }
+                XCTAssertEqual(position(), start)
                 XCTAssertEqual(panel.alphaValue, 1)
                 var positions: [CGFloat] = []
                 var alphas: [CGFloat] = []
                 var firstFrameTime: TimeInterval?
                 try await until {
                     let alpha = panel.alphaValue
-                    positions.append(panel.frame.minX)
+                    positions.append(position())
+                    // The window itself never crosses onto the neighbouring display.
+                    if panel.isVisible { XCTAssertTrue((NSScreen.main?.frame ?? .zero).contains(panel.frame)) }
                     alphas.append(alpha)
                     if firstFrameTime == nil, alpha > 0.02, alpha < 1 {
                         // The display link starts on its first frame. The linear alpha ramp
@@ -96,7 +101,7 @@ final class MotionParityTests: XCTestCase {
                 XCTAssertTrue(zip(alphas, alphas.dropFirst()).allSatisfy { $0.0 >= $0.1 })
                 XCTAssertTrue(alphas.contains { $0 > 0.1 && $0 < 0.85 })
                 let overshoot = max(16, floor(width / 6))
-                XCTAssertEqual(panel.frame.minX, corner.isLeft ? area.minX - width - overshoot : area.maxX + overshoot,
+                XCTAssertEqual(position(), corner.isLeft ? area.minX - width - overshoot : area.maxX + overshoot,
                                accuracy: 1)
                 XCTAssertEqual(panel.alphaValue, 0.02, accuracy: 0.001)
                 XCTAssertNil(panel.contentView)
@@ -113,11 +118,14 @@ final class MotionParityTests: XCTestCase {
             let first = try showCard(in: access, corner: .bottomRight)
             let slot = area.minY + 16
             XCTAssertEqual(first.frame.minY, slot - 12, accuracy: 1)
+            // Watch every move: polling can step over the few frames that rise above the slot.
             var high = first.frame.minY
-            try await until {
-                high = max(high, first.frame.minY)
-                return WinShotMotion.Tween.activeCount == 0
+            let watch = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: first,
+                                                               queue: nil) { _ in
+                MainActor.assumeIsolated { high = max(high, first.frame.minY) }
             }
+            defer { NotificationCenter.default.removeObserver(watch) }
+            try await until { WinShotMotion.Tween.activeCount == 0 }
             XCTAssertEqual(first.frame.minY, slot, accuracy: 0.01)
             XCTAssertGreaterThan(high, slot)
             let second = try showCard(in: access, corner: .bottomRight)
@@ -173,6 +181,8 @@ final class MotionParityTests: XCTestCase {
     @MainActor
     func testCloseShortcutTimeoutAndStackEvictionAllSlide() async throws {
         try await withMotion {
+            // Cards another test left open are not this stack's to close.
+            let earlier = Set(NSApp.windows)
             let access = QuickAccess()
             defer { access.shutDown() }
             for (key, flags, code) in [("w", NSEvent.ModifierFlags.command, UInt16(13)),
@@ -195,9 +205,11 @@ final class MotionParityTests: XCTestCase {
             let origin = oldest.frame.origin
             _ = try showCard(in: access, corner: .bottomRight)
             XCTAssertTrue(oldest.isVisible)
-            try await until { oldest.frame.origin.x > origin.x && oldest.alphaValue < 0.9 && oldest.isVisible }
+            let sled = try XCTUnwrap(oldest.contentView?.subviews.first)
+            try await until { oldest.frame.minX + sled.frame.minX > origin.x && oldest.alphaValue < 0.9 && oldest.isVisible }
             try await until { !oldest.isVisible }
-            let remaining = NSApp.windows.filter { $0.title == "Quick Access" && $0.isVisible }
+            let remaining = NSApp.windows.filter { !earlier.contains($0) && $0.title == "Quick Access" && $0.isVisible }
+            XCTAssertFalse(remaining.isEmpty)
             access.dismiss()
             XCTAssertTrue(remaining.allSatisfy(\.isVisible))
             try await until { remaining.allSatisfy { !$0.isVisible } }
@@ -315,9 +327,9 @@ final class MotionParityTests: XCTestCase {
         try await withMotion {
             let pins = Pins()
             defer { pins.closeAll() }
-            let original = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let original = Set(NSApp.windows)
             pins.add(try image(), edit: {}, copy: {}, save: {})
-            let panel = try XCTUnwrap(NSApp.windows.first { !original.contains(ObjectIdentifier($0)) && $0.title == "Pinned Capture" })
+            let panel = try XCTUnwrap(NSApp.windows.first { !original.contains($0) && $0.title == "Pinned Capture" })
             let pin = try XCTUnwrap(panel.contentView as? PinSurface)
             let thumbnail = try XCTUnwrap(pin.subviews.first { $0 is NSImageView })
             let toolbar = try XCTUnwrap(pin.subviews.last)
@@ -417,11 +429,11 @@ final class MotionParityTests: XCTestCase {
             window.close()
             try await until { 0 < window.alphaValue && window.alphaValue < 1 }
             try await until { !window.isVisible }
-            let original = Set(NSApp.windows.map(ObjectIdentifier.init))
+            let original = Set(NSApp.windows)
             let dimming = RecordingDimming()
             defer { dimming.close(immediate: true) }
             dimming.show(outside: CGRect(x: 100, y: 100, width: 50, height: 50))
-            let panel = try XCTUnwrap(NSApp.windows.first { !original.contains(ObjectIdentifier($0)) && $0.isVisible })
+            let panel = try XCTUnwrap(NSApp.windows.first { !original.contains($0) && $0.isVisible })
             XCTAssertEqual(panel.alphaValue, 0)
             try await until { 0 < panel.alphaValue && panel.alphaValue < 1 }
             try await until { panel.alphaValue == 1 }
@@ -464,7 +476,8 @@ final class MotionParityTests: XCTestCase {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
             guard ContinuousClock.now < deadline else {
-                XCTFail("Animation did not reach the expected state", file: file, line: line)
+                XCTFail("Animation did not reach the expected state; \(WinShotMotion.Tween.activeCount) running",
+                        file: file, line: line)
                 throw CocoaError(.userCancelled)
             }
             try await Task.sleep(for: .milliseconds(4))
