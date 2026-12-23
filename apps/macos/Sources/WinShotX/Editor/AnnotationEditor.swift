@@ -242,6 +242,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         commands.addItem(withTitle: "Actions", action: nil, keyEquivalent: "")
         menuNeedsUpdate(commands)
         commands.removeItem(at: 0)
+        commands.delegate = self
         canvas.menu = commands
         canvas.saveProject = { [weak self] in self?.saveProject() }
         canvas.saveImage = { [weak self] in self?.exportPNG() }
@@ -492,7 +493,9 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ commands: NSMenu) {
-        while commands.items.count > 1 { commands.removeItem(at: 1) }
+        // Other menus keep their title item. The canvas menu has none.
+        let kept = commands === canvas.menu ? 0 : 1
+        while commands.items.count > kept { commands.removeItem(at: kept) }
         let swatches = NSMenu()
         for hex in canvas.project.documentFields["macSwatches"] as? [String] ?? [] {
             swatches.addItem(PropertyMenuItem(title: hex) { [weak self] in self?.applyColor(Renderer.color(hex)) })
@@ -615,8 +618,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     private func applyColor(_ color: NSColor) {
-        canvas.color = color
-        if !canvas.selected.isEmpty { canvas.setStyle(["color": Renderer.hex(color)]) }
+        canvas.recolor(color)
         refreshProperties()
     }
 
@@ -1244,6 +1246,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
     @objc func background() {
         if let composerWindow, composerWindow.isVisible { composerWindow.close(); return }
+        canvas.commitInlineText()
         composerWindow = BackgroundComposer.open(project: canvas.project, parent: window, saveFolder: saveFolder, report: report) { [weak self] project in
             self?.canvas.applyBackdrop(from: project)
         }
@@ -1363,10 +1366,31 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
     @objc private func toggleLock() { canvas.toggleLock() }
 
-    @objc private func annotationStyle() {
+    /// Remembers which controls were used, so Apply writes nothing else. On a mixed
+    /// selection the form only shows the first mark's values.
+    private final class StyleEdits: NSObject, NSTextFieldDelegate {
+        var keys: Set<String> = []
+        func controlTextDidChange(_ note: Notification) {
+            if let key = (note.object as? NSTextField)?.identifier?.rawValue { keys.insert(key) }
+        }
+    }
+
+    struct StyleForm {
+        let view: NSView
+        /// Only what the user changed.
+        let changes: () -> (fields: [String: Any], text: String)
+    }
+
+    /// The Annotation Style dialog's controls, apart from the alert that shows them.
+    func annotationStyleForm() -> StyleForm {
         let values = canvas.selected.first.map { canvas.project.marks[$0].fields } ?? canvas.styleFields
-        let alert = NSAlert()
-        alert.messageText = "Annotation Style"
+        let edits = StyleEdits()
+        var typed: [(String, NSTextField, String)] = []
+        func watch(_ field: NSTextField, _ key: String) {
+            field.identifier = NSUserInterfaceItemIdentifier(key)
+            field.delegate = edits
+            typed.append((key, field, field.stringValue))
+        }
         var rows: [[NSView]] = []
         var read: [(String, () -> Any)] = []
         func append(_ label: String, key: String, view: NSView, value: @escaping () -> Any) {
@@ -1381,6 +1405,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         ] {
             let field = NSTextField()
             field.doubleValue = ((values[key] as? NSNumber)?.doubleValue ?? base) * scale
+            watch(field, key)
             append(label, key: key, view: field) { min(maxValue, max(minValue, field.doubleValue / scale)) }
         }
         for (label, key, titles, codes) in [
@@ -1393,21 +1418,25 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             ("Vertical", "verticalAlign", ["Top", "Middle", "Bottom"], ["top", "middle", "bottom"])
         ] {
             let selected = codes.firstIndex(of: values[key] as? String ?? "") ?? 0
-            let popup = ChromeMenuButton(titles[selected], choices: titles, selected: selected, width: 155)
+            let popup = ChromeMenuButton(titles[selected], choices: titles, selected: selected, width: 155) { _ in
+                edits.keys.insert(key)
+            }
             append(label, key: key, view: popup) { codes[max(0, popup.indexOfSelectedItem)] }
         }
         let text = NSTextField(string: values["text"] as? String ?? "")
         rows.append([NSTextField(labelWithString: "Text or caption"), text])
         let family = NSTextField(string: values["fontFamily"] as? String ?? "")
         family.placeholderString = "System font"
+        watch(text, "text")
+        watch(family, "fontFamily")
         append("Font family", key: "fontFamily", view: family) { family.stringValue }
         var fontColor = Renderer.color(values["fontColor"] as? String ?? values["color"] as? String)
-        let color = swatchPicker(color: fontColor) { fontColor = $0 }
+        let color = swatchPicker(color: fontColor) { fontColor = $0; edits.keys.insert("fontColor") }
         append("Font color", key: "fontColor", view: color) { Renderer.hex(fontColor) }
         let traits = NSStackView()
         for (title, key) in [("Bold", "bold"), ("Italic", "italic"), ("Underline", "underline"), ("Strike", "strike"),
                              ("Curve polyline segments", "polylineCurved")] {
-            let button = ChromeButton(title, width: key == "polylineCurved" ? 190 : 76, run: {})
+            let button = ChromeButton(title, width: key == "polylineCurved" ? 190 : 76) { edits.keys.insert(key) }
             button.checkbox = true
             button.setButtonType(.pushOnPushOff)
             button.state = values[key] as? Bool == true ? .on : .off
@@ -1418,13 +1447,31 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         rows.append([NSView(), traits])
         let stack = NSGridView(views: rows)
         stack.frame = CGRect(x: 0, y: 0, width: 404, height: 410)
-        alert.accessoryView = stack
+        return StyleForm(view: stack) {
+            var changed = edits.keys
+            for (key, field, initial) in typed where field.stringValue != initial { changed.insert(key) }
+            var fields: [String: Any] = [:]
+            for (key, value) in read where changed.contains(key) { fields[key] = value() }
+            return (fields, changed.contains("text") ? text.stringValue : "")
+        }
+    }
+
+    @objc private func annotationStyle() {
+        // The dialog applies to finished marks, including the one just being typed.
+        if canvas.isEditingText, let typed = canvas.commitInlineText() { canvas.select(IndexSet(integer: typed)) }
+        let form = annotationStyleForm()
+        let alert = NSAlert()
+        alert.messageText = "Annotation Style"
+        alert.accessoryView = form.view
         alert.addButton(withTitle: "Apply")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        var fields: [String: Any] = [:]
-        for (key, value) in read { fields[key] = value() }
-        canvas.setStyle(fields, text: text.stringValue)
+        applyStyle(form)
+    }
+
+    func applyStyle(_ form: StyleForm) {
+        let edited = form.changes()
+        if !edited.fields.isEmpty || !edited.text.isEmpty { canvas.setStyle(edited.fields, text: edited.text) }
     }
     @objc private func group() { canvas.groupSelection() }
     @objc private func ungroup() { canvas.groupSelection(clear: true) }

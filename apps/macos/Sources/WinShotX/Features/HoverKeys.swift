@@ -11,10 +11,10 @@ final class HoverKeys {
     /// One per instance, so each handler only answers for its own keys.
     private nonisolated let signature: OSType
     private static let codes: [String: (Int, Int)] = [
-        "⌘c": (kVK_ANSI_C, cmdKey), "⌘e": (kVK_ANSI_E, cmdKey), "⌘s": (kVK_ANSI_S, cmdKey),
+        "⌘c": (kVK_ANSI_C, cmdKey), "⌘e": (kVK_ANSI_E, cmdKey),
         "escape": (kVK_Escape, 0), "return": (kVK_Return, 0), "⌥s": (kVK_ANSI_S, optionKey),
         "⌥a": (kVK_ANSI_A, optionKey), "⌥d": (kVK_ANSI_D, optionKey), "⌥x": (kVK_ANSI_X, optionKey),
-        "⌥p": (kVK_ANSI_P, optionKey), "⌘w": (kVK_ANSI_W, cmdKey), "p": (kVK_ANSI_P, 0), "o": (kVK_ANSI_O, 0), "b": (kVK_ANSI_B, 0)
+        "⌥p": (kVK_ANSI_P, optionKey)
     ]
 
     /// A resting pointer gives the keys back to the app the user is typing in.

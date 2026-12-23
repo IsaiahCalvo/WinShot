@@ -23,7 +23,7 @@ final class SelectorSession<Value> {
 
     init(cancelled: Value) { self.cancelled = cancelled }
 
-    func run(timeout limit: Duration = .seconds(120), keepOnFocusLoss: Bool = false,
+    func run(timeout limit: Duration = .seconds(120), keepOnFocusLoss: Bool = false, timedOut: Value? = nil,
              present: () -> [NSWindow]) async -> Value {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -52,7 +52,7 @@ final class SelectorSession<Value> {
                 }
                 timeout = Task { [weak self] in
                     do { try await Task.sleep(for: limit) } catch { return }
-                    self?.cancel()
+                    if let timedOut { self?.finish(timedOut) } else { self?.cancel() }
                 }
             }
         } onCancel: {

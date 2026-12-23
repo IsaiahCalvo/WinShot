@@ -144,6 +144,7 @@ final class SelectorView: NSView, FrameReleasing {
     let windows: [CaptureWindow]
     let windowOnly: Bool
     private var hovered: CaptureWindow?
+    private var pressedWithSelection = false
     private var hoveredElement: CGRect?
     private var windowMode: Bool
     private var candidates: (rects: [CGRect], resolved: Int) = ([], 0)
@@ -871,6 +872,7 @@ final class SelectorView: NSView, FrameReleasing {
         update(event)
         shiftAtPress = event.modifierFlags.contains(.shift)
         controlPress = false
+        pressedWithSelection = selection != nil
         if color { confirm(); return }
         if picksWindow || displayHeld { confirm(); return }
         if event.clickCount >= 2, let selection, let cursor, selection.contains(cursor) { confirm(); return }
@@ -976,6 +978,12 @@ final class SelectorView: NSView, FrameReleasing {
             picks.toggle(RegionPick(region: CaptureRegion(displayID: displayID, pixels: physicalRect(bounds)), image: crop))
             selection = nil
             refreshSize()
+        } else if allInOne, mode == .region, !travelled, !pressedWithSelection, resize == nil, moving == nil,
+                  hoveredElement == nil, picks?.items.isEmpty != false, let hovered {
+            // A plain click on the highlighted window takes it, as on Windows.
+            bareRequested = modifiers.contains(.shift)
+            confirmed?(bareRequested, cmykPick)
+            finish(.window(hovered.id))
         } else if !measure && !allInOne && preferences.adjustSelection != true && resize == nil && moving == nil {
             confirm()
         }

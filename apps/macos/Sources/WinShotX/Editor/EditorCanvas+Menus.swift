@@ -63,7 +63,6 @@ extension EditorCanvas {
         menu.addItem(.separator())
         add(selected.allSatisfy(isLocked) ? "Unlock" : "Lock") { [weak self] in
             self?.toggleLock()
-            self?.selectionChanged?()
         }
         menu.addItem(.separator())
         for (title, front, edge) in [("Bring Forward", true, false), ("Bring to Front", true, true),

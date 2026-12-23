@@ -78,7 +78,7 @@ enum VisualProof {
                       ChromeButton("Cancel", width: 62, height: 26) {},
                       ChromeButton("Done", width: 62, height: 26) {}])
         let demo = scratch.appendingPathComponent("Preview.mp4")
-        let gif = MediaEditor(url: demo, gif: true, proofImage: source, settingsStore: historyStore, report: { _ in })
+        let gif = MediaEditor(url: demo, gif: true, proofImage: try fixture(width: 1280, height: 720), settingsStore: historyStore, report: { _ in })
         let video = MediaEditor(url: demo, gif: false, proofImage: source, settingsStore: historyStore, report: { _ in })
         let windows = [("Editor", editor.window), ("QuickAccess", quick.panel), ("ColorPicker", color.window),
                        ("Settings", settings.window), ("RecordingHUD", choice.panel), ("RecordingActive", hud), ("History", history.window),

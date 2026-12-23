@@ -35,6 +35,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private var recordingOverlay: RecordingLiveOverlay?
     var isRecording: Bool { recorder != nil }
     var listenAccess: () -> Bool = { CGPreflightListenEventAccess() }
+    /// Adds WinShot X to the Input Monitoring list in System Settings. It does not wait for an answer.
+    var requestListenAccess: () -> Void = { _ = CGRequestListenEventAccess() }
+    private var askedListenAccess = false
     /// Asked before Restart or Discard throws a take away.
     var confirmTakeLoss: (String) async -> Bool = { verb in
         let alert = NSAlert()
@@ -755,11 +758,24 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
     }
 
+    /// True when the take listens for keys. Asks macOS for that access once a run.
+    @discardableResult
+    func askForKeystrokeAccess(_ options: RecordingOptions) -> Bool {
+        let wantsKeys = options.shortcutOverlay || (options.cursor && options.hideCursorOnTyping == true)
+        if wantsKeys, !askedListenAccess, !listenAccess() {
+            askedListenAccess = true
+            requestListenAccess()
+        }
+        return wantsKeys
+    }
+
     func startRecord(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool,
                      screenRegion: CGRect? = nil, display: CGDirectDisplayID? = nil) async throws {
         guard recorder == nil, !startingRecord else { throw WinShotError.message("A recording is already running.") }
         startingRecord = true
         defer { startingRecord = false }
+        // Asked ahead of the countdown so the system prompt is not part of the take.
+        let wantsKeys = askForKeystrokeAccess(options)
         let seconds = min(60, max(0, settings.recordingCountdown ?? 0))
         if seconds > 0 { try await countdown(seconds, over: screenRegion) }
         try Task.checkCancellation()
@@ -782,7 +798,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
         do {
             try await recorder.start()
-            if options.shortcutOverlay || (options.cursor && options.hideCursorOnTyping == true) {
+            if wantsKeys {
                 // Missing Input Monitoring costs the keystroke pill, never the recording.
                 do {
                     guard listenAccess() else {

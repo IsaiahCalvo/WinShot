@@ -492,18 +492,10 @@ final class EditorCanvas: NSView {
     private func editInline(_ mark: Mark, index: Int? = nil) {
         guard let box = mark.rect ?? (mark.localBounds.isNull ? nil : mark.localBounds) else { return }
         let origin = box.origin.applying(mark.transform)
-        let size = min(72, max(11, mark.number("fontSize", default: 24) * zoom))
-        var font = (mark.fields["fontFamily"] as? String).flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
-        if mark.fields["bold"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
-        if mark.fields["italic"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
         let frame = CGRect(x: (origin.x - visibleBounds.minX) * zoom, y: (origin.y - visibleBounds.minY) * zoom,
                            width: min(720, max(160, box.width * zoom)), height: max(30, box.height * zoom))
-        let view = InlineTextView.make(mark.text, frame: frame, font: font)
-        switch (mark.fields["align"] as? String)?.lowercased() {
-        case "center": view.alignment = .center
-        case "right": view.alignment = .right
-        default: view.alignment = .left
-        }
+        let view = InlineTextView.make(mark.text, frame: frame, font: inlineFont(mark))
+        view.alignment = Self.alignment(mark)
         view.setAccessibilityLabel(mark.kind == "callout" ? "Callout text" : "Type here")
         view.finish = { [weak self] save in self?.endInline(save: save) }
         view.resigned = { [weak self] in self?.endInline(save: true, refocus: false) }
@@ -515,11 +507,32 @@ final class EditorCanvas: NSView {
         view.selectAll(nil)
     }
 
-    /// Keeps whatever is being typed, for actions that do not move the keyboard focus.
-    func commitInlineText() { endInline(save: true) }
+    private func inlineFont(_ mark: Mark) -> NSFont {
+        let size = min(72, max(11, mark.number("fontSize", default: 24) * zoom))
+        var font = (mark.fields["fontFamily"] as? String).flatMap { NSFont(name: $0, size: size) } ?? .systemFont(ofSize: size)
+        if mark.fields["bold"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+        if mark.fields["italic"] as? Bool == true { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        return font
+    }
 
-    private func endInline(save: Bool, refocus: Bool = true) {
-        guard let view = inlineView, var mark = inlineMark else { return }
+    private static func alignment(_ mark: Mark) -> NSTextAlignment {
+        switch (mark.fields["align"] as? String)?.lowercased() {
+        case "center": .center
+        case "right": .right
+        default: .left
+        }
+    }
+
+    var isEditingText: Bool { inlineView != nil }
+
+    /// Keeps whatever is being typed, for actions that do not move the keyboard focus.
+    /// Answers where the typed mark ended up.
+    @discardableResult
+    func commitInlineText() -> Int? { endInline(save: true) }
+
+    @discardableResult
+    private func endInline(save: Bool, refocus: Bool = true) -> Int? {
+        guard let view = inlineView, let typed = inlineMark else { return nil }
         let index = inlineIndex
         inlineView = nil
         inlineMark = nil
@@ -529,15 +542,37 @@ final class EditorCanvas: NSView {
         let text = view.string
         if refocus { window?.makeFirstResponder(self) }
         view.removeFromSuperview()
-        if save, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            register(project)
-            mark.fields["text"] = text
-            Renderer.fitHeight(&mark)
-            if let index, project.marks.indices.contains(index) { project.marks[index] = mark }
-            else { project.marks.append(mark) }
+        guard save else { return nil }
+        let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Whatever removes or reorders marks commits first, so the index still names this one.
+        let target = index
+        if let target {
+            guard project.marks.indices.contains(target), project.marks[target].kind == typed.kind else { return nil }
+        } else if blank { return nil }
+        // A text mark with nothing in it would be invisible. A callout keeps its bubble.
+        if let target, blank, typed.kind != "callout" {
+            let previous = project
+            register(previous)
+            project.marks.remove(at: target)
+            selected.removeAll()
             refresh()
             selectionChanged?()
+            return nil
         }
+        var mark = target.map { project.marks[$0] } ?? typed
+        mark.fields["text"] = blank ? "" : text
+        Renderer.fitHeight(&mark)
+        if let target {
+            guard !NSDictionary(dictionary: mark.fields).isEqual(to: project.marks[target].fields) else { return target }
+            register(project)
+            project.marks[target] = mark
+        } else {
+            register(project)
+            project.marks.append(mark)
+        }
+        refresh()
+        selectionChanged?()
+        return target ?? project.marks.count - 1
     }
 
     override func updateTrackingAreas() {
@@ -1013,8 +1048,9 @@ final class EditorCanvas: NSView {
 
     @inline(never) private func applyCrop(_ rect: CGRect) throws -> Bool {
         guard !rect.isEmpty, rect != project.sourceBounds else { return false }
-        var retained = project.marks.filter { $0.bounds.isNull || $0.bounds.intersects(rect) }
-        let crossesArtwork = retained.contains { !rect.contains($0.bounds) }
+        // Marks cut through or left outside both ask first, as on Windows.
+        var retained = project.marks
+        let crossesArtwork = retained.contains { !$0.bounds.isNull && !rect.contains($0.bounds) }
         let image: CGImage
         if crossesArtwork {
             guard confirmFlattenedCrop() else { return false }
@@ -1331,6 +1367,7 @@ final class EditorCanvas: NSView {
     }
 
     func deleteSelection() {
+        commitInlineText()
         let unlocked = selected.filter { project.marks[$0].fields["macLocked"] as? Bool != true }
         guard !unlocked.isEmpty else { return }
         let previous = project
@@ -1354,6 +1391,7 @@ final class EditorCanvas: NSView {
     }
 
     func deleteCounterSeries(_ id: String) {
+        commitInlineText()
         guard project.marks.contains(where: { CounterSeries.matches($0, id: id) }) else { return }
         register(project)
         project.marks.removeAll { CounterSeries.matches($0, id: id) }
@@ -1384,15 +1422,34 @@ final class EditorCanvas: NSView {
         refresh()
     }
 
+    /// Recolors what is selected or being typed, and drops any separate text color
+    /// that would hide the change.
+    func recolor(_ next: NSColor) {
+        color = next
+        styleFields["fontColor"] = nil
+        if isEditingText || !selected.isEmpty { setStyle(["color": Renderer.hex(next), "fontColor": NSNull()]) }
+    }
+
     @inline(never) func setStyle(_ fields: [String: Any], text: String = "") {
-        if selected.isEmpty {
+        var targets = selected
+        // While text is being typed, the controls are aimed at it.
+        if var typed = inlineMark, let view = inlineView {
+            typed.fields.merge(fields) { _, new in new }
+            for (key, value) in fields where value is NSNull { typed.fields[key] = nil }
+            inlineMark = typed
+            view.font = inlineFont(typed)
+            view.alignment = Self.alignment(typed)
+            targets = inlineIndex.map { IndexSet(integer: $0) } ?? []
+        }
+        if targets.isEmpty {
             styleFields.merge(fields) { _, new in new }
             for (key, value) in fields where value is NSNull { styleFields[key] = nil }
             return
         }
         register(project)
         let resizesText = !Set(["fontSize", "fontFamily", "bold", "italic"]).isDisjoint(with: fields.keys)
-        for index in selected where project.marks[index].fields["macLocked"] as? Bool != true {
+        for index in targets where project.marks.indices.contains(index)
+            && project.marks[index].fields["macLocked"] as? Bool != true {
             let isText = ["text", "callout", "emoji"].contains(project.marks[index].kind)
             project.marks[index].fields.merge(fields) { _, new in new }
             for (key, value) in fields where value is NSNull { project.marks[index].fields[key] = nil }
@@ -1408,6 +1465,7 @@ final class EditorCanvas: NSView {
         register(project)
         for index in selected { project.marks[index].fields["macLocked"] = lock }
         needsDisplay = true
+        selectionChanged?()
     }
 
     func groupSelection(clear: Bool = false) {
@@ -1419,6 +1477,7 @@ final class EditorCanvas: NSView {
     }
 
     func arrangeSelection(front: Bool, toEdge: Bool = true) {
+        commitInlineText()
         guard !selected.isEmpty else { return }
         if !toEdge {
             var order = Array(project.marks.indices)
@@ -1504,8 +1563,8 @@ final class EditorCanvas: NSView {
     }
 
     var hasChanges: Bool { changes.canUndo }
-    func undoChange() { changes.undo() }
-    func redoChange() { changes.redo() }
+    func undoChange() { commitInlineText(); changes.undo() }
+    func redoChange() { commitInlineText(); changes.redo() }
 
     private var viewportCenter: CGPoint {
         let viewport = enclosingScrollView?.contentView.bounds ?? bounds

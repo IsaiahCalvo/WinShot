@@ -67,7 +67,7 @@ enum MediaTools {
 
     static func gif(_ asset: AVAsset, range: CMTimeRange, fps: Double, speed: Double, width: Int,
                     ratio: Double?, pingPong: Bool, loops: Int?, paletteSize: Int? = nil,
-                    gifSource: GIFSource? = nil, output: URL,
+                    gifSource: GIFSource? = nil, sourceTiming: Bool = false, output: URL,
                     progress: (@MainActor (Double) -> Void)? = nil) async throws {
         let duration = range.duration.seconds
         guard range.start.seconds.isFinite, range.start >= .zero,
@@ -90,7 +90,18 @@ enum MediaTools {
         let frameSpan = (end - range.start).seconds * fps / speed
         // The file's end timestamp is exclusive. An out point inside the file is inclusive.
         let count = max(1, Int(ceil(frameSpan - 0.000001)) + (end < trackRange.end ? 1 : 0))
-        let timeline = try GIFTiming.plan(count, fps: fps, pingPong: pingPong)
+        // Keeping a GIF's own timing writes each of its frames with its own delay.
+        let own = sourceTiming ? gifSource.map { source in
+            let first = source.index(at: range.start.seconds + 0.001)
+            let delays = (first...max(first, source.index(at: end.seconds))).map { index in
+                UInt16(clamping: Int(((source.start(of: index + 1) - source.start(of: index)) * 100).rounded()))
+            }
+            return (first: first, delays: delays)
+        } : nil
+        let timeline = try own.map {
+            try RustCore.gifPlan(delays: $0.delays, speedNumerator: UInt32((speed * 100).rounded()),
+                                 speedDenominator: 100, pingPong: pingPong)
+        } ?? GIFTiming.plan(count, fps: fps, pingPong: pingPong)
         guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, timeline.count, nil) else {
             throw WinShotError.message("Could not create a GIF.")
         }
@@ -112,7 +123,7 @@ enum MediaTools {
             let seconds = Double(entry.index) * speed / fps
             let time = min(end, CMTimeAdd(range.start, CMTime(seconds: seconds, preferredTimescale: 60_000)))
             let frame: CGImage
-            if let gifSource { frame = try gifSource.frame(gifSource.index(at: time.seconds)) }
+            if let gifSource { frame = try gifSource.frame(own.map { $0.first + entry.index } ?? gifSource.index(at: time.seconds)) }
             else { frame = try await generator.image(at: time).image }
             let scaled = try gifFrame(frame, width: width, ratio: ratio)
             let image = try paletteSize.map { try GIFPalette.indexed(scaled, maxColors: $0) } ?? scaled
@@ -457,6 +468,9 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         view.translatesAutoresizingMaskIntoConstraints = false
         view.setContentHuggingPriority(.init(1), for: .vertical)
         view.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        // A wide picture must shrink to the window, never push the controls off its side.
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         stage.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
@@ -541,8 +555,8 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         if gif {
             let settings = settingsStore.load("settings.json", fallback: Settings())
             // The presets, plus whatever Settings asks for when it is not one of them.
-            let rate = min(30, max(1, Int(gifFPS ?? 20)))
-            fps.addItems(withTitles: Set([30, 24, 15, 12, 10, rate]).sorted(by: >).map(String.init))
+            let rate = min(50, max(1, Int(gifFPS ?? 20)))
+            fps.addItems(withTitles: ["Source"] + Set([5, 10, 12, 15, 24, 25, 30, 50, rate]).sorted().map(String.init))
             fps.selectItem(withTitle: String(rate))
             let preset = settings.gifWidth ?? 640
             var sizes = [1280, 960, 800, 640, 480]
@@ -556,7 +570,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             ratio.action = #selector(trimFieldsChanged)
             controls.addArrangedSubview(ratio)
             field("Size", width, width: 86)
-            field("FPS", fps, width: 56)
+            field("FPS", fps, width: 80)
             field("Speed", speed, width: 68)
             ping.target = self
             ping.action = #selector(trimFieldsChanged)
@@ -629,6 +643,10 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         progress.isHidden = true
         progress.setAccessibilityLabel("Export progress")
         progress.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        for label in [exportStatus, summary] {
+            label.lineBreakMode = .byTruncatingMiddle
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         var footerViews: [NSView] = [exportStatus, progress, output, NSView(), cancel, cancelTask]
         if !gif {
             let trim = ChromeButton("Trim only", width: 78) { [weak self] in self?.export(gif: false, trimOnly: true) }
@@ -800,12 +818,15 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             let crop = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
             let height = max(1, Int(Double(width) / (crop ?? sourceAspect)))
             var written = 0
-            if duration > 0, let range = try? range() {
+            if keepsSourceTiming {
+                let kept = frame(at: end.doubleValue) - frame(at: start.doubleValue) + 1
+                written = GIFTiming.indices(kept, pingPong: ping.state == .on).count
+            } else if duration > 0, let range = try? range() {
                 let span = range.duration.seconds * gifExportFPS / gifExportSpeed
                 let kept = max(1, Int(ceil(span - 0.000_001)) + (range.end.seconds < duration - 0.001 ? 1 : 0))
                 written = (try? GIFTiming.plan(kept, fps: gifExportFPS, pingPong: ping.state == .on))?.count ?? kept
             }
-            summary.stringValue = "\(width) × \(height)  ·  \(Int(gifExportFPS)) FPS  ·  \(written) frames"
+            summary.stringValue = "\(width) × \(height)  ·  \(Int(gifExportFPS.rounded())) FPS  ·  \(written) frames"
             return
         }
         summary.stringValue = "Duration  \(Self.clock(end.doubleValue - start.doubleValue))"
@@ -850,6 +871,17 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         let index = max(1, min(frameCount, sender.integerValue)) - 1
         setTrim(sender === inFrame ? time(of: index) : index == frameCount - 1 ? duration : time(of: index),
                 inPoint: sender === inFrame)
+    }
+
+    /// Takes an In or Out number still being typed, which Return never sent.
+    private func commitFrameFields() {
+        for (field, shown) in [(inFrame, frame(at: start.doubleValue) + 1),
+                               (outFrame, end.doubleValue >= duration - 0.000_001 ? frameCount : frame(at: end.doubleValue) + 1)] {
+            field.validateEditing()
+            if let typed = Int(field.stringValue.trimmingCharacters(in: .whitespaces)), typed != shown {
+                frameFieldsChanged(field)
+            }
+        }
     }
 
     private func setTrim(_ time: Double, inPoint: Bool) {
@@ -986,7 +1018,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             // The Out frame is kept for as long as it shows. The exporter takes a picture at
             // its end time, so that is one output step before the next frame begins.
             let next = frame(at: hi) + 1
-            last = hi < duration && next < frameCount ? max(lo, time(of: next) - gifExportSpeed / gifExportFPS) : duration
+            last = hi < duration && next < frameCount ? max(lo, time(of: next) - (keepsSourceTiming ? 0.001 : gifExportSpeed / gifExportFPS)) : duration
         }
         return CMTimeRange(start: CMTime(seconds: lo, preferredTimescale: 600),
                            end: CMTime(seconds: last, preferredTimescale: 600))
@@ -1085,6 +1117,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
 
     private func export(gif: Bool, trimOnly: Bool = false) {
         guard exportTask == nil else { return }
+        if gif { commitFrameFields() }
         do {
             let range = try range()
             let selectedRatio = ratio.indexOfSelectedItem > 0 ? AspectPreset.all[ratio.indexOfSelectedItem - 1].ratio : nil
@@ -1097,7 +1130,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             let playbackSpeed = gifExportSpeed
             let bitrate = gif || trimOnly ? 0 : videoBitrate
             let sourceRate = sourceFPS, sourcePixels = sourceWidth
-            let paletteSize = gifExportPalette
+            let paletteSize = gifExportPalette, ownTiming = keepsSourceTiming
             let repeatCount = [0, -1, min(65535, max(1, loops.integerValue))][max(0, loopPolicy.indexOfSelectedItem)]
             let pingPong = ping.state == .on, includeAudio = mute.state != .on
             let useMono = !gif && !trimOnly && includeAudio && mono.state == .on
@@ -1127,7 +1160,8 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
                         try await MediaTools.gif(asset, range: range, fps: frameRate, speed: playbackSpeed, width: pixelWidth,
                                                  ratio: selectedRatio, pingPong: pingPong,
                                                  loops: repeatCount < 0 ? nil : min(65535, repeatCount),
-                                                 paletteSize: paletteSize, gifSource: gifSource, output: temp,
+                                                 paletteSize: paletteSize, gifSource: gifSource,
+                                                 sourceTiming: ownTiming, output: temp,
                                                  progress: advance)
                     } else if trimOnly {
                         // Trim only keeps the picture as it is, cut on the exact frames chosen.
@@ -1177,7 +1211,15 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         width.titleOfSelectedItem.flatMap { Int($0) } ?? min(1920, max(16, sourceWidth))
     }
 
-    var gifExportFPS: Double { fps.titleOfSelectedItem.flatMap { Double($0) } ?? 20 }
+    /// "Source" on a GIF keeps each frame's own delay; on a video it keeps the video's rate.
+    private var keepsSourceTiming: Bool { gifSource != nil && fps.titleOfSelectedItem == "Source" }
+
+    /// The chosen rate. For "Source", the footage's average.
+    var gifExportFPS: Double {
+        if let chosen = fps.titleOfSelectedItem.flatMap({ Double($0) }) { return chosen }
+        let own = gifSource.map { Double($0.count) / max(0.02, $0.duration) } ?? sourceFPS
+        return min(50, max(1, own))
+    }
 
     var gifExportSpeed: Double { Self.speeds[max(0, speed.indexOfSelectedItem)] }
 

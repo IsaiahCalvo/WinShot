@@ -406,6 +406,7 @@ struct LocalStore {
             throw error
         }
         try? manager.removeItem(at: source)
+        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
     }
 
     func delete(_ record: HistoryItem) throws { try delete([record]) }
@@ -429,6 +430,7 @@ struct LocalStore {
             throw error
         }
         for entry in moved { try? manager.removeItem(at: entry.temporary) }
+        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
     }
 
     func export(_ records: [HistoryItem], to folder: URL) throws {
@@ -475,10 +477,10 @@ struct LocalStore {
             throw error
         }
         for expired in history.dropFirst(keep) { try? FileManager.default.removeItem(at: url(for: expired)) }
-        NotificationCenter.default.post(name: Self.historyAdded, object: historyPath)
+        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
     }
 
-    static let historyAdded = Notification.Name("WinShotHistoryAdded")
+    static let historyChanged = Notification.Name("WinShotHistoryChanged")
     var historyPath: String { historyFolder.standardizedFileURL.path }
 }
 

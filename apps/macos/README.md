@@ -101,7 +101,8 @@ guides, Option-click two points checks contrast, and Return captures. Escape
 clears the marks first, then leaves.
 
 Scrolling capture waits for **Start**. Pause, pick a speed, or press Return to
-finish; a manual capture left for ten minutes finishes and keeps the result.
+finish; a manual capture left for ten minutes, or paused for an hour, finishes
+and keeps the result.
 
 Before a recording starts, drag or resize its outlined region on screen. The
 outline stays up while recording, and Restart and Discard ask first.
@@ -136,15 +137,17 @@ Crop keeps an adjustable box until you press Return or **Apply crop**. Escape or
 **Don't crop** drops it. Right-click a mark for cut, copy, paste, lock, order and
 group commands. Text boxes take several lines; Command-Return finishes them.
 
-While the pointer rests on a Quick Access card, its keys (Command-C, Command-E,
-Command-S, Command-W, P, O, B) work without clicking it. In History, Space opens and closes
+While the pointer rests on a Quick Access card, Command-C copies and Command-E
+opens Annotate without clicking it. Once the card is clicked, C, S, E, P, O, B,
+Command-S and Command-W work too. Middle-click closes a pinned capture. In History, Space opens and closes
 the preview, the arrow keys step through it, Delete removes the selection, and
 captures can be dragged out to other apps.
 
 Recording options are opt-in for audio, camera, and keyboard shortcuts. **Silence
 notifications while recording** keeps banners out of a full-screen video; they
 still appear on screen. The
-keyboard overlay shows modified shortcuts while recording. Camera and microphone
+keyboard overlay shows modified shortcuts while recording; the first such
+recording adds WinShot X to Input Monitoring. Camera and microphone
 access use their macOS prompts. Screen capture, auto-scroll, and the shortcut
 overlay depend on the relevant Privacy & Security grants. A GIF recording opens
 the GIF editor from the captured video. In the repeat field, zero loops forever

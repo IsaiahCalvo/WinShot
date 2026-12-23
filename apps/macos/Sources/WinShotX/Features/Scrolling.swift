@@ -194,6 +194,8 @@ final class ScrollingCapture: NSObject {
     let preview = ScrollPreviewView(frame: CGRect(x: 8, y: 40, width: 204, height: 252))
     private let previewCaption = ShippedChrome.label("Capturing…", size: 11, color: ShippedChrome.muted)
     private let keys = HoverKeys()
+    /// How long a session may sit before it is finished for the user. Tests shorten it.
+    var idleTimeout: Duration = .seconds(3600)
     private(set) var buttons: [String: ChromeButton] = [:]
     private(set) var panel: NSPanel?
     private(set) var previewPanel: NSPanel?
@@ -407,7 +409,8 @@ final class ScrollingCapture: NSObject {
 
     func run() async throws -> CGImage? {
         // Manual scrolling needs the underlying app to be able to take focus.
-        let accepted = await session.run(timeout: .seconds(3600), keepOnFocusLoss: true) {
+        // Left alone for the whole hour, deliver what was stitched instead of dropping it.
+        let accepted = await session.run(timeout: idleTimeout, keepOnFocusLoss: true, timedOut: true) {
             let windows = makeChrome()
             keys.keepsOnAppSwitch = true
             keys.idleLimit = .seconds(3600)

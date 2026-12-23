@@ -1220,7 +1220,7 @@ final class Wave2MediaTests: XCTestCase {
         let (editor, root, timeline) = try await open(try gif(), gif: true)
         defer { editor.close() }
         XCTAssertEqual(try popup(root, "Size").itemTitles, ["Original", "1280", "960", "800", "640", "480"])
-        XCTAssertEqual(try popup(root, "FPS").itemTitles, ["30", "24", "20", "15", "12", "10"])
+        XCTAssertEqual(try popup(root, "FPS").itemTitles, ["Source", "5", "10", "12", "15", "20", "24", "25", "30", "50"])
         XCTAssertEqual(try popup(root, "Speed").itemTitles, ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"])
         XCTAssertEqual(try popup(root, "Quality").itemTitles, ["High", "Medium", "Low"])
         XCTAssertFalse(views(root, NSTextField.self).contains { $0.isEditable && !$0.isHidden && ["Resize", "FPS", "Speed"].contains($0.accessibilityLabel() ?? "") })

@@ -6374,17 +6374,21 @@ extension ContractParityTests {
                 modifierFlags: flags, timestamp: 0, windowNumber: target.windowNumber, context: nil,
                 characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)))
         }
-        for (keyValue, flags) in [("c", NSEvent.ModifierFlags()), ("e", .shift), ("e", [.command, .option]), ("z", .command)] {
+        for (keyValue, flags) in [("e", NSEvent.ModifierFlags.shift), ("e", [.command, .option]), ("z", .command)] {
             try key(panel, keyValue, flags)
         }
+        XCTAssertEqual([copied, edited], [1, 1])
+        // Once the card has the keyboard, a bare C copies too, as on Windows.
+        try key(panel, "c")
+        XCTAssertEqual(copied, 2)
         let other = NSWindow()
         try key(other, "c", .command)
         try key(other, "e", .command)
-        XCTAssertEqual(copied, 1)
+        XCTAssertEqual(copied, 2)
         XCTAssertEqual(edited, 1)
         try key(panel, "c", .command)
         try key(panel, "e", .command)
-        XCTAssertEqual(copied, 2)
+        XCTAssertEqual(copied, 3)
         XCTAssertEqual(edited, 2)
         try key(panel, "", code: 53)
         XCTAssertNil(access.panel)

@@ -51,12 +51,12 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         super.init(window: window)
         window.delegate = self
         setup(window)
-        NotificationCenter.default.addObserver(self, selector: #selector(captureAdded(_:)),
-                                               name: LocalStore.historyAdded, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
+                                               name: LocalStore.historyChanged, object: nil)
     }
 
-    /// A capture saved while History is open appears without losing what is selected.
-    @objc private func captureAdded(_ notification: Notification) {
+    /// Captures added, renamed or deleted while History is open show without losing the selection.
+    @objc private func storeChanged(_ notification: Notification) {
         guard notification.object as? String == store.historyPath else { return }
         let selected = Set(selection.map(\.id))
         reload()

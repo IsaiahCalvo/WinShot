@@ -367,7 +367,7 @@ final class QuickAccess: NSObject, NSWindowDelegate {
         row("Temporarily hide") { [weak self] in self?.hide() }
         row("Close", "w", run: closeCard)
         card.menu = menu
-        card.keyActions = ["⌘c": copyImage,
+        card.keyActions = ["⌘c": copyImage, "c": copyImage, "s": saveImage,
                            "⌘s": saveImage, "⌘w": closeCard, "\u{1b}": closeCard]
         if mediaURL == nil || media != nil { card.keyActions["⌘e"] = editImage }
         if mediaURL == nil {
@@ -382,7 +382,9 @@ final class QuickAccess: NSObject, NSWindowDelegate {
             guard inside, present, let card else { return endHover(panel) }
             if hoverOwner === panel && hoverKeys.isArmed { return hoverKeys.touch() }
             hoverOwner = panel
-            hoverKeys.arm(card.keyActions.filter { $0.key != "e" && $0.key != "\u{1b}" })
+            // Only these two are taken from the app being typed in, as on Windows. The rest
+            // wait until the card has the keyboard.
+            hoverKeys.arm(card.keyActions.filter { $0.key == "⌘c" || $0.key == "⌘e" })
             if mediaURL == nil, let source = imageView?.source, tallPreview.panel == nil {
                 tallPreview.show(source, beside: panel.frame, area: panel.screen?.visibleFrame ?? displayFrames().active)
             }
@@ -1354,6 +1356,10 @@ final class PinSurface: ContextSurface {
         window.setFrameOrigin(CGPoint(x: window.frame.minX + point.x - dragOrigin.x,
                                       y: window.frame.minY + point.y - dragOrigin.y))
         self.dragOrigin = point
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { close?() } else { super.otherMouseUp(with: event) }
     }
 
     override func mouseUp(with event: NSEvent) {

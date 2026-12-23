@@ -213,21 +213,23 @@ final class Wave1CaptureTests: XCTestCase {
 
     func testHoverArmsCardKeysAndShowsTallCapture() throws {
         let quick = QuickAccess()
-        var copied = 0, pinned = 0
-        quick.show(try picture(60, 600), present: true, copy: { copied += 1 }, save: {}, edit: {},
-                   pin: { pinned += 1 }, text: {})
+        var copied = 0, edited = 0, typed = 0
+        quick.show(try picture(60, 600), present: true, copy: { copied += 1 }, save: { typed += 1 }, edit: { edited += 1 },
+                   pin: { typed += 1 }, text: { typed += 1 })
         let panel = try XCTUnwrap(quick.panel)
         let card = try XCTUnwrap(panel.contentView as? QuickAccessCard)
         defer { quick.dismiss() }
         card.onPointer?(true)
         XCTAssertTrue(quick.hoverKeys.isArmed)
-        XCTAssertEqual(quick.hoverKeys.claimedKeys, ["b", "o", "p", "⌘c", "⌘e", "⌘s", "⌘w"])
+        XCTAssertEqual(quick.hoverKeys.claimedKeys, ["⌘c", "⌘e"])
         let preview = try XCTUnwrap(quick.tallPreview.panel)
         XCTAssertTrue(preview.isVisible)
         XCTAssertFalse(preview.frame.intersects(panel.frame))
         quick.hoverKeys.perform("⌘c")
-        quick.hoverKeys.perform("p")
-        XCTAssertEqual([copied, pinned], [1, 1])
+        quick.hoverKeys.perform("⌘e")
+        for key in ["p", "o", "b", "⌘s", "⌘w"] { quick.hoverKeys.perform(key) }
+        XCTAssertEqual([copied, edited, typed], [1, 1, 0], "typing is not swallowed")
+        XCTAssertTrue(quick.panel === panel)
         card.onPointer?(false)
         XCTAssertFalse(quick.hoverKeys.isArmed)
         XCTAssertNil(quick.tallPreview.panel)

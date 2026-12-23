@@ -372,9 +372,14 @@ final class MeasurementView: NSView, FrameReleasing {
         let code = event.keyCode
         let shift = event.modifierFlags.contains(.shift), command = event.modifierFlags.contains(.command)
         // One press is one hold, one guide, one copy: repeats of a claimed key are swallowed.
+        // macOS sends no keyUp while ⌘ is down, so a ⌘ chord is never recorded as held.
         if [4, 9, 8, 36, 76].contains(code) {
-            guard !heldKeys.contains(code) else { return }
-            heldKeys.insert(code)
+            if command {
+                guard !event.isARepeat else { return }
+            } else {
+                guard !heldKeys.contains(code) else { return }
+                heldKeys.insert(code)
+            }
         }
         switch code {
         case 4, 9:
@@ -406,6 +411,8 @@ final class MeasurementView: NSView, FrameReleasing {
 
     override func flagsChanged(with event: NSEvent) {
         shiftLocked = event.modifierFlags.contains(.shift)
+        // A key released under ⌘ is never reported, so nothing stays held across it.
+        if event.modifierFlags.contains(.command) { heldKeys.removeAll() }
         needsDisplay = true
     }
 
