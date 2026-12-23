@@ -18,6 +18,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private var commitFields: [String: () -> Void] = [:]
     private var restoreButton: ChromeButton?
     private var updateCheck: (() -> Void)?
+    var onUpdateAvailable: ((String) -> Void)?
+    var releaseLookup: (String) async throws -> String? = { try await ReleaseCheck.newest(after: $0) }
+    var openReleaseURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    var installChannel: ReleaseCheck.InstallChannel = .detect()
 
     private var logsFolder: URL
 
@@ -632,7 +636,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         }, in: about)
         let diagnostics = card("Diagnostics", in: aboutTab)
         let system = ProcessInfo.processInfo.operatingSystemVersionString
-        for (title, detail) in [("macOS", system), ("Install folder", Bundle.main.bundleURL.path)] {
+        for (title, detail) in [("macOS", system), ("Install channel", installChannel.displayName),
+                                ("Install folder", Bundle.main.bundleURL.path)] {
             let value = ShippedChrome.label(detail, size: 12, color: ShippedChrome.muted)
             value.lineBreakMode = .byTruncatingMiddle
             value.isSelectable = true
@@ -778,17 +783,23 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
     private func checkForUpdates(version: String, status: NSTextField) {
         guard status.stringValue != "Checking for updates…" else { return }
         status.stringValue = "Checking for updates…"
+        let lookup = releaseLookup
+        let channel = installChannel
+        let openURL = openReleaseURL
         Task { [weak self, weak status] in
             do {
-                if let newest = try await ReleaseCheck.newest(after: version) {
-                    status?.stringValue = "WinShot X \(newest) is available."
+                if let newest = try await lookup(version) {
+                    let handoff = ReleaseCheck.handoff(for: newest, channel: channel)
+                    self?.onUpdateAvailable?(newest)
+                    status?.stringValue = "WinShot X \(newest) is available. \(handoff.detail)"
                     guard let window = self?.window, window.isVisible else { return }
                     let alert = NSAlert()
                     alert.messageText = "WinShot X \(newest) is available"
-                    alert.addButton(withTitle: "View release")
+                    alert.informativeText = handoff.detail
+                    alert.addButton(withTitle: handoff.actionTitle)
                     alert.addButton(withTitle: "Later")
                     alert.beginSheetModal(for: window) {
-                        if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(ReleaseCheck.url(for: newest)) }
+                        if $0 == .alertFirstButtonReturn { openURL(handoff.url) }
                     }
                 } else {
                     status?.stringValue = "You’re up to date."

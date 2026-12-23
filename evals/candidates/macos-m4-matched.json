@@ -8501,5 +8501,91 @@
       "executable_bytes_delta": 0
     },
     "note": "Growth over Round 17 is already present in the unchanged base d6bac80; this round adds 32 logical bytes. Accepted observations are not overwritten."
+  },
+  "round_19_verification": {
+    "host": "Dariuss-Mac-mini-M4.local",
+    "architecture": "arm64",
+    "os_build": "25D125",
+    "base_commit": "f94f33d5",
+    "tested_commit": "342cccebc017a87e30f19d66689e4af82d437942",
+    "bundle": {
+      "logical_bytes": 3296281,
+      "allocated_bytes": 3313664,
+      "executable_bytes": 110640,
+      "signature": "ad hoc"
+    },
+    "idle": {
+      "seconds_30": {
+        "launch": {
+          "elapsed_ms": 152.499958,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 64.889917,
+          "swift_entry_to_appkit_delegate_ms": 45.608125,
+          "status_item_menu_and_services_ms": 27.879125,
+          "hotkey_registration_ms": 0.513416,
+          "after_hotkey_registration_ms": 13.609375,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 30.004964833,
+            "cpu_percent_one_core": 0.0022678680138015143,
+            "footprint_peak_sample_mib": 10.766242980957031,
+            "footprint_end_mib": 10.234992980957031
+          },
+          {
+            "window": "settled",
+            "seconds": 30.010122666,
+            "cpu_percent_one_core": 9.41115779976399e-05,
+            "footprint_peak_sample_mib": 10.234992980957031,
+            "footprint_end_mib": 10.109992980957031
+          }
+        ]
+      },
+      "seconds_60": {
+        "launch": {
+          "elapsed_ms": 388.684709,
+          "registered_hotkeys": 11,
+          "hotkey_conflicts": 0,
+          "request_to_swift_entry_ms": 301.602209,
+          "swift_entry_to_appkit_delegate_ms": 47.357375,
+          "status_item_menu_and_services_ms": 31.661708,
+          "hotkey_registration_ms": 0.597542,
+          "after_hotkey_registration_ms": 7.465875,
+          "menu_icon_assigned": true
+        },
+        "idle": [
+          {
+            "window": "initial",
+            "seconds": 60.010163,
+            "cpu_percent_one_core": 0.001529902526677023,
+            "footprint_peak_sample_mib": 10.828742980957031,
+            "footprint_end_mib": 10.172492980957031
+          },
+          {
+            "window": "settled",
+            "seconds": 60.009086334,
+            "cpu_percent_one_core": 0.0,
+            "footprint_peak_sample_mib": 10.172492980957031,
+            "footprint_end_mib": 10.172492980957031
+          }
+        ]
+      }
+    },
+    "round18_comparison": {
+      "reference": "round_18_verification",
+      "bundle_deltas": {
+        "logical_bytes_delta": 369200,
+        "allocated_bytes_delta": 372736,
+        "executable_bytes_delta": 336
+      },
+      "settled_60s_footprint_mib_delta": -0.31256866455078125,
+      "settled_60s_cpu_percent_one_core": 0.0,
+      "bundle_no_regression": false,
+      "idle_no_regression": true
+    },
+    "note": "Bundle size growth over Round 18 reflects the merged Waves 1-3 parity base f94f33d5 plus Round 19 macOS capture/recording/motion fixes. Settled 60s idle footprint improved to 10.17 MiB (down 0.31 MiB vs Round 18) at 0.0% one-core CPU. Accepted M4 matched baseline observations are preserved untouched."
   }
 }

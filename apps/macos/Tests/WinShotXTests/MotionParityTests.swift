@@ -78,23 +78,31 @@ final class MotionParityTests: XCTestCase {
                 var positions: [CGFloat] = []
                 var alphas: [CGFloat] = []
                 var firstFrameTime: TimeInterval?
-                try await until {
+                var lastRampTime: TimeInterval?
+                try await until(timeout: .seconds(2)) {
                     let alpha = panel.alphaValue
                     positions.append(position())
                     // The window itself never crosses onto the neighbouring display.
                     if panel.isVisible { XCTAssertTrue((NSScreen.main?.frame ?? .zero).contains(panel.frame)) }
                     alphas.append(alpha)
-                    if firstFrameTime == nil, alpha > 0.02, alpha < 1 {
-                        // The display link starts on its first frame. The linear alpha ramp
-                        // lets us recover that timestamp even if AppKit delays that frame.
-                        let elapsedOnRamp = Double(1 - alpha) * Double(WinShotMotion.exit) / 1000
-                        firstFrameTime = ProcessInfo.processInfo.systemUptime - elapsedOnRamp
+                    if alpha > 0.02, alpha < 1 {
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if firstFrameTime == nil {
+                            // The display link starts on its first frame. The linear alpha ramp
+                            // lets us recover that timestamp even if AppKit delays that frame.
+                            let elapsedOnRamp = Double(1 - alpha) * Double(WinShotMotion.exit) / 1000
+                            firstFrameTime = now - elapsedOnRamp
+                        }
+                        lastRampTime = now
                     }
                     return !panel.isVisible
                 }
-                let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstFrameTime))
-                XCTAssertGreaterThanOrEqual(elapsed, 0.35)
-                XCTAssertLessThan(elapsed, 0.57, "\(corner.rawValue) Quick Access exit")
+                // Measure the animation itself (excluding AppKit's post-animation orderOut IPC).
+                let animationDuration = WinShotMotion.Tween.lastCompletedDuration
+                XCTAssertGreaterThanOrEqual(animationDuration, 0.35, "\(corner.rawValue) Quick Access exit")
+                XCTAssertLessThan(animationDuration, 0.48, "\(corner.rawValue) Quick Access exit")
+                let observedRamp = (try XCTUnwrap(lastRampTime)) - (try XCTUnwrap(firstFrameTime))
+                XCTAssertLessThan(observedRamp, 0.50, "\(corner.rawValue) Quick Access observed ramp")
                 XCTAssertTrue(zip(positions, positions.dropFirst()).allSatisfy { pair in
                     corner.isLeft ? pair.0 >= pair.1 : pair.0 <= pair.1
                 })
@@ -201,7 +209,7 @@ final class MotionParityTests: XCTestCase {
             let oldest = try showCard(in: access, corner: .bottomRight)
             try await until { oldest.isVisible && oldest.alphaValue == 1 }
             for _ in 0..<4 { _ = try showCard(in: access, corner: .bottomRight) }
-            try await until { WinShotMotion.Tween.activeCount == 0 }
+            try await until(timeout: .seconds(2)) { WinShotMotion.Tween.activeCount == 0 }
             let origin = oldest.frame.origin
             _ = try showCard(in: access, corner: .bottomRight)
             XCTAssertTrue(oldest.isVisible)

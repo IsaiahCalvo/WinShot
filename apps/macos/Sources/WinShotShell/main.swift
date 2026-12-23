@@ -66,7 +66,7 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         if startup.checkForUpdates {
-            Task { await Self.checkForUpdate() }
+            Task { await checkForUpdate() }
         }
         if let readyPath {
             let stamp = DispatchTime.now().uptimeNanoseconds
@@ -80,16 +80,19 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private static func checkForUpdate() async {
+    private func checkForUpdate() async {
         guard let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
               let version = try? await ReleaseCheck.newest(after: current) else { return }
+        startup.availableUpdateVersion = version
+        let handoff = ReleaseCheck.handoff(for: version)
         let alert = NSAlert()
         alert.messageText = "WinShot X \(version) is available"
-        alert.addButton(withTitle: "View release")
+        alert.informativeText = handoff.detail
+        alert.addButton(withTitle: handoff.actionTitle)
         alert.addButton(withTitle: "Later")
         NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(ReleaseCheck.url(for: version))
+            NSWorkspace.shared.open(handoff.url)
         }
     }
 

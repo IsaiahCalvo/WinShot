@@ -195,6 +195,18 @@ enum ScreenCapture {
         try await PreparedSnapshot(filter, rect: rect, showsCursor: showsCursor, trimWindowShadow: trimWindowShadow).image()
     }
 
+    /// Captures the live rendered desktop wallpaper layer (including Aerial/Dynamic wallpapers)
+    /// without desktop icons or foreground windows. Returns nil if no wallpaper layer is available.
+    static func wallpaperImage(for display: SCDisplay, in content: SCShareableContent) async -> CGImage? {
+        let desktopLevel = Int(CGWindowLevelForKey(.desktopWindow))
+        let wallpaperWindows = content.windows.filter {
+            $0.windowLayer <= desktopLevel && !$0.frame.intersection(display.frame).isEmpty
+        }
+        guard !wallpaperWindows.isEmpty else { return nil }
+        let filter = SCContentFilter(display: display, including: wallpaperWindows)
+        return try? await snapshot(filter, showsCursor: false, trimWindowShadow: true)
+    }
+
     static func directSnapshot(displayID: CGDirectDisplayID, pixels: CGRect? = nil) async -> CGImage? {
         // Skip window discovery when preflight is positive. The regular capture
         // path still runs if preflight is false or this fast path fails.

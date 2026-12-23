@@ -17,9 +17,11 @@ final class SelectorSession<Value> {
     private var activationCheck: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var wasActive = false
+    private var previousApp: NSRunningApplication?
     private let cancelled: Value
     /// Returns true when Escape was used up inside the surface (Measure clears before it leaves).
     var interceptEscape: (() -> Bool)?
+    var restorePreviousApp: (NSRunningApplication) -> Void = { $0.activate() }
 
     init(cancelled: Value) { self.cancelled = cancelled }
 
@@ -33,6 +35,12 @@ final class SelectorSession<Value> {
                 }
                 self.continuation = continuation
                 wasActive = false
+                if !keepOnFocusLoss {
+                    let front = NSWorkspace.shared.frontmostApplication
+                    previousApp = front?.processIdentifier != ProcessInfo.processInfo.processIdentifier ? front : nil
+                } else {
+                    previousApp = nil
+                }
                 installMonitors(keepOnFocusLoss: keepOnFocusLoss)
                 if !keepOnFocusLoss { NSApp.activate() }
                 let windows = present()
@@ -112,7 +120,17 @@ final class SelectorSession<Value> {
             panel.dismissSurface()
         }
         panels.removeAll()
+        let appToRestore = previousApp
+        previousApp = nil
+        let restore = restorePreviousApp
         continuation.resume(returning: value)
+        if let appToRestore {
+            DispatchQueue.main.async {
+                guard NSApp.isActive,
+                      !NSApp.windows.contains(where: { $0.isVisible && $0.isKeyWindow }) else { return }
+                restore(appToRestore)
+            }
+        }
         IdleMemory.schedule()
     }
 }

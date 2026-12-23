@@ -15,6 +15,7 @@ public final class StartupContext {
         let checkForUpdates: Bool?
     }
     public private(set) var checkForUpdates = false
+    public var availableUpdateVersion: String?
     public var setMenuBarVisible: ((Bool) -> Void)?
     public nonisolated static var settingsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
