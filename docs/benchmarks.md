@@ -4,6 +4,36 @@
 
 The [scorecard](../evals/SCORECARD.md) includes these build measurements. Release qualification remains blocked on the full feature and scrolling checks.
 
+### Round 19
+
+| Build | Verified result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures across 66 files and report zero compiler warnings. |
+| Dell XPS, native Windows | 273/380 contract checks, including 273/350 desktop checks, up 20 from Round 18. The new passes are CAP-006, CAP-007, CAP-018, CAP-025, CAP-027, CAP-028, CFG-050 through CFG-058, CFG-063, CFG-064, CFG-098, OS-018, and SET-007. Standalone and Rust-linked builds pass 214/214 and 265/265 self-tests with zero compiler warnings. |
+| Mac mini M4, native macOS | 334/380 contract checks, including 334/350 desktop checks, up 33 from Round 18. The new passes are CAP-003, CAP-006, CAP-007, CAP-011, CAP-019, CAP-020, CAP-021, CAP-026, CFG-025, CFG-027 through CFG-031, CFG-033, CFG-080, CFG-086, CFG-087, OS-001, OS-002, OS-006, OS-009, OS-016, OS-019, QAC-017, REC-002, REC-010, REC-011, REC-012, REC-017, SCR-008, SCR-009, and SCR-010. |
+
+The Dell end-to-end run records 92 passes, one Windows Share timeout, and one cross-monitor check blocked by the single display. All 79 cases that passed in Round 18 still pass. The run checks fixture pixels without the shipped reference images. [Dell desktop audit](../evals/windows-computer-use/round19-desktop-audit.md) · [Dell end-to-end results](../evals/windows-computer-use/round19-windows-e2e-results.json)
+
+On the M4, debug and release each execute 502 XCTests. In each run, 456 pass, 46 skip, and none fail. Both report zero compiler or AppKit layout warnings. The Quick Access slide-out timing test now passes. It measures the animation separately from the time AppKit takes to hide the window afterward. All 13 Round 19 live tests pass. The visual review covers 20 PNGs rendered at 2× Retina scale. The installed computer-use preflight blocks all 65 cases before launch because the console belongs to user 501 and the runner is user 502. [M4 computer-use results](../evals/macos-computer-use/round19-m4.json)
+
+[Dell measurements](../evals/candidates/windows-native-wave4.json)
+
+| Dell measurement | Standalone, Round 18 → 19 | Rust-linked, Round 18 → 19 |
+| --- | ---: | ---: |
+| Launch readiness, median / p95 (ms) | 190.6180 / 205.2668 → 188.6696 / 211.3368 | 185.5786 / 209.3359 → 196.8952 / 269.0177 |
+| 4K60 encode throughput (fps) | 75.082 → 69.469 | 78.895 → 76.740 |
+| Encode CPU, percent of one core | 18.575% → 19.900% | 28.764% → 24.981% |
+| Idle private memory (bytes) | 6,623,232 → 6,594,560 | 6,606,848 → 6,578,176 |
+| Idle CPU | 0% | 0% |
+| Dropped frames | 0 | 0 |
+| Executable size (bytes) | 1,519,104 → 1,535,488 | 2,226,688 → 2,242,048 |
+
+The standalone executable grows by 16,384 bytes and the linked executable by 15,360 bytes. Across 20 launches per build, p95 rises by 6.0700 ms standalone and 59.6818 ms linked. Encode throughput falls by 5.613 and 2.155 fps respectively. Both builds use 28,672 fewer private bytes at idle.
+
+The M4 ad hoc signed diagnostic bundle is 3,296,281 logical bytes, 3,313,664 allocated bytes, and has a 110,640-byte executable. Compared with Round 18, the bundle grows by 369,200 logical bytes and the settled 60-second idle footprint falls by 0.313 MiB to 10.172 MiB at 0.0% CPU. The scorecard keeps the earlier accepted M4 matched measurements. [M4 conformance results](../evals/candidates/macos-rust-linked.json) · [M4 resource results](../evals/candidates/macos-m4-matched.json)
+
+Against `f94f33d5`, the hill-climb tracker reports zero regressions, 67 gains, and zero missing comparisons. The gains include 53 newly passing platform checks and 14 new Windows measurements. The tracker counts each round’s Windows measurements separately, so it does not flag the larger executables, higher launch p95, or lower encode throughput. Against the accepted checkpoints, the four Round 19 candidates report 938 gains and the full tracker reports 1,051 gains. Both report zero regressions and 29 missing or incomparable measurements. The checkpoint gate remains blocked.
+
 ### Round 18
 
 | Build | Verified result |

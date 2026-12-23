@@ -46,6 +46,16 @@ On a Dell XPS 14, the v1.6.2 portable release used 5.72 MiB of private memory at
 | ShareX 22.5.0 | 516.67 MiB |
 | `winshotx.com` 0.6.4 | 7.63 MiB |
 
+### Hill-Climb Round 19 development benchmarks
+
+| Build | Recorded result |
+| --- | --- |
+| Shared Rust core | 102/102 contract checks. The merged Dell workspace passes 129/129 release tests, and the recorded Mac mini M4 run passes 127/127. Both validate 86/86 shared fixtures and report zero compiler warnings. |
+| Dell XPS native Windows | 273/380 contract checks, including 273/350 desktop checks, up 20 from Round 18. Standalone and Rust-linked self-tests pass 214/214 and 265/265. The end-to-end run records 92 passes, one Windows Share timeout, and one cross-monitor check blocked by the single display. Launch readiness p95 rises to 211.34 and 269.02 ms. The 4K60 encode slows to 69.469 and 76.740 fps with zero drops. Idle private memory falls to 6.59 and 6.58 MB at 0% CPU. The executables grow to 1,535,488 and 2,242,048 bytes. |
+| Mac mini M4 | 334/380 contract checks, including 334/350 desktop checks, up 33 from Round 18. Debug and release each pass 456 of 502 XCTests with 46 skipped, zero failures, and zero compiler or AppKit layout warnings. The Quick Access timing test and all 13 new live tests pass. The visual review covers 20 Retina PNGs at 2×. The off-console preflight blocks all 65 installed computer-use cases. The ad hoc signed diagnostic bundle grows to 3,296,281 logical bytes. Idle memory falls to 10.172 MiB at 0.0% CPU after 60 seconds. |
+
+These figures describe development builds. The released Microsoft Store listing uses its own package and feature scope. [Round 19 benchmark methods and limits](benchmarks.md#round-19)
+
 ### Hill-Climb Round 18 development benchmarks
 
 | Build | Recorded result |

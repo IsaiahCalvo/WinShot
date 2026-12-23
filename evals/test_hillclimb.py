@@ -276,10 +276,11 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(mapped, 102)
         self.assertEqual(rust["scorecard_validation"]["mapped_fixture_feature_ids"], mapped)
         native_mapped = sum(feature["status"] == "pass" for feature in windows["features"].values())
-        self.assertEqual(native_mapped, 253)
+        self.assertEqual(native_mapped, 273)
         for round_number, passed, base, promoted in [
             (11, 175, 145, 30), (12, 205, 175, 30), (13, 209, 205, 4), (14, 211, 209, 2),
             (15, 221, 211, 10), (16, 231, 221, 10), (17, 241, 231, 10), (18, 253, 241, 12),
+            (19, 273, 253, 20),
         ]:
             windows_round = windows[f"round{round_number}_conformance"]
             self.assertEqual((windows_round[f"verified_with_round{round_number}"], windows_round["base_passed"]),
@@ -350,9 +351,37 @@ class HillClimb(unittest.TestCase):
         e2e = scorecard.read(e2e_dir / "round18-windows-e2e-results.json")
         self.assertEqual(e2e["counts"], {"PASS": 79, "FAIL": 1, "BLOCKED": 1})
         self.assertEqual(windows_round18["windows_e2e"], e2e["counts"])
-        self.assertEqual(scorecard.read(e2e_dir / "windows-e2e-results.json"), e2e)
         self.assertEqual(e2e["features"]["quick-access-each-menu-command"]["status"], "FAIL")
         self.assertEqual(e2e["features"]["color-sample-each-connected-display"]["status"], "BLOCKED")
+        windows_round19 = windows["round19_conformance"]
+        self.assertEqual(windows_round19["promoted"], [
+            "CFG-054", "CFG-055", "CFG-056", "CAP-007", "CAP-025", "CFG-057", "CFG-063",
+            "CFG-064", "CFG-058", "CAP-018", "CAP-006", "CFG-098", "CFG-050", "SET-007",
+            "CAP-027", "CAP-028", "OS-018", "CFG-051", "CFG-052", "CFG-053",
+        ])
+        for feature in windows_round19["promoted"]:
+            self.assertEqual(windows["features"][feature]["status"], "pass")
+        for build, total, size, private, p95, fps in [
+            ("standalone", 214, 1535488, 6594560, "211.3368", "69.469"),
+            ("linked", 265, 2242048, 6578176, "269.0177", "76.740"),
+        ]:
+            measured = windows["round19_measurements"][build]
+            self.assertEqual((measured["self_test_passed"], measured["self_test_total"]), (total, total))
+            self.assertEqual((measured["build"]["bytes"], measured["idle"]["private_bytes"]), (size, private))
+            self.assertEqual(measured["idle"]["cpu_percent_of_one_core"], 0)
+            self.assertEqual(measured["startup"]["ready"]["p95_ms"], Fraction(p95))
+            self.assertEqual(measured["mf_encode"]["fps_including_finalize"], Fraction(fps))
+            self.assertEqual(measured["h264_aac_4k_dropped_frames"], 0)
+        e2e = scorecard.read(e2e_dir / "round19-windows-e2e-results.json")
+        self.assertEqual(e2e["counts"], {"PASS": 92, "FAIL": 1, "BLOCKED": 1})
+        self.assertEqual(windows_round19["windows_e2e"], e2e["counts"])
+        self.assertEqual(scorecard.read(e2e_dir / "windows-e2e-results.json"), e2e)
+        menu = e2e["features"]["quick-access-each-menu-command"]
+        self.assertEqual(menu["status"], "FAIL")
+        self.assertIn("Timed out waiting for the Windows Share window", menu["evidence"]["reason"])
+        picker = e2e["features"]["color-sample-each-connected-display"]
+        self.assertEqual(picker["status"], "BLOCKED")
+        self.assertIn("1 connected display", picker["evidence"])
         macos = scorecard.read(scorecard.CANDIDATE_DIR / "macos-rust-linked.json")
         mac_round16 = macos["round16_m4_conformance"]
         self.assertEqual((mac_round16["old_pass_count"], mac_round16["new_pass_count"]), (285, 286))
@@ -400,7 +429,46 @@ class HillClimb(unittest.TestCase):
         self.assertEqual(resources["tested_commit"], mac_round18["tested_commit"])
         self.assertFalse(resources["round17_comparison"]["bundle_no_regression"])
         self.assertFalse(resources["round17_comparison"]["idle_no_regression"])
-        for platform, passed, required in [("rust", 102, 102), ("macos", 301, 380), ("windows", 253, 380)]:
+        mac_round19 = macos["round19_m4_conformance"]
+        self.assertEqual((mac_round19["old_pass_count"], mac_round19["new_pass_count"]), (301, 334))
+        self.assertEqual(mac_round19["promoted"], [
+            "CAP-003", "CAP-006", "CAP-007", "CAP-011", "CAP-019", "CAP-020", "CAP-021",
+            "CAP-026", "CFG-025", "CFG-027", "CFG-028", "CFG-029", "CFG-030", "CFG-031",
+            "CFG-033", "CFG-080", "CFG-086", "CFG-087", "OS-001", "OS-002", "OS-006",
+            "OS-009", "OS-016", "OS-019", "QAC-017", "REC-002", "REC-010", "REC-011",
+            "REC-012", "REC-017", "SCR-008", "SCR-009", "SCR-010",
+        ])
+        for feature in mac_round19["promoted"]:
+            self.assertEqual(macos["features"][feature]["status"], "pass")
+        tests = mac_round19["test_results"]
+        for config in ("swift_debug", "swift_release"):
+            run = tests[config]
+            self.assertEqual((run["executed"], run["passed"], run["skipped"], run["failed_tests"]), (502, 456, 46, 0))
+            self.assertEqual((run["compiler_warnings"], run["appkit_layout_warnings"]), (0, 0))
+            self.assertNotIn("testQuickAccessBothSidesSlideOutOnTheDisplayClock", run["skipped_tests"])
+        live = tests["round19_live"]
+        self.assertEqual((live["executed"], live["passed"], live["skipped"], live["failures"]), (13, 13, 0, 0))
+        self.assertEqual(tests["rust_release"], {"passed": 127, "failed": 0, "ignored": 0, "compiler_warnings": 0})
+        self.assertEqual(tests["fixtures"], {"passed": 86, "total": 86, "files": 66})
+        visuals = mac_round19["visual_checks"]
+        self.assertEqual((visuals["scale"], len(visuals["renders"])), (2, 20))
+        mac_e2e = scorecard.read(scorecard.HERE / "macos-computer-use" / "round19-m4.json")
+        self.assertEqual(mac_e2e["counts"], {"PASS": 0, "FAIL": 0, "BLOCKED": 65})
+        self.assertEqual(mac_round19["computer_use"]["counts"], mac_e2e["counts"])
+        self.assertEqual(mac_e2e["checkout_head"], mac_round19["tested_commit"])
+        self.assertFalse(mac_e2e["preflight"]["consoleReady"])
+        self.assertFalse(mac_e2e["live_app_launched"])
+        resources = scorecard.read(scorecard.CANDIDATE_DIR / "macos-m4-matched.json")["round_19_verification"]
+        self.assertEqual(resources["tested_commit"], mac_round19["tested_commit"])
+        self.assertEqual(resources["bundle"], {
+            "logical_bytes": 3296281, "allocated_bytes": 3313664, "executable_bytes": 110640, "signature": "ad hoc",
+        })
+        settled = resources["idle"]["seconds_60"]["idle"][-1]
+        self.assertEqual((settled["window"], settled["cpu_percent_one_core"]), ("settled", 0))
+        self.assertEqual(round(settled["footprint_end_mib"], 3), Fraction("10.172"))
+        self.assertFalse(resources["round18_comparison"]["bundle_no_regression"])
+        self.assertTrue(resources["round18_comparison"]["idle_no_regression"])
+        for platform, passed, required in [("rust", 102, 102), ("macos", 334, 380), ("windows", 273, 380)]:
             conformance = score["conformance"][platform]
             self.assertEqual((conformance["passed"], conformance["required"]), (passed, required))
         desktop_ids = [key for key, row in self.features.items()
