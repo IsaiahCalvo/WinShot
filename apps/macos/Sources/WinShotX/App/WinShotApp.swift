@@ -38,6 +38,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     var hasWarmedEditor: Bool { spareEditorWindow != nil || windows.contains { $0 is AnnotationEditor } }
     var directSnapshot: (CGDirectDisplayID, CGRect?) async -> CGImage? = ScreenCapture.directSnapshot
     var shareableContent: () async throws -> SCShareableContent = ScreenCapture.shareable
+    var permissions: CapturePermissions.Provider = .live
+    var loginItems: LoginItemManager = .live
     var listenAccess: () -> Bool = { CGPreflightListenEventAccess() }
     /// Adds WinShot X to the Input Monitoring list in System Settings. It does not wait for an answer.
     var requestListenAccess: () -> Void = { _ = CGRequestListenEventAccess() }
@@ -400,7 +402,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private func showSettings(about: Bool = false, checkForUpdates: Bool = false) {
         let controller = bringForward(SettingsWindow.self) ?? {
             let controller = SettingsWindow(settings: settings, conflicts: startup.conflicts,
-                                            dataFolder: store.directory) { [weak self] value in
+                                            dataFolder: store.directory, loginItems: loginItems,
+                                            permissions: permissions) { [weak self] value in
                 self?.applySettings(value) ?? []
             }
             controller.onUpdateAvailable = { [weak self] version in
@@ -451,10 +454,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         try Task.checkCancellation()
         let actions = request.actions ?? settings.after
         defer { if command == .color { restoreColorPicker() } }
-        try await CapturePermissions.ScreenAccess.perform(
-            preflight: CGPreflightScreenCaptureAccess, request: CGRequestScreenCaptureAccess,
+        try await CapturePermissions.ScreenAccess.performAsync(
+            preflight: { self.permissions.state(.screen) == .granted },
+            request: { await self.permissions.request(.screen) },
             capture: { try await captureScreen(request, actions: actions, delay: delay, receiveImage: receiveImage) },
-            recover: { Task { CapturePermissions.showScreenRecovery(forTextCapture: command == .ocr) } }
+            recover: { Task { self.permissions.showScreenRecovery(command == .ocr) } }
         )
     }
 
@@ -766,12 +770,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         var options = chosen
         options.scaleHiDPI = settings.recording?.scaleHiDPI
         options.silenceNotifications = settings.recording?.silenceNotifications
-        if options.microphone {
-            guard await CapturePermissions.ensure(.microphone) else { throw CancellationError() }
-        }
-        if options.camera {
-            guard await CapturePermissions.ensure(.camera) else { throw CancellationError() }
-        }
+        try await CapturePermissions.ensureRecordingInputs(options: options, provider: permissions)
         try Task.checkCancellation()
         try await startRecord(filter: filter, rect: rect, options: options, gif: gif, screenRegion: screenRegion,
                               display: display)
@@ -795,6 +794,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     func startRecord(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool,
                      screenRegion: CGRect? = nil, display: CGDirectDisplayID? = nil) async throws {
         guard recorder == nil, !startingRecord else { throw WinShotError.message("A recording is already running.") }
+        try await CapturePermissions.ensureRecordingInputs(options: options, provider: permissions)
         startingRecord = true
         defer { startingRecord = false }
         // Asked ahead of the countdown so the system prompt is not part of the take.

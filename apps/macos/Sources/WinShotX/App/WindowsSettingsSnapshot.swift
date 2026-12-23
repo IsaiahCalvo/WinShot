@@ -102,6 +102,7 @@ extension Settings {
         result.windowWallpaper = option("WindowCaptureBackground", ["wallpaper": true, "none": false]) ?? result.windowWallpaper
         result.windowPadding = option("WindowCapturePadding", ["min": 24, "default": 48, "max": 96])
         result.hideDesktopIcons = take("HideDesktopIconsDuringCapture")
+        result.launchAtStartup = take("LaunchAtStartup")
         result.checkForUpdates = take("CheckForUpdatesOnStartup")
         result.playSounds = take("PlaySounds") ?? result.playSounds
         result.shutterSound = option("ShutterSound", ["default": .default, "classic": .classic, "subtle": .subtle, "silent": .silent]) ?? result.shutterSound
