@@ -172,14 +172,6 @@ enum VisualProof {
         }
         let composer = BackgroundComposer(project: project, apply: { _ in }, close: {})
         let composerView = composer.view
-        if let sidebar = composerView.subviews.first(where: { $0.frame.width == 260 }),
-           let scroll = sidebar.subviews.first as? NSScrollView,
-           let stack = scroll.documentView?.subviews.first as? NSStackView,
-           let row = stack.arrangedSubviews.compactMap({ $0 as? NSStackView }).first(where: {
-               $0.arrangedSubviews.contains { ($0 as? ChromeButton)?.title == "Azure" }
-           }) {
-            (row.arrangedSubviews.first as? ChromeButton)?.performClick(nil)
-        }
         composerView.setFrameSize(composer.preferredContentSize)
         composerView.layoutSubtreeIfNeeded()
         try bitmap(composerView).write(to: folder.appendingPathComponent("BackgroundComposer.png"), options: .atomic)

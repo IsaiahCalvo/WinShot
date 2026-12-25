@@ -898,26 +898,22 @@ final class MacParityUITests: XCTestCase {
         defer { editor.close() }
         let root = try XCTUnwrap(window.contentView)
         let rail = try XCTUnwrap(root.subviews.first { $0.accessibilityIdentifier() == "editor-zoom-rail" })
-        let dock = try XCTUnwrap(root.subviews.first { $0.accessibilityIdentifier() == "editor-favorites-dock" })
-        for side in [true, false] {
-            editor.setDockLeft(side)
-            root.layoutSubtreeIfNeeded()
-            XCTAssertEqual(rail.frame.maxX, root.bounds.maxX, accuracy: 0.5)
-            XCTAssertEqual(dock.frame.midX < root.bounds.midX, side)
-        }
+        XCTAssertEqual(rail.frame.maxX, root.bounds.maxX, accuracy: 0.5)
+        XCTAssertNil(root.subviews.first { $0.accessibilityIdentifier() == "editor-favorites-dock" })
         XCTAssertTrue(Set(["SelectBox", "Lasso", "TextSelect"]).isSubset(of:
             Set(views(root).compactMap { ($0 as? ChromeButton)?.glyph })))
-        XCTAssertFalse(views(root).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
+        XCTAssertTrue(views(root).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
         editor.canvas.currentTool = .arrow
         let labels = views(root).compactMap { ($0 as? ChromeMenuButton)?.title }
-        for label in ["2 pt", "→ Filled", "— Solid"] { XCTAssertTrue(labels.contains(label), label) }
+        for label in ["Filled", "Solid"] { XCTAssertTrue(labels.contains(label), label) }
+        XCTAssertTrue(views(root).contains { ($0 as? ChromeButton)?.title == "2 pt" })
         editor.canvas.currentTool = .text
-        XCTAssertTrue(views(root).contains { ($0 as? ChromeButton)?.title == "Aa" && $0.accessibilityLabel() == "Text formatting" })
+        XCTAssertTrue(views(root).contains { ($0 as? ChromeButton)?.title == "Aa" && $0.accessibilityLabel() == "Edit text" })
         editor.canvas.currentTool = .redact
         let redact = try XCTUnwrap(views(root).compactMap { $0 as? ChromeMenuButton }.first {
             $0.accessibilityLabel() == "Redaction style"
         })
-        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur (smooth)", "Black out", "Erase"])
+        XCTAssertEqual(redact.choiceMenu().items.map(\.title), ["Pixelate", "Blur (secure)", "Blur", "Blackout", "Erase"])
     }
 
     @MainActor
@@ -998,13 +994,13 @@ final class MacParityUITests: XCTestCase {
         let strip = try XCTUnwrap(views(root).first { $0.accessibilityIdentifier() == "editor-properties" })
         XCTAssertTrue(strip.isHidden)
         let height = window.scroller.frame.height
-        for tool in [EditorTool.arrow, .rectangle, .ellipse, .pen, .text, .cloud, .redact, .step, .callout, .spotlight, .magnifier, .crop] {
+        for tool in [EditorTool.arrow, .rectangle, .ellipse, .pen, .text, .cloud, .redact, .step, .callout, .magnifier, .crop, .eraser] {
             canvas.currentTool = tool
             root.layoutSubtreeIfNeeded()
             XCTAssertFalse(strip.isHidden, tool.rawValue)
             XCTAssertEqual(window.scroller.frame.height, height, accuracy: 0.5)
-            let controls = try XCTUnwrap(strip.subviews.first)
-            XCTAssertEqual(controls.frame.midX, strip.bounds.midX, accuracy: 0.5)
+            let controls = try XCTUnwrap(views(strip).first { $0.accessibilityIdentifier() == "editor-properties-row" })
+            XCTAssertEqual(controls.convert(controls.bounds, to: root).midX, root.bounds.midX, accuracy: 0.5)
         }
         canvas.currentTool = .select
         XCTAssertTrue(strip.isHidden)
@@ -1019,7 +1015,8 @@ final class MacParityUITests: XCTestCase {
         let selectionBar = try XCTUnwrap(views(root).first { $0.accessibilityIdentifier() == "editor-selection-quick-bar" })
         XCTAssertFalse(selectionBar.isHidden)
         let selection = canvas.convert(canvas.displayRect(canvas.selectionBounds), to: root)
-        XCTAssertGreaterThan(selectionBar.frame.minY, selection.maxY)
+        // Quick bar sits 8 px clear of selection (below when rotate grip is on top, above otherwise).
+        XCTAssertFalse(selectionBar.frame.intersects(selection))
         try press("", flags: [], on: canvas, code: 53)
         XCTAssertTrue(selectionBar.isHidden)
         editor.shortcuts()

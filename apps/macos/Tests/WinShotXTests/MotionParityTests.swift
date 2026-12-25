@@ -380,7 +380,11 @@ final class MotionParityTests: XCTestCase {
             defer { editor.close() }
             canvas.currentTool = .pen
             let strip = try XCTUnwrap(window.contentView?.subviews.first { $0.accessibilityIdentifier() == "editor-properties" })
-            let row = try XCTUnwrap(strip.subviews.first as? NSStackView)
+            @MainActor func findRow(_ view: NSView) -> NSStackView? {
+                if let stack = view as? NSStackView, stack.accessibilityIdentifier() == "editor-properties-row" { return stack }
+                return view.subviews.compactMap(findRow).first
+            }
+            let row = try XCTUnwrap(findRow(strip))
             canvas.currentTool = .highlighter
             XCTAssertEqual(row.alphaValue, 1)
             let red = try XCTUnwrap(row.arrangedSubviews.compactMap { $0 as? ChromeSwatch }.first)

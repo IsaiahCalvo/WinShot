@@ -94,7 +94,7 @@ final class Wave3AuditFixesTests: XCTestCase {
         canvas.commitInlineText()
         let mark = canvas.project.marks[0]
         XCTAssertEqual(mark.text, "New")
-        XCTAssertEqual(mark.fields["color"] as? String, "#FF0A84FF")
+        XCTAssertEqual(mark.fields["color"] as? String, "#FF0000FF")
         XCTAssertEqual(mark.fields["bold"] as? Bool, true)
         XCTAssertEqual(mark.number("fontSize"), 48)
     }
@@ -109,7 +109,7 @@ final class Wave3AuditFixesTests: XCTestCase {
         canvas.setStyle(["italic": true])
         canvas.commitInlineText()
         XCTAssertEqual(canvas.project.marks.count, 2)
-        XCTAssertEqual(canvas.project.marks[1].fields["color"] as? String, "#FF0A84FF")
+        XCTAssertEqual(canvas.project.marks[1].fields["color"] as? String, "#FF0000FF")
         XCTAssertEqual(canvas.project.marks[1].fields["italic"] as? Bool, true)
         XCTAssertNil(canvas.project.marks[0].fields["italic"])
         XCTAssertEqual(canvas.project.marks[0].fields["color"] as? String, "#FF453A")
@@ -163,7 +163,7 @@ final class Wave3AuditFixesTests: XCTestCase {
         canvas.setStyle(["fontColor": "#00FF00"])
         canvas.select(IndexSet(integer: 0))
         try click("Blue", in: root)
-        XCTAssertEqual(canvas.project.marks[0].fields["color"] as? String, "#FF0A84FF")
+        XCTAssertEqual(canvas.project.marks[0].fields["color"] as? String, "#FF0000FF")
         XCTAssertNil(canvas.project.marks[0].fields["fontColor"])
         XCTAssertNil(canvas.styleFields["fontColor"])
     }
@@ -182,7 +182,7 @@ final class Wave3AuditFixesTests: XCTestCase {
         XCTAssertEqual(menu.items.map(\.title), first, "nothing is doubled")
         XCTAssertTrue(first.contains("Apply to Quick Access"))
         XCTAssertTrue(first.contains("Add Capture…"))
-        XCTAssertEqual(first.filter { $0 == "Move Tool Dock to Other Side" }.count, 1)
+        XCTAssertEqual(first.filter { $0 == "Paste Image" }.count, 1)
     }
 
     // MARK: 5 — media editor width

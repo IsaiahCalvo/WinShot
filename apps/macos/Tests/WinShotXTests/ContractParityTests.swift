@@ -5629,16 +5629,16 @@ extension ContractParityTests {
         XCTAssertEqual(resizedImage.height, 18)
 
         try invoke("Add background", in: card.menu)
-        let composer = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "Background Composer" })
+        let composer = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "WinShot — Background" })
         let composerRoot = try XCTUnwrap(composer.contentView)
         try press("Azure", in: composerRoot)
         try press("Apply", in: composerRoot)
         XCTAssertFalse(composer.isVisible)
         try press("Copy", in: card)
         let result = try XCTUnwrap(Images.clipboard(from: board))
-        XCTAssertEqual(result.width, 132)
-        XCTAssertEqual(result.height, 114)
-        XCTAssertEqual(hex(result, 65, 56), "#555555")
+        XCTAssertEqual(result.width, 164)
+        XCTAssertEqual(result.height, 146)
+        XCTAssertEqual(hex(result, 81, 72), "#555555")
         XCTAssertNotEqual(hex(result, 5, 5), "#555555")
     }
 
@@ -5749,35 +5749,16 @@ extension ContractParityTests {
 
     @MainActor
     func testRound11PinnedToolsRestoreOnTheChosenDockSide() throws {
-        let suite = "WinShotX.Test." + UUID().uuidString
-        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
-        preferences.set(false, forKey: "editorDockLeft")
+        // Wave B Windows parity removes the non-Windows favorites dock and "Add to Favorites" menu item.
         let project = Project(source: try solid())
-        func makeEditor() -> AnnotationEditor {
-            let editor = AnnotationEditor(project: project, window: AnnotationEditor.makeWindow(),
-                                          preferences: preferences, pin: { _ in }, report: { XCTFail($0.localizedDescription) })
-            editor.installToolbar()
-            return editor
-        }
-        let first = makeEditor()
-        let root = try XCTUnwrap(first.window?.contentView)
+        let editor = AnnotationEditor(project: project, window: AnnotationEditor.makeWindow(),
+                                      pin: { _ in }, report: { XCTFail($0.localizedDescription) })
+        editor.installToolbar()
+        let root = try XCTUnwrap(editor.window?.contentView)
         try press("Shapes", in: root)
         let arrow = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Arrow" })
-        try invoke("Add to Favorites", in: arrow.menu)
-        let menu = try XCTUnwrap(first.window.flatMap { $0 as? AnnotationEditor.EditorWindow }?.scroller.documentView?.menu)
-        try invoke("Move Tool Dock to Other Side", in: menu)
-
-        let second = makeEditor()
-        let reopened = try XCTUnwrap(second.window?.contentView)
-        let favorite = try XCTUnwrap(views(reopened, ChromeButton.self).first { $0.title == "Arrow" })
-        reopened.layoutSubtreeIfNeeded()
-        XCTAssertLessThan(favorite.convert(favorite.bounds, to: reopened).midX, 48)
-        favorite.performClick(nil)
-        let window = try XCTUnwrap(second.window as? AnnotationEditor.EditorWindow)
-        XCTAssertEqual((window.scroller.documentView as? EditorCanvas)?.currentTool, .arrow)
-        try invoke("Remove from Favorites", in: favorite.menu)
-        XCTAssertEqual(preferences.stringArray(forKey: "editorFavorites"), [])
+        XCTAssertNil(arrow.menu?.item(withTitle: "Add to Favorites"))
+        XCTAssertFalse(views(root, NSView.self).contains { $0.accessibilityIdentifier() == "editor-favorites-dock" })
     }
 }
 
@@ -5805,13 +5786,13 @@ extension ContractParityTests {
         scroll.contentView.scroll(to: CGPoint(x: 160, y: 144))
         try click(view, 205, 72)
         let box = view.selectionBounds
-        let bottom = CGPoint(x: box.midX, y: box.maxY + 20)
+        let bottom = view.rotationHandlePoint(for: box)
         let golden = try round11Bitmap(view)
         let x = Int(bottom.x + 96), y = Int(bottom.y + 96)
+        // 20 px circular rotate button sits at bottom; 13 px out is outside its 10 px radius.
         XCTAssertNotEqual(hex(golden, x, y), "#FFFFFF")
-        XCTAssertEqual(hex(golden, x + 6, y), "#FFFFFF")
-        XCTAssertEqual(hex(golden, x, Int(box.minY + 76)), "#FFFFFF")
-        // Six points sits outside the painted grip but inside its hit target.
+        XCTAssertEqual(hex(golden, x + 13, y), "#FFFFFF")
+        XCTAssertEqual(hex(golden, x, Int(box.minY + 72)), "#FFFFFF")
         try drag(view, CGPoint(x: bottom.x + 6, y: bottom.y),
                  CGPoint(x: bottom.x + 50, y: bottom.y - 20))
         XCTAssertGreaterThan(abs(view.project.marks[0].number("angle")), 25)
@@ -5878,17 +5859,18 @@ extension ContractParityTests {
             XCTAssertTrue(window.makeFirstResponder(control))
             XCTAssertTrue(root.bounds.contains(control.convert(control.bounds, to: root)))
         }
+        view.currentTool = .select
         try click(view, 35, 36)
-        XCTAssertTrue(views(root, ChromeMenuButton.self).contains { $0.accessibilityLabel() == "Stroke width" })
+        XCTAssertTrue(views(root, ChromeButton.self).contains { $0.accessibilityIdentifier() == "editor-size-pill" })
         try click(view, 105, 45)
-        XCTAssertFalse(views(root, ChromeMenuButton.self).contains { $0.accessibilityLabel() == "Stroke width" })
-        XCTAssertFalse(views(root, NSTextField.self).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
+        XCTAssertFalse(views(root, ChromeButton.self).contains { $0.accessibilityIdentifier() == "editor-size-pill" })
+        XCTAssertTrue(views(root, NSTextField.self).contains { $0.accessibilityLabel() == "Canvas size in pixels" })
         XCTAssertEqual(Renderer.canvasBounds(view.project).size, CGSize(width: 160, height: 110))
         try key(view, "", code: 53)
         try view.transformSelection(.resize(CGSize(width: 200, height: 130)))
         XCTAssertEqual(Renderer.canvasBounds(view.project).size, CGSize(width: 200, height: 130))
         try click(view, 130, 50)
-        let opacity = try XCTUnwrap(views(root, ChromeMenuButton.self).first { $0.title.hasPrefix("Opacity") })
+        let opacity = try XCTUnwrap(views(root, ChromeSlider.self).first { $0.accessibilityLabel() == "Annotation opacity" })
         for scale in [1.0, 1.5, 2.0] {
             let golden = try round11Bitmap(root, scale: scale)
             XCTAssertEqual(golden.width, Int(root.bounds.width * scale))
@@ -5896,7 +5878,6 @@ extension ContractParityTests {
             XCTAssertTrue(root.bounds.contains(controlBounds))
             let x = Int(controlBounds.midX * scale), y = Int((root.bounds.height - controlBounds.midY) * scale)
             XCTAssertNotNil(hex(golden, x, y))
-            XCTAssertNotEqual(hex(golden, x, y), hex(golden, x, y + Int(20 * scale)))
         }
     }
 

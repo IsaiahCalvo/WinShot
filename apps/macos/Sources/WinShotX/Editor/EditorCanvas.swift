@@ -54,6 +54,19 @@ final class EditorCanvas: NSView {
     private var pickedText = IndexSet()
     private var spaceDown = false
     private var panMouse: CGPoint?
+    var eraserSize: CGFloat = 20 { didSet { needsDisplay = true } }
+    private var hoveredMarkIndex: Int?
+    private var pointerLocation: CGPoint?
+    private var rotatingDegrees: Int?
+    private var eyedropperCompletion: ((NSColor?) -> Void)?
+    var isEyedropperActive: Bool { eyedropperCompletion != nil }
+    var openBackground: (() -> Void)?
+    var openAddImage: (() -> Void)?
+    var contextMenuVisibilityChanged: ((Bool) -> Void)?
+    static let selectionBlue = ShippedChrome.color(0xFF4A90E2)
+    static let handleDiameterPx: CGFloat = 11
+    static let secondaryHandleDiameterPx: CGFloat = 8
+    static let rotateButtonDiameterPx: CGFloat = 20
     func setCounterFormat(_ format: CounterFormat) {
         var series = counterSeries
         series.format = format
@@ -117,7 +130,7 @@ final class EditorCanvas: NSView {
     private var zoom: CGFloat = 1
     private let margin: CGFloat = 96
     private var visibleBounds: CGRect = .zero
-    var color: NSColor = .systemRed
+    var color: NSColor = Renderer.color("#FF0000")
     var shortcuts: EditorShortcuts {
         get { EditorShortcuts(overrides: UserDefaults.standard.dictionary(forKey: "editorToolShortcuts") as? [String: String] ?? [:]) }
         set { UserDefaults.standard.set(newValue.overrides, forKey: "editorToolShortcuts") }
@@ -299,7 +312,7 @@ final class EditorCanvas: NSView {
         cg.fill(sheet)
         cg.restoreGState()
         Renderer.draw(project, draft: draft)
-        cg.setStrokeColor(ShippedChrome.color(0x33FFFFFF).cgColor)
+        cg.setStrokeColor(ShippedChrome.line.cgColor)
         cg.setLineWidth(1 / zoom)
         cg.stroke(sheet.insetBy(dx: -0.5 / zoom, dy: -0.5 / zoom))
         if let draft, draft.textOnly { outline(draft.bounds) }
@@ -307,6 +320,11 @@ final class EditorCanvas: NSView {
         if let firstDraw {
             self.firstDraw = nil
             firstDraw()
+        }
+        // 40% hover halo on hovered unselected mark
+        if let hovered = hoveredMarkIndex, project.marks.indices.contains(hovered),
+           !selected.contains(hovered), start == nil, selectsMarks {
+            drawHoverHalo(project.marks[hovered])
         }
         let selection = selectionBounds
         if currentTool == .textSelect {
@@ -316,22 +334,43 @@ final class EditorCanvas: NSView {
                 box.fill()
             }
         } else if !selection.isNull {
-            outline(selection)
+            let locked = selected.contains { project.marks[$0].fields["macLocked"] as? Bool == true }
+            if selected.count > 1 {
+                groupOutline(selection)
+            } else {
+                outline(selection)
+            }
             let box = resizeBounds
             if !box.isNull { ResizeHandle.allCases.forEach { handle($0.point(in: box)) } }
-            let rotation = rotationHandle(selection)
-            NSBezierPath.strokeLine(from: CGPoint(x: selection.midX, y: rotation.y < selection.minY ? selection.minY : selection.maxY),
-                                    to: rotation)
-            handle(rotation)
+            if !locked {
+                let rotation = rotationHandle(selection)
+                Self.selectionBlue.setStroke()
+                let stem = NSBezierPath()
+                stem.lineWidth = 1.5 / zoom
+                stem.move(to: CGPoint(x: selection.midX, y: rotation.y < selection.minY ? selection.minY : selection.maxY))
+                stem.line(to: rotation)
+                stem.stroke()
+                drawRotateButton(at: rotation)
+                if let deg = rotatingDegrees {
+                    drawRotationPill(degrees: deg, near: rotation, above: rotation.y < selection.minY)
+                }
+            } else {
+                drawLockBadge(at: CGPoint(x: selection.maxX, y: selection.minY))
+            }
             if selected.count == 1, let index = selected.first {
                 let mark = project.marks[index]
-                if let bend = mark.bend { handle(bend) }
+                if let bend = mark.bend { secondaryHandle(bend) }
                 let transform = mark.transform
                 for segment in mark.curve {
                     for (vertex, tangent) in [(segment.a, segment.out), (segment.b, segment.incoming)] {
                         let target = tangent.applying(transform)
-                        NSBezierPath.strokeLine(from: vertex.applying(transform), to: target)
-                        handle(target)
+                        Self.selectionBlue.setStroke()
+                        let guide = NSBezierPath()
+                        guide.lineWidth = 1 / zoom
+                        guide.move(to: vertex.applying(transform))
+                        guide.line(to: target)
+                        guide.stroke()
+                        secondaryHandle(target)
                     }
                 }
                 let vertices = mark.points
@@ -339,7 +378,7 @@ final class EditorCanvas: NSView {
             }
         }
         if start != nil {
-            NSColor.controlAccentColor.setStroke()
+            Self.selectionBlue.setStroke()
             let guides = NSBezierPath()
             guides.lineWidth = 1 / zoom
             guides.setLineDash([4 / zoom, 3 / zoom], count: 2, phase: 0)
@@ -357,7 +396,7 @@ final class EditorCanvas: NSView {
             if marquee, currentTool == .lasso, paths.count > 1 {
                 let path = NSBezierPath(cgPath: EditorGeometry.lassoPath(paths))
                 let crossing = EditorGeometry.lassoCrosses(paths, zoom: zoom)
-                let color: NSColor = crossing ? .systemGreen : .controlAccentColor
+                let color: NSColor = crossing ? .systemGreen : Self.selectionBlue
                 color.withAlphaComponent(0.13).setFill()
                 path.fill()
                 color.setStroke()
@@ -366,14 +405,187 @@ final class EditorCanvas: NSView {
                 path.stroke()
             } else if marquee { outline(EditorGeometry.area(start, last)) }
         }
+        if let p = pointerLocation {
+            if isEyedropperActive {
+                drawEyedropperLoupe(at: p, cg: cg)
+            } else if currentTool == .eraser || currentTool == .partialEraser {
+                drawEraserRing(at: p)
+            }
+        }
     }
 
     @inline(never) private func outline(_ rect: CGRect) {
-        NSColor.controlAccentColor.setStroke()
+        Self.selectionBlue.setStroke()
         let path = NSBezierPath(rect: rect)
-        path.lineWidth = 1 / zoom
+        path.lineWidth = 2 / zoom
+        path.setLineDash([4 / zoom, 4 / zoom], count: 2, phase: 0)
+        path.stroke()
+    }
+
+    @inline(never) private func groupOutline(_ rect: CGRect) {
+        Self.selectionBlue.withAlphaComponent(0.6).setStroke()
+        let path = NSBezierPath(rect: rect)
+        path.lineWidth = 1.5 / zoom
         path.setLineDash([4 / zoom, 3 / zoom], count: 2, phase: 0)
         path.stroke()
+    }
+
+    private func drawHoverHalo(_ mark: Mark) {
+        let halo = Self.selectionBlue.withAlphaComponent(0.4)
+        halo.setStroke()
+        let width = max(4, mark.number("thickness", default: 3) + 4) / zoom
+        if let r = mark.rect {
+            let path = mark.kind == "ellipse" ? NSBezierPath(ovalIn: r.applying(mark.transform))
+                                              : NSBezierPath(rect: r.applying(mark.transform))
+            path.lineWidth = width
+            path.lineJoinStyle = .round
+            path.stroke()
+        } else if mark.points.count >= 2 {
+            let pts = mark.points.map { $0.applying(mark.transform) }
+            let path = NSBezierPath()
+            path.move(to: pts[0])
+            for pt in pts.dropFirst() { path.line(to: pt) }
+            if mark.kind == "polygon" { path.close() }
+            path.lineWidth = width
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            path.stroke()
+        } else {
+            let path = NSBezierPath(rect: mark.bounds)
+            path.lineWidth = 3 / zoom
+            path.stroke()
+        }
+    }
+
+    private func drawRotateButton(at point: CGPoint) {
+        let r = (Self.rotateButtonDiameterPx / 2) / zoom
+        let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
+        let circle = NSBezierPath(ovalIn: rect)
+        Self.selectionBlue.setFill()
+        circle.fill()
+        NSColor.white.setStroke()
+        circle.lineWidth = 1.5 / zoom
+        circle.stroke()
+        let iconSize = 11 / zoom
+        if let img = ShippedGlyph.image("Rotate", size: 14, color: .white) {
+            img.draw(in: CGRect(x: point.x - iconSize / 2, y: point.y - iconSize / 2, width: iconSize, height: iconSize))
+        }
+    }
+
+    private func drawLockBadge(at point: CGPoint) {
+        let r = 9 / zoom
+        let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
+        let circle = NSBezierPath(ovalIn: rect)
+        ShippedChrome.chrome.setFill()
+        circle.fill()
+        ShippedChrome.color(0x55FFFFFF).setStroke()
+        circle.lineWidth = 1 / zoom
+        circle.stroke()
+        let iconSize = 11 / zoom
+        if let img = ShippedGlyph.image("Lock", size: 12, color: ShippedChrome.ink) {
+            img.draw(in: CGRect(x: point.x - iconSize / 2, y: point.y - iconSize / 2, width: iconSize, height: iconSize))
+        }
+    }
+
+    private func drawRotationPill(degrees: Int, near point: CGPoint, above: Bool) {
+        let w = 60 / zoom, h = 28 / zoom
+        let y = above ? point.y - 14 / zoom - h : point.y + 14 / zoom
+        let pillRect = CGRect(x: point.x - w / 2, y: y, width: w, height: h)
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: 6 / zoom, yRadius: 6 / zoom)
+        if let cg = NSGraphicsContext.current?.cgContext {
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: NSColor.black.withAlphaComponent(0.3).cgColor)
+            ShippedChrome.chrome.setFill()
+            path.fill()
+            cg.restoreGState()
+        } else {
+            ShippedChrome.chrome.setFill()
+            path.fill()
+        }
+        ShippedChrome.accent.setStroke()
+        path.lineWidth = 1 / zoom
+        path.stroke()
+        let text = "\(degrees)°" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: ShippedChrome.font(13 / zoom, weight: .medium),
+            .foregroundColor: ShippedChrome.ink
+        ]
+        let sz = text.size(withAttributes: attrs)
+        text.draw(at: CGPoint(x: pillRect.midX - sz.width / 2, y: pillRect.midY - sz.height / 2), withAttributes: attrs)
+    }
+
+    private func drawEraserRing(at point: CGPoint) {
+        let d = max(8, eraserSize)
+        let haloRect = CGRect(x: point.x - (d / 2 + 1 / zoom), y: point.y - (d / 2 + 1 / zoom),
+                              width: d + 2 / zoom, height: d + 2 / zoom)
+        let halo = NSBezierPath(ovalIn: haloRect)
+        ShippedChrome.color(0xB8FFFFFF).setStroke()
+        halo.lineWidth = 1 / zoom
+        halo.stroke()
+        let ringRect = CGRect(x: point.x - d / 2, y: point.y - d / 2, width: d, height: d)
+        let ring = NSBezierPath(ovalIn: ringRect)
+        ShippedChrome.color(0x2EFFFFFF).setFill()
+        ring.fill()
+        ShippedChrome.color(0xE6000000).setStroke()
+        ring.lineWidth = 1 / zoom
+        ring.stroke()
+    }
+
+    private func drawEyedropperLoupe(at point: CGPoint, cg: CGContext) {
+        guard project.sourceBounds.contains(point) else { return }
+        let sample = ScreenColor.sample(project.source, x: Int(point.x), y: Int(point.y))
+        let loupeSize = 88 / zoom
+        let rect = CGRect(x: point.x + 16 / zoom, y: point.y - loupeSize - 12 / zoom, width: loupeSize, height: loupeSize)
+        let circle = NSBezierPath(ovalIn: rect)
+        cg.saveGState()
+        circle.addClip()
+        let gridRadius: CGFloat = 5
+        let crop = CGRect(x: floor(point.x) - gridRadius, y: floor(point.y) - gridRadius,
+                          width: gridRadius * 2 + 1, height: gridRadius * 2 + 1).intersection(project.sourceBounds)
+        if !crop.isEmpty, let patch = project.source.cropping(to: crop) {
+            cg.saveGState()
+            cg.translateBy(x: rect.minX, y: rect.maxY)
+            cg.scaleBy(x: 1, y: -1)
+            cg.interpolationQuality = .none
+            cg.draw(patch, in: CGRect(origin: .zero, size: rect.size))
+            cg.restoreGState()
+        }
+        // Center pixel reticle
+        let cell = loupeSize / (gridRadius * 2 + 1)
+        let centerBox = CGRect(x: rect.midX - cell / 2, y: rect.midY - cell / 2, width: cell, height: cell)
+        NSColor.white.setStroke()
+        let ret = NSBezierPath(rect: centerBox)
+        ret.lineWidth = 1.5 / zoom
+        ret.stroke()
+        cg.restoreGState()
+
+        NSColor.black.withAlphaComponent(0.6).setStroke()
+        circle.lineWidth = 3 / zoom
+        circle.stroke()
+        NSColor.white.setStroke()
+        circle.lineWidth = 1.5 / zoom
+        circle.stroke()
+
+        if let sample {
+            let pillH = 22 / zoom, pillW = 84 / zoom
+            let pill = CGRect(x: rect.midX - pillW / 2, y: rect.maxY + 4 / zoom, width: pillW, height: pillH)
+            let pPath = NSBezierPath(roundedRect: pill, xRadius: 4 / zoom, yRadius: 4 / zoom)
+            ShippedChrome.chrome.setFill()
+            pPath.fill()
+            ShippedChrome.line.setStroke()
+            pPath.lineWidth = 1 / zoom
+            pPath.stroke()
+            let sw = CGRect(x: pill.minX + 5 / zoom, y: pill.midY - 6 / zoom, width: 12 / zoom, height: 12 / zoom)
+            sample.appKit.setFill()
+            NSBezierPath(roundedRect: sw, xRadius: 2 / zoom, yRadius: 2 / zoom).fill()
+            let text = sample.hex as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: ShippedChrome.font(11 / zoom, weight: .medium),
+                .foregroundColor: ShippedChrome.ink
+            ]
+            let sz = text.size(withAttributes: attrs)
+            text.draw(at: CGPoint(x: sw.maxX + 5 / zoom, y: pill.midY - sz.height / 2), withAttributes: attrs)
+        }
     }
 
     private static let endpointKinds: Set<String> = ["line", "arrow", "curvedArrow"]
@@ -406,6 +618,32 @@ final class EditorCanvas: NSView {
         shade.windingRule = .evenOdd
         NSColor.black.withAlphaComponent(0.55).setFill()
         shade.fill()
+
+        // Two-tone rule-of-thirds guides (8 lines: 4 shadow hairlines 1 screen px offset under 4 light hairlines)
+        let px = 1 / zoom
+        let xs = [rect.minX + rect.width / 3, rect.minX + rect.width * 2 / 3]
+        let ys = [rect.minY + rect.height / 3, rect.minY + rect.height * 2 / 3]
+        let shadowGuides = NSBezierPath()
+        let lightGuides = NSBezierPath()
+        shadowGuides.lineWidth = px
+        lightGuides.lineWidth = px
+        for x in xs {
+            shadowGuides.move(to: CGPoint(x: x + px, y: rect.minY))
+            shadowGuides.line(to: CGPoint(x: x + px, y: rect.maxY))
+            lightGuides.move(to: CGPoint(x: x, y: rect.minY))
+            lightGuides.line(to: CGPoint(x: x, y: rect.maxY))
+        }
+        for y in ys {
+            shadowGuides.move(to: CGPoint(x: rect.minX, y: y + px))
+            shadowGuides.line(to: CGPoint(x: rect.maxX, y: y + px))
+            lightGuides.move(to: CGPoint(x: rect.minX, y: y))
+            lightGuides.line(to: CGPoint(x: rect.maxX, y: y))
+        }
+        NSColor.black.withAlphaComponent(0.45).setStroke()
+        shadowGuides.stroke()
+        NSColor.white.withAlphaComponent(0.75).setStroke()
+        lightGuides.stroke()
+
         outline(rect)
         ResizeHandle.allCases.forEach { handle($0.point(in: rect)) }
         let label = "\(Int(rect.width)) × \(Int(rect.height))" as NSString
@@ -483,10 +721,25 @@ final class EditorCanvas: NSView {
         }
     }
 
+    func rotationHandlePoint(for rect: CGRect) -> CGPoint { rotationHandle(rect) }
+
+    func beginEditingSelectedText() {
+        guard let index = selected.first, project.marks.indices.contains(index),
+              ["text", "callout"].contains(project.marks[index].kind),
+              project.marks[index].fields["macLocked"] as? Bool != true else { return }
+        editInline(project.marks[index], index: index)
+    }
+
+    func beginCanvasEyedropper(completion: @escaping (NSColor?) -> Void) {
+        eyedropperCompletion = completion
+        window?.makeFirstResponder(self)
+        needsDisplay = true
+    }
+
     private func rotationHandle(_ rect: CGRect) -> CGPoint {
-        let top = rect.minY - 20 / zoom
+        let top = rect.minY - 24 / zoom
         let viewport = visibleRect.minY / zoom + visibleBounds.minY
-        return CGPoint(x: rect.midX, y: top < viewport + 8 / zoom ? rect.maxY + 20 / zoom : top)
+        return CGPoint(x: rect.midX, y: top < viewport + 12 / zoom ? rect.maxY + 24 / zoom : top)
     }
 
     private func editInline(_ mark: Mark, index: Int? = nil) {
@@ -578,14 +831,29 @@ final class EditorCanvas: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracking = area
     }
 
+    override func mouseExited(with event: NSEvent) {
+        if hoveredMarkIndex != nil || pointerLocation != nil {
+            hoveredMarkIndex = nil
+            pointerLocation = nil
+            needsDisplay = true
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
         if let inlineView, inlineView.frame.contains(convert(event.locationInWindow, from: nil)) { return }
-        cursor(at: location(event)).set()
+        let p = location(event)
+        pointerLocation = p
+        let nextHover = selectsMarks ? markIndex(at: p) : nil
+        if nextHover != hoveredMarkIndex || currentTool == .eraser || currentTool == .partialEraser || isEyedropperActive {
+            hoveredMarkIndex = nextHover
+            needsDisplay = true
+        }
+        cursor(at: p).set()
     }
 
     /// The pointer that tells what a drag here will do.
@@ -640,9 +908,23 @@ final class EditorCanvas: NSView {
     }
 
     @inline(never) private func handle(_ point: CGPoint) {
-        let radius = 4 / zoom
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)).fill()
+        let radius = (Self.handleDiameterPx / 2) / zoom
+        let path = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+        Self.selectionBlue.setFill()
+        path.fill()
+        NSColor.white.setStroke()
+        path.lineWidth = 1.75 / zoom
+        path.stroke()
+    }
+
+    @inline(never) private func secondaryHandle(_ point: CGPoint) {
+        let radius = (Self.secondaryHandleDiameterPx / 2) / zoom
+        let path = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+        Self.selectionBlue.setFill()
+        path.fill()
+        NSColor.white.setStroke()
+        path.lineWidth = 1.5 / zoom
+        path.stroke()
     }
 
     private func textRect(_ line: RecognizedLine) -> CGRect {
@@ -782,9 +1064,27 @@ final class EditorCanvas: NSView {
         refresh()
     }
 
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        contextMenuVisibilityChanged?(true)
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        contextMenuVisibilityChanged?(false)
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = location(event)
+        if let completion = eyedropperCompletion {
+            eyedropperCompletion = nil
+            let picked = project.sourceBounds.contains(p)
+                ? ScreenColor.sample(project.source, x: Int(p.x), y: Int(p.y))?.appKit : nil
+            completion(picked)
+            needsDisplay = true
+            return
+        }
         if spaceDown || currentTool == .pan { beginPan(event); return }
         if currentTool == .crop { beginCrop(at: p); return }
         if event.modifierFlags.contains(.option), !selectsMarks,
@@ -884,7 +1184,7 @@ final class EditorCanvas: NSView {
 
     private func eraseInk(at p: CGPoint) {
         project.marks = project.marks.flatMap { mark in
-            let pieces = mark.erasingInk(at: p, radius: 12 / zoom)
+            let pieces = mark.erasingInk(at: p, radius: max(4, eraserSize / 2))
             if pieces.count != 1 || pieces.first?.points != mark.points { gestureChanged = true }
             return pieces
         }
@@ -972,8 +1272,10 @@ final class EditorCanvas: NSView {
                 let center = CGPoint(x: originalSelection.midX, y: originalSelection.midY)
                 let angle = atan2(p.y - center.y, p.x - center.x) - atan2(start.y - center.y, start.x - center.x)
                 let increment = CGFloat.pi / 12
-                let edit = CanvasTransform.rotation(event.modifierFlags.contains(.shift) ?
-                    (angle / increment).rounded() * increment : angle)
+                let finalAngle = event.modifierFlags.contains(.shift) ? (angle / increment).rounded() * increment : angle
+                let deg = Int(((finalAngle * 180 / .pi).rounded()).truncatingRemainder(dividingBy: 360))
+                rotatingDegrees = deg < 0 ? deg + 360 : deg
+                let edit = CanvasTransform.rotation(finalAngle)
                 let transform = edit.affine(in: originalSelection, at: center)
                 for index in selected {
                     var mark = oldProject.marks[index]
@@ -1130,6 +1432,8 @@ final class EditorCanvas: NSView {
         beforeDuplicate = nil
         duplicatesOnDrag = false
         resizeHandle = nil
+        rotatesSelection = false
+        rotatingDegrees = nil
         self.start = nil
         snapGuides = (nil, nil)
         paths = []
@@ -1660,6 +1964,11 @@ final class EditorCanvas: NSView {
             applyPendingCrop()
         } else if event.keyCode == 36 && !polygon.isEmpty {
             commitPolygon()
+        } else if event.keyCode == 53 && isEyedropperActive {
+            let done = eyedropperCompletion
+            eyedropperCompletion = nil
+            done?(nil)
+            needsDisplay = true
         } else if event.keyCode == 53 && pendingCrop != nil {
             cancelCrop()
         } else if event.keyCode == 53 {
@@ -1689,16 +1998,17 @@ final class EditorCanvas: NSView {
             refresh()
         } else if key == "S", !event.modifierFlags.contains(.option) {
             snaps.toggle()
+        } else if key == "b", event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty {
+            openBackground?()
+        } else if key == "i", event.modifierFlags.intersection([.shift, .option, .command, .control]).isEmpty {
+            openAddImage?()
         } else if let tool = shortcuts.tool(for: (event.modifierFlags.contains(.option) ? "⌥" : "") + key) {
             currentTool = tool
-            if tool == .redact, key == "b" { setConcealMode(.blur) }
-        } else if ["b", "x"].contains(key.lowercased()), key != "b" || event.modifierFlags.contains(.option) {
+        } else if key.lowercased() == "b", !event.modifierFlags.intersection([.shift, .option]).isEmpty {
             currentTool = .redact
-            if key.lowercased() == "b" {
-                let erase = event.modifierFlags.contains(.option)
-                let text = event.modifierFlags.contains(.shift)
-                setConcealMode(erase ? (text ? .eraseText : .erase) : (text ? .blurText : .blur))
-            }
+            let erase = event.modifierFlags.contains(.option)
+            let text = event.modifierFlags.contains(.shift)
+            setConcealMode(erase ? (text ? .eraseText : .erase) : (text ? .blurText : .blur))
         } else { super.keyDown(with: event) }
     }
 }

@@ -20,8 +20,8 @@ final class Wave1ComposerTests: XCTestCase {
         let composer = try composer()
         try press("Choose image…", in: composer, using: try imageFile())
         try press("Save preset", in: composer)
-        XCTAssertEqual(composer.presetItems().map(\.title), ["Custom 1"])
-        XCTAssertTrue(try button("Delete preset", in: composer).isEnabled)
+        XCTAssertEqual(composer.presetItems().map(\.title), ["Image"])
+        XCTAssertFalse(try button("Delete preset", in: composer).isHidden)
         try press("Delete preset", in: composer)
         XCTAssertTrue(composer.presetItems().isEmpty)
     }
@@ -35,7 +35,7 @@ final class Wave1ComposerTests: XCTestCase {
         try press("Apply previous settings", in: second)
         try press("Apply", in: second)
         XCTAssertEqual(applied.last?.backdrop?["start"] as? String, "#FF123456")
-        XCTAssertEqual(applied.last?.backdrop?["padding"] as? Int, 48)
+        XCTAssertEqual(applied.last?.backdrop?["padding"] as? Int, 64)
     }
 
     func testApplyPreviousIsHiddenTheFirstTime() throws {
@@ -64,7 +64,7 @@ final class Wave1ComposerTests: XCTestCase {
         let shape = try XCTUnwrap(views(composer.view).compactMap { $0 as? ChromeMenuButton }
             .first { $0.accessibilityLabel() == "Canvas shape" })
         let menu = shape.choiceMenu()
-        let item = try XCTUnwrap(menu.items.first { $0.title == "1.91:1" })
+        let item = try XCTUnwrap(menu.items.first { $0.title == "1.91:1 (Link preview)" })
         _ = item.target?.perform(item.action, with: item)
         try press("Apply", in: composer)
         let centered = Renderer.canvasBounds(try XCTUnwrap(applied.last))
@@ -74,7 +74,7 @@ final class Wave1ComposerTests: XCTestCase {
         try press("Align top left", in: composer)
         try press("Apply", in: composer)
         let left = Renderer.canvasBounds(try XCTUnwrap(applied.last))
-        XCTAssertEqual(left.minX, -48, accuracy: 1)
+        XCTAssertEqual(left.minX, -64, accuracy: 1)
     }
 
     func testAutoBalanceEvensOutAnOffCentreCapture() throws {
@@ -87,7 +87,7 @@ final class Wave1ComposerTests: XCTestCase {
         try press("Auto-balance margins", in: composer)
         try press("Apply", in: composer)
         let project = try XCTUnwrap(applied.last)
-        XCTAssertEqual(Renderer.canvasBounds(project).width, 200 + 48 + 48 + 120)
+        XCTAssertEqual(Renderer.canvasBounds(project).width, 200 + 64 + 64 + 120)
     }
 
     func testAlignmentAndMarginsSurviveSaving() throws {

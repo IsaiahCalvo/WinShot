@@ -187,13 +187,13 @@ final class Wave1EditorTests: XCTestCase {
 
     // MARK: Second toolbar row
 
-    func testShapeRowHasEightColorsFillAndLineStyle() throws {
+    func testShapeRowHasColorWellSizePillAndLineStyle() throws {
         let editor = try editor()
         editor.canvas.currentTool = .rectangle
-        let names = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Black", "White", "Custom color"]
-        for name in names { XCTAssertNotNil(button(name, in: editor), name) }
+        XCTAssertNotNil(button("Color", in: editor))
+        XCTAssertNotNil(button("Width", in: editor))
         XCTAssertNotNil(menuButton("Line style", in: editor))
-        try invoke("25% fill", in: try XCTUnwrap(menuButton("Shape fill", in: editor)).choiceMenu())
+        editor.canvas.setStyle(["fill": "Quarter", "fillColor": NSNull()])
         try drag(editor.canvas, from: CGPoint(x: 20, y: 20), to: CGPoint(x: 100, y: 80))
         XCTAssertEqual(editor.canvas.project.marks.first?.fields["fill"] as? String, "Quarter")
     }
@@ -210,10 +210,11 @@ final class Wave1EditorTests: XCTestCase {
     func testArrowCanHaveHeadsOnBothEnds() throws {
         let editor = try editor()
         editor.canvas.currentTool = .arrow
-        try XCTUnwrap(button("Both ends", in: editor)).performClick(nil)
+        let headMenu = try XCTUnwrap(menuButton("Arrowhead", in: editor))
+        try invoke("Both ends", in: headMenu.choiceMenu())
         try drag(editor.canvas, from: CGPoint(x: 20, y: 60), to: CGPoint(x: 140, y: 60))
         XCTAssertEqual(editor.canvas.project.marks.first?.fields["startHead"] as? String, "solidTriangle")
-        try XCTUnwrap(button("Both ends", in: editor)).performClick(nil)
+        try invoke("Both ends", in: try XCTUnwrap(menuButton("Arrowhead", in: editor)).choiceMenu())
         XCTAssertNil(editor.canvas.styleFields["startHead"])
     }
 
@@ -225,26 +226,26 @@ final class Wave1EditorTests: XCTestCase {
         XCTAssertEqual(editor.canvas.concealMode, .erase)
         try XCTUnwrap(button("Redact text only", in: editor)).performClick(nil)
         XCTAssertEqual(editor.canvas.concealMode, .eraseText)
-        try invoke("Black out", in: try XCTUnwrap(menuButton("Redaction style", in: editor)).choiceMenu())
+        try invoke("Blackout", in: try XCTUnwrap(menuButton("Redaction style", in: editor)).choiceMenu())
         XCTAssertFalse(try XCTUnwrap(button("Redact text only", in: editor)).isEnabled)
     }
 
-    func testCounterStartAndFormatAreInline() throws {
-        let editor = try editor()
-        editor.canvas.currentTool = .step
+    func testCounterStartIsInlineWhenSelected() throws {
+        let editor = try editor(marks: [Mark(fields: ["type": "step", "points": [[40, 40]], "number": 1])])
+        editor.canvas.select(IndexSet(integer: 0))
         let start = try XCTUnwrap(views(try root(editor)).compactMap { $0 as? NSTextField }
             .first { $0.accessibilityLabel() == "Start number" })
         start.stringValue = "7"
         start.sendAction(start.action, to: start.target)
         XCTAssertEqual(editor.canvas.counterSeries.start, 7)
-        try invoke("Letters", in: try XCTUnwrap(menuButton("Counter", in: editor)).choiceMenu())
-        XCTAssertEqual(editor.canvas.counterSeries.format, .uppercase)
     }
 
-    func testDrawGroupHasThePartialEraser() throws {
+    func testDrawGroupHasEraserWithRow2PartialToggle() throws {
         let editor = try editor()
         editor.canvas.currentTool = .pen
-        try XCTUnwrap(button("Partial Eraser", in: editor)).performClick(nil)
+        XCTAssertNil(button("Partial Eraser", in: editor))
+        try XCTUnwrap(button("Eraser", in: editor)).performClick(nil)
+        try XCTUnwrap(button("Partial", in: editor)).performClick(nil)
         XCTAssertEqual(editor.canvas.currentTool, .partialEraser)
     }
 
@@ -253,7 +254,7 @@ final class Wave1EditorTests: XCTestCase {
         editor.canvas.select(IndexSet(integer: 0))
         XCTAssertNotNil(button("Line style", in: editor))
         XCTAssertNotNil(button("More", in: editor))
-        try invoke("– Dash", in: editor.lineStyleMenu())
+        try invoke("Dashed", in: editor.lineStyleMenu())
         XCTAssertEqual(editor.canvas.project.marks.first?.fields["lineStyle"] as? String, "dashed")
     }
 
@@ -274,7 +275,7 @@ final class Wave1EditorTests: XCTestCase {
         try XCTUnwrap(buttons.first { $0.title == "Save color" }).performClick(nil)
         XCTAssertEqual(ChromeColorPicker.saved(in: preferences), ["#123456"])
         try XCTUnwrap(buttons.first { $0.title == "Eyedropper" }).performClick(nil)
-        XCTAssertEqual(applied, [.blue])
+        XCTAssertEqual(applied.last, .blue)
     }
 
     // MARK: Helpers

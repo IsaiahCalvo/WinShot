@@ -122,32 +122,40 @@ enum Renderer {
         return image
     }
 
-    static func draw(_ project: Project, draft: Mark? = nil) {
+    static func draw(_ project: Project, draft: Mark? = nil, showTransparentCheckerboard: Bool = false) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         if let backdrop = project.backdrop {
             let radius = min(min(project.sourceBounds.width, project.sourceBounds.height) / 2,
                              max(0, (backdrop["radius"] as? NSNumber)?.doubleValue ?? 0))
             let sourceShape = NSBezierPath(roundedRect: project.sourceBounds, xRadius: radius, yRadius: radius)
             let rect = canvasBounds(project)
-            if let index = backdrop["wallpaper"] as? Int, let wallpaper = project.images[index] {
+            if backdrop["transparent"] as? Bool == true {
+                if showTransparentCheckerboard {
+                    drawTransparentCheckerboard(in: rect, cg: cg)
+                }
+            } else if let index = backdrop["wallpaper"] as? Int, let wallpaper = project.images[index] {
                 cg.saveGState()
                 cg.addRect(rect)
                 cg.clip()
                 drawImage(wallpaper, in: WindowCaptureAppearance.cover(wallpaper, in: rect))
                 cg.restoreGState()
+            } else if let baseHex = backdrop["meshBase"] as? String,
+                      let glowAHex = backdrop["meshGlowA"] as? String,
+                      let glowBHex = backdrop["meshGlowB"] as? String {
+                drawMeshGradient(in: rect, base: color(baseHex), glowA: color(glowAHex), glowB: color(glowBHex), cg: cg)
             } else {
                 let stops = backdrop["stops"] as? [String] ?? BackgroundComposer.colors(backdrop)
                 if stops.count >= 2 {
                     if stops.first == stops.last, stops.count == 2 { color(stops[0]).setFill(); rect.fill() }
-                    else { NSGradient(colors: stops.map { color($0) })?.draw(in: rect, angle: -30) }
+                    else { NSGradient(colors: stops.map { color($0) })?.draw(in: rect, angle: -45) }
                 }
             }
             cg.saveGState()
             let shadow = backdrop["shadow"] as? Bool == true
             if shadow {
-                let softness = min(64, max(0, backdrop["shadowBlur"] as? Double ?? 24))
-                let opacity = min(1, max(0, backdrop["shadowOpacity"] as? Double ?? 0.6))
-                cg.setShadow(offset: CGSize(width: 0, height: 8), blur: softness,
+                let softness = min(100, max(0, backdrop["shadowBlur"] as? Double ?? 32))
+                let opacity = min(1, max(0, backdrop["shadowOpacity"] as? Double ?? 0.55))
+                cg.setShadow(offset: CGSize(width: 0, height: -softness * 0.25), blur: softness,
                              color: NSColor.black.withAlphaComponent(opacity).cgColor)
                 // Cast the shadow from the clipped image alpha, including transparent source pixels.
                 cg.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -157,9 +165,14 @@ enum Renderer {
             if frame > 0 {
                 NSColor.white.setFill()
                 NSBezierPath(roundedRect: project.sourceBounds.insetBy(dx: -frame, dy: -frame),
-                             xRadius: radius + frame, yRadius: radius + frame).fill()
+                             xRadius: radius, yRadius: radius).fill()
+                let innerRadius = max(0, radius - frame)
+                if innerRadius > 0 {
+                    NSBezierPath(roundedRect: project.sourceBounds, xRadius: innerRadius, yRadius: innerRadius).addClip()
+                }
+            } else if radius > 0 {
+                sourceShape.addClip()
             }
-            if radius > 0 { sourceShape.addClip() }
             drawImage(project.source, in: project.sourceBounds)
             cg.restoreGState()
             if shadow { cg.endTransparencyLayer() }
@@ -185,6 +198,48 @@ enum Renderer {
             if mark.kind == "redact" { drawConceal(mark, on: project, excluding: eraseMasks, cg: cg) }
             else { draw(mark, on: project, cg: cg) }
         }
+    }
+
+    static func drawMeshGradient(in rect: CGRect, base: NSColor, glowA: NSColor, glowB: NSColor, cg: CGContext) {
+        cg.saveGState()
+        cg.addRect(rect)
+        cg.clip()
+        base.setFill()
+        rect.fill()
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        func glow(_ c: NSColor, cx: CGFloat, cy: CGFloat, radiusFraction: CGFloat) {
+            let srgb = c.usingColorSpace(.sRGB) ?? c
+            let clear = NSColor(srgbRed: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent, alpha: 0)
+            guard let grad = CGGradient(colorsSpace: space, colors: [srgb.cgColor, clear.cgColor] as CFArray, locations: [0, 1]) else { return }
+            let center = CGPoint(x: rect.minX + rect.width * cx, y: rect.minY + rect.height * cy)
+            let radius = max(rect.width, rect.height) * radiusFraction
+            cg.drawRadialGradient(grad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [.drawsAfterEndLocation])
+        }
+        glow(glowA, cx: 0.85, cy: 0.10, radiusFraction: 1.0)
+        glow(glowB, cx: 0.10, cy: 0.95, radiusFraction: 0.9)
+        cg.restoreGState()
+    }
+
+    static func drawTransparentCheckerboard(in rect: CGRect, cg: CGContext, square: CGFloat = 12) {
+        cg.saveGState()
+        cg.addRect(rect)
+        cg.clip()
+        cg.setFillColor(NSColor.white.cgColor)
+        cg.fill(rect)
+        cg.setFillColor(NSColor(srgbRed: 0xD9 / 255.0, green: 0xD9 / 255.0, blue: 0xDE / 255.0, alpha: 1).cgColor)
+        let step = max(8, square)
+        var y = rect.minY
+        var row = 0
+        while y < rect.maxY {
+            var x = rect.minX + (row % 2 == 0 ? 0 : step)
+            while x < rect.maxX {
+                cg.fill(CGRect(x: x, y: y, width: step, height: step))
+                x += step * 2
+            }
+            y += step
+            row += 1
+        }
+        cg.restoreGState()
     }
 
     static func exportImage(_ project: Project, to url: URL) throws {
@@ -430,6 +485,13 @@ enum Renderer {
         path.lineJoinStyle = .round
         if style == "openCircle" {
             NSBezierPath(ovalIn: CGRect(x: to.x - length / 3, y: to.y - length / 3, width: length * 2 / 3, height: length * 2 / 3)).stroke()
+            return
+        }
+        if style == "square" {
+            let side = length * 0.62
+            let sq = NSBezierPath(rect: CGRect(x: to.x - side / 2, y: to.y - side / 2, width: side, height: side))
+            sq.lineWidth = width
+            sq.stroke()
             return
         }
         let spread: CGFloat = style == "horizontalLine" ? .pi / 2 : 0.46

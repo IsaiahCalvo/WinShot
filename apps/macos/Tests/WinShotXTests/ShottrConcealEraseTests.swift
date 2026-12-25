@@ -223,7 +223,7 @@ final class ShottrConcealEraseTests: XCTestCase {
         _ = NSApplication.shared
         let canvas = EditorCanvas(project: Project(source: try screenshot(text: false)))
         canvas.refresh()
-        try key("b", on: canvas)
+        try key("x", on: canvas)
         XCTAssertEqual(canvas.currentTool, .redact)
         XCTAssertEqual(canvas.concealMode, .blur)
         try key("B", modifiers: .shift, on: canvas)
