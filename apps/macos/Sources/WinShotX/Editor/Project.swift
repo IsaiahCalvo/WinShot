@@ -204,12 +204,59 @@ struct Mark {
     @inline(never) static func rectangle(_ rect: CGRect) -> [CGFloat] { [rect.minX, rect.minY, rect.width, rect.height] }
 }
 
+final class CanvasFillCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cached: NSColor?
+
+    func resolve(_ compute: () -> NSColor) -> NSColor {
+        lock.lock()
+        if let cached {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        let color = compute()
+        lock.lock()
+        if cached == nil {
+            cached = color
+        }
+        let result = cached ?? color
+        lock.unlock()
+        return result
+    }
+
+    var isPopulated: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cached != nil
+    }
+}
+
 struct Project {
-    var source: CGImage
+    var source: CGImage {
+        didSet {
+            if oldValue !== source {
+                canvasFillCache = CanvasFillCache()
+            }
+        }
+    }
     var marks: [Mark] = []
     var images: [Int: CGImage] = [:]
     var backdrop: [String: Any]?
     var documentFields: [String: Any] = [:]
+    private(set) var canvasFillCache = CanvasFillCache()
+
+    init(source: CGImage,
+         marks: [Mark] = [],
+         images: [Int: CGImage] = [:],
+         backdrop: [String: Any]? = nil,
+         documentFields: [String: Any] = [:]) {
+        self.source = source
+        self.marks = marks
+        self.images = images
+        self.backdrop = backdrop
+        self.documentFields = documentFields
+    }
     @inline(never) var sourceBounds: CGRect { CGRect(x: 0, y: 0, width: source.width, height: source.height) }
     var hasPendingConcealText: Bool { marks.contains { $0.textOnly && $0.textRects == nil } }
 

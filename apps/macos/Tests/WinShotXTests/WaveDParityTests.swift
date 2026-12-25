@@ -350,6 +350,76 @@ final class WaveDParityTests: XCTestCase {
         XCTAssertLessThan(customPx.redComponent, 0.3)
     }
 
+    func testBP0_4_DetectCanvasFillCachesPerSourceAndInvalidatesOnSourceChange() throws {
+        // Large image with distinct 4 px blue perimeter and contrasting red interior to verify edge-only sampling.
+        let width = 2560, height = 1440
+        let blueBorder = NSColor(srgbRed: 0.15, green: 0.45, blue: 0.85, alpha: 1)
+        let redInterior = NSColor(srgbRed: 0.90, green: 0.10, blue: 0.10, alpha: 1)
+        let cg = try XCTUnwrap(Images.context(width, height))
+        cg.setFillColor(blueBorder.cgColor)
+        cg.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        cg.setFillColor(redInterior.cgColor)
+        cg.fill(CGRect(x: 8, y: 8, width: width - 16, height: height - 16))
+        let firstSource = try XCTUnwrap(cg.makeImage())
+
+        let greenSource = try makeImage(width: 640, height: 360,
+                                        color: NSColor(srgbRed: 0.12, green: 0.72, blue: 0.32, alpha: 1))
+        let clearSource = try makeImage(width: 64, height: 64,
+                                        color: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0))
+        let tinySource = try makeImage(width: 4, height: 4,
+                                       color: NSColor(srgbRed: 0.80, green: 0.50, blue: 0.20, alpha: 1))
+
+        var project = Project(source: firstSource)
+        XCTAssertFalse(project.canvasFillCache.isPopulated)
+
+        let countBefore = Renderer.detectCanvasFillComputeCount
+        let detected = Renderer.canvasFillColor(for: project, mode: .auto)
+        XCTAssertEqual(Renderer.detectCanvasFillComputeCount, countBefore + 1, "First call computes edge fill once")
+        XCTAssertTrue(project.canvasFillCache.isPopulated)
+        XCTAssertEqual(detected.redComponent, 0.15, accuracy: 0.03)
+        XCTAssertEqual(detected.greenComponent, 0.45, accuracy: 0.03)
+        XCTAssertEqual(detected.blueComponent, 0.85, accuracy: 0.03)
+        XCTAssertEqual(detected.alphaComponent, 1.0, accuracy: 0.01)
+
+        // Repeated calls (and value copies of Project) must hit cache with zero recomputation.
+        let copy = project
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<200 {
+            let repeated = Renderer.canvasFillColor(for: copy, mode: .auto)
+            XCTAssertEqual(repeated, detected)
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertEqual(Renderer.detectCanvasFillComputeCount, countBefore + 1, "Repeated calls must hit cache")
+        XCTAssertLessThan(elapsed, 0.1, "Cached canvas fill lookups must be O(1) and instantaneous")
+
+        // Re-assigning the same CGImage instance preserves cache.
+        project.source = firstSource
+        XCTAssertTrue(project.canvasFillCache.isPopulated)
+        _ = Renderer.canvasFillColor(for: project, mode: .auto)
+        XCTAssertEqual(Renderer.detectCanvasFillComputeCount, countBefore + 1)
+
+        // Replacing project.source automatically invalidates the cache and recomputes.
+        project.source = greenSource
+        XCTAssertFalse(project.canvasFillCache.isPopulated, "Changing project.source must invalidate cached fill")
+        let updated = Renderer.canvasFillColor(for: project, mode: .auto)
+        XCTAssertEqual(Renderer.detectCanvasFillComputeCount, countBefore + 2, "New source must recompute once")
+        XCTAssertEqual(updated.greenComponent, 0.72, accuracy: 0.03)
+        XCTAssertLessThan(updated.redComponent, 0.20)
+        // Original value copy retains its own cached fill untouched.
+        XCTAssertEqual(Renderer.canvasFillColor(for: copy, mode: .auto), detected)
+        XCTAssertEqual(Renderer.detectCanvasFillComputeCount, countBefore + 2)
+
+        // Verify transparent and tiny (< 2*ring) images also sample cleanly.
+        project.source = clearSource
+        XCTAssertEqual(Renderer.canvasFillColor(for: project, mode: .auto).alphaComponent, 0, accuracy: 0.01)
+
+        project.source = tinySource
+        let tinyDetected = Renderer.canvasFillColor(for: project, mode: .auto)
+        XCTAssertEqual(tinyDetected.redComponent, 0.80, accuracy: 0.03)
+        XCTAssertEqual(tinyDetected.greenComponent, 0.50, accuracy: 0.03)
+        XCTAssertEqual(tinyDetected.blueComponent, 0.20, accuracy: 0.03)
+    }
+
     func testBP1_1_To_BP1_5_PopoverColorsCloudSampleLockBadgeAndCropStyle() throws {
         _ = NSApplication.shared
         // B-P1-1: Popover & QuickBar color #323236 with #38383B border

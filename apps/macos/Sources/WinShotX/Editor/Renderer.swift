@@ -35,25 +35,30 @@ enum Renderer {
         case .custom:
             return color(customCanvasFillHex(for: project))
         case .auto:
-            return detectCanvasFill(project.source)
+            return project.canvasFillCache.resolve { detectCanvasFill(project.source) }
         }
+    }
+
+    private static let detectCanvasFillLock = NSLock()
+    private static var _detectCanvasFillComputeCount = 0
+    static var detectCanvasFillComputeCount: Int {
+        detectCanvasFillLock.lock()
+        defer { detectCanvasFillLock.unlock() }
+        return _detectCanvasFillComputeCount
     }
 
     /// Samples a 4-pixel ring along the screenshot's outer edges to pick the modal backdrop color,
     /// matching Windows `EditorWindow.CanvasBounds.SampleCanvasEdge`.
+    /// Samples only thin perimeter strips instead of rasterizing the full image bitmap.
     static func detectCanvasFill(_ source: CGImage) -> NSColor {
+        detectCanvasFillLock.lock()
+        _detectCanvasFillComputeCount += 1
+        detectCanvasFillLock.unlock()
+
         let width = source.width, height = source.height
         guard width > 0, height > 0 else { return .white }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return .white }
         let bytesPerPixel = 4
-        let bytesPerRow = width * bytesPerPixel
-        var data = [UInt8](repeating: 0, count: bytesPerRow * height)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8,
-                                  bytesPerRow: bytesPerRow, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return .white
-        }
-        ctx.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
         let ring = 4
         let step = 1 + (width + height - 1) / 2048
         var bins: [Int: (count: Int, r: Int, g: Int, b: Int)] = [:]
@@ -61,8 +66,8 @@ enum Renderer {
         var transparent = 0
         var winnerKey = 0, winnerCount = 0
 
-        func sample(_ x: Int, _ y: Int) {
-            let idx = y * bytesPerRow + x * bytesPerPixel
+        @inline(__always)
+        func samplePixel(_ data: [UInt8], offset idx: Int) {
             let a = Int(data[idx + 3])
             if a < 128 { transparent += 1; return }
             var r = Int(data[idx]), g = Int(data[idx + 1]), b = Int(data[idx + 2])
@@ -79,18 +84,85 @@ enum Renderer {
             allCount += 1; allR += r; allG += g; allB += b
         }
 
-        var y = 0
-        while y < height {
-            if y < ring || y >= height - ring {
+        let maxStripPixels: Int
+        if width <= ring * 2 || height <= ring * 2 {
+            maxStripPixels = width * height
+        } else {
+            maxStripPixels = max(width, height - 2 * ring) * ring
+        }
+        var data = [UInt8](repeating: 0, count: maxStripPixels * bytesPerPixel)
+
+        func sampleStrip(_ rect: CGRect, xStep: Int, yStep: Int) {
+            let stripW = Int(rect.width), stripH = Int(rect.height)
+            guard stripW > 0, stripH > 0, let cropped = source.cropping(to: rect) else { return }
+            let bytesPerRow = stripW * bytesPerPixel
+            let drawn = data.withUnsafeMutableBytes { raw -> Bool in
+                guard let base = raw.baseAddress,
+                      let ctx = CGContext(data: base, width: stripW, height: stripH, bitsPerComponent: 8,
+                                          bytesPerRow: bytesPerRow, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                    return false
+                }
+                ctx.interpolationQuality = .none
+                ctx.setBlendMode(.copy)
+                ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: stripW, height: stripH))
+                return true
+            }
+            guard drawn else { return }
+            var y = 0
+            while y < stripH {
+                let rowBase = y * bytesPerRow
                 var x = 0
-                while x < width { sample(x, y); x += step }
-                y += 1
-            } else {
-                for x in 0..<min(ring, width) { sample(x, y) }
-                for x in max(ring, width - ring)..<width { sample(x, y) }
-                y = min(y + step, height - ring)
+                while x < stripW {
+                    samplePixel(data, offset: rowBase + x * bytesPerPixel)
+                    x += xStep
+                }
+                y += yStep
             }
         }
+
+        if width <= ring * 2 || height <= ring * 2 {
+            let bytesPerRow = width * bytesPerPixel
+            let drawn = data.withUnsafeMutableBytes { raw -> Bool in
+                guard let base = raw.baseAddress,
+                      let ctx = CGContext(data: base, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: bytesPerRow, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                    return false
+                }
+                ctx.interpolationQuality = .none
+                ctx.setBlendMode(.copy)
+                ctx.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            guard drawn else { return .white }
+            var y = 0
+            while y < height {
+                if y < ring || y >= height - ring {
+                    var x = 0
+                    while x < width {
+                        samplePixel(data, offset: y * bytesPerRow + x * bytesPerPixel)
+                        x += step
+                    }
+                    y += 1
+                } else {
+                    for x in 0..<min(ring, width) {
+                        samplePixel(data, offset: y * bytesPerRow + x * bytesPerPixel)
+                    }
+                    for x in max(ring, width - ring)..<width {
+                        samplePixel(data, offset: y * bytesPerRow + x * bytesPerPixel)
+                    }
+                    y = min(y + step, height - ring)
+                }
+            }
+        } else {
+            let midH = height - 2 * ring
+            sampleStrip(CGRect(x: 0, y: 0, width: width, height: ring), xStep: step, yStep: 1)
+            sampleStrip(CGRect(x: 0, y: height - ring, width: width, height: ring), xStep: step, yStep: 1)
+            sampleStrip(CGRect(x: 0, y: ring, width: ring, height: midH), xStep: 1, yStep: step)
+            sampleStrip(CGRect(x: width - ring, y: ring, width: ring, height: midH), xStep: 1, yStep: step)
+        }
+
         if transparent * 10 > (allCount + transparent) * 3 || allCount == 0 {
             return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
         }
