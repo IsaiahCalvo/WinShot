@@ -35,8 +35,8 @@ final class RecordingDimming {
         for screen in screens {
             let bounds = screen.frame
             let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
-            panel.setFrame(bounds, display: false)
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            panel.setFrame(bounds, display: false)
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
             let view = NSView(frame: CGRect(origin: .zero, size: bounds.size))
@@ -130,6 +130,9 @@ enum RecordingOverlayMotion {
 
 class RecordingPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// A full-screen panel must keep the exact frame it was given. AppKit's default clamps it
+    /// below the menu bar and notch, which shifts the whole surface 37-38 pt down.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     var onKey: ((NSEvent) -> Bool)?
 
     override func keyDown(with event: NSEvent) {
@@ -360,8 +363,8 @@ final class RecordingChoice {
     private func frame(_ region: CGRect, on screen: CGRect, preferGIF: Bool) {
         let view = RecordingRegionView(screen: screen, region: region)
         let surface = RecordingPanel.floating(size: screen.size, canActivate: true)
-        surface.setFrame(screen, display: false)
         surface.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        surface.setFrame(screen, display: false)
         surface.hasShadow = false
         surface.ignoresMouseEvents = false
         surface.installSurface(view)

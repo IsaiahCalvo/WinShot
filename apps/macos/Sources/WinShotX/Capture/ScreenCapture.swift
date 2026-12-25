@@ -264,36 +264,44 @@ enum ScreenCapture {
         return image
     }
 
+    /// The shipped display picker: a dark card of toggle rows plus a capture-all button.
+    /// Returns the chosen indices in display order. One display skips the card, as on Windows;
+    /// cancelling throws `CancellationError`.
+    static func chooseDisplays(_ displays: [DisplayPickerDescriptor], forRecording: Bool) async throws -> [Int] {
+        if displays.count == 1 { return [0] }
+        let model = DisplayPickerModel(displays: displays, intent: forRecording ? .record : .capture)
+        guard let indices = await DisplayPickerPresenter.run(model), !indices.isEmpty else { throw CancellationError() }
+        return indices
+    }
+
+    static func descriptors(for displays: [SCDisplay]) -> [DisplayPickerDescriptor] {
+        displays.map { DisplayPickerDescriptor(width: $0.width, height: $0.height, isPrimary: CGDisplayIsMain($0.displayID) != 0) }
+    }
+
+    /// Every chosen display, for callers that can act on several.
+    static func chooseDisplays(_ displays: [SCDisplay], forRecording: Bool) async throws -> [SCDisplay] {
+        try await chooseDisplays(descriptors(for: displays), forRecording: forRecording).map { displays[$0] }
+    }
+
+    /// One display, through the same card. A single-choice card has no capture-all button and
+    /// starts on the primary display.
+    static func choose(_ displays: [SCDisplay], label: (SCDisplay) -> String, title: String) async throws -> SCDisplay {
+        if displays.count == 1 { return displays[0] }
+        let model = DisplayPickerModel(displays: descriptors(for: displays), intent: title.contains("Record") ? .record : .capture,
+                                       allowsMultiple: false)
+        guard let index = await DisplayPickerPresenter.run(model)?.first, displays.indices.contains(index) else {
+            throw CancellationError()
+        }
+        return displays[index]
+    }
+
     static func choose<T>(_ items: [T], label: (T) -> String, title: String) async throws -> T {
-        guard !items.isEmpty else { throw WinShotError.message("No items are available.") }
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 330, height: 28))
-        popup.addItems(withTitles: items.enumerated().map { "\($0.offset + 1). \(label($0.element))" })
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.accessoryView = popup
-        let confirm = alert.addButton(withTitle: "Continue")
-        let cancel = alert.addButton(withTitle: "Cancel")
-        let session = SelectorSession<Int?>(cancelled: nil)
-        // Use actions owned by the alert's window so no nested modal run loop can hold the command.
-        let confirmAction = PropertyMenuItem(title: "") { [weak session, weak popup] in
-            session?.finish(popup?.indexOfSelectedItem)
+        let descriptors = items.map { DisplayPickerDescriptor(width: 0, height: 0, customLabel: label($0)) }
+        let model = DisplayPickerModel(displays: descriptors, intent: title.contains("Record") ? .record : .capture,
+                                       allowsMultiple: false)
+        guard let index = await DisplayPickerPresenter.run(model)?.first, items.indices.contains(index) else {
+            throw CancellationError()
         }
-        let cancelAction = PropertyMenuItem(title: "") { [weak session] in session?.cancel() }
-        confirm.target = confirmAction.target
-        confirm.action = confirmAction.action
-        cancel.target = cancelAction.target
-        cancel.action = cancelAction.action
-        let index = await session.run {
-            alert.layout()
-            let window = alert.window
-            window.isReleasedWhenClosed = false
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-            window.center()
-            window.makeKeyAndOrderFront(nil)
-            return [window]
-        }
-        withExtendedLifetime((confirmAction, cancelAction)) {}
-        guard let index, items.indices.contains(index) else { throw CancellationError() }
         return items[index]
     }
 

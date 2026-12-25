@@ -93,6 +93,256 @@ enum ScrollSpeed: CaseIterable {
     var next: Self { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
 }
 
+/// Persistent guidance shown on the controls capsule and under the preview (ScrollHint in
+/// ScrollingCaptureService.cs). `lost` is this app's wording for the Windows "Uncertain join" state.
+enum ScrollHint: Equatable {
+    case none, slowDown, alreadyCaptured, moveCursorHere, lost
+}
+
+/// The hint copy and colors, shared by the controls capsule and the preview caption
+/// (ScrollHintText in ScrollCaptureChrome.cs).
+enum ScrollHintText {
+    /// ThemePalette.Warn.
+    static let warn = ShippedChrome.color(0xFFFF9F0A)
+    /// ThemePalette.TextSecondary.
+    static let secondary = ShippedChrome.color(0xFFBEBEBF)
+
+    static func text(for hint: ScrollHint) -> String? {
+        switch hint {
+        case .none: nil
+        case .slowDown: "Uncertain join · Scroll back a little"
+        case .alreadyCaptured: "Already captured — scroll down to continue"
+        case .moveCursorHere: "Move the pointer over the region to keep scrolling."
+        case .lost: "Lost overlap. Scroll back slowly or save the matched part."
+        }
+    }
+
+    /// Amber is for the nudges that mean something went wrong. MoveCursorHere is Auto-Scroll's
+    /// ordinary paused state, so it keeps the body color.
+    static func isWarning(_ hint: ScrollHint) -> Bool {
+        switch hint {
+        case .slowDown, .alreadyCaptured, .lost: true
+        case .none, .moveCursorHere: false
+        }
+    }
+
+    static func color(for hint: ScrollHint) -> NSColor { isWarning(hint) ? warn : secondary }
+}
+
+/// How the three surfaces (dim, controls capsule, preview) arrive and leave together
+/// (ScrollChromeFade in ScrollCaptureChrome.cs).
+@MainActor
+enum ScrollChromeFade {
+    static let inMilliseconds = WinShotMotion.enter
+    static let outMilliseconds = WinShotMotion.enter
+    static func inAmount(_ t: CGFloat) -> CGFloat { WinShotMotion.easeOutCubic(t) }
+    /// Fades down from `from`, the opacity the surfaces are actually at when the exit starts.
+    static func outAmount(from: CGFloat, _ t: CGFloat) -> CGFloat { from * (1 - WinShotMotion.easeInCubic(t)) }
+}
+
+/// Polling cadence of the capture loop (ScrollingCaptureService.cs).
+enum ScrollPolling {
+    /// Manual mode: pause between polls. A sparse-probe check makes unchanged frames nearly free.
+    static let manualMilliseconds = 30
+    /// Auto mode: pause between frames while the page settles after a wheel step.
+    static let settleMilliseconds = 20
+    /// Only an unchanged page pays this minimum wait.
+    static let noMovementMilliseconds = 470
+    static let settleTimeoutMilliseconds = 710
+    static let idleMilliseconds = 60
+
+    /// Polls until the frame after a scroll has stopped changing. Nil when the page never settled.
+    static func settle(before: CGImage, grab: () async throws -> CGImage, wait: (Int) async throws -> Void,
+                       milliseconds: () -> Int) async throws -> CGImage? {
+        let start = milliseconds()
+        var previous: CGImage?
+        var changed = false
+        while milliseconds() - start < settleTimeoutMilliseconds {
+            try await wait(settleMilliseconds)
+            let current = try await grab()
+            let prior = previous
+            previous = current
+            if !ScrollFrameProbe.identical(prior ?? before, current) {
+                changed = true
+                continue
+            }
+            if milliseconds() - start < noMovementMilliseconds,
+               !changed || ScrollFrameProbe.identical(before, current) { continue }
+            return current
+        }
+        return nil
+    }
+}
+
+/// Cheap frame comparison, so a page that is not moving costs almost nothing per poll.
+enum ScrollFrameProbe {
+    /// A hash of a sparse grid of pixels.
+    static func sparse(_ image: CGImage) -> UInt64 {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        func mix(_ value: UInt64) { hash = (hash ^ value) &* 1_099_511_628_211 }
+        mix(UInt64(image.width)); mix(UInt64(image.height))
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return hash }
+        let pixel = max(1, image.bitsPerPixel / 8), row = image.bytesPerRow, length = CFDataGetLength(data)
+        let columns = min(image.width, 64), rows = min(image.height, 48)
+        for r in 0..<rows {
+            let y = (r * 2 + 1) * image.height / (rows * 2)
+            for c in 0..<columns {
+                let x = (c * 2 + 1) * image.width / (columns * 2)
+                let offset = y * row + x * pixel
+                guard offset + pixel <= length else { continue }
+                for byte in 0..<pixel { mix(UInt64(bytes[offset + byte])) }
+            }
+        }
+        return hash
+    }
+
+    static func identical(_ a: CGImage, _ b: CGImage) -> Bool {
+        guard a.width == b.width, a.height == b.height, a.bitsPerPixel == b.bitsPerPixel else { return false }
+        guard let left = a.dataProvider?.data, let right = b.dataProvider?.data,
+              let l = CFDataGetBytePtr(left), let r = CFDataGetBytePtr(right) else { return false }
+        let pixel = max(1, a.bitsPerPixel / 8), count = a.width * pixel
+        guard a.bytesPerRow == b.bytesPerRow, CFDataGetLength(left) == CFDataGetLength(right),
+              CFDataGetLength(left) >= (a.height - 1) * a.bytesPerRow + count else { return false }
+        for y in 0..<a.height where memcmp(l + y * a.bytesPerRow, r + y * a.bytesPerRow, count) != 0 { return false }
+        return true
+    }
+}
+
+/// Global display coordinates (Quartz: origin top-left of the primary display, y down) against
+/// AppKit's (origin bottom-left of the primary display, y up), through `CGDisplayBounds`.
+enum ScrollGeometry {
+    static func primaryBounds() -> CGRect { CGDisplayBounds(CGMainDisplayID()) }
+
+    /// Where a display's top-left sits in the desktop.
+    static func desktopOrigin(of display: CGDirectDisplayID) -> CGPoint { CGDisplayBounds(display).origin }
+
+    static func display(containing point: CGPoint) -> CGDirectDisplayID? {
+        var id: CGDirectDisplayID = 0, count: UInt32 = 0
+        return CGGetDisplaysWithPoint(point, 1, &id, &count) == .success && count > 0 ? id : nil
+    }
+
+    /// A kCGWindowBounds / SCWindow.frame style rectangle as an AppKit screen rectangle.
+    static func appKit(fromGlobal rect: CGRect, primary: CGRect = primaryBounds()) -> CGRect {
+        CGRect(x: rect.minX, y: primary.minY + primary.height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    static func global(fromAppKit rect: CGRect, primary: CGRect = primaryBounds()) -> CGRect {
+        CGRect(x: rect.minX, y: primary.minY + primary.height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    /// A global rectangle relative to one display's top-left, as its view coordinates.
+    static func local(_ rect: CGRect, origin: CGPoint) -> CGRect { rect.offsetBy(dx: -origin.x, dy: -origin.y) }
+
+    static func local(_ rect: CGRect, on display: CGDirectDisplayID) -> CGRect {
+        local(rect, origin: desktopOrigin(of: display))
+    }
+}
+
+/// The controls capsule: one borderless, non-activating row.
+@MainActor
+enum ScrollCapsule {
+    static let height: CGFloat = 44
+    static var radius: CGFloat { height / 2 }
+    static let inset: CGFloat = 12
+    static let gap: CGFloat = 8
+    static let statusWidth: CGFloat = 310
+    static let statusHeight: CGFloat = 28
+    static let buttonHeight: CGFloat = 26
+    /// The Start reveal takes WinShotMotion.swap.
+    static let expandMilliseconds = WinShotMotion.swap
+    static let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+
+    /// The capsule's width for the visible parts of its row, in order.
+    static func width(parts: [CGFloat]) -> CGFloat {
+        guard !parts.isEmpty else { return inset * 2 }
+        return (parts.reduce(0, +) + gap * CGFloat(parts.count - 1) + inset * 2).rounded(.up)
+    }
+
+    /// Controls sit under the region, above it when there is no room, else inside its lower edge.
+    static func origin(size: CGSize, region: CGRect, area: CGRect) -> CGPoint {
+        let gap: CGFloat = 14
+        let below = region.minY - gap - size.height, above = region.maxY + gap
+        let y = below >= area.minY ? below : above + size.height <= area.maxY ? above : region.minY + gap
+        return CGPoint(x: min(area.maxX - size.width, max(area.minX, region.midX - size.width / 2)),
+                       y: min(area.maxY - size.height, max(area.minY, y)))
+    }
+}
+
+/// Takes neither key nor main status, so the captured app keeps the keyboard and the wheel.
+final class ScrollHUDPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class ScrollPreviewPanel: RecordingPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// The capsule's rounded body: the status pill and the buttons on one centered row.
+final class ScrollHUDView: NSView {
+    let pill = NSView()
+    let status: NSTextField
+    let row: NSStackView
+
+    init(status: NSTextField, buttons: [NSButton]) {
+        self.status = status
+        status.textColor = ScrollHintText.secondary
+        status.font = ShippedChrome.font(12)
+        status.alignment = .center
+        status.maximumNumberOfLines = 1
+        status.usesSingleLineMode = true
+        status.lineBreakMode = .byTruncatingTail
+        status.cell?.wraps = false
+        status.cell?.truncatesLastVisibleLine = true
+        status.translatesAutoresizingMaskIntoConstraints = false
+        pill.wantsLayer = true
+        pill.layer?.backgroundColor = ShippedChrome.field.cgColor
+        pill.layer?.cornerRadius = ScrollCapsule.statusHeight / 2
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(status)
+        for case let button as ChromeButton in buttons {
+            button.ink = ShippedChrome.ink
+            button.hoverFace = ShippedChrome.line
+            button.pressFace = ShippedChrome.color(0x33FFFFFF)
+            if button.face.alphaComponent == 0 { button.face = ShippedChrome.field }
+        }
+        row = NSStackView(views: [pill] + buttons)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = ShippedChrome.canvas.cgColor
+        layer?.borderColor = ShippedChrome.line.cgColor
+        layer?.borderWidth = 1
+        layer?.cornerRadius = ScrollCapsule.radius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = ScrollCapsule.gap
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.centerXAnchor.constraint(equalTo: centerXAnchor),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pill.widthAnchor.constraint(equalToConstant: ScrollCapsule.statusWidth),
+            pill.heightAnchor.constraint(equalToConstant: ScrollCapsule.statusHeight),
+            status.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 12),
+            status.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -12),
+            status.centerYAnchor.constraint(equalTo: pill.centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var visibleParts: [NSView] { row.arrangedSubviews.filter { !$0.isHidden } }
+
+    /// The capsule width that fits what the row shows now.
+    var fittedWidth: CGFloat {
+        ScrollCapsule.width(parts: visibleParts.map { $0 === pill ? ScrollCapsule.statusWidth
+            : max($0.frame.width, $0.intrinsicContentSize.width) })
+    }
+}
+
 /// The stitched picture as it grows, kept small enough to redraw on every frame.
 final class ScrollPreviewView: NSView {
     private var slices: [(image: CGImage, start: Int, length: Int)] = []
@@ -118,18 +368,24 @@ final class ScrollPreviewView: NSView {
     }
 
     /// Positive displacement scrolled down or right, so the new content is at the far end.
-    func add(_ frame: CGImage, displacement: Int) {
+    /// Returns whether the picture grew; false means the view sits over content already held.
+    @discardableResult
+    func add(_ frame: CGImage, displacement: Int) -> Bool {
         position += displacement
+        var grew = false
         if position > high {
+            grew = true
             let count = min(window0, position - high)
             append(frame, at: window0 - count, count: count, start: window0 + high)
             high = position
         } else if position < low {
+            grew = true
             let count = min(window0, low - position)
             append(frame, at: 0, count: count, start: position)
             low = position
         }
         needsDisplay = true
+        return grew
     }
 
     private func append(_ frame: CGImage, at offset: Int, count: Int, start: Int) {
@@ -170,6 +426,59 @@ final class ScrollPreviewView: NSView {
     }
 }
 
+/// The dim over everything but the capture region. Its opacity is driven with the other two
+/// surfaces, so it arrives and leaves with them.
+@MainActor
+final class ScrollDimming {
+    private(set) var panels: [NSPanel] = []
+
+    func show(outside area: CGRect, on screens: [NSScreen], shade: CGFloat, outline: NSColor?) {
+        close()
+        for screen in screens {
+            let bounds = screen.frame
+            let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
+            panel.setFrame(bounds, display: false)
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            panel.hasShadow = false
+            panel.ignoresMouseEvents = true
+            let view = NSView(frame: CGRect(origin: .zero, size: bounds.size))
+            view.wantsLayer = true
+            let mask = CGMutablePath()
+            mask.addRect(view.bounds)
+            let gap = area.intersection(bounds)
+            if !gap.isEmpty { mask.addRect(gap.offsetBy(dx: -bounds.minX, dy: -bounds.minY)) }
+            let dim = CAShapeLayer()
+            dim.frame = view.bounds
+            dim.path = mask
+            dim.fillRule = .evenOdd
+            dim.fillColor = NSColor.black.withAlphaComponent(shade).cgColor
+            view.layer?.addSublayer(dim)
+            if let outline, !gap.isEmpty {
+                let border = CAShapeLayer()
+                border.name = "region-outline"
+                border.frame = view.bounds
+                border.path = CGPath(rect: gap.offsetBy(dx: -bounds.minX, dy: -bounds.minY).insetBy(dx: -1, dy: -1),
+                                     transform: nil)
+                border.fillColor = nil
+                border.strokeColor = outline.cgColor
+                border.lineWidth = 2
+                view.layer?.addSublayer(border)
+            }
+            panel.installSurface(view)
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            panels.append(panel)
+        }
+    }
+
+    func setAlpha(_ alpha: CGFloat) { panels.forEach { $0.alphaValue = alpha } }
+
+    func close() {
+        panels.forEach { $0.dismissSurface() }
+        panels.removeAll()
+    }
+}
+
 @MainActor
 final class ScrollingCapture: NSObject {
     private var task: Task<Void, Never>?
@@ -192,14 +501,21 @@ final class ScrollingCapture: NSObject {
     private var partial = false
     let status = NSTextField(labelWithString: "Position the page, then choose Start capture.")
     let preview = ScrollPreviewView(frame: CGRect(x: 8, y: 40, width: 204, height: 252))
-    private let previewCaption = ShippedChrome.label("Capturing…", size: 11, color: ShippedChrome.muted)
+    let previewCaption = ShippedChrome.label("Capturing…", size: 11, color: ScrollHintText.secondary)
+    /// The persistent guidance currently showing on both surfaces.
+    private(set) var hint = ScrollHint.none
+    private let fadeMotion = WinShotMotion.Tween()
+    private let expandMotion = WinShotMotion.Tween()
+    private var surfaceAlpha: CGFloat = 1
+    /// What the session owns while the three surfaces are faded out together.
+    private var sentinel: NSPanel?
     private let keys = HoverKeys()
     /// How long a session may sit before it is finished for the user. Tests shorten it.
     var idleTimeout: Duration = .seconds(3600)
     private(set) var buttons: [String: ChromeButton] = [:]
     private(set) var panel: NSPanel?
     private(set) var previewPanel: NSPanel?
-    private var dim: RecordingDimming?
+    private(set) var dim: ScrollDimming?
 
     /// `rect` sizes the region in points; `region` is where it sits in AppKit screen coordinates.
     init(source: ScrollSource, rect: CGRect, region: CGRect, direction: ScrollDirection?,
@@ -220,8 +536,7 @@ final class ScrollingCapture: NSObject {
             throw WinShotError.message("Select an area inside one visible window.")
         }
         let snapshot = ScreenCapture.ScrollSnapshot(filter, pixels: pixels)
-        let primary = NSScreen.screens.first?.frame.maxY ?? 0
-        let region = CGRect(x: viewport.minX, y: primary - viewport.maxY, width: viewport.width, height: viewport.height)
+        let region = ScrollGeometry.appKit(fromGlobal: viewport)
         let source = ScrollSource(
             image: { try await snapshot.image() },
             isVisible: { Self.visibleFrame(of: target, covering: viewport) == frame },
@@ -241,54 +556,66 @@ final class ScrollingCapture: NSObject {
         self.init(source: source, rect: rect, region: region, direction: direction)
     }
 
+    /// A borderless, non-activating capsule: the status pill and the buttons on one row.
     static func makeHUD(status: NSTextField, buttons: [NSButton]) -> NSPanel {
-        let row = buttons.map(\.frame.width).reduce(0, +) + 8 * CGFloat(max(0, buttons.count - 1)) + 16
-        let width = max(360, row.rounded(.up))
-        let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: width, height: 82),
-                            styleMask: [.titled, .utilityWindow, .nonactivatingPanel], backing: .buffered, defer: false)
+        let hud = ScrollHUDView(status: status, buttons: buttons)
+        let panel = ScrollHUDPanel(contentRect: CGRect(x: 0, y: 0, width: hud.fittedWidth, height: ScrollCapsule.height),
+                                   styleMask: ScrollCapsule.styleMask, backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.level = .floating
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.title = "Scrolling Capture"
-        status.textColor = ShippedChrome.ink
-        status.font = ShippedChrome.font(12)
-        status.maximumNumberOfLines = 2
-        status.lineBreakMode = .byWordWrapping
-        status.cell?.wraps = true
-        status.preferredMaxLayoutWidth = width - 16
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for case let button as ChromeButton in buttons {
-            button.ink = ShippedChrome.ink
-            button.hoverFace = ShippedChrome.line
-            button.pressFace = ShippedChrome.color(0x33FFFFFF)
-        }
-        let stack = NSStackView(views: [status, NSStackView(views: buttons)])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 7
-        stack.edgeInsets = NSEdgeInsets(top: 9, left: 8, bottom: 8, right: 8)
-        let background = NSBox(frame: panel.contentLayoutRect)
-        background.boxType = .custom
-        background.borderWidth = 0
-        background.titlePosition = .noTitle
-        background.contentViewMargins = .zero
-        background.fillColor = ShippedChrome.canvas
-        background.contentView = stack
-        panel.contentView = background
-        NSLayoutConstraint.activate([
-            status.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -16),
-            status.heightAnchor.constraint(equalToConstant: 32)
-        ])
+        panel.contentView = hud
+        hud.layoutSubtreeIfNeeded()
+        panel.invalidateShadow()
         return panel
     }
 
     // MARK: Controls
 
+    private var hud: ScrollHUDView? { panel?.contentView as? ScrollHUDView }
+
+    /// Plain status text: clears any hint and returns to the body color.
+    private func say(_ text: String) {
+        hint = .none
+        status.textColor = ScrollHintText.secondary
+        status.stringValue = text
+    }
+
+    /// Shows one message on the capsule and the preview caption, in amber when it is a warning.
+    private func notice(_ text: String, caption: String? = nil, warning: Bool, hint newHint: ScrollHint = .none) {
+        hint = newHint
+        let color = warning ? ScrollHintText.warn : ScrollHintText.secondary
+        status.textColor = color
+        status.stringValue = text
+        previewCaption.textColor = color
+        previewCaption.stringValue = caption ?? text
+    }
+
+    /// Shows a persistent hint on both surfaces, in the Windows copy and colors.
+    func setHint(_ newHint: ScrollHint) {
+        guard let text = ScrollHintText.text(for: newHint) else {
+            hint = .none
+            previewCaption.textColor = ScrollHintText.secondary
+            return
+        }
+        notice(text, warning: ScrollHintText.isWarning(newHint), hint: newHint)
+    }
+
     func start(auto: Bool = false) {
         guard !started else { return }
         started = true
         for (name, button) in buttons { button.isHidden = name == "start" }
-        status.stringValue = "Scroll slowly within the selected area."
+        hud?.pill.isHidden = false
+        say("Scroll slowly within the selected area.")
+        expandCapsule()
         armKeys()
         if auto { toggleAuto() }
     }
@@ -297,15 +624,15 @@ final class ScrollingCapture: NSObject {
         guard started else { start(auto: true); return }
         if automatic {
             setAutomatic(false)
-            status.stringValue = "Auto-scroll paused. Scroll manually or finish."
+            say("Auto-scroll paused. Scroll manually or finish.")
             return
         }
         guard source.canAutoScroll() else {
-            status.stringValue = "Auto-scroll needs Accessibility access. Manual scrolling still works."
+            say("Auto-scroll needs Accessibility access. Manual scrolling still works.")
             return
         }
         setAutomatic(true)
-        status.stringValue = "Auto-scrolling the selected area."
+        say("Auto-scrolling the selected area.")
     }
 
     /// Holds both the scrolling and the frame grabs, so the page can be rearranged.
@@ -313,7 +640,7 @@ final class ScrollingCapture: NSObject {
         guard started else { return }
         paused.toggle()
         buttons["pause"]?.title = paused ? "Resume" : "Pause"
-        status.stringValue = paused ? "Paused" : automatic ? "Auto-scrolling the selected area." : "Scrolling…"
+        say(paused ? "Paused" : automatic ? "Auto-scrolling the selected area." : "Scrolling…")
     }
 
     func cycleSpeed() {
@@ -346,9 +673,10 @@ final class ScrollingCapture: NSObject {
         keys.arm(actions)
     }
 
-    func makeChrome() -> [NSWindow] {
+    /// The controls capsule and preview panel, built but not shown.
+    func buildChrome() {
         func button(_ name: String, _ title: String, _ width: CGFloat, run: @escaping () -> Void) -> ChromeButton {
-            let button = ChromeButton(title, width: width, height: 26, run: run)
+            let button = ChromeButton(title, width: width, height: ScrollCapsule.buttonHeight, run: run)
             buttons[name] = button
             return button
         }
@@ -361,43 +689,115 @@ final class ScrollingCapture: NSObject {
             button("cancel", "Cancel · Esc", 96) { [weak self] in self?.cancel() }
         ]
         let panel = Self.makeHUD(status: status, buttons: row)
+        // Before capture the bar is a single Start capture capsule; Start reveals the rest.
         for (name, button) in buttons { button.isHidden = !["start", "cancel"].contains(name) }
+        (panel.contentView as? ScrollHUDView)?.pill.isHidden = true
         for name in ["start", "done"] { buttons[name]?.face = ShippedChrome.color(0xFF0060DF) }
+        if let hud = panel.contentView as? ScrollHUDView {
+            panel.setContentSize(CGSize(width: hud.fittedWidth, height: ScrollCapsule.height))
+            hud.layoutSubtreeIfNeeded()
+            panel.invalidateShadow()
+        }
         self.panel = panel
 
-        let preview = RecordingPanel.floating(size: CGSize(width: 220, height: 300), canActivate: false)
+        let preview = ScrollPreviewPanel.floating(size: CGSize(width: 220, height: 300), canActivate: false)
         preview.ignoresMouseEvents = true
         let card = ShippedChrome.surface(ShippedChrome.canvas, radius: 12, border: ShippedChrome.line)
         card.frame = CGRect(x: 0, y: 0, width: 220, height: 300)
         self.preview.frame = CGRect(x: 8, y: 40, width: 204, height: 252)
         previewCaption.frame = CGRect(x: 8, y: 6, width: 204, height: 30)
         previewCaption.alignment = .center
+        previewCaption.maximumNumberOfLines = 2
+        previewCaption.lineBreakMode = .byWordWrapping
+        previewCaption.cell?.wraps = true
         card.addSubview(self.preview)
         card.addSubview(previewCaption)
         preview.installSurface(card)
         previewPanel = preview
+    }
+
+    func makeChrome() -> [NSWindow] {
+        buildChrome()
+        guard let panel, let preview = previewPanel else { return [] }
         position()
-        let dim = RecordingDimming()
+        let dim = ScrollDimming()
         dim.show(outside: region, on: [screen].compactMap { $0 }, shade: 110 / 255, outline: ShippedChrome.accent)
         self.dim = dim
+        // All three surfaces fade in together. None of them takes focus.
+        setSurfaceAlpha(0)
         preview.orderFrontRegardless()
-        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        fadeMotion.run(ScrollChromeFade.inMilliseconds, on: screen, ease: WinShotMotion.linear) { [weak self] t in
+            self?.setSurfaceAlpha(ScrollChromeFade.inAmount(t))
+        }
         return [panel]
+    }
+
+    private func setSurfaceAlpha(_ alpha: CGFloat) {
+        surfaceAlpha = alpha
+        dim?.setAlpha(alpha)
+        panel?.alphaValue = alpha
+        previewPanel?.alphaValue = alpha
+    }
+
+    /// Fades all three surfaces out together; the surfaces stay until the caller closes them.
+    private func fadeOutSurfaces() async {
+        guard panel != nil || previewPanel != nil || dim != nil else { return }
+        let from = surfaceAlpha
+        let once = Once()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            fadeMotion.run(ScrollChromeFade.outMilliseconds, on: screen, ease: WinShotMotion.linear) { [weak self] t in
+                self?.setSurfaceAlpha(ScrollChromeFade.outAmount(from: from, t))
+            } done: {
+                if once.take() { continuation.resume() }
+            }
+            // A fade that never finishes must not hold the result back.
+            Task {
+                try? await Task.sleep(for: .milliseconds(ScrollChromeFade.outMilliseconds + 250))
+                if once.take() { continuation.resume() }
+            }
+        }
+    }
+
+    private final class Once {
+        private var used = false
+        func take() -> Bool {
+            defer { used = true }
+            return !used
+        }
+    }
+
+    /// Grows the capsule into the full capture bar over WinShotMotion.swap: the controls are at
+    /// their final size and the window widens around them, re-centred on the region.
+    private func expandCapsule() {
+        guard let panel, let hud else { return }
+        hud.layoutSubtreeIfNeeded()
+        let from = panel.frame
+        let size = CGSize(width: hud.fittedWidth, height: ScrollCapsule.height)
+        let origin = controlsOrigin(size: size) ?? from.origin
+        let target = CGRect(origin: origin, size: size)
+        let scale = panel.backingScaleFactor
+        expandMotion.run(ScrollCapsule.expandMilliseconds, on: screen, ease: WinShotMotion.easeOutCubic) { t in
+            panel.setFrame(WinShotMotion.rect(from, target, t, scale: scale), display: true)
+            panel.invalidateShadow()
+        }
     }
 
     private var screen: NSScreen? {
         NSScreen.screens.first { $0.frame.contains(CGPoint(x: region.midX, y: region.midY)) } ?? NSScreen.main
     }
 
+    private var placementArea: CGRect? { screen?.visibleFrame.insetBy(dx: 8, dy: 8) }
+
+    private func controlsOrigin(size: CGSize) -> CGPoint? {
+        placementArea.map { ScrollCapsule.origin(size: size, region: region, area: $0) }
+    }
+
     private func position() {
-        guard let panel, let previewPanel, let area = screen?.visibleFrame.insetBy(dx: 8, dy: 8) else { return }
-        // Controls sit under the region, above it when there is no room, else inside its lower edge.
-        let size = panel.frame.size, gap: CGFloat = 14
-        let below = region.minY - gap - size.height, above = region.maxY + gap
-        let y = below >= area.minY ? below : above + size.height <= area.maxY ? above : region.minY + gap
-        panel.setFrameOrigin(CGPoint(x: min(area.maxX - size.width, max(area.minX, region.midX - size.width / 2)),
-                                     y: min(area.maxY - size.height, max(area.minY, y))))
+        guard let panel, let previewPanel, let area = placementArea else { return }
+        if let origin = controlsOrigin(size: panel.frame.size) { panel.setFrameOrigin(origin) }
         // The preview sits beside the region; with no room on either side, in the bottom corner.
+        let gap: CGFloat = 14
         let width = previewPanel.frame.width, height = previewPanel.frame.height
         let right = region.maxX + gap, left = region.minX - gap - width
         let x = right + width <= area.maxX ? right : left >= area.minX ? left : area.maxX - width - 12
@@ -411,21 +811,32 @@ final class ScrollingCapture: NSObject {
         // Manual scrolling needs the underlying app to be able to take focus.
         // Left alone for the whole hour, deliver what was stitched instead of dropping it.
         let accepted = await session.run(timeout: idleTimeout, keepOnFocusLoss: true, timedOut: true) {
-            let windows = makeChrome()
+            _ = makeChrome()
             keys.keepsOnAppSwitch = true
             keys.idleLimit = .seconds(3600)
             armKeys()
             task = Task { await capture() }
-            return windows
+            // The three surfaces are faded out and closed here, together, so the session only
+            // holds a placeholder that is never shown.
+            let holder = ScrollHUDPanel(contentRect: .zero, styleMask: ScrollCapsule.styleMask, backing: .buffered,
+                                        defer: true)
+            holder.isReleasedWhenClosed = false
+            sentinel = holder
+            return [holder]
         }
         keys.disarm()
         task?.cancel()
         await task?.value
         task = nil
+        await fadeOutSurfaces()
+        expandMotion.cancel()
         previewPanel?.dismissSurface()
         previewPanel = nil
+        panel?.dismissSurface()
+        panel = nil
         dim?.close()
         dim = nil
+        sentinel = nil
         buttons = [:]
         guard accepted, let stitcher = chosen else { return nil }
         return try stitcher.finish(partial: partial)
@@ -442,13 +853,15 @@ final class ScrollingCapture: NSObject {
         var matchedFrames = 0
         var limited = false
         var active = Duration.zero
+        var lastFrame: CGImage?
+        var lastProbe: UInt64?
         let clock = ContinuousClock()
         var last = clock.now
+        let epoch = clock.now
 
-        func recover(_ message: String) {
+        func recover(_ message: String, hint: ScrollHint = .none) {
             setAutomatic(false)
-            status.stringValue = message
-            previewCaption.stringValue = message
+            notice(message, warning: true, hint: hint)
             partial = true
             buttons["done"]?.title = "Save Partial"
         }
@@ -461,7 +874,7 @@ final class ScrollingCapture: NSObject {
             if active >= limit { session.finish(true); return }
             do {
                 guard started, !paused, !limited else {
-                    try await Task.sleep(for: .milliseconds(60))
+                    try await Task.sleep(for: .milliseconds(ScrollPolling.idleMilliseconds))
                     continue
                 }
                 if stitchers.isEmpty {
@@ -470,6 +883,8 @@ final class ScrollingCapture: NSObject {
                     stitchers = axes.map { ScrollStitcher(first, direction: $0) }
                     preview.begin(first, horizontal: preset?.across ?? false)
                     if preset == nil { firstFrame = first }
+                    lastFrame = first
+                    lastProbe = ScrollFrameProbe.sparse(first)
                     continue
                 }
                 let across = direction?.across ?? probingAcross
@@ -485,23 +900,41 @@ final class ScrollingCapture: NSObject {
                         sentStep = step
                         let magnitude = Int32(step)
                         source.post(across ? 0 : direction == .up ? magnitude : -magnitude, across ? -magnitude : 0)
-                        status.stringValue = "Auto-scrolling the selected area."
+                        say("Auto-scrolling the selected area.")
                     } else {
-                        status.stringValue = "Move the pointer over the region to keep scrolling."
+                        notice(ScrollHintText.text(for: .moveCursorHere) ?? "", warning: false, hint: .moveCursorHere)
                     }
                 }
-                try await Task.sleep(for: .milliseconds(sentStep == nil ? 240 : 330))
+                let image: CGImage
+                if sentStep != nil, let before = lastFrame {
+                    // Auto mode: poll quickly until the page has stopped moving after the wheel step.
+                    let settled = try await ScrollPolling.settle(
+                        before: before, grab: { try await self.source.image() },
+                        wait: { try await Task.sleep(for: .milliseconds($0)) },
+                        milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) })
+                    guard let settled else { continue }
+                    image = settled
+                } else {
+                    try await Task.sleep(for: .milliseconds(ScrollPolling.manualMilliseconds))
+                    guard !paused else { continue }
+                    guard source.isVisible() else {
+                        recover("Target moved or is covered. Restore it to resume.")
+                        continue
+                    }
+                    image = try await source.image()
+                    // Manual scrolling: a frame that has not changed costs a sparse probe, not a match.
+                    let probe = ScrollFrameProbe.sparse(image)
+                    defer { lastProbe = probe }
+                    if sentStep == nil, probe == lastProbe { continue }
+                }
                 guard !paused else { continue }
                 guard source.isVisible() else {
                     recover("Target moved or is covered. Restore it to resume.")
                     continue
                 }
-                let image = try await source.image()
                 try Task.checkCancellation()
-                guard source.isVisible() else {
-                    recover("Target moved or is covered. Restore it to resume.")
-                    continue
-                }
+                lastFrame = image
+                lastProbe = ScrollFrameProbe.sparse(image)
                 var tracking = RustScroll.Tracking.stationary
                 for stitcher in stitchers where direction == nil || stitcher.direction.across == direction?.across {
                     let result = try await Task.detached { try stitcher.track(image) }.value
@@ -522,11 +955,17 @@ final class ScrollingCapture: NSObject {
                 case .moved(let displacement):
                     matchedFrames += 1
                     calibration?.moved(displacement, pixelExtent: direction?.across == true ? image.width : image.height)
-                    preview.add(image, displacement: displacement)
+                    let grew = preview.add(image, displacement: displacement)
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
-                    status.stringValue = "\(matchedFrames) matched · Scroll or choose Done."
-                    previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
+                    if grew {
+                        say("\(matchedFrames) matched · Scroll or choose Done.")
+                        previewCaption.textColor = ScrollHintText.secondary
+                        previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
+                    } else {
+                        // Back over captured content: nothing is appended until the capture's end is passed.
+                        setHint(.alreadyCaptured)
+                    }
                 case .stationary:
                     guard automatic, observedRun == automaticRun, let sentStep else { continue }
                     let cap = speed.cap(calibration?.maximum ?? sentStep)
@@ -538,13 +977,13 @@ final class ScrollingCapture: NSObject {
                             continue
                         }
                         setAutomatic(false)
-                        status.stringValue = matchedFrames == 0
+                        say(matchedFrames == 0
                             ? "No movement detected. Scroll the selected pane manually or retry."
-                            : "No further movement. Choose Done or scroll manually."
+                            : "No further movement. Choose Done or scroll manually.")
                     }
                 case .lost:
                     // While the axis is unknown, the wrong stitcher losing alignment means nothing.
-                    if direction != nil { recover("Lost overlap. Scroll back slowly or save the matched part.") }
+                    if direction != nil { recover(ScrollHintText.text(for: .lost) ?? "", hint: .lost) }
                 case .limit:
                     recover("Capture size limit reached. Save the matched part or cancel.")
                     limited = true

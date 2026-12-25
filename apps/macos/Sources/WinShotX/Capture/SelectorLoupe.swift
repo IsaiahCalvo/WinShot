@@ -17,16 +17,30 @@ struct SelectorLoupe {
                       width: edge, height: edge)
     }
 
-    func draw(in context: CGContext, cursor: CGPoint, x: Int, y: Int, detail: String) {
-        let sample = CGRect(x: clamp(CGFloat(x - 7), upper: imageSize.width - 15),
-                            y: clamp(CGFloat(y - 7), upper: imageSize.height - 15),
-                            width: min(15, imageSize.width), height: min(15, imageSize.height))
-        guard let crop = image.cropping(to: sample) else { return }
-        let lens = loupeFrame(at: cursor)
+    /// Edge of the lens in points: 15 cells of 8.
+    static let edge: CGFloat = 120
+
+    /// The Color picker's zoom lens, centred on the pointer (`ScreenColorZoom.Arrange`).
+    static func centeredFrame(at cursor: CGPoint) -> CGRect {
+        CGRect(x: cursor.x - edge / 2, y: cursor.y - edge / 2, width: edge, height: edge)
+    }
+
+    func draw(in context: CGContext, cursor: CGPoint, x: Int, y: Int, detail: String, centered: Bool = false) {
+        // The corner loupe slides its window over the picture to stay full; the centred Color lens
+        // keeps the pointer's pixel in its middle cell and simply crops at the screen edge.
+        let wanted = CGRect(x: CGFloat(x - 7), y: CGFloat(y - 7), width: 15, height: 15)
+        let sample = centered
+            ? wanted.intersection(CGRect(origin: .zero, size: imageSize))
+            : CGRect(x: clamp(CGFloat(x - 7), upper: imageSize.width - 15),
+                     y: clamp(CGFloat(y - 7), upper: imageSize.height - 15),
+                     width: min(15, imageSize.width), height: min(15, imageSize.height))
+        let gridOrigin = centered ? wanted.origin : sample.origin
+        guard !sample.isEmpty, let crop = image.cropping(to: sample) else { return }
+        let lens = centered ? Self.centeredFrame(at: cursor) : loupeFrame(at: cursor)
         let radius = min(14, max(6, lens.width * 0.075))
         let cell: CGFloat = 8
-        let target = CGRect(x: lens.minX + (CGFloat(x) - sample.minX) * cell,
-                            y: lens.minY + (CGFloat(y) - sample.minY) * cell, width: cell, height: cell)
+        let target = CGRect(x: lens.minX + (CGFloat(x) - gridOrigin.x) * cell,
+                            y: lens.minY + (CGFloat(y) - gridOrigin.y) * cell, width: cell, height: cell)
         for ring in (1...5).reversed() {
             let offset = CGFloat(ring)
             let shadow = NSBezierPath(roundedRect: lens.insetBy(dx: -offset, dy: -offset).offsetBy(dx: 0, dy: 1),
@@ -43,7 +57,8 @@ struct SelectorLoupe {
         context.fill(lens)
         context.saveGState()
         context.interpolationQuality = .none
-        context.translateBy(x: lens.minX, y: lens.minY + sample.height * cell)
+        context.translateBy(x: lens.minX + (sample.minX - gridOrigin.x) * cell,
+                            y: lens.minY + (sample.minY - gridOrigin.y) * cell + sample.height * cell)
         context.scaleBy(x: 1, y: -1)
         context.draw(crop, in: CGRect(x: 0, y: 0, width: sample.width * cell, height: sample.height * cell))
         context.restoreGState()
@@ -82,7 +97,7 @@ struct SelectorLoupe {
         frame.stroke()
         NSColor.white.withAlphaComponent(60 / 255).setStroke()
         NSBezierPath(roundedRect: lens.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1).stroke()
-        if let value = ScreenColor.sample(image, x: x, y: y) {
+        if !centered, let value = ScreenColor.sample(image, x: x, y: y) {
             readout(detail: detail, color: value, lens: lens)
         }
     }

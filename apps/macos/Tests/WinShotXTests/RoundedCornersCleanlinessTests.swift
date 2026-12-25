@@ -134,8 +134,8 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
         let countdown = CountdownRing(seconds: 3).panel
         let scrolling = ScrollingCapture.makeHUD(status: NSTextField(labelWithString: "Scroll slowly within the selected area."),
             buttons: ["Auto-scroll", "Done", "Cancel"].map { NSButton(title: $0, target: nil, action: nil) })
-        XCTAssertTrue(scrolling.styleMask.contains(.titled))
-        for (panel, name, radius) in [(hud, "recording", CGFloat(20)), (countdown as NSPanel, "countdown", 75), (scrolling, "scrolling", 0)] {
+        XCTAssertFalse(scrolling.styleMask.contains(.titled), "the scrolling HUD is a borderless capsule")
+        for (panel, name, radius) in [(hud, "recording", CGFloat(20)), (countdown as NSPanel, "countdown", 75), (scrolling, "scrolling", 22)] {
             defer { panel.close() }
             panel.center()
             panel.hidesOnDeactivate = false

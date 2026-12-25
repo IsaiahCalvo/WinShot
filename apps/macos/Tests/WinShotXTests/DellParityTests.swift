@@ -121,7 +121,8 @@ final class DellParityTests: XCTestCase {
         let guide = try render(magnifier: false, flags: [.command])
         XCTAssertEqual(try pixel(bare, 84, 78), try pixel(guide, 84, 78))
         XCTAssertGreaterThan(try pixel(guide, 78, 78).red, try pixel(bare, 78, 78).red + 70)
-        XCTAssertLessThan(try pixel(bare, 109, 110).red, try pixel(bare, 80, 110).red)
+        // With the magnifier off nothing but a drag's size is labelled, so the corner stays clear.
+        XCTAssertEqual(try pixel(bare, 109, 110), try pixel(bare, 80, 110))
         XCTAssertEqual(try pixel(guide, 109, 110), try pixel(bare, 109, 110))
         let loupe = try render(magnifier: true, flags: [])
         XCTAssertEqual([loupe.width, loupe.height], [1000, 840])

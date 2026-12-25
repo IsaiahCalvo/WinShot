@@ -244,7 +244,7 @@ final class MacParityUITests: XCTestCase {
     }
 
     @MainActor
-    func testScrollingHUDWrapsRecoveryTextAndRendersControlsAtTwoX() throws {
+    func testScrollingHUDIsASingleRowCapsuleThatTruncatesAndRendersAtTwoX() throws {
         _ = NSApplication.shared
         let status = NSTextField(labelWithString: "Could not read the selected area. Scroll to retry or save the matched part.")
         var actions: [String] = []
@@ -253,12 +253,14 @@ final class MacParityUITests: XCTestCase {
         }
         let panel = ScrollingCapture.makeHUD(status: status, buttons: buttons)
         defer { panel.close() }
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(panel.canBecomeKey)
         let content = try XCTUnwrap(panel.contentView)
         content.layoutSubtreeIfNeeded()
         for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             panel.appearance = NSAppearance(named: appearance)
             let pixels = try round17Proof(content, "scroll-recovery-\(theme)")
-            XCTAssertEqual([pixels.width, pixels.height], [720, 164])
+            XCTAssertEqual([pixels.width, pixels.height], [1352, 88], "one 44 pt row at 2x")
             status.stringValue = "Auto-scrolling the selected area."
             buttons[0].title = "Pause Auto-scroll"
             buttons[1].title = "Done"
@@ -269,12 +271,7 @@ final class MacParityUITests: XCTestCase {
         }
         let textFrame = status.convert(status.bounds, to: content)
         XCTAssertTrue(content.bounds.contains(textFrame))
-        let font = try XCTUnwrap(status.font)
-        let attributed = NSAttributedString(string: status.stringValue, attributes: [.font: font])
-        let size = attributed.boundingRect(with: CGSize(width: status.bounds.width, height: .greatestFiniteMagnitude),
-                                           options: [.usesLineFragmentOrigin]).size
-        XCTAssertGreaterThan(size.height, 18, "The recovery message needs a second line.")
-        XCTAssertLessThanOrEqual(size.height.rounded(.up), textFrame.height)
+        XCTAssertEqual(status.lineBreakMode, .byTruncatingTail, "a long status truncates; the capsule never grows a second row")
         let buttonFrames = buttons.map { $0.convert($0.bounds, to: content) }
         for (index, frame) in buttonFrames.enumerated() {
             XCTAssertTrue(content.bounds.contains(frame))
@@ -391,29 +388,23 @@ final class MacParityUITests: XCTestCase {
             let actual = try XCTUnwrap(ScreenColor.sample(image, x: x, y: y), file: file, line: line)
             XCTAssertEqual(actual, color, file: file, line: line)
         }
-        let loupe = try pixels()
-        try check(loupe, atX: 368, y: 424, color: center)
-        try check(loupe, atX: 352, y: 419, color: left)
-        try check(loupe, atX: 363, y: 408, color: above)
-        try press("\r", flags: [], on: picker, code: 36)
-        XCTAssertEqual(selection, center)
-
-        try press("\t", flags: [], on: picker, code: 48)
-        let crosshair = try pixels()
-        let stroke = try XCTUnwrap(ScreenColor.sample(crosshair, x: 80, y: 201))
-        XCTAssertGreaterThan(stroke.red, 130)
-        try check(crosshair, atX: 200, y: 200, color: center)
-        try check(crosshair, atX: 199, y: 200, color: left)
-        try check(crosshair, atX: 268, y: 265, color: center)
-
-        try press("\t", flags: [], on: picker, code: 48)
+        // Zoom starts off: the compact swatch pill sits beside the crosshair and the lens is absent.
         let swatch = try pixels()
-        try check(swatch, atX: 80, y: 201, color: background)
-        try check(swatch, atX: 200, y: 200, color: center)
-        try check(swatch, atX: 200, y: 199, color: above)
-        try check(swatch, atX: 268, y: 265, color: center)
-        try press("\t", flags: [.shift], on: picker, code: 48)
-        try check(pixels(), atX: 268, y: 265, color: center)
+        try check(swatch, atX: 195, y: 200, color: background)
+        // The pill is right of where the lens would be: 17 pt past its edge, 17 pt below the pointer.
+        try check(swatch, atX: Int((100.25 + 60 + 17 + 6 + 11) * 2), y: Int((100.25 + 17 + 16.5) * 2), color: center)
+        // One Option tap turns on the centred 15 x 15 lens; the pointer's pixel is its middle cell.
+        picker.flagsChanged(with: try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: .option, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58)))
+        let zoom = try pixels()
+        try check(zoom, atX: 195, y: 200, color: center)
+        try check(zoom, atX: 184, y: 195, color: left)
+        try check(zoom, atX: 195, y: 184, color: above)
+        try check(zoom, atX: Int((100.25 + 60 + 17 + 6 + 11) * 2), y: Int((100.25 + 17 + 16.5) * 2), color: center)
+        // Tab no longer cycles a third, non-Windows mode.
+        try press("\t", flags: [], on: picker, code: 48)
+        try check(pixels(), atX: 195, y: 200, color: center)
         try press("\r", flags: [], on: picker, code: 36)
         XCTAssertEqual(selection, center)
     }
@@ -478,16 +469,20 @@ final class MacParityUITests: XCTestCase {
         defer { host.close() }
         host.contentView = view
         view.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 400, y: 360), in: view))
+        view.flagsChanged(with: try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: .option, timestamp: 0, windowNumber: host.windowNumber, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 58)))
         let bitmap = try XCTUnwrap(Images.decode(VisualProof.bitmap(view)))
         XCTAssertEqual([bitmap.width, bitmap.height], [800, 720])
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 743, y: 599), marker)
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 728, y: 595), neighbor)
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 490, y: 488), source, "Loupe flips left of the cursor")
-        let grid = try XCTUnwrap(ScreenColor.sample(bitmap, x: 592, y: 444))
-        XCTAssertLessThan(grid.red, source.red, "The grid is visible over the clamped sample")
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 580, y: 444), source)
-        XCTAssertEqual(ScreenColor.sample(bitmap, x: 541, y: 322), marker, "The swatch sits on the second row")
-        XCTAssertNotEqual(ScreenColor.sample(bitmap, x: 541, y: 270), marker, "The first row has the coordinates")
+        // The lens stays centred on the pointer and is cropped at the screen edge: the pointer's
+        // pixel is the middle cell, half of it clipped by the corner.
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 794, y: 714), marker)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 784, y: 714), neighbor)
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 688, y: 640), source, "a cell interior shows the sampled pixel")
+        let grid = try XCTUnwrap(ScreenColor.sample(bitmap, x: 696, y: 640))
+        XCTAssertLessThan(grid.red, source.red, "The grid is visible over the cropped sample")
+        // The pill flips left of the lens and above the pointer, carrying the picked colour.
+        XCTAssertEqual(ScreenColor.sample(bitmap, x: 442, y: 653), marker)
         try press("\r", flags: [], on: view, code: 36)
         XCTAssertEqual(picked, marker)
     }
@@ -529,7 +524,7 @@ final class MacParityUITests: XCTestCase {
         let modes = bar.subviews.compactMap { ($0 as? ChromeButton)?.title }
         XCTAssertEqual(modes, ["Region", "Fullscreen", "Window", "Scrolling", "Timer", "OCR", "Recording", "Measure"])
         let hud = try XCTUnwrap(allInOne.subviews.dropFirst().first)
-        XCTAssertTrue(hud.isHidden)
+        XCTAssertFalse(hud.isHidden, "the size bar is up from the first frame")
         allInOne.showProofSelection()
         XCTAssertFalse(hud.isHidden)
         XCTAssertEqual(hud.frame.minX - bar.frame.maxX, 12)
@@ -563,9 +558,17 @@ final class MacParityUITests: XCTestCase {
         let outside = try XCTUnwrap(ScreenColor.sample(bitmap, x: 645, y: 664))
         XCTAssertGreaterThan(Int(inside.red) - Int(outside.red), 55)
         XCTAssertEqual(ScreenColor.sample(bitmap, x: 660, y: 650)?.hex, "#0A84FF")
-        let label = try XCTUnwrap(bitmap.cropping(to: CGRect(x: 412, y: 566, width: 200, height: 104)))
+        // While the restored selection waits to be adjusted the loupe stays away.
+        XCTAssertFalse(view.aimAidsVisible)
+        let aiming = SelectorView(frame: frame, display: display, color: false, measure: false, windows: [], windowOnly: false,
+                                  preferences: SelectorPreferences(crosshair: .command, showCrosshair: true, showMagnifier: true)) { _ in }
+        host.contentView = aiming
+        aiming.mouseMoved(with: try pointer(.mouseMoved, at: CGPoint(x: 350, y: 333), in: aiming))
+        let aimed = try XCTUnwrap(Images.decode(VisualProof.bitmap(aiming)))
+        let label = try XCTUnwrap(aimed.cropping(to: CGRect(x: 412, y: 566, width: 200, height: 104)))
         let text = try TextRecognition.words(label).flatMap { $0.map(\.text) }.joined(separator: " ")
         XCTAssertTrue(text.contains("700") && text.contains("666"), text)
+        host.contentView = view
         try press("\r", flags: [], on: view, code: 36)
         XCTAssertEqual(selected, region)
     }

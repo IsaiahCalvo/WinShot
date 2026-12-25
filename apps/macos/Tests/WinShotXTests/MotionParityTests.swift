@@ -311,6 +311,9 @@ final class MotionParityTests: XCTestCase {
                                                        timestamp: 0, windowNumber: host.windowNumber, context: nil,
                                                        eventNumber: 0, clickCount: 0, pressure: 0))
             }
+            let modeBar = try XCTUnwrap(view.dockSurfaces.first)
+            try XCTUnwrap(modeBar.subviews.compactMap { $0 as? ChromeButton }.first { $0.title == "Window" }).performClick(nil)
+            try await until { WinShotMotion.Tween.activeCount == 0 }
             view.mouseMoved(with: try point(at: local[0]))
             try await until { WinShotMotion.Tween.activeCount == 0 }
             view.mouseMoved(with: try point(at: local[1]))

@@ -96,6 +96,8 @@ struct ScreenColor: Codable, Equatable {
 
 @MainActor
 final class ColorPickerPanel: NSWindowController {
+    static let windowTitle = "WinShot Color Picker"
+
     init(color: ScreenColor, recent: [ScreenColor], copy: @escaping (String) -> Void,
          settings: @escaping () -> Void = {}, copied: String? = nil, screen: NSScreen? = nil,
          pick: @escaping () -> Void) {
@@ -103,7 +105,7 @@ final class ColorPickerPanel: NSWindowController {
         let panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable, .utilityWindow],
                             backing: .buffered, defer: false)
         super.init(window: panel)
-        panel.title = "Screen Color Picker"
+        panel.title = ColorPickerPanel.windowTitle
         panel.isFloatingPanel = true
         panel.isReleasedWhenClosed = false
         panel.titlebarAppearsTransparent = true
@@ -116,16 +118,17 @@ final class ColorPickerPanel: NSWindowController {
             parent.addSubview(view)
         }
 
-        let again = ChromeButton("New", glyph: "Plus", width: 61, height: 28) { [weak panel] in
+        let again = ColorNewButton { [weak panel] in
             panel?.orderOut(nil)
             pick()
         }
-        again.face = ShippedChrome.raised
-        add(again, 14, 8, 61, 28, to: root)
+        add(again, 14, 10, 63, 24, to: root)
         let gear = ChromeButton("Settings", glyph: "Gear", width: 30, height: 28, glyphOnly: true, run: settings)
         gear.face = ShippedChrome.raised
         add(gear, 394, 8, 32, 28, to: root)
-        let strip = ShippedChrome.surface(ShippedChrome.raised, radius: 7, border: ShippedChrome.line)
+        // Recent colours sit straight on the window, as the shipped history panel does.
+        let strip = NSView()
+        strip.setAccessibilityLabel("Recent colors")
         add(strip, 83, 8, 304, 28, to: root)
         let swatch = ShippedChrome.surface(color.appKit, radius: 7, border: ShippedChrome.line)
         add(swatch, 14, 54, 26, 160, to: root)
@@ -159,8 +162,8 @@ final class ColorPickerPanel: NSWindowController {
             current = value
             swatch.layer?.backgroundColor = value.appKit.cgColor
             for (field, format) in zip(fields, formats()) { field.stringValue = format }
-            for case let chip as ChromeButton in strip.subviews {
-                chip.edge = chip.identifier?.rawValue == current.hex ? ShippedChrome.ink : ShippedChrome.line
+            for case let chip as ColorRecentSwatch in strip.subviews {
+                chip.checked = chip.identifier?.rawValue == current.hex
             }
             status.stringValue = ""
             updateContrast()
@@ -182,14 +185,12 @@ final class ColorPickerPanel: NSWindowController {
             add(button, 336, 3, 35, 31, to: row)
         }
         var seen: [ScreenColor] = []
-        for value in recent where !seen.contains(value) && seen.count < 8 {
-            let chip = ChromeButton("Recent color \(value.hex)", width: 27, height: 18, glyphOnly: true) { [weak strip] in
+        for value in recent where !seen.contains(value) && seen.count < 10 {
+            let chip = ColorRecentSwatch(value) { [weak strip] in
                 if let strip { renderColor(value, in: strip) }
             }
-            chip.face = value.appKit
-            chip.radius = 4
-            chip.edge = value == current ? ShippedChrome.ink : ShippedChrome.line
-            add(chip, 8 + CGFloat(seen.count) * 36.5, 5, 27, 18, to: strip)
+            chip.checked = value == current
+            add(chip, CGFloat(seen.count) * 29, 2, 26, 24, to: strip)
             seen.append(value)
             chip.identifier = NSUserInterfaceItemIdentifier(value.hex)
         }
@@ -207,4 +208,81 @@ final class ColorPickerPanel: NSWindowController {
     }
 
     required init?(coder: NSCoder) { nil }
+}
+
+/// The accent-filled `New` button: label on the left, eyedropper on the right.
+@MainActor
+final class ColorNewButton: ChromeButton {
+    init(run: @escaping () -> Void) {
+        super.init("New", width: 63, height: 24, run: run)
+        makePrimary()
+        radius = 7
+        textLeft = true
+        setAccessibilityLabel("New color")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let size: CGFloat = 15
+        ShippedGlyph.image("Eyedropper", size: size, color: .white)?
+            .draw(in: CGRect(x: bounds.maxX - 6 - size, y: bounds.midY - size / 2, width: size, height: size))
+    }
+}
+
+/// A round recent-colour chip. The chosen one gets a ring in its own colour and a check that
+/// reads on light and dark colours alike.
+@MainActor
+final class ColorRecentSwatch: ChromeButton {
+    let color: ScreenColor
+    var checked = false { didSet { if checked != oldValue { needsDisplay = true } } }
+
+    /// Dark ink on light colours, white on dark ones (the shipped 0.45 relative-luminance cut).
+    static func checkInk(for color: ScreenColor) -> NSColor {
+        func linear(_ value: UInt8) -> Double {
+            let x = Double(value) / 255
+            return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue)
+        return luminance > 0.45 ? ShippedChrome.color(0xFF0B0D12) : .white
+    }
+
+    init(_ color: ScreenColor, run: @escaping () -> Void) {
+        self.color = color
+        super.init("Recent color \(color.hex)", width: 26, height: 24, glyphOnly: true, run: run)
+        toolTip = color.hex
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        color.appKit.setFill()
+        let disc = NSBezierPath(ovalIn: CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16))
+        disc.fill()
+        // A hairline keeps a near-black or near-white colour visible on the window.
+        disc.lineWidth = 1
+        ShippedChrome.line.setStroke()
+        disc.stroke()
+        let focused = window?.firstResponder === self && window?.isKeyWindow == true
+        if checked || focused {
+            let ring = NSBezierPath(ovalIn: CGRect(x: center.x - 10, y: center.y - 10, width: 20, height: 20))
+            ring.lineWidth = 1.5
+            (checked ? color.appKit : ShippedChrome.color(0x33FFFFFF)).setStroke()
+            ring.stroke()
+        }
+        guard checked else { return }
+        let check = NSBezierPath()
+        check.lineWidth = 1.15
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        // The shipped GDI+ points are y-down; this view may or may not be flipped.
+        let down: CGFloat = isFlipped ? 1 : -1
+        check.move(to: CGPoint(x: center.x - 3, y: center.y))
+        check.line(to: CGPoint(x: center.x - 1, y: center.y + 2 * down))
+        check.line(to: CGPoint(x: center.x + 3, y: center.y - 2 * down))
+        Self.checkInk(for: color).setStroke()
+        check.stroke()
+    }
 }

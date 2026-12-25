@@ -27,6 +27,21 @@ final class MeasurementOverlay {
         self.copy = copy
     }
 
+    /// A borderless panel that covers exactly `frame`, menu bar and notch included. It is built
+    /// without a screen, raised to the shield level first, and only then sized: AppKit pushes a
+    /// lower-level window below the menu bar when it is framed, and the frozen image would no
+    /// longer line up with the desktop under it.
+    static func makePanel(frame: CGRect) -> RecordingPanel {
+        let panel = RecordingPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.level = .screenSaver
+        panel.setFrame(frame, display: false)
+        panel.hasShadow = false
+        panel.acceptsMouseMovedEvents = true
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        return panel
+    }
+
     func pick(_ displays: [FrozenDisplay]) async -> Result {
         onFinish = { [weak selector] in selector?.finish($0) }
         selector.interceptEscape = { [weak self] in self?.clearForEscape() ?? false }
@@ -36,14 +51,7 @@ final class MeasurementOverlay {
         }
         return await selector.run(timeout: .seconds(1800)) {
             let panels = displays.map { display in
-                let panel = RecordingPanel(contentRect: display.screen.frame, styleMask: .borderless,
-                                           backing: .buffered, defer: false)
-                panel.setFrame(display.screen.frame, display: false)
-                panel.level = .screenSaver
-                panel.hasShadow = false
-                panel.acceptsMouseMovedEvents = true
-                panel.isReleasedWhenClosed = false
-                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+                let panel = Self.makePanel(frame: display.screen.frame)
                 let view = MeasurementView(frame: CGRect(origin: .zero, size: display.screen.frame.size),
                                            display: display, overlay: self)
                 panel.contentView = view
@@ -54,6 +62,8 @@ final class MeasurementOverlay {
             panel?.makeKeyAndOrderFront(nil)
             panel?.makeFirstResponder(panel?.contentView)
             (panel?.contentView as? MeasurementView)?.updatePointer()
+            selector.fadeIn(panels, screen: panel?.screen)
+            panels.compactMap { $0.contentView as? MeasurementView }.forEach { $0.startHintEntrance() }
             return panels
         }
     }
@@ -109,6 +119,20 @@ final class MeasurementView: NSView, FrameReleasing {
     private(set) var message: String?
     private var messageTask: Task<Void, Never>?
 
+    // Chrome motion. Readings never animate; the pill outline and the hint strip may.
+    static let hoverFadeMs = WinShotMotion.quick
+    static let hintEntranceMs = WinShotMotion.enter
+    static let hintPulseFloor: CGFloat = 0.45
+    static let hintBottomGap: CGFloat = 24
+    private let hintMotion = WinShotMotion.Tween()
+    private let hoverMotion = WinShotMotion.Tween()
+    /// 0 is invisible, 1 is settled. Starts settled so a view built outside the overlay shows its hint.
+    private(set) var hintAmount: CGFloat = 1
+    private(set) var hintPulses = 0
+    /// 0 is the resting pill outline, 1 is the lit one under the pointer.
+    private(set) var pillHover: CGFloat = 0
+    private var pillHot = false
+
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -123,14 +147,9 @@ final class MeasurementView: NSView, FrameReleasing {
         imageSize = display.size
         pixels = PixelBuffer(display.image)
         backdrop = Images.appKit(display.image)
-        let pixelScale = display.size.width / max(1, frame.width)
-        let origin = CGPoint(x: display.screen.frame.minX,
-                             y: (NSScreen.screens.first?.frame.maxY ?? 0) - display.screen.frame.maxY)
-        let edges = overlay.windows.map {
-            $0.frame.offsetBy(dx: -origin.x, dy: -origin.y).applying(CGAffineTransform(scaleX: pixelScale, y: pixelScale))
-        }
-        snapX = Set(edges.flatMap { [Int($0.minX.rounded()), Int($0.maxX.rounded())] }).sorted()
-        snapY = Set(edges.flatMap { [Int($0.minY.rounded()), Int($0.maxY.rounded())] }).sorted()
+        let space = Self.desktopBounds(displayID: display.id, screenFrame: display.screen.frame)
+        (snapX, snapY) = Self.snapEdges(windows: overlay.windows.map(\.frame), in: space,
+                                        pixelScale: display.size.width / max(1, space.width))
         super.init(frame: frame)
         overlay.attach(self)
         setAccessibilityLabel("Screen measurement. Point at an object to measure it. H or V holds a span, "
@@ -141,8 +160,35 @@ final class MeasurementView: NSView, FrameReleasing {
 
     func releaseFrame() {
         messageTask?.cancel()
+        hintMotion.cancel()
+        hoverMotion.cancel()
         pixels = nil
         backdrop = nil
+    }
+
+    // MARK: desktop space
+
+    /// Where the display sits in the CoreGraphics desktop, the space `kCGWindowBounds`, `SCWindow.frame`
+    /// and `AXPosition` all report in. The display reports it itself, so a layout where the primary
+    /// screen is not the top-left one still lines up. A display the system does not know (a test's
+    /// stand-in) falls back to the screen frame flipped about the primary screen.
+    static func desktopBounds(displayID: CGDirectDisplayID, screenFrame: CGRect,
+                              primaryMaxY: CGFloat? = nil) -> CGRect {
+        let bounds = CGDisplayBounds(displayID)
+        if bounds.width > 0, bounds.height > 0 { return bounds }
+        let top = primaryMaxY ?? NSScreen.screens.first?.frame.maxY ?? screenFrame.maxY
+        return CGRect(x: screenFrame.minX, y: top - screenFrame.maxY,
+                      width: screenFrame.width, height: screenFrame.height)
+    }
+
+    /// Window edges as physical pixel columns and rows of one display's snapshot.
+    static func snapEdges(windows: [CGRect], in space: CGRect, pixelScale: CGFloat) -> (x: [Int], y: [Int]) {
+        let edges = windows.map {
+            $0.offsetBy(dx: -space.origin.x, dy: -space.origin.y)
+                .applying(CGAffineTransform(scaleX: pixelScale, y: pixelScale))
+        }
+        return (Set(edges.flatMap { [Int($0.minX.rounded()), Int($0.maxX.rounded())] }).sorted(),
+                Set(edges.flatMap { [Int($0.minY.rounded()), Int($0.maxY.rounded())] }).sorted())
     }
 
     // MARK: reading
@@ -177,8 +223,47 @@ final class MeasurementView: NSView, FrameReleasing {
             // The pill and the corridor to it hold the reading still, so it can be reached.
             read(at: cursor)
         }
+        refreshPillHot()
         updateCursor()
         needsDisplay = true
+    }
+
+    // MARK: chrome motion
+
+    private func refreshPillHot() {
+        let hot = cursor.map { livePill?.contains($0) == true } ?? false
+        guard hot != pillHot else { return }
+        pillHot = hot
+        let from = pillHover, to: CGFloat = hot ? 1 : 0
+        hoverMotion.run(Self.hoverFadeMs, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.pillHover = WinShotMotion.mix(from, to, t)
+            self?.needsDisplay = true
+        }
+    }
+
+    /// The strip rises 8 pt into place while it fades in.
+    func startHintEntrance() { runHintEntrance(from: 0) }
+
+    private func runHintEntrance(from: CGFloat) {
+        hintAmount = from
+        hintMotion.run(Self.hintEntranceMs, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.hintAmount = WinShotMotion.mix(from, 1, t)
+            self?.needsDisplay = true
+        }
+    }
+
+    /// A wheel turned against either end of the tolerance range answers with the strip dipping to
+    /// 45 % and coming back. Skipped while a dip is already playing: a wheel delivers notches faster
+    /// than the entrance lasts.
+    func pulseHint() {
+        hintPulses += 1
+        guard !hintMotion.isRunning else { return }
+        let from = hintAmount, floor = Self.hintPulseFloor
+        guard from > floor + 0.01 else { runHintEntrance(from: floor); return }
+        hintMotion.run(Self.hoverFadeMs, on: window?.screen, ease: WinShotMotion.easeInCubic) { [weak self] t in
+            self?.hintAmount = WinShotMotion.mix(from, floor, t)
+            self?.needsDisplay = true
+        } done: { [weak self] in self?.runHintEntrance(from: floor) }
     }
 
     private func snap(_ value: Int, edges: [Int]) -> Int {
@@ -220,7 +305,7 @@ final class MeasurementView: NSView, FrameReleasing {
         let at = cursor.map(pixel)
         guard let second = pointB ?? at.flatMap({ p in
             p == first.pixel ? nil : pixels.map { (p, $0.color(x: Int(p.x), y: Int(p.y))) }
-        }) else { return "Option+click a second point · \(first.color.hex)" }
+        }) else { return "Shift+Option+click a second point · \(first.color.hex)" }
         let value = first.color.contrast(against: second.color)
         return String(format: "WCAG %.1f : 1 · ", value.wcag) + "\(first.color.hex) → \(second.color.hex)"
     }
@@ -230,7 +315,28 @@ final class MeasurementView: NSView, FrameReleasing {
         return pointA != nil
     }
 
-    private func sampleContrastPoint(_ point: CGPoint) {
+    /// What a click means given the modifiers held. Option alone is the contrast scale, as on
+    /// Windows; the two-point sampler sits one modifier over.
+    enum ClickRole: Equatable { case plain, toggleContrastScale, sampleContrastPoint }
+
+    static func clickRole(_ flags: NSEvent.ModifierFlags) -> ClickRole {
+        guard flags.contains(.option) else { return .plain }
+        return flags.contains(.shift) ? .sampleContrastPoint : .toggleContrastScale
+    }
+
+    /// Whether the contrast pill is on screen right now.
+    var contrastReadoutVisible: Bool { cursor != nil && measured != nil && contrastLabel() != nil }
+
+    /// Flips WCAG and APCA. When no pill is up to show the flip, a toast says which scale is on.
+    func toggleContrastScale() {
+        overlay.session.useAPCA.toggle()
+        if !contrastReadoutVisible {
+            flash(overlay.session.useAPCA ? "Showing APCA contrast." : "Showing WCAG contrast.")
+        }
+        needsDisplay = true
+    }
+
+    func sampleContrastPoint(_ point: CGPoint) {
         guard let pixels else { return }
         let p = pixel(point)
         let sample = (pixel: p, color: pixels.color(x: Int(p.x), y: Int(p.y)))
@@ -326,6 +432,7 @@ final class MeasurementView: NSView, FrameReleasing {
     override func mouseExited(with event: NSEvent) {
         cursor = nil
         measured = nil
+        refreshPillHot()
         needsDisplay = true
     }
 
@@ -336,7 +443,11 @@ final class MeasurementView: NSView, FrameReleasing {
         window?.makeFirstResponder(self)
         move(to: convert(event.locationInWindow, from: nil))
         guard let cursor else { return }
-        if event.modifierFlags.contains(.option) { sampleContrastPoint(cursor); needsDisplay = true; return }
+        switch Self.clickRole(event.modifierFlags) {
+        case .toggleContrastScale: toggleContrastScale(); return
+        case .sampleContrastPoint: sampleContrastPoint(cursor); needsDisplay = true; return
+        case .plain: break
+        }
         // The pill captures what it labels; everywhere else copies, and a guide drags.
         if livePill?.contains(cursor) == true { capture(); return }
         if let guide = guide(at: cursor) { dragging = guide; return }
@@ -359,11 +470,13 @@ final class MeasurementView: NSView, FrameReleasing {
             guard abs(wheelTravel) >= 20 else { return }
         } else { wheelTravel = raw }
         defer { wheelTravel = 0 }
-        guard wheelTravel != 0, overlay.session.adjustTolerance(wheelTravel) else { return }
+        guard wheelTravel != 0 else { return }
+        guard overlay.session.adjustTolerance(wheelTravel) else { pulseHint(); return }
         overlay.toleranceChanged(overlay.session.tolerance)
         if let cursor {
             contrast = nil
             read(at: pillReach?.contains(cursor) == true ? measuredAt : cursor)
+            refreshPillHot()
         }
         needsDisplay = true
     }
@@ -447,7 +560,7 @@ final class MeasurementView: NSView, FrameReleasing {
         row("Copy measurement", run != nil || !overlay.session.holds.isEmpty) { [weak self] in self?.copyMeasurement() }
         row("Copy pixel color") { [weak self] in self?.copyPixelColor(at) }
         row(overlay.session.useAPCA ? "Show WCAG contrast" : "Show APCA contrast") { [weak self] in
-            self?.overlay.session.useAPCA.toggle()
+            self?.toggleContrastScale()
         }
         row("Reset tolerance") { [weak self] in
             guard let self else { return }
@@ -603,7 +716,8 @@ final class MeasurementView: NSView, FrameReleasing {
 
     var hint: String {
         ["Scroll: tolerance \(overlay.session.tolerance)", "H / V hold", "⇧H / ⇧V guide", "Click or ⌘C copies",
-         "Click the pill or Return captures", "⌥click two points for contrast", "Delete removes the last one",
+         "Click the pill or Return captures", "⌥click for \(overlay.session.useAPCA ? "APCA" : "WCAG") contrast",
+         "Delete removes the last one",
          "Right-click for more", "Esc clears, Esc again exits"].joined(separator: "  ·  ")
     }
 
@@ -650,9 +764,9 @@ final class MeasurementView: NSView, FrameReleasing {
                     if y < 0 { y = max(run.minY, live.maxY) + Self.pillGap }
                     pill(label, at: CGPoint(x: run.minX, y: y), outline: nil, limit: bounds)
                 }
-                let hot = live.contains(cursor)
-                pill(liveLabel, at: live.origin, outline: Self.crimson.withAlphaComponent(hot ? 1 : 0.7),
-                     width: hot ? 2 : 1, limit: bounds)
+                pill(liveLabel, at: live.origin,
+                     outline: Self.crimson.withAlphaComponent(WinShotMotion.mix(0.7, 1, pillHover)),
+                     width: WinShotMotion.mix(1, 2, pillHover), limit: bounds)
                 occupied.append(live)
             }
         }
@@ -666,10 +780,47 @@ final class MeasurementView: NSView, FrameReleasing {
         if let message {
             pill(message, at: CGPoint(x: bounds.midX - pillSize(message).width / 2, y: 24), outline: nil, limit: bounds)
         }
-        let strip = wrappedHint()
-        let size = pillSize(strip)
-        pill(strip, at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.height - size.height - 24),
-             outline: nil, limit: bounds)
+        if hintAmount > 0.01 {
+            let rect = hintStripRect(cursor: cursor)
+            context.saveGState()
+            context.setAlpha(hintAmount)
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            pill(wrappedHint(), at: CGPoint(x: rect.minX, y: rect.minY + 8 * (1 - hintAmount)), outline: nil, limit: bounds)
+            context.endTransparencyLayer()
+            context.restoreGState()
+        }
+    }
+
+    /// The ground the loupe covers: its lens and the readout under (or over) it. Mirrors `SelectorLoupe`.
+    static func loupeOccupiedRect(cursor: CGPoint, in bounds: CGRect) -> CGRect {
+        let edge: CGFloat = 120, readoutHeight: CGFloat = 52
+        func clamp(_ value: CGFloat, upper: CGFloat) -> CGFloat { min(max(0, upper), max(0, value)) }
+        let x = cursor.x + 24 + edge <= bounds.width ? cursor.x + 24 : cursor.x - 24 - edge
+        let y = cursor.y + 52 + edge + 58 <= bounds.height ? cursor.y + 52 : cursor.y - 56 - edge
+        let lens = CGRect(x: clamp(x, upper: bounds.width - edge), y: clamp(y, upper: bounds.height - edge),
+                          width: edge, height: edge)
+        let below = lens.maxY + 6
+        let readout = CGRect(x: lens.minX,
+                             y: clamp(below + readoutHeight <= bounds.height ? below : lens.minY - 6 - readoutHeight,
+                                      upper: bounds.height - readoutHeight),
+                             width: edge, height: readoutHeight)
+        return lens.union(readout)
+    }
+
+    /// Centred along the bottom, and lifted clear of the loupe when the two want the same ground.
+    static func hintStripRect(size: CGSize, in bounds: CGRect, loupe: CGRect?) -> CGRect {
+        var rect = CGRect(x: max(0, (bounds.width - size.width) / 2),
+                          y: bounds.height - hintBottomGap - size.height, width: size.width, height: size.height)
+        if let loupe, !loupe.isEmpty, loupe.intersects(rect) { rect.origin.y = loupe.minY - pillGap - size.height }
+        rect.origin.y = max(0, rect.origin.y)
+        return rect
+    }
+
+    /// Where the hint strip sits for a pointer at `cursor`.
+    func hintStripRect(cursor: CGPoint) -> CGRect {
+        let size = pillSize(wrappedHint())
+        return Self.hintStripRect(size: size, in: bounds,
+                                  loupe: overlay.magnifier ? Self.loupeOccupiedRect(cursor: cursor, in: bounds) : nil)
     }
 
     private func wrappedHint() -> String {

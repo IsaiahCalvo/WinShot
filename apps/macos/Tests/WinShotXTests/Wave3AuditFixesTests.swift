@@ -285,7 +285,7 @@ final class Wave3AuditFixesTests: XCTestCase {
                                 display: FrozenDisplay(screen: screen, id: 3, image: try picture(400, 300)),
                                 color: false, measure: false,
                                 windows: [CaptureWindow(id: 9, frame: CGRect(x: 20, y: 20, width: 200, height: 150))],
-                                windowOnly: false, allInOne: true, preferences: preferences, command: .region,
+                                windowOnly: false, allInOne: false, preferences: preferences, command: .region,
                                 picks: RegionPicks()) { results.append($0) }
         view.elementChain = { _, _ in [] }
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: true)

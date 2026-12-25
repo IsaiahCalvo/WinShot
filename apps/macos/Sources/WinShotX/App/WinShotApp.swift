@@ -493,8 +493,27 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             try deliverScreenshot(ScreenCapture.composite(frames), scale: frames.map(\.pixelScale).max() ?? 1,
                                   actions: actions, foreground: foreground)
         case .display, .recordDisplay:
-            let display = try await ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
-                                                   title: command == .display ? "Capture Display" : "Record Display")
+            // Screenshots take any set of displays; the recorder follows one display at a time.
+            var picked: SCDisplay?
+            if command == .display {
+                let chosen = try await ScreenCapture.chooseDisplays(content.displays, forRecording: false)
+                picked = chosen.first
+                if chosen.count > 1 {
+                    let ids = Set(chosen.map(\.displayID))
+                    let frames = try await freezeScreens(content, hideIcons: hideIcons, cursor: cursor)
+                        .filter { ids.contains($0.id) }
+                    guard !frames.isEmpty else { throw WinShotError.message("Those displays are unavailable.") }
+                    try deliverScreenshot(ScreenCapture.composite(frames), scale: frames.map(\.pixelScale).max() ?? 1,
+                                          actions: actions, foreground: foreground)
+                    return
+                }
+            }
+            let display: SCDisplay
+            if let picked { display = picked }
+            else {
+                display = try await ScreenCapture.choose(content.displays, label: { "\($0.width) × \($0.height)" },
+                                                         title: "Record Display")
+            }
             let filter = ScreenCapture.filter(display, content: content, hideIcons: hideIcons)
             if command == .display {
                 let image: CGImage
@@ -1470,7 +1489,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     func measure(_ displays: [FrozenDisplay], windows: [CaptureWindow] = [],
                  deliver: ((CGImage, CGFloat) throws -> Void)? = nil) async throws {
         let overlay = MeasurementOverlay(tolerance: settings.measureTolerance ?? 30, windows: windows,
-                                         magnifier: settings.selector?.showMagnifier != false) { [weak self] in
+                                         magnifier: true) { [weak self] in
             self?.putString($0)
         }
         overlay.toleranceChanged = { [weak self] value in
