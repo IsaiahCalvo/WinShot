@@ -69,7 +69,7 @@ enum WinShotMotion {
     /// Shared display clock per screen so concurrent animations stay phase-locked on one
     /// CADisplayLink and recover smoothly if WindowServer stalls VSync delivery.
     @MainActor
-    private final class DisplayClock: NSObject {
+    final class DisplayClock: NSObject {
         private static var clocks: [CGDirectDisplayID: DisplayClock] = [:]
         private static let fallbackID: CGDirectDisplayID = 0
 

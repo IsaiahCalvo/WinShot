@@ -18,7 +18,7 @@ final class HoverKeys {
     ]
 
     /// A resting pointer gives the keys back to the app the user is typing in.
-    var idleLimit: Duration = .seconds(8)
+    var idleLimit: Duration = .seconds(4)
     var keepsOnAppSwitch = false
 
     private var handler: EventHandlerRef?

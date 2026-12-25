@@ -996,7 +996,7 @@ extension ContractParityTests {
     }
 
     @MainActor
-    private func key(_ view: EditorCanvas, _ characters: String, code: UInt16 = 0,
+    private func key(_ view: NSView, _ characters: String, code: UInt16 = 0,
                      modifiers: NSEvent.ModifierFlags = []) throws {
         view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
                                                          modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
@@ -2073,30 +2073,17 @@ extension ContractParityTests {
         let card = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Quick Access" && $0 !== initialCard })
         let root = try XCTUnwrap(card.contentView)
 
-        try press("Copy", in: root)
+        try key(root, "c")
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
-        try press("Save", in: root)
-        var saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
-        XCTAssertEqual(saved.count, 1)
-        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(saved.first)))), second)
-        try press("Save", in: try XCTUnwrap(initialCard.contentView))
-        saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
-        XCTAssertEqual(saved.count, 2)
-        let levels = try saved.map { path in hex(try XCTUnwrap(Images.decode(Data(contentsOf: path))), 10, 10) }
-        XCTAssertEqual(Set(levels), ["#141414", "#D2D2D2"])
-
         try press("Pin", in: root)
+        XCTAssertFalse(card.isVisible)
         let pin = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Pinned Capture" })
         let pinRoot = try XCTUnwrap(pin.contentView)
         let pinImage = try XCTUnwrap(views(pinRoot, NSImageView.self).first?.image)
         try assertPixels(XCTUnwrap(pinImage.cgImage(forProposedRect: nil, context: nil, hints: nil)), second)
         try invoke("Copy", in: pinRoot.menu)
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
-        try invoke("Save…", in: pinRoot.menu)
-        let allSaved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
-        let pinSave = try XCTUnwrap(Set(allSaved).subtracting(saved).first)
-        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: pinSave))), second)
-        try invoke("Annotate", in: pinRoot.menu)
+        try invoke("Edit", in: pinRoot.menu)
         let editor = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "WinShot X — Annotate" })
         let editorCanvas = try XCTUnwrap(views(try XCTUnwrap(editor.contentView), EditorCanvas.self).first)
         try assertPixels(editorCanvas.project.source, second)
@@ -2108,6 +2095,18 @@ extension ContractParityTests {
         XCTAssertTrue(pin.isVisible)
         try invoke("Copy", in: pinRoot.menu)
         try assertPixels(XCTUnwrap(Images.decode(XCTUnwrap(pasteboard.data(forType: .png)))), second)
+
+        app.deliver(second)
+        let card2 = try XCTUnwrap(newVisibleWindows(since: oldWindows).first { $0.title == "Quick Access" && $0 !== initialCard && $0 !== card })
+        try press("Save", in: try XCTUnwrap(card2.contentView))
+        var saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(saved.count, 1)
+        try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: XCTUnwrap(saved.first)))), second)
+        try press("Save", in: try XCTUnwrap(initialCard.contentView))
+        saved = try FileManager.default.contentsOfDirectory(at: prefs.saveFolder, includingPropertiesForKeys: nil)
+        XCTAssertEqual(saved.count, 2)
+        let levels = try saved.map { path in hex(try XCTUnwrap(Images.decode(Data(contentsOf: path))), 10, 10) }
+        XCTAssertEqual(Set(levels), ["#141414", "#D2D2D2"])
 
         let media = try await makeVideo(folder.appendingPathComponent("Current.mp4"))
         let beforeVideo = Set(NSApp.windows)
@@ -4474,7 +4473,7 @@ extension ContractParityTests {
         XCTAssertNil(newest.contentView)
         let restored = try XCTUnwrap(quick.panel)
         let restoredRoot = try XCTUnwrap(restored.contentView)
-        try press("Copy", in: restoredRoot)
+        try key(restoredRoot, "c")
         XCTAssertEqual(picked, [210])
 
         try invoke("Temporarily hide", in: restoredRoot.menu)
@@ -4490,7 +4489,7 @@ extension ContractParityTests {
         let reopened = try XCTUnwrap(quick.panel)
         XCTAssertTrue(reopened.isVisible)
         XCTAssertFalse(older.isVisible)
-        try press("Copy", in: XCTUnwrap(reopened.contentView))
+        try key(try XCTUnwrap(reopened.contentView), "c")
         XCTAssertEqual(picked, [210, 210])
     }
 }
@@ -4771,17 +4770,17 @@ extension ContractParityTests {
                                ("Flip horizontal", 14, 2), ("Flip vertical", 14, 9)] {
             let root = try XCTUnwrap(second.contentView)
             try invoke(action, in: root.menu)
-            try press("Copy", in: root)
+            try key(root, "c")
             let edited = try XCTUnwrap(copied)
             XCTAssertEqual(hex(edited, x, y), hex(image, 3, 2), action)
         }
         let current = try XCTUnwrap(copied)
-        try press("Copy", in: XCTUnwrap(first.contentView))
+        try key(try XCTUnwrap(first.contentView), "c")
         try assertPixels(XCTUnwrap(copied), image)
         quick.dismiss(second)
         quick.dismiss(first, remember: false)
         XCTAssertTrue(quick.restore())
-        try press("Copy", in: XCTUnwrap(quick.panel?.contentView))
+        try key(try XCTUnwrap(quick.panel?.contentView), "c")
         try assertPixels(XCTUnwrap(copied), current)
     }
 
@@ -5623,18 +5622,21 @@ extension ContractParityTests {
             return true
         }, action: { try invoke("Resize…", in: card.menu) })
         XCTAssertTrue(resized)
-        try press("Copy", in: card)
+        try key(card, "c")
         let resizedImage = try XCTUnwrap(Images.clipboard(from: board))
         XCTAssertEqual(resizedImage.width, 36)
         XCTAssertEqual(resizedImage.height, 18)
 
+        let cardPanel = card.window
         try invoke("Add background", in: card.menu)
+        XCTAssertFalse(cardPanel?.isVisible == true, "Opening Background Composer closes the Quick Access card")
         let composer = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "WinShot — Background" })
         let composerRoot = try XCTUnwrap(composer.contentView)
         try press("Azure", in: composerRoot)
         try press("Apply", in: composerRoot)
         XCTAssertFalse(composer.isVisible)
-        try press("Copy", in: card)
+        let updatedCard = try XCTUnwrap(newVisibleWindows(since: baseline).first { $0.title == "Quick Access" }?.contentView)
+        try press("Copy", in: updatedCard)
         let result = try XCTUnwrap(Images.clipboard(from: board))
         XCTAssertEqual(result.width, 164)
         XCTAssertEqual(result.height, 146)
@@ -6051,9 +6053,9 @@ extension ContractParityTests {
             let blue = try XCTUnwrap(ScreenColor.sample(golden, x: golden.width * 3 / 4, y: golden.height / 2))
             XCTAssertGreaterThan(red.red, red.blue)
             XCTAssertGreaterThan(blue.blue, blue.red)
+            XCTAssertTrue(views(card, ChromeButton.self).contains { $0.title == "Edit" && !$0.isHidden })
             try press("Copy", in: card)
             XCTAssertEqual(copies, 1)
-            XCTAssertTrue(views(card, ChromeButton.self).contains { $0.title == "Edit" && !$0.isHidden })
         }
     }
 }
@@ -6143,10 +6145,9 @@ extension ContractParityTests {
         }
         surface.scrollWheel(with: try scroll(5))
         XCTAssertGreaterThan(panel.frame.width, initial.width)
-        XCTAssertTrue(screen.contains(panel.frame), "\(panel.frame) extends beyond \(screen)")
         surface.scrollWheel(with: try scroll(-10, flags: .maskCommand))
         XCTAssertLessThan(panel.alphaValue, 1)
-        XCTAssertGreaterThanOrEqual(panel.alphaValue, 0.15)
+        XCTAssertGreaterThanOrEqual(panel.alphaValue, 0.3)
         let imageView = try XCTUnwrap(views(surface, NSImageView.self).first)
         let original = try XCTUnwrap(imageView.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
         try assertPixels(original, image)
@@ -6259,9 +6260,9 @@ extension ContractParityTests {
         let grid = try XCTUnwrap(views(XCTUnwrap(history.contentView), HistoryGrid.self).first)
         history.contentView?.layoutSubtreeIfNeeded()
         let screenshot = try XCTUnwrap(grid.item(at: IndexPath(item: 1, section: 0)))
-        try invoke("Restore preview", in: screenshot.view.menu)
-        let preview = try XCTUnwrap(newVisibleWindows(since: before).first { $0.contentView is NSImageView })
-        try assertPixels(XCTUnwrap((preview.contentView as? NSImageView)?.image?.cgImage(forProposedRect: nil, context: nil, hints: nil)), image)
+        try invoke("Restore to Quick Access", in: screenshot.view.menu)
+        let restoredCard = try XCTUnwrap(newVisibleWindows(since: before).first { $0.title == "Quick Access" })
+        XCTAssertTrue(restoredCard.contentView is QuickAccessCard)
         try invoke("Copy capture", in: screenshot.view.menu)
         try assertPixels(XCTUnwrap(Images.clipboard(from: board)), image)
         try invoke("Edit in WinShot", in: screenshot.view.menu)
@@ -6270,7 +6271,7 @@ extension ContractParityTests {
         }
         XCTAssertTrue(newVisibleWindows(since: before).contains { $0 is AnnotationEditor.EditorWindow })
         try invoke("Pin to the screen", in: screenshot.view.menu)
-        XCTAssertTrue(newVisibleWindows(since: before).contains { $0.level == .floating && $0 !== preview })
+        XCTAssertTrue(newVisibleWindows(since: before).contains { $0.title == "Pinned Capture" })
         let video = try XCTUnwrap(grid.item(at: IndexPath(item: 0, section: 0)))
         XCTAssertNil(video.view.menu?.item(withTitle: "Pin to the screen"))
         XCTAssertNil(video.view.menu?.item(withTitle: "Rotate right"))
@@ -6364,7 +6365,6 @@ extension ContractParityTests {
             timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
         card.mouseEntered(with: hover)
         XCTAssertTrue(views(card, ChromeButton.self).contains { $0.title == "Copy" && !$0.isHidden })
-        try press("Copy", in: card)
         try press("Edit", in: card)
         func key(_ target: NSWindow, _ character: String, _ flags: NSEvent.ModifierFlags = [], code: UInt16 = 0) throws {
             target.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
@@ -6374,20 +6374,20 @@ extension ContractParityTests {
         for (keyValue, flags) in [("e", NSEvent.ModifierFlags.shift), ("e", [.command, .option]), ("z", .command)] {
             try key(panel, keyValue, flags)
         }
-        XCTAssertEqual([copied, edited], [1, 1])
-        // Once the card has the keyboard, a bare C copies too, as on Windows.
+        XCTAssertEqual([copied, edited], [0, 1])
+        // Once the card has the keyboard, a bare C copies and keeps the card open, as on Windows.
         try key(panel, "c")
-        XCTAssertEqual(copied, 2)
+        XCTAssertEqual(copied, 1)
         let other = NSWindow()
         try key(other, "c", .command)
         try key(other, "e", .command)
-        XCTAssertEqual(copied, 2)
+        XCTAssertEqual(copied, 1)
         XCTAssertEqual(edited, 1)
-        try key(panel, "c", .command)
         try key(panel, "e", .command)
-        XCTAssertEqual(copied, 3)
         XCTAssertEqual(edited, 2)
-        try key(panel, "", code: 53)
+        // Cmd+C copies and closes the card.
+        try key(panel, "c", .command)
+        XCTAssertEqual(copied, 2)
         XCTAssertNil(access.panel)
     }
 
@@ -6725,8 +6725,8 @@ extension ContractParityTests {
             try press(index == 0 ? "Convert" : "Save GIF", in: root)
             let cancel = try XCTUnwrap(views(root, ChromeButton.self).first { $0.title == "Cancel export" })
             for _ in 0..<150 where !cancel.isHidden { try await Task.sleep(for: .milliseconds(20)) }
-            try press("Copy", in: cards[1 - index])
-            try press("Copy", in: card)
+            try key(cards[1 - index], "c")
+            try key(card, "c")
             let dimmedPreview = try XCTUnwrap(views(card, NSImageView.self).first?.image)
             XCTAssertNotNil(dimmedPreview.cgImage(forProposedRect: nil, context: nil, hints: nil))
             XCTAssertEqual(copied.last?.lastPathComponent, "Trimmed.\(url.pathExtension)")

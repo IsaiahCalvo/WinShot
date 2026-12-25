@@ -35,7 +35,7 @@ final class RoundedCornersCleanlinessTests: XCTestCase {
         XCTAssertFalse(choice.panel.isOpaque)
         XCTAssertEqual(choice.panel.backgroundColor, .clear)
         let cards = try XCTUnwrap(choice.panel.contentView).subviews.filter { $0.layer?.cornerRadius == 14 }
-        XCTAssertEqual(cards.count, 2)
+        XCTAssertEqual(cards.count, 3)
         for card in cards {
             XCTAssertEqual(card.layer?.cornerCurve, .continuous)
             XCTAssertEqual(card.layer?.masksToBounds, true)

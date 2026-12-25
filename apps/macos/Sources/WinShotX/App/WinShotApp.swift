@@ -330,7 +330,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             try store.pruneHistory(olderThanDays: settings.historyRetentionDays)
             if bringForward(HistoryWindow.self) != nil { break }
             let history = HistoryWindow(store: store, exportFolder: settings.saveFolder, clipboard: pasteboard,
-                                        pin: { [weak self] in self?.pin($0) }) { [weak self] in self?.openFile($0) }
+                                        pin: { [weak self] in _ = self?.pin($0) },
+                                        restore: { [weak self] item, url in self?.restoreFromHistory(item, url: url) },
+                                        newCapture: { [weak self] in self?.run(CommandRequest(.region)) }) { [weak self] in self?.openFile($0) }
             history.historyChanged = { [weak self] in self?.menuNeedsItems = true }
             show(history)
         case .open:
@@ -760,6 +762,14 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                       gifFPS: settings.gifFPS, region: screenRegion,
                                       screen: screenRegion.flatMap { region in
                                           NSScreen.screens.first { $0.frame.contains(CGPoint(x: region.midX, y: region.midY)) }?.frame
+                                      },
+                                      countdownSeconds: settings.recordingCountdown ?? 0,
+                                      onSettingsSync: { [weak self] updatedOptions, updatedGifFPS, updatedCountdown in
+                                          guard let self else { return }
+                                          self.settings.recording = updatedOptions
+                                          self.settings.gifFPS = updatedGifFPS
+                                          self.settings.recordingCountdown = updatedCountdown
+                                          self.persist()
                                       })
         if let top = NSScreen.screens.first?.frame.maxY {
             chooser.editor?.snapRects = {
@@ -884,6 +894,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                          display: CGDirectDisplayID?) {
         var timer = RecordingTimer(start: .now)
         let count = NSTextField(labelWithString: "00:00")
+        let stopHotkey = settings.shortcuts[.record].map(WelcomeWindow.display)
         let panel = Self.makeRecordingHUD(timer: count, togglePause: { [weak self] in
             timer.togglePause(at: .now)
             self?.recorder?.setPaused(timer.isPaused)
@@ -905,7 +916,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 }) else { return }
                 self.finishRecord(discard: true, gif: gif)
             }
-        })
+        }, stopHotkey: stopHotkey)
         if let screenRegion,
            let screen = NSScreen.screens.first(where: { $0.frame.intersects(screenRegion) }) {
             panel.setFrameOrigin(RecordingPlacement.origin(near: screenRegion, size: panel.frame.size,
@@ -927,8 +938,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     static func makeRecordingHUD(timer: NSTextField, togglePause: @escaping () -> Void, stop: @escaping () -> Void,
-                                 restart: @escaping () -> Void, discard: @escaping () -> Void) -> NSPanel {
-        RecordingPanel.controlBar(timer: timer, pause: togglePause, restart: restart, stop: stop, discard: discard)
+                                 restart: @escaping () -> Void, discard: @escaping () -> Void,
+                                 stopHotkey: String? = nil) -> NSPanel {
+        RecordingPanel.controlBar(timer: timer, pause: togglePause, restart: restart, stop: stop, discard: discard,
+                                  stopHotkey: stopHotkey)
     }
 
     /// Holds the take still while asking, and carries on if the answer is no.
@@ -1017,9 +1030,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             quickAccess = quick
             quick.show(frame, preferences: settings.quickAccess ?? .standard, mediaURL: url, exportFolder: settings.saveFolder,
                        restoreImage: nil, copy: { _ in }, save: { _ in }, edit: { _ in },
-                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
+                       pin: { [weak self] in _ = self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
                        media: QuickAccess.MediaActions(copy: { [weak self] in self?.copyRecording($0) },
-                                                      save: { [weak self] in self?.saveRecording($0) },
+                                                      save: { [weak self] in _ = self?.saveRecording($0) },
                                                       edit: { [weak self] url, apply in
                            guard let self else { return }
                            let editor = MediaEditor(url: url, gif: gif || url.pathExtension.lowercased() == "gif",
@@ -1027,7 +1040,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                                     settingsStore: store, report: report)
                            editor.didExport = apply
                            show(editor)
-                       }))
+                       }, saveURL: { [weak self] in self?.saveRecording($0) }),
+                       pinFromRect: { [weak self] image, rect in self?.pin(image, growFrom: rect) ?? false },
+                       suggestedFilename: url.lastPathComponent, inHistory: settings.keepHistory)
         }
     }
 
@@ -1038,19 +1053,21 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
     }
 
-    private func saveRecording(_ url: URL) {
+    @discardableResult
+    private func saveRecording(_ url: URL) -> URL? {
         let panel = NSSavePanel()
         let gif = url.pathExtension.lowercased() == "gif"
         panel.allowedContentTypes = [gif ? .gif : .mpeg4Movie]
         panel.nameFieldStringValue = gif ? "WinShot Recording.gif" : "WinShot Recording.mp4"
         panel.directoryURL = settings.saveFolder
         NSApp.activate()
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        guard panel.runModal() == .OK, let destination = panel.url else { return nil }
         do {
             try FileManager.default.copyItem(at: url, to: destination)
             notify("Recording Saved", style: settings.notifySave ?? .off)
+            return destination
         }
-        catch { report(error) }
+        catch { report(error); return nil }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -1148,7 +1165,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             if settings.keepHistory {
                 do {
                     try store.addToHistory("png", limit: settings.historyLimit, kind: kind,
-                                           retentionDays: settings.historyRetentionDays) { try png.write(to: $0, options: .atomic) }
+                                           retentionDays: settings.historyRetentionDays,
+                                           sourceApp: foreground.app) { try png.write(to: $0, options: .atomic) }
                 } catch { report(error) }
             }
             if actions.contains(.copy) { copyPNG(png) }
@@ -1156,26 +1174,48 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         } catch { report(error) }
         if actions.contains(.save), !savePNG { savedURL = save(image, kind: kind, foreground: foreground) }
         if actions.contains(.edit) { showEditor(Project(source: image)) }
-        if actions.contains(.pin) { pin(image) }
+        if actions.contains(.pin) { _ = pin(image) }
         if actions.contains(.thumbnail) {
-            let quick = quickAccess ?? QuickAccess()
-            quickAccess = quick
-            quick.show(image, preferences: settings.quickAccess ?? .standard, exportFolder: settings.saveFolder,
-                       restoreImage: lastCapture, copy: { [weak self] in self?.copy($0) },
-                       save: { [weak self] in self?.save($0, kind: kind, foreground: foreground) },
-                       edit: { [weak self] in self?.showEditor(Project(source: $0)) },
-                       pin: { [weak self] in self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
-                       fileURL: savedURL, saveFile: { [weak self] source, saveAs in
-                           guard let self else { return nil }
-                           return saveAs ? saveQuickAccessAs(source) : save(source, kind: kind, foreground: foreground)
-                       },
-                       backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) },
-                       editSession: { [weak self] image, apply, finished in
-                           guard let self else { finished(); return }
-                           showEditor(Project(source: image), applyToCard: apply, onClose: finished)
-                       })
+            showQuickAccessCard(image, kind: kind, foreground: foreground, savedURL: savedURL, restoreImage: lastCapture)
         }
         IdleMemory.schedule()
+    }
+
+    private func showQuickAccessCard(_ image: CGImage, kind: String? = nil,
+                                     foreground: CaptureForeground = .desktop,
+                                     savedURL: URL? = nil, restoreImage: FileHandle? = nil) {
+        let quick = quickAccess ?? QuickAccess()
+        quickAccess = quick
+        let dragFilename = savedURL?.lastPathComponent ?? settings.captureFilename(kind: kind ?? "screenshot", for: image)
+        quick.show(image, preferences: settings.quickAccess ?? .standard, exportFolder: settings.saveFolder,
+                   restoreImage: restoreImage, copy: { [weak self] in self?.copy($0) },
+                   save: { [weak self] in self?.save($0, kind: kind, foreground: foreground) },
+                   edit: { [weak self] in self?.showEditor(Project(source: $0)) },
+                   pin: { [weak self] in _ = self?.pin($0) }, text: { [weak self] in self?.recognize($0) },
+                   fileURL: savedURL, saveFile: { [weak self] source, saveAs in
+                       guard let self else { return nil }
+                       return saveAs ? saveQuickAccessAs(source) : save(source, kind: kind, foreground: foreground)
+                   },
+                   backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) },
+                   editSession: { [weak self] image, apply, finished in
+                       guard let self else { finished(); return }
+                       showEditor(Project(source: image), applyToCard: apply, onClose: finished)
+                   },
+                   pinFromRect: { [weak self] image, rect in self?.pin(image, growFrom: rect) ?? false },
+                   suggestedFilename: dragFilename, inHistory: settings.keepHistory)
+    }
+
+    func restoreFromHistory(_ item: HistoryItem, url: URL) {
+        do {
+            guard HistoryWindow.isStill(item.ext) else {
+                openFile(url)
+                return
+            }
+            guard let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
+                throw WinShotError.message("Could not read this capture.")
+            }
+            showQuickAccessCard(image, kind: item.kind, savedURL: url)
+        } catch { report(error) }
     }
 
     private func saveQuickAccessAs(_ image: CGImage) -> URL? {
@@ -1192,8 +1232,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private func editQuickAccessBackdrop(_ image: CGImage, apply: @escaping (CGImage) -> Void) {
         let window = BackgroundComposer.open(project: Project(source: image), parent: nil,
                                              saveFolder: settings.saveFolder, report: report) { [weak self] project in
-            do { try apply(Renderer.flattened(project)) }
-            catch { self?.report(error) }
+            do {
+                let composed = try Renderer.flattened(project)
+                apply(composed)
+                self?.showQuickAccessCard(composed)
+            } catch { self?.report(error) }
         }
         show(NSWindowController(window: window))
     }
@@ -1276,12 +1319,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         pin(image)
     }
 
-    @inline(never) private func pin(_ image: CGImage) {
+    @discardableResult
+    @inline(never) private func pin(_ image: CGImage, growFrom: CGRect? = nil) -> Bool {
         let manager = pins ?? Pins()
         pins = manager
-        manager.add(image, rounded: settings.pinRoundedCorners ?? true, shadow: settings.pinShadow ?? true,
-                    border: settings.pinBorder ?? false, edit: { [weak self] in self?.showEditor(Project(source: image)) },
-                    copy: { [weak self] in self?.copy(image) }, save: { [weak self] in self?.save(image) })
+        return manager.add(image, rounded: settings.pinRoundedCorners ?? true, shadow: settings.pinShadow ?? true,
+                           border: settings.pinBorder ?? false, growFrom: growFrom,
+                           edit: { [weak self] in self?.showEditor(Project(source: image)) },
+                           copy: { [weak self] in self?.copy(image) },
+                           save: { [weak self] in _ = self?.saveQuickAccessAs(image) })
     }
 
     func recognizedText(_ image: CGImage) async throws -> TextResult {

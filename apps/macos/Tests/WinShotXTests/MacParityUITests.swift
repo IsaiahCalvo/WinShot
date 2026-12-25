@@ -296,7 +296,7 @@ final class MacParityUITests: XCTestCase {
                 quick.show(try XCTUnwrap(input.makeImage()), present: false, light: light, copy: {}, save: {}, edit: {}, pin: {}, text: {})
                 let card = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
                 card.setHovered(false, useForcedControls: false)
-                XCTAssertEqual(card.bounds.width / card.bounds.height, Double(width) / Double(height), accuracy: 0.001)
+                XCTAssertEqual(card.bounds.width / card.bounds.height, 1.6, accuracy: 0.001)
                 let theme = light ? "light" : "dark"
                 let pixels = try round17Proof(card, "quick-access-\(width)x\(height)-\(theme)")
                 for (x, y) in [(pixels.width / 2, pixels.height / 2), (4, pixels.height / 2),
@@ -601,7 +601,7 @@ final class MacParityUITests: XCTestCase {
         host.contentView = root
         XCTAssertTrue(host.makeFirstResponder(gif))
         let focused = try XCTUnwrap(Images.decode(VisualProof.bitmap(root)))
-        XCTAssertEqual([focused.width, focused.height], [952, 370])
+        XCTAssertEqual([focused.width, focused.height], [952, 684])
         XCTAssertTrue(host.makeFirstResponder(video))
         let next = try XCTUnwrap(Images.decode(VisualProof.bitmap(root)))
         let gifEdge = CGPoint(x: gif.convert(gif.bounds, to: root).midX * 2,
@@ -624,7 +624,7 @@ final class MacParityUITests: XCTestCase {
         let bar = try XCTUnwrap(hud.contentView)
         let controls = views(bar).compactMap { $0 as? ChromeButton }
         let running = try XCTUnwrap(Images.decode(VisualProof.bitmap(bar)))
-        XCTAssertEqual([running.width, running.height], [476, 80])
+        XCTAssertEqual([running.width, running.height], [488, 80])
         let pause = try XCTUnwrap(controls.first { $0.title == "Pause or resume" })
         pause.performClick(nil)
         let paused = try XCTUnwrap(Images.decode(VisualProof.bitmap(bar)))
@@ -809,13 +809,25 @@ final class MacParityUITests: XCTestCase {
         let window = try XCTUnwrap(quick.panel)
         window.makeKeyAndOrderFront(nil)
         XCTAssertTrue(window.makeFirstResponder(card))
-        for (key, flags) in [("e", NSEvent.ModifierFlags.command), ("e", []), ("p", []), ("o", []),
-                             ("b", []), ("s", .command)] {
+        for (key, flags) in [("e", NSEvent.ModifierFlags.command), ("e", []), ("o", [])] {
             try press(key, flags: flags, on: card)
         }
         XCTAssertEqual(editors.count, 4)
-        XCTAssertEqual(actions, ["pin", "text", "background", "save"])
-        try press("w", flags: .command, on: card)
+        try press("p", flags: [], on: card)
+        XCTAssertNil(quick.panel)
+        quick.show(image, preferences: .standard, present: false, restoreImage: nil, copy: { _ in },
+                   save: { _ in actions.append("save") }, edit: { _ in }, pin: { _ in actions.append("pin") },
+                   text: { _ in actions.append("text") }, backdrop: { _, _ in actions.append("background") })
+        try press("b", flags: [], on: XCTUnwrap(quick.panel?.contentView))
+        XCTAssertNil(quick.panel)
+        quick.show(image, preferences: .standard, present: false, restoreImage: nil, copy: { _ in },
+                   save: { _ in actions.append("save") }, edit: { _ in }, pin: { _ in actions.append("pin") },
+                   text: { _ in actions.append("text") }, backdrop: { _, _ in actions.append("background") })
+        try press("s", flags: .command, on: XCTUnwrap(quick.panel?.contentView))
+        XCTAssertNil(quick.panel)
+        XCTAssertEqual(actions, ["text", "pin", "background", "save"])
+        quick.show(image, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
+        try press("w", flags: .command, on: XCTUnwrap(quick.panel?.contentView))
         XCTAssertNil(quick.panel)
         quick.show(image, present: false, copy: {}, save: {}, edit: {}, pin: {}, text: {})
         try press("", flags: [], on: XCTUnwrap(quick.panel?.contentView), code: 53)
@@ -839,7 +851,7 @@ final class MacParityUITests: XCTestCase {
             let card = try XCTUnwrap(access.panel?.contentView)
             let menu = try XCTUnwrap(card.menu)
             XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, [
-                "Open", "Edit video", "|", "Save a copy…", "|", "Open with…", "Show in Finder", "Move to Trash",
+                "Open", "Edit video", "Pin to the screen", "|", "Save a copy…", "|", "Open with…", "Show in Finder", "Move to Trash",
                 "|", "Share…", "|", "Save all…", "Close all", "Temporarily hide", "Close"
             ])
             try press("e", flags: .command, on: card)
@@ -869,14 +881,14 @@ final class MacParityUITests: XCTestCase {
         let pin = try XCTUnwrap(panel.contentView as? PinSurface)
         pin.setHovered(true)
         let toolbar = views(pin).compactMap { $0 as? ContextChromeButton }
-        XCTAssertEqual(toolbar.map(\.title), ["Copy", "Save", "Lock", "Close"])
+        XCTAssertEqual(toolbar.map(\.title), ["Edit", "Copy", "Save", "Lock", "Close"])
         XCTAssertTrue(toolbar.allSatisfy { $0.frame.size == CGSize(width: 28, height: 28) })
-        XCTAssertEqual(toolbar.first?.superview?.frame.height, 34)
+        XCTAssertEqual(toolbar.first?.superview?.frame.height, 40)
         XCTAssertEqual(try XCTUnwrap(toolbar.first?.superview?.frame.midX), pin.bounds.midX, accuracy: 0.5)
         var calls = 0
         pin.presentContextMenu = { menu, _, view in
             XCTAssertTrue(view === pin)
-            XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, ["Annotate", "Copy", "Save…", "Lock", "|", "Close"])
+            XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "|" : $0.title }, ["Edit", "Copy", "Save…", "Lock", "|", "Close"])
             XCTAssertEqual(menu.item(withTitle: "Lock")?.keyEquivalent, "l")
             calls += 1
         }
@@ -885,7 +897,7 @@ final class MacParityUITests: XCTestCase {
         button.rightMouseDown(with: try mouse(.rightMouseDown, in: button))
         XCTAssertEqual(calls, 2)
         try doubleClick(pin)
-        XCTAssertTrue(editor?.window?.isVisible == true)
+        XCTAssertFalse(panel.isVisible, "Double-click closes the pin")
     }
 
     @MainActor

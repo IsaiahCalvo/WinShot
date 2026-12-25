@@ -271,17 +271,77 @@ enum QuickAccessTimeoutAction: String, Codable, CaseIterable {
     case close = "Close", copy = "Copy and close", save = "Save and close"
 }
 
+enum QuickAccessAnchor: String, Codable, CaseIterable {
+    case left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
+
+    var isLeft: Bool { self == .left || self == .topLeft || self == .bottomLeft }
+    var isTop: Bool { self == .top || self == .topLeft || self == .topRight }
+    var isHorizontalEdge: Bool { self == .left || self == .right }
+
+    init(corner: ScreenCorner) {
+        switch corner {
+        case .topLeft: self = .topLeft
+        case .topRight: self = .topRight
+        case .bottomLeft: self = .bottomLeft
+        case .bottomRight: self = .bottomRight
+        }
+    }
+
+    func origin(in bounds: CGRect, size: CGSize, inset: CGFloat, verticalInset: CGFloat? = nil) -> CGPoint {
+        let offset = verticalInset ?? inset
+        switch self {
+        case .left:
+            return CGPoint(x: bounds.minX + inset,
+                           y: bounds.midY - size.height / 2 - (offset - inset))
+        case .right:
+            return CGPoint(x: bounds.maxX - size.width - inset,
+                           y: bounds.midY - size.height / 2 - (offset - inset))
+        case .top:
+            return CGPoint(x: bounds.midX - size.width / 2,
+                           y: bounds.maxY - size.height - offset)
+        case .bottom:
+            return CGPoint(x: bounds.midX - size.width / 2,
+                           y: bounds.minY + offset)
+        case .topLeft:
+            return CGPoint(x: bounds.minX + inset, y: bounds.maxY - size.height - offset)
+        case .topRight:
+            return CGPoint(x: bounds.maxX - size.width - inset, y: bounds.maxY - size.height - offset)
+        case .bottomLeft:
+            return CGPoint(x: bounds.minX + inset, y: bounds.minY + offset)
+        case .bottomRight:
+            return CGPoint(x: bounds.maxX - size.width - inset, y: bounds.minY + offset)
+        }
+    }
+
+    /// Entrance starting origin inside the working area: horizontal slide for left/right edge
+    /// anchors, vertical slide for top/bottom and corner anchors.
+    func enterOrigin(target: CGPoint, size: CGSize, in bounds: CGRect, travel: CGFloat = 12) -> CGPoint {
+        switch self {
+        case .left:
+            return CGPoint(x: max(bounds.minX, target.x - travel), y: target.y)
+        case .right:
+            return CGPoint(x: min(bounds.maxX - size.width, target.x + travel), y: target.y)
+        case .top, .topLeft, .topRight:
+            return CGPoint(x: target.x, y: min(bounds.maxY - size.height, target.y + travel))
+        case .bottom, .bottomLeft, .bottomRight:
+            return CGPoint(x: target.x, y: max(bounds.minY, target.y - travel))
+        }
+    }
+}
+
 struct QuickAccessPreferences: Codable, Equatable {
     var onLeft = false
     var timeout = 0
     var sizePercent: Int?
     var corner: ScreenCorner?
+    var anchor: QuickAccessAnchor?
     var followPointerDisplay: Bool?
     var timeoutAction: QuickAccessTimeoutAction?
     var closeAfterDrag: Bool?
     var promptOnSave: Bool?
 
     var placement: ScreenCorner { corner ?? (onLeft ? .bottomLeft : .bottomRight) }
+    var resolvedAnchor: QuickAccessAnchor { anchor ?? QuickAccessAnchor(corner: placement) }
 
     static let standard = Self(sizePercent: 50, corner: .bottomRight, followPointerDisplay: true,
                                timeoutAction: .save, closeAfterDrag: true)
@@ -293,6 +353,7 @@ struct HistoryItem: Codable, Identifiable {
     let ext: String
     var kind: String?
     var filename: String? = nil
+    var sourceApp: String? = nil
 }
 
 struct LocalStore {
@@ -464,9 +525,11 @@ struct LocalStore {
     }
 
     func addToHistory(_ ext: String, limit: Int, kind: String? = nil, retentionDays: Int? = nil,
-                      save: (URL) throws -> Void) throws {
+                      sourceApp: String? = nil, save: (URL) throws -> Void) throws {
         try pruneHistory(olderThanDays: retentionDays)
-        let record = HistoryItem(id: UUID(), date: .now, ext: ext, kind: kind)
+        let app = sourceApp?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = HistoryItem(id: UUID(), date: .now, ext: ext, kind: kind,
+                                 sourceApp: (app?.isEmpty == false) ? app : nil)
         try FileManager.default.createDirectory(at: historyFolder, withIntermediateDirectories: true)
         let destination = url(for: record)
         try save(destination)

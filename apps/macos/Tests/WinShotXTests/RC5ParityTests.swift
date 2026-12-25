@@ -64,7 +64,7 @@ final class RC5ParityTests: XCTestCase {
         XCTAssertTrue(grid.allowsMultipleSelection)
         try XCTUnwrap(buttons.first { $0.title == "Select all" }).performClick(nil)
         XCTAssertEqual(grid.selectionIndexPaths.count, 2)
-        XCTAssertTrue(try XCTUnwrap(buttons.first { $0.title == "Export" }).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(buttons.first { $0.title == "Copy to" }).isEnabled)
         try XCTUnwrap(buttons.first { $0.title == "Scrolling" }).performClick(nil)
         XCTAssertTrue(grid.selectionIndexPaths.isEmpty)
         try XCTUnwrap(buttons.first { $0.title == "Select all" }).performClick(nil)

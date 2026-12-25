@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ImageIO
+import QuartzCore
 
 @MainActor
 final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCollectionViewDelegate, NSSearchFieldDelegate, NSWindowDelegate {
@@ -8,6 +9,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private let exportFolder: URL?
     private let open: (URL) -> Void
     private let pin: (CGImage) -> Void
+    private let restoreToQuickAccess: ((HistoryItem, URL) -> Void)?
+    private let onNewCapture: (() -> Void)?
     private let files: CaptureFileActions.OpenActions
     private let printCapture: (CGImage) -> Void
     private let shareFiles: ([URL], NSView) -> Void
@@ -16,13 +19,19 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private let grid = HistoryGrid()
     private let search = NSSearchField()
     private let status = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
+    private let selectionReadout = ShippedChrome.label("", size: 12, color: ShippedChrome.ink)
+    private let emptyState = NSView()
+    private let emptyTitle = ShippedChrome.label("No captures yet", size: 15, weight: .semibold)
+    private let emptySubtitle = ShippedChrome.label("Your screenshots and recordings will appear here.", size: 12, color: ShippedChrome.muted)
+    private var emptyCaptureButton: ChromeButton?
     private let thumbnails = NSCache<NSURL, NSImage>()
+    private var appIconCache: [String: NSImage] = [:]
     private var filter = 0
     private var filters: [ChromeButton] = []
     private var ascending = false
     private var sortField = 0
     private var limit = 60
-    private var selectMode = false
+    private(set) var selectMode = false
     private var matchedCount = 0
     private var bulkButtons: [ChromeButton] = []
     private var selectionActions: NSStackView?
@@ -34,7 +43,10 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     init(store: LocalStore, exportFolder: URL? = nil, clipboard: NSPasteboard = .general,
          files: CaptureFileActions.OpenActions? = nil, printCapture: ((CGImage) -> Void)? = nil,
          shareFiles: (([URL], NSView) -> Void)? = nil,
-         pin: @escaping (CGImage) -> Void = { _ in }, open: @escaping (URL) -> Void) {
+         pin: @escaping (CGImage) -> Void = { _ in },
+         restore: ((HistoryItem, URL) -> Void)? = nil,
+         newCapture: (() -> Void)? = nil,
+         open: @escaping (URL) -> Void) {
         self.store = store
         self.exportFolder = exportFolder
         self.clipboard = clipboard
@@ -46,10 +58,13 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         list = store.load("history-list.json", fallback: false)
         self.open = open
         self.pin = pin
-        let window = MotionWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        self.restoreToQuickAccess = restore
+        self.onNewCapture = newCapture
+        let window = HistoryMotionWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 760),
+                                         styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.delegate = self
+        window.onEscape = { [weak self] in self?.handleEscape() ?? false }
         setup(window)
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
                                                name: LocalStore.historyChanged, object: nil)
@@ -63,6 +78,27 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.selectionIndexPaths = Set(items.indices.filter { selected.contains(items[$0].id) }
             .map { IndexPath(item: $0, section: 0) })
         updateStatus()
+    }
+
+    /// 3-level Escape: close quick preview -> exit selection mode -> clear search -> close window.
+    @discardableResult
+    func handleEscape() -> Bool {
+        if let previewPanel, previewPanel.isVisible {
+            previewPanel.fadeOutAndClose()
+            return true
+        }
+        if selectMode {
+            toggleSelectMode()
+            return true
+        }
+        if !search.stringValue.isEmpty {
+            search.stringValue = ""
+            reload()
+            window?.makeFirstResponder(grid)
+            return true
+        }
+        window?.close()
+        return true
     }
 
     private func setup(_ window: NSWindow) {
@@ -96,6 +132,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.activate = { [weak self] in self?.openSelection() }
         grid.copy = { [weak self] in self?.copySelection() }
         grid.preview = { [weak self] in self?.togglePreview() }
+        grid.escape = { [weak self] in self?.handleEscape() }
+        grid.rangeSelect = { [weak self] target in self?.rangeSelect(to: target) }
         grid.remove = { [weak self] in
             guard let self, !selection.isEmpty else { return false }
             deleteSelection()
@@ -118,6 +156,40 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = grid
+
+        // Empty state with "New capture" button.
+        let newCaptureBtn = ChromeButton("New capture", width: 124, height: 32) { [weak self] in
+            self?.onNewCapture?()
+        }
+        newCaptureBtn.makePrimary()
+        emptyCaptureButton = newCaptureBtn
+        emptyTitle.alignment = .center
+        emptySubtitle.alignment = .center
+        let emptyStack = NSStackView(views: [emptyTitle, emptySubtitle, newCaptureBtn])
+        emptyStack.orientation = .vertical
+        emptyStack.alignment = .centerX
+        emptyStack.spacing = 10
+        emptyStack.translatesAutoresizingMaskIntoConstraints = false
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        emptyState.addSubview(emptyStack)
+        NSLayoutConstraint.activate([
+            emptyStack.centerXAnchor.constraint(equalTo: emptyState.centerXAnchor),
+            emptyStack.centerYAnchor.constraint(equalTo: emptyState.centerYAnchor)
+        ])
+        let contentContainer = NSView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        contentContainer.addSubview(scroll)
+        contentContainer.addSubview(emptyState)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+            emptyState.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+            emptyState.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+            emptyState.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+            emptyState.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor)
+        ])
 
         let select = ChromeButton("Select", width: 72) { [weak self] in self?.toggleSelectMode() }
         select.makePrimary()
@@ -173,12 +245,14 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 self?.selectAllCaptures()
             },
             ChromeButton("Copy", glyph: "Copy", width: 67) { [weak self] in self?.copyFiles(self?.selection ?? []) },
-            ChromeButton("Export", glyph: "Download", width: 77) { [weak self] in self?.exportSelection() },
+            ChromeButton("Copy to", glyph: "CopyTo", width: 84) { [weak self] in self?.exportSelection() },
             ChromeButton("Pin", glyph: "Pin", width: 58) { [weak self] in self?.pinSelection() },
             ChromeButton("Share", glyph: "Share", width: 70) { [weak self] in self?.shareSelection() },
             ChromeButton("Delete", glyph: "Trash", width: 74) { [weak self] in self?.deleteSelection() }
         ]
-        let selected = NSStackView(views: bulkButtons + [NSView()])
+        selectionReadout.setAccessibilityLabel("Selection summary")
+        let selected = NSStackView(views: bulkButtons + [NSView(), selectionReadout])
+        selected.spacing = 8
         selected.isHidden = true
         selectionActions = selected
         let load = ChromeButton("Load more", width: 96) { [weak self] in
@@ -187,17 +261,17 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         }
         more = load
         let footer = NSStackView(views: [status, NSView(), load, style, refresh])
-        let stack = NSStackView(views: [filterBar, commands, selected, scroll, footer])
+        let stack = NSStackView(views: [filterBar, commands, selected, contentContainer, footer])
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 10, right: 16)
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 8
         window.contentView = windowMaterial(content: stack)
-        for view in [commands, filterBar, selected, scroll, footer] {
+        for view in [commands, filterBar, selected, contentContainer, footer] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
-        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        contentContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
+        contentContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
         window.initialFirstResponder = grid
         let saved = store.load("history-window.json", fallback: CGRect.null)
         if saved.isNull { window.center() }
@@ -219,12 +293,24 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private weak var directionButton: ChromeButton?
     required init?(coder: NSCoder) { nil }
 
+    var selectionSummaryText: String { selectionReadout.stringValue }
+    var statusText: String { status.stringValue }
+    var isEmptyStateVisible: Bool { !emptyState.isHidden }
+
     private var selection: [HistoryItem] {
         grid.selectionIndexPaths.map(\.item).sorted().compactMap { items.indices.contains($0) ? items[$0] : nil }
     }
 
     static func label(_ item: HistoryItem) -> String {
         item.filename ?? "\(item.ext.uppercased()) · \(item.date.formatted(date: .abbreviated, time: .shortened))"
+    }
+
+    static func formatBytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0 B" }
+        if bytes < 1024 { return "\(bytes) B" }
+        let unit = bytes < 1024 * 1024 ? "KB" : "MB"
+        let size = Double(bytes) / (unit == "KB" ? 1024 : 1024 * 1024)
+        return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit)"
     }
 
     static func relativeTime(_ date: Date, now: Date = .now) -> String {
@@ -245,10 +331,40 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     static func metadata(bytes: Int?, ext: String) -> String {
         let type = ext.uppercased()
         guard let bytes, bytes > 0 else { return type }
-        if bytes < 1024 { return "\(bytes) B · \(type)" }
-        let unit = bytes < 1024 * 1024 ? "KB" : "MB"
-        let size = Double(bytes) / (unit == "KB" ? 1024 : 1024 * 1024)
-        return "\(size.formatted(.number.precision(.fractionLength(0...1)))) \(unit) · \(type)"
+        return "\(formatBytes(Int64(bytes))) · \(type)"
+    }
+
+    static func sourceAppName(for item: HistoryItem) -> String? {
+        if let explicit = item.sourceApp?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        guard let filename = item.filename else { return nil }
+        let stem = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
+        if let range = stem.range(of: "_", options: .backwards),
+           range.upperBound < stem.endIndex {
+            let candidate = String(stem[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty, candidate.rangeOfCharacter(from: .letters) != nil {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func appIcon(named appName: String) -> NSImage? {
+        if let cached = appIconCache[appName] { return cached }
+        if let running = NSWorkspace.shared.runningApplications.first(where: {
+            $0.localizedName?.caseInsensitiveCompare(appName) == .orderedSame
+        }), let icon = running.icon {
+            appIconCache[appName] = icon
+            return icon
+        }
+        let paths = ["/Applications/\(appName).app", "/System/Applications/\(appName).app"]
+        for path in paths where FileManager.default.fileExists(atPath: path) {
+            let icon = NSWorkspace.shared.icon(forFile: path)
+            appIconCache[appName] = icon
+            return icon
+        }
+        return nil
     }
 
     private func updateLayout() {
@@ -271,15 +387,33 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let results = store.load("history.json", fallback: [HistoryItem]()).filter { item in
             let type = item.ext == "mp4" ? 3 : item.ext == "gif" ? 4 : item.kind == "scrolling" ? 2 : 1
-            return (filter == 0 || filter == type) && (query.isEmpty || (Self.label(item).localizedStandardContains(query) || store.url(for: item).lastPathComponent.localizedStandardContains(query)))
+            let appMatch = Self.sourceAppName(for: item)?.localizedStandardContains(query) == true
+            return (filter == 0 || filter == type) && (query.isEmpty || appMatch
+                || Self.label(item).localizedStandardContains(query)
+                || store.url(for: item).lastPathComponent.localizedStandardContains(query))
         }
         let ordered = sorted(results)
         matchedCount = ordered.count
         items = Array(ordered.prefix(limit))
+        grid.selectionAnchor = nil
         grid.deselectAll(nil)
         grid.reloadData()
         more?.isHidden = items.count == ordered.count
+        updateEmptyState()
         updateStatus()
+    }
+
+    private func updateEmptyState() {
+        let empty = items.isEmpty
+        emptyState.isHidden = !empty
+        if empty {
+            let unfiltered = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && filter == 0
+            emptyTitle.stringValue = unfiltered ? "No captures yet" : "No matching captures"
+            emptySubtitle.stringValue = unfiltered
+                ? "Take a screenshot or recording to see it in History."
+                : "Try another search or filter."
+            emptyCaptureButton?.isHidden = !unfiltered
+        }
     }
 
     /// Date, name or size, ties broken by file path, matching the Windows History comparer.
@@ -305,18 +439,41 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 
     @inline(never) private func updateStatus() {
-        let count = selection.count
+        let selected = selection
+        let count = selected.count
         let total = "\(matchedCount) items"
-        if selectMode { status.stringValue = "\(count) selected · \(total)" }
-        else if matchedCount == 0 {
-            status.stringValue = search.stringValue.isEmpty && filter == 0 ? "No captures yet" : "No matching captures"
-        } else { status.stringValue = total }
+        if selectMode {
+            let bytes = selected.reduce(Int64(0)) { sum, item in
+                let size = (try? store.url(for: item).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return sum + Int64(size)
+            }
+            let summary = count == 0 ? "0 selected" : "\(count) selected  \(Self.formatBytes(bytes))"
+            selectionReadout.stringValue = summary
+            status.stringValue = count == 0 ? "0 selected · \(total)" : "\(summary) · \(total)"
+        } else {
+            selectionReadout.stringValue = ""
+            if matchedCount == 0 {
+                status.stringValue = search.stringValue.isEmpty && filter == 0 ? "No captures yet" : "No matching captures"
+            } else { status.stringValue = total }
+        }
         for (index, button) in bulkButtons.enumerated() { button.isEnabled = index == 0 ? !items.isEmpty : count > 0 }
     }
 
     func selectAllCaptures() {
         guard selectMode else { return }
         grid.selectionIndexPaths = Set(items.indices.map { IndexPath(item: $0, section: 0) })
+        if !items.isEmpty { grid.selectionAnchor = IndexPath(item: 0, section: 0) }
+        updateStatus()
+    }
+
+    func rangeSelect(to target: IndexPath) {
+        guard items.indices.contains(target.item) else { return }
+        if !selectMode { toggleSelectMode() }
+        let anchor = grid.selectionAnchor?.item ?? grid.selectionIndexPaths.map(\.item).min() ?? target.item
+        let lo = min(anchor, target.item)
+        let hi = max(anchor, target.item)
+        grid.selectionIndexPaths = Set((lo...hi).map { IndexPath(item: $0, section: 0) })
+        if grid.selectionAnchor == nil { grid.selectionAnchor = IndexPath(item: anchor, section: 0) }
         updateStatus()
     }
 
@@ -324,6 +481,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         selectMode.toggle()
         grid.allowsMultipleSelection = selectMode
         grid.toggleOnClick = selectMode
+        grid.selectionAnchor = nil
         grid.deselectAll(nil)
         selectionActions?.isHidden = !selectMode
         selectionButton?.title = selectMode ? "Done" : "Select"
@@ -340,14 +498,14 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     func controlTextDidChange(_ obj: Notification) { limit = 60; reload() }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        search.stringValue = ""
-        reload()
-        window?.makeFirstResponder(grid)
-        return true
+        return handleEscape()
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
     func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        if let first = indexPaths.first, grid.selectionAnchor == nil {
+            grid.selectionAnchor = first
+        }
         updateStatus()
         if previewPanel?.isVisible == true { previewSelection(activate: false) }
     }
@@ -364,19 +522,23 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         let still = Self.isStill(item.ext)
         let icon = item.ext == "mp4" ? "Video" : item.ext == "gif" ? "Gif" : "Photo"
         let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-        card.configure(id: item.id, bulk: selectMode, list: list, label: Self.relativeTime(item.date),
-                       details: Self.metadata(bytes: bytes, ext: item.ext), icon: icon)
+        let sourceApp = Self.sourceAppName(for: item)
+        let appIconImage = sourceApp.flatMap { appIcon(named: $0) }
+        card.configure(id: item.id, bulk: selectMode, list: list, still: still, label: Self.relativeTime(item.date),
+                       details: Self.metadata(bytes: bytes, ext: item.ext), icon: icon,
+                       sourceApp: sourceApp, sourceAppIcon: appIconImage)
+        // 5 labeled hover buttons: Restore, Copy, Edit, Pin, Delete.
         card.actions = [
-            { [weak self] in self?.open(url) },
+            { [weak self] in self?.restoreItem(item) },
             { [weak self] in self?.copy([item]) },
-            { [weak self, files] in
-                do { files.reveal(try CaptureFileActions.requireFile(url)) }
-                catch { self?.files.report(error) }
-            },
+            { [weak self] in self?.open(url) },
+            { [weak self] in self?.pinItem(item) },
             { [weak self] in self?.delete([item]) }
         ]
         let menu = NSMenu()
-        menu.addItem(PropertyMenuItem(title: "Restore preview") { [weak self] in self?.preview(item) })
+        if still {
+            menu.addItem(PropertyMenuItem(title: "Restore to Quick Access") { [weak self] in self?.restoreItem(item) })
+        }
         menu.addItem(PropertyMenuItem(title: "Copy capture") { [weak self] in self?.copy([item]) })
         menu.addItem(PropertyMenuItem(title: "Edit in WinShot") { [weak self] in self?.open(url) })
         if still {
@@ -403,8 +565,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         })
         card.view.menu = menu
         if let image = thumbnails.object(forKey: url as NSURL) {
-            card.thumbnail.image = image
+            card.setThumbnail(image)
         } else if item.ext == "mp4" {
+            card.setShimmering(true)
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 520, height: 328)
@@ -412,7 +575,9 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 if let frame = try? await generator.image(at: .zero).image {
                     let image = Images.appKit(frame)
                     self?.thumbnails.setObject(image, forKey: url as NSURL)
-                    if card?.captureID == item.id { card?.thumbnail.image = image }
+                    if card?.captureID == item.id { card?.setThumbnail(image) }
+                } else if card?.captureID == item.id {
+                    card?.setShimmering(false)
                 }
             }
         } else if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -421,27 +586,40 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                   ] as CFDictionary) {
             let image = Images.appKit(thumb)
             thumbnails.setObject(image, forKey: url as NSURL)
-            card.thumbnail.image = image
+            card.setThumbnail(image)
+        } else {
+            card.setShimmering(false)
         }
         return card
+    }
+
+    private func restoreItem(_ item: HistoryItem) {
+        let url = store.url(for: item)
+        if let restoreToQuickAccess {
+            restoreToQuickAccess(item, url)
+        } else {
+            preview(item)
+        }
     }
 
     private func openSelection() {
         if let first = selection.first { open(store.url(for: first)) }
     }
+
     private func rotate(_ item: HistoryItem, by angle: CGFloat) {
         let url = store.url(for: item)
         change(item) {
             let output = try CaptureFileActions.transformed(try stillImage(item), by: .rotation(angle))
             let format: ImageExportFormat = item.ext == "webp" ? .webp : ["jpg", "jpeg"].contains(item.ext) ? .jpg : .png
             try format.encode(output).write(to: url, options: .atomic)
+            Toast.show("Rotated", message: "Saved to \(url.lastPathComponent).")
         }
     }
 
     static func isStill(_ ext: String) -> Bool { ["png", "webp", "jpg", "jpeg"].contains(ext) }
 
     private func togglePreview() {
-        if let previewPanel, previewPanel.isVisible { previewPanel.close() }
+        if let previewPanel, previewPanel.isVisible { previewPanel.fadeOutAndClose() }
         else { previewSelection() }
     }
 
@@ -453,7 +631,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
         grid.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestHorizontalEdge)
         updateStatus()
-        preview(items[index], activate: false)
+        preview(items[index], activate: false, replacing: true)
     }
 
     private func previewSelection(activate: Bool = true) {
@@ -461,47 +639,55 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         preview(item, activate: activate)
     }
 
-    private func preview(_ item: HistoryItem, activate: Bool = true) {
+    func preview(_ item: HistoryItem, activate: Bool = true, replacing: Bool = false) {
         let url = store.url(for: item)
         guard let image = NSImage(contentsOf: url) else {
-            if activate { open(url) } else { previewPanel?.close() }
+            if activate { open(url) } else { previewPanel?.closeNow() }
             return
         }
+        let area = (window?.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let maxW = max(240, min(area.width * 0.85, 1100))
+        let maxH = max(180, min(area.height * 0.85, 760))
+        let inset: CGFloat = 8
         let size = image.size
-        let scale = min(1, 760 / max(1, size.width), 540 / max(1, size.height))
-        let rect = CGRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale)
+        let scale = min(1, (maxW - inset * 2) / max(1, size.width), (maxH - inset * 2) / max(1, size.height))
+        let contentSize = CGSize(width: max(120, (size.width * scale).rounded()) + inset * 2,
+                                 height: max(90, (size.height * scale).rounded()) + inset * 2)
+        let isExistingVisible = previewPanel?.isVisible == true
         let panel = previewPanel ?? {
-            let panel = HistoryPreviewPanel(contentRect: rect, styleMask: [.titled, .closable, .utilityWindow],
-                                            backing: .buffered, defer: false)
+            let panel = HistoryPreviewPanel(contentRect: CGRect(origin: .zero, size: contentSize))
             panel.step = { [weak self] in self?.stepPreview($0) }
             return panel
         }()
         previewID = item.id
-        panel.isReleasedWhenClosed = false
         panel.delegate = self
-        panel.setContentSize(rect.size)
-        panel.title = Self.label(item)
-        let preview = NSImageView(image: image)
-        preview.imageScaling = .scaleProportionallyUpOrDown
-        panel.contentView = preview
-        panel.center()
+        panel.configure(image: image, title: Self.label(item), size: contentSize, inset: inset, in: area)
         previewPanel = panel
-        if activate { panel.makeKeyAndOrderFront(nil) }
+        if replacing && isExistingVisible {
+            panel.alphaValue = 1
+            if activate { panel.makeKeyAndOrderFront(nil) }
+        } else {
+            panel.present(activate: activate)
+        }
     }
-    private var previewPanel: NSPanel?
+    private(set) var previewPanel: HistoryPreviewPanel?
     private var previewID: UUID?
 
     func windowWillClose(_ notification: Notification) {
         if let previewPanel, notification.object as? NSWindow === previewPanel {
-            (previewPanel.contentView as? NSImageView)?.image = nil
-            previewPanel.contentView?.layer?.contents = nil
-            previewPanel.contentView = nil
+            previewPanel.releaseSurface()
             self.previewPanel = nil
             IdleMemory.schedule()
         } else {
             if let window { try? store.write(window.frame, as: "history-window.json") }
-            previewPanel?.close()
+            previewPanel?.closeNow()
             thumbnails.removeAllObjects()
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if let previewPanel, notification.object as? NSWindow === previewPanel, previewPanel.isVisible {
+            previewPanel.fadeOutAndClose()
         }
     }
 
@@ -523,12 +709,14 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = exportFolder
-        panel.prompt = "Export"
+        panel.prompt = "Copy to"
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let folder = panel.url else { return }
             do {
                 try store.export(items, to: folder)
-                status.stringValue = "Exported \(items.count) captures"
+                status.stringValue = "Copied \(items.count) captures"
+                Toast.show("Copied \(items.count) \(items.count == 1 ? "capture" : "captures")",
+                           message: "Saved to \(folder.lastPathComponent).")
             } catch { Toast.report(error) }
         }
     }
@@ -583,7 +771,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             if let index = items.firstIndex(where: { $0.id == item.id }) {
                 grid.selectionIndexPaths = [IndexPath(item: index, section: 0)]
                 updateStatus()
-                if previewPanel?.isVisible == true { preview(items[index], activate: false) }
+                if previewPanel?.isVisible == true { preview(items[index], activate: false, replacing: true) }
             }
             historyChanged?()
         } catch { Toast.report(error) }
@@ -616,6 +804,19 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     }
 }
 
+private final class HistoryMotionWindow: MotionWindow {
+    var onEscape: (() -> Bool)?
+
+    override func cancelOperation(_ sender: Any?) {
+        if onEscape?() != true { super.cancelOperation(sender) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, onEscape?() == true { return }
+        super.keyDown(with: event)
+    }
+}
+
 final class HistoryGrid: NSCollectionView {
     var resized: ((CGFloat) -> Void)?
 
@@ -624,9 +825,12 @@ final class HistoryGrid: NSCollectionView {
         resized?(newSize.width)
     }
     var toggleOnClick = false
+    var selectionAnchor: IndexPath?
     var activate: (() -> Void)?
     var copy: (() -> Void)?
     var preview: (() -> Void)?
+    var escape: (() -> Void)?
+    var rangeSelect: ((IndexPath) -> Void)?
     var focusSearch: (() -> Void)?
     var remove: (() -> Bool)?
     var selectEverything: (() -> Void)?
@@ -658,23 +862,32 @@ final class HistoryGrid: NSCollectionView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        pressed = indexPathForItem(at: convert(event.locationInWindow, from: nil))
-            .map { ($0, convert(event.locationInWindow, from: nil)) }
+        let local = convert(event.locationInWindow, from: nil)
+        let hitPath = indexPathForItem(at: local)
+        pressed = hitPath.map { ($0, local) }
+        if event.modifierFlags.contains(.shift), let path = hitPath {
+            window?.makeFirstResponder(self)
+            rangeSelect?(path)
+            return
+        }
         if toggleOnClick, event.clickCount == 1,
            event.modifierFlags.intersection([.shift, .command]).isEmpty,
-           let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) {
+           let path = hitPath {
             window?.makeFirstResponder(self)
             if selectionIndexPaths.contains(path) {
                 deselectItems(at: [path])
                 delegate?.collectionView?(self, didDeselectItemsAt: [path])
             } else {
+                selectionAnchor = path
                 selectItems(at: [path], scrollPosition: [])
                 delegate?.collectionView?(self, didSelectItemsAt: [path])
             }
-        } else if !toggleOnClick, event.clickCount == 2, let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)) {
+        } else if !toggleOnClick, event.clickCount == 2, let path = hitPath {
             selectionIndexPaths = [path]
+            selectionAnchor = path
             activate?()
         } else {
+            if let path = hitPath { selectionAnchor = path }
             super.mouseDown(with: event)
         }
     }
@@ -683,6 +896,7 @@ final class HistoryGrid: NSCollectionView {
         switch (event.keyCode, event.modifierFlags.contains(.command)) {
         case (36, false): activate?()
         case (49, false): preview?()
+        case (53, false): escape?()
         case (51, false), (117, false), (51, true):
             if remove?() != true { super.keyDown(with: event) }
         case (0, true): selectAll(nil)
@@ -693,53 +907,271 @@ final class HistoryGrid: NSCollectionView {
     }
 }
 
+/// Borderless rounded quick preview matching Windows FastQuickPreviewWindow:
+/// 280 ms fade in, 220 ms fade out, closes on Space, Esc, click, or deactivate.
+@MainActor
 final class HistoryPreviewPanel: NSPanel {
+    static let fadeInMs: Int = WinShotMotion.enter   // 280 ms
+    static let fadeOutMs: Int = WinShotMotion.swap   // 220 ms
+    static let cornerRadius: CGFloat = 12
+
     var step: ((Int) -> Void)?
+    private let fadeMotion = WinShotMotion.Tween()
+    private var closing = false
+    private var resignObserver: NSObjectProtocol?
+
+    override var canBecomeKey: Bool { true }
+
+    init(contentRect: CGRect) {
+        super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isFloatingPanel = true
+        level = .floating
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        appearance = NSAppearance(named: .darkAqua)
+        animationBehavior = .none
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.isVisible == true { self?.fadeOutAndClose() }
+            }
+        }
+    }
+
+    deinit {
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+    }
+
+    func configure(image: NSImage, title: String, size: CGSize, inset: CGFloat, in area: CGRect) {
+        self.title = title
+        let view = (contentView as? QuickPreviewSurface) ?? QuickPreviewSurface(frame: CGRect(origin: .zero, size: size))
+        view.frame = CGRect(origin: .zero, size: size)
+        view.inset = inset
+        view.image = image
+        view.onClick = { [weak self] in self?.fadeOutAndClose() }
+        ShippedChrome.clipCorners(of: view, radius: Self.cornerRadius)
+        view.layer?.backgroundColor = ShippedChrome.chrome.cgColor
+        view.layer?.borderColor = ShippedChrome.line.cgColor
+        view.layer?.borderWidth = 1
+        view.needsDisplay = true
+        setContentSize(size)
+        if contentView !== view { contentView = view }
+        let origin = CGPoint(x: area.minX + max(0, (area.width - size.width) / 2).rounded(),
+                             y: area.minY + max(0, (area.height - size.height) / 2).rounded())
+        setFrameOrigin(origin)
+        invalidateShadow()
+    }
+
+    func present(activate: Bool) {
+        closing = false
+        fadeMotion.cancel()
+        alphaValue = WinShotMotion.enabled ? 0 : 1
+        if activate { makeKeyAndOrderFront(nil) } else { orderFrontRegardless() }
+        fadeMotion.run(Self.fadeInMs, on: screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.alphaValue = t
+        }
+    }
+
+    func fadeOutAndClose() {
+        guard !closing else { return }
+        closing = true
+        guard isVisible, WinShotMotion.enabled else {
+            fadeMotion.cancel()
+            super.close()
+            return
+        }
+        let from = alphaValue
+        fadeMotion.run(Self.fadeOutMs, on: screen, ease: WinShotMotion.easeInCubic) { [weak self] t in
+            self?.alphaValue = from * (1 - t)
+        } done: { [weak self] in
+            self?.finishFadeClose()
+        }
+    }
+
+    private func finishFadeClose() {
+        super.close()
+    }
+
+    func closeNow() {
+        closing = true
+        fadeMotion.cancel()
+        super.close()
+    }
+
+    func releaseSurface() {
+        fadeMotion.cancel()
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
+        }
+        (contentView as? NSImageView)?.image = nil
+        contentView?.layer?.contents = nil
+        contentView = nil
+    }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 123: step?(-1)
         case 124: step?(1)
-        case 49, 53: close()
+        case 49, 53: fadeOutAndClose()
         default: super.keyDown(with: event)
         }
     }
 }
 
-private final class HistoryCard: NSCollectionViewItem {
+private final class QuickPreviewSurface: NSImageView {
+    var inset: CGFloat = 8
+    var onClick: (() -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        ShippedChrome.chrome.setFill()
+        bounds.fill()
+        guard let image else { return }
+        let target = bounds.insetBy(dx: inset, dy: inset)
+        guard target.width > 0, target.height > 0 else { return }
+        let size = image.size
+        let scale = min(target.width / max(1, size.width), target.height / max(1, size.height))
+        let drawSize = CGSize(width: size.width * scale, height: size.height * scale)
+        let rect = CGRect(x: target.midX - drawSize.width / 2, y: target.midY - drawSize.height / 2,
+                          width: drawSize.width, height: drawSize.height)
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                   respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+    }
+}
+
+/// Vertical icon + micro-label hover button matching Windows HistoryWindow.xaml OverlayActionButton.
+final class HistoryOverlayButton: NSButton {
+    private let glyphName: String
+    private let labelText: String
+    private let run: () -> Void
+    private var hovered = false
+    private var tracking: NSTrackingArea?
+
+    init(title: String, glyph: String, run: @escaping () -> Void) {
+        self.glyphName = glyph
+        self.labelText = title
+        self.run = run
+        super.init(frame: CGRect(x: 0, y: 0, width: 46, height: 42))
+        self.title = title
+        isBordered = false
+        target = self
+        action = #selector(press)
+        setAccessibilityLabel(title)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+    @objc private func press() { run() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovered || isHighlighted {
+            let fill = isHighlighted ? ShippedChrome.color(0x38FFFFFF) : ShippedChrome.color(0x20FFFFFF)
+            fill.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+        }
+        let tint = (labelText == "Delete" && hovered) ? ShippedChrome.color(0xFFFF6B60) : ShippedChrome.ink
+        if let icon = ShippedGlyph.image(glyphName, size: 14, color: tint) {
+            // NSButton is flipped (y = 0 at top), so icon sits at the top and label sits underneath.
+            icon.draw(in: CGRect(x: ((bounds.width - 14) / 2).rounded(), y: 5, width: 14, height: 14))
+        }
+        let font = ShippedChrome.font(9.5, weight: .medium)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
+        let str = labelText as NSString
+        let size = str.size(withAttributes: attrs)
+        str.draw(at: CGPoint(x: ((bounds.width - size.width) / 2).rounded(), y: 23), withAttributes: attrs)
+    }
+}
+
+final class HistoryCard: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("Capture")
     let thumbnail = NSImageView()
     private let caption = ShippedChrome.label("", size: 12)
     private var overlay: NSView?
+    private var overlayButtons: [HistoryOverlayButton] = []
+    private let sourceBadge = ShippedChrome.surface(ShippedChrome.color(0xD81C1C1E), radius: 10, border: ShippedChrome.line)
+    private let sourceBadgeIcon = NSImageView()
+    private let sourceBadgeLabel = ShippedChrome.label("", size: 10, weight: .medium)
+    private let shimmerLayer = CAGradientLayer()
     private var hover = false
     private var bulk = false
+    private var still = true
     private var check: NSImageView?
     private let metadataLabel = ShippedChrome.label("", size: 11, color: ShippedChrome.muted)
     private var list = false
     private(set) var captureID: UUID?
     var actions: [() -> Void] = []
 
+    var hoverButtonTitles: [String] { overlayButtons.filter { !$0.isHidden }.map(\.title) }
+    var sourceAppBadgeText: String? { sourceBadge.isHidden ? nil : sourceBadgeLabel.stringValue }
+    var isShimmering: Bool { !shimmerLayer.isHidden }
+
     override func loadView() {
         let root = ShippedChrome.surface(ShippedChrome.canvas, radius: 8, border: ShippedChrome.line)
         root.frame = CGRect(x: 0, y: 0, width: 260, height: 205)
         thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        thumbnail.wantsLayer = true
         thumbnail.frame = CGRect(x: 0, y: 41, width: 260, height: 164)
+        shimmerLayer.colors = [
+            ShippedChrome.color(0xFF232326).cgColor,
+            ShippedChrome.color(0xFF323236).cgColor,
+            ShippedChrome.color(0xFF232326).cgColor
+        ]
+        shimmerLayer.locations = [0, 0.5, 1]
+        shimmerLayer.startPoint = CGPoint(x: 0, y: 0.5)
+        shimmerLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        shimmerLayer.isHidden = true
+        thumbnail.layer?.addSublayer(shimmerLayer)
         root.addSubview(thumbnail)
+
+        // Source-app pill badge in top-left of tile thumbnail (added only when a source app is present).
+        sourceBadge.isHidden = true
+        sourceBadgeIcon.imageScaling = .scaleProportionallyUpOrDown
+        sourceBadge.addSubview(sourceBadgeIcon)
+        sourceBadgeLabel.lineBreakMode = .byTruncatingTail
+        sourceBadge.addSubview(sourceBadgeLabel)
+
         caption.frame = CGRect(x: 12, y: 11, width: 237, height: 18)
         root.addSubview(caption)
         root.addSubview(metadataLabel)
-        let overlay = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.96))
-        overlay.frame = CGRect(x: 0, y: 41, width: 260, height: 56)
-        for (index, entry) in [("Open", "Pen"), ("Copy", "Copy"), ("Show in Finder", "Photo"), ("Delete", "Trash")].enumerated() {
-            let button = ChromeButton(entry.0, glyph: entry.1, glyphOnly: true) { [weak self] in
+
+        let overlay = ShippedChrome.surface(ShippedChrome.chrome.withAlphaComponent(0.95))
+        overlay.frame = CGRect(x: 0, y: 41, width: 260, height: 50)
+        // 5 labeled hover buttons: Restore, Copy, Edit, Pin, Delete.
+        let spec: [(String, String)] = [
+            ("Restore", "Refresh"),
+            ("Copy", "Copy"),
+            ("Edit", "Pen"),
+            ("Pin", "Pin"),
+            ("Delete", "Trash")
+        ]
+        overlayButtons = spec.enumerated().map { index, entry in
+            let button = HistoryOverlayButton(title: entry.0, glyph: entry.1) { [weak self] in
                 if let self, actions.indices.contains(index) { actions[index]() }
             }
-            button.frame.origin = CGPoint(x: 52 + CGFloat(index) * 41, y: 13)
             overlay.addSubview(button)
+            return button
         }
         overlay.isHidden = true
         root.addSubview(overlay)
         self.overlay = overlay
+
         let check = NSImageView()
         check.frame = CGRect(x: 230, y: 175, width: 20, height: 20)
         check.contentTintColor = ShippedChrome.accent
@@ -758,26 +1190,114 @@ private final class HistoryCard: NSCollectionViewItem {
         let size = view.bounds.size
         thumbnail.frame = list ? CGRect(x: 8, y: 4, width: 82, height: 52) :
             CGRect(x: 0, y: 41, width: size.width, height: max(0, size.height - 41))
+        shimmerLayer.frame = thumbnail.bounds
         let labelX: CGFloat = list ? 100 : 10
-        let labelWidth = max(0, size.width - labelX - (list ? 224 : 10))
+        let labelWidth = max(0, size.width - labelX - (list ? 260 : 10))
         caption.frame = CGRect(x: labelX, y: list ? 29 : 21, width: labelWidth, height: 16)
         metadataLabel.frame = CGRect(x: labelX, y: list ? 12 : 5, width: labelWidth, height: 15)
-        overlay?.frame = list ? CGRect(x: max(0, size.width - 224), y: 0, width: 224, height: 56) :
-            CGRect(x: 0, y: 41, width: size.width, height: 56)
+        let overlayWidth: CGFloat = list ? 250 : size.width
+        overlay?.frame = list ? CGRect(x: max(0, size.width - overlayWidth), y: 5, width: overlayWidth, height: 50) :
+            CGRect(x: 0, y: 41, width: size.width, height: 50)
+        layoutOverlayButtons()
+        layoutSourceBadge()
         check?.frame.origin = CGPoint(x: size.width - 30, y: size.height - 30)
     }
 
-    func configure(id: UUID, bulk: Bool, list: Bool, label: String, details: String, icon: String) {
+    private func layoutOverlayButtons() {
+        guard let overlay else { return }
+        let visible = overlayButtons.filter { !$0.isHidden }
+        guard !visible.isEmpty else { return }
+        let gap: CGFloat = 4
+        let btnW = min(46, floor((overlay.bounds.width - 12 - gap * CGFloat(visible.count - 1)) / CGFloat(visible.count)))
+        let btnH: CGFloat = 42
+        let totalW = CGFloat(visible.count) * btnW + CGFloat(visible.count - 1) * gap
+        let startX = ((overlay.bounds.width - totalW) / 2).rounded()
+        let y = ((overlay.bounds.height - btnH) / 2).rounded()
+        for (i, btn) in visible.enumerated() {
+            btn.frame = CGRect(x: startX + CGFloat(i) * (btnW + gap), y: y, width: btnW, height: btnH)
+        }
+    }
+
+    private func layoutSourceBadge() {
+        guard !sourceBadge.isHidden, !list else {
+            sourceBadge.isHidden = list || sourceBadgeLabel.stringValue.isEmpty
+            return
+        }
+        let labelSize = sourceBadgeLabel.fittingSize
+        let textW = ceil(labelSize.width)
+        let textH = ceil(labelSize.height)
+        let hasIcon = sourceBadgeIcon.image != nil
+        let iconW: CGFloat = hasIcon ? 14 : 0
+        let padL: CGFloat = hasIcon ? 6 : 8
+        let gap: CGFloat = hasIcon ? 4 : 0
+        let padR: CGFloat = 8
+        let maxW = max(48, view.bounds.width - 44)
+        let width = min(maxW, ceil(padL + iconW + gap + textW + padR))
+        let height: CGFloat = 22
+        sourceBadge.frame = CGRect(x: 8, y: view.bounds.height - height - 8, width: width, height: height)
+        sourceBadge.layer?.cornerRadius = height / 2
+        if hasIcon {
+            sourceBadgeIcon.isHidden = false
+            sourceBadgeIcon.frame = CGRect(x: padL, y: ((height - 14) / 2).rounded(), width: 14, height: 14)
+        } else {
+            sourceBadgeIcon.isHidden = true
+        }
+        sourceBadgeLabel.frame = CGRect(x: padL + iconW + gap, y: ((height - textH) / 2).rounded(),
+                                        width: max(0, width - padL - iconW - gap - padR), height: textH)
+    }
+
+    func setShimmering(_ active: Bool) {
+        shimmerLayer.isHidden = !active
+        shimmerLayer.removeAnimation(forKey: "shimmer")
+        guard active, WinShotMotion.enabled else { return }
+        let anim = CABasicAnimation(keyPath: "locations")
+        anim.fromValue = [-1.0, -0.5, 0.0]
+        anim.toValue = [1.0, 1.5, 2.0]
+        anim.duration = 1.2
+        anim.repeatCount = .infinity
+        shimmerLayer.add(anim, forKey: "shimmer")
+    }
+
+    func setThumbnail(_ image: NSImage) {
+        setShimmering(false)
+        thumbnail.image = image
+    }
+
+    func configure(id: UUID, bulk: Bool, list: Bool, still: Bool = true, label: String, details: String,
+                   icon: String, sourceApp: String? = nil, sourceAppIcon: NSImage? = nil) {
         captureID = id
         self.bulk = bulk
         self.list = list
+        self.still = still
         caption.stringValue = label
         thumbnail.image = ShippedGlyph.image(icon, size: 28)
         metadataLabel.stringValue = details
+        if let sourceApp, !sourceApp.isEmpty {
+            sourceBadgeLabel.stringValue = sourceApp
+            sourceBadgeIcon.image = sourceAppIcon
+            if sourceBadge.superview == nil { view.addSubview(sourceBadge, positioned: .above, relativeTo: thumbnail) }
+            sourceBadge.isHidden = list
+        } else {
+            sourceBadgeLabel.stringValue = ""
+            sourceBadgeIcon.image = nil
+            sourceBadge.isHidden = true
+            sourceBadge.removeFromSuperview()
+        }
+        // Hide Restore and Pin for non-still video items; show all 5 for stills.
+        if overlayButtons.count == 5 {
+            overlayButtons[0].isHidden = !still
+            overlayButtons[3].isHidden = !still
+        }
         view.needsLayout = true
         hover = false
         updateOverlay()
     }
+
+    func setHoveredForTest(_ value: Bool) {
+        hover = value
+        updateOverlay()
+    }
+
     private func updateOverlay() {
         overlay?.isHidden = bulk || (!isSelected && !hover)
         check?.isHidden = !bulk

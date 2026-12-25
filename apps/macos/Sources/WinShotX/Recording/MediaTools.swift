@@ -493,7 +493,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             transportViews += [elapsed, NSView()]
         } else {
             let hint = ShippedChrome.label("Arrows step · I / O trim", size: 11, color: ShippedChrome.muted)
-            hint.toolTip = "Shift + arrow steps five frames. Scroll to zoom."
+            hint.toolTip = "Shift + arrow steps ten frames. Scroll to zoom."
             transportViews += [hint, NSView(), elapsed,
                                ChromeButton("Save frame", width: 92) { [weak self] in self?.framePNG() }]
         }
@@ -969,10 +969,13 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             : "\(Self.clock(time)) / \(Self.clock(duration))"
     }
 
-    private func shortcut(_ event: NSEvent, gif: Bool) -> Bool {
+    var playheadSeconds: Double { timeline.playhead }
+
+    func shortcut(_ event: NSEvent, gif: Bool) -> Bool {
         let flags = event.modifierFlags
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if flags.contains(.command) {
+        let jumpMod = flags.contains(.command) || flags.contains(.control)
+        if flags.contains(.command), event.keyCode != 123, event.keyCode != 124 {
             if gif, key == "s" { export(gif: true); return true }
             if !gif, key == "e" {
                 if flags.contains(.shift) { framePNG() } else { export(gif: false) }
@@ -981,9 +984,16 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             return false
         }
         let now = timeline.playhead
-        let frames = flags.contains(.shift) ? (gif ? 10 : 5) : 1
         func stepped(_ direction: Int) -> Double {
-            gif ? time(of: frame(at: now) + direction * frames) : now + Double(direction * frames) / max(1, sourceFPS)
+            if gif {
+                let frames = jumpMod ? 50 : flags.contains(.shift) ? 10 : 1
+                return time(of: frame(at: now) + direction * frames)
+            }
+            if jumpMod {
+                return now + Double(direction) * 5.0
+            }
+            let frames = flags.contains(.shift) ? 10 : 1
+            return now + Double(direction * frames) / max(1, sourceFPS)
         }
         switch event.keyCode {
         case 49: togglePlayback()

@@ -847,6 +847,11 @@ final class ScrollingCapture: NSObject {
         stitchers.first { $0.direction.across == (direction?.across ?? false) } ?? stitchers.first
     }
 
+    /// Rapid scroll displacement approaching the overlap margin before full overlap loss.
+    static func isApproachingOverlapLoss(displacement: Int, pixelExtent: Int) -> Bool {
+        pixelExtent > 0 && abs(displacement) * 10 >= pixelExtent * 7
+    }
+
     private func capture() async {
         var calibration: ScrollCalibration?
         var observedRun = automaticRun
@@ -954,14 +959,19 @@ final class ScrollingCapture: NSObject {
                 switch tracking {
                 case .moved(let displacement):
                     matchedFrames += 1
-                    calibration?.moved(displacement, pixelExtent: direction?.across == true ? image.width : image.height)
+                    let pixelExtent = direction?.across == true ? image.width : image.height
+                    calibration?.moved(displacement, pixelExtent: pixelExtent)
                     let grew = preview.add(image, displacement: displacement)
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
                     if grew {
-                        say("\(matchedFrames) matched · Scroll or choose Done.")
-                        previewCaption.textColor = ScrollHintText.secondary
-                        previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
+                        if Self.isApproachingOverlapLoss(displacement: displacement, pixelExtent: pixelExtent) {
+                            setHint(.slowDown)
+                        } else {
+                            say("\(matchedFrames) matched · Scroll or choose Done.")
+                            previewCaption.textColor = ScrollHintText.secondary
+                            previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
+                        }
                     } else {
                         // Back over captured content: nothing is appended until the capture's end is passed.
                         setHint(.alreadyCaptured)

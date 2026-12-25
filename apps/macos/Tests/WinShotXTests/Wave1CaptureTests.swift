@@ -225,12 +225,13 @@ final class Wave1CaptureTests: XCTestCase {
         let preview = try XCTUnwrap(quick.tallPreview.panel)
         XCTAssertTrue(preview.isVisible)
         XCTAssertFalse(preview.frame.intersects(panel.frame))
-        quick.hoverKeys.perform("⌘c")
         quick.hoverKeys.perform("⌘e")
         for key in ["p", "o", "b", "⌘s", "⌘w"] { quick.hoverKeys.perform(key) }
-        XCTAssertEqual([copied, edited, typed], [1, 1, 0], "typing is not swallowed")
+        XCTAssertEqual([copied, edited, typed], [0, 1, 0], "typing is not swallowed")
         XCTAssertTrue(quick.panel === panel)
-        card.onPointer?(false)
+        quick.hoverKeys.perform("⌘c")
+        XCTAssertEqual([copied, edited, typed], [1, 1, 0])
+        XCTAssertNil(quick.panel, "Cmd+C closes the Quick Access card")
         XCTAssertFalse(quick.hoverKeys.isArmed)
         XCTAssertNil(quick.tallPreview.panel)
     }
@@ -281,7 +282,7 @@ final class Wave1CaptureTests: XCTestCase {
         surface.lock = { surface.locked.toggle() }
         try XCTUnwrap(views(surface, ChromeButton.self).first { $0.title == "Unlock" }).performClick(nil)
         XCTAssertFalse(surface.locked)
-        XCTAssertEqual(shown(), ["Copy", "Save", "Lock", "Close"])
+        XCTAssertEqual(shown(), ["Edit", "Copy", "Save", "Lock", "Close"])
     }
 
     func testAutomaticExportPicksPNGForFlatArtAndJPGForPhotos() throws {

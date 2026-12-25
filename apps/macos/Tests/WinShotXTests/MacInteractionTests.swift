@@ -62,18 +62,28 @@ final class MacInteractionTests: XCTestCase {
     func testQuickAccessButtonsRouteActions() throws {
         let panel = QuickAccess()
         var actions: [String] = []
-        panel.show(try image(), present: false, copy: { actions.append("Copy") }, save: { actions.append("Save") },
-                   edit: { actions.append("Edit") }, pin: { actions.append("Pin") }, text: { actions.append("OCR") })
-        let root = try XCTUnwrap(panel.panel?.contentView)
-        let buttons = descendants(root, NSButton.self)
-        for title in ["Copy", "Save", "Edit", "Pin"] {
-            try XCTUnwrap(buttons.first { $0.title == title }).performClick(nil)
+        let src = try image()
+        func showFresh() throws -> NSView {
+            panel.show(src, present: false, copy: { actions.append("Copy") }, save: { actions.append("Save") },
+                       edit: { actions.append("Edit") }, pin: { actions.append("Pin") }, text: { actions.append("OCR") })
+            return try XCTUnwrap(panel.panel?.contentView)
         }
+        var root = try showFresh()
+        try XCTUnwrap(descendants(root, NSButton.self).first { $0.title == "Edit" }).performClick(nil)
         let menu = try XCTUnwrap(root.menu)
         let extract = try XCTUnwrap(menu.item(withTitle: "Extract text"))
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(extract.action), to: extract.target, from: extract))
-        XCTAssertEqual(actions, ["Copy", "Save", "Edit", "Pin", "OCR"])
-        try XCTUnwrap(buttons.first { $0.title == "Close" }).performClick(nil)
+        try XCTUnwrap(descendants(root, NSButton.self).first { $0.title == "Copy" }).performClick(nil)
+        XCTAssertNil(panel.panel)
+        root = try showFresh()
+        try XCTUnwrap(descendants(root, NSButton.self).first { $0.title == "Save" }).performClick(nil)
+        XCTAssertNil(panel.panel)
+        root = try showFresh()
+        try XCTUnwrap(descendants(root, NSButton.self).first { $0.title == "Pin" }).performClick(nil)
+        XCTAssertNil(panel.panel)
+        XCTAssertEqual(actions, ["Edit", "OCR", "Copy", "Save", "Pin"])
+        root = try showFresh()
+        try XCTUnwrap(descendants(root, NSButton.self).first { $0.title == "Close" }).performClick(nil)
         XCTAssertNil(panel.panel)
     }
 

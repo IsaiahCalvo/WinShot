@@ -913,9 +913,10 @@ final class Wave2RecordingSetupTests: XCTestCase {
         let panel = RecordingPanel.controlBar(timer: NSTextField(labelWithString: "00:01"), pause: {}, restart: {},
                                               stop: {}, discard: {})
         RecordingPanel.showSaving(on: panel)
-        let labels = panel.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
-        XCTAssertEqual(labels, ["Saving…"])
-        XCTAssertTrue(panel.contentView?.subviews.contains { $0 is NSButton } == false)
+        let bar = panel.contentView as? RecordingControlBarView
+        XCTAssertEqual(bar?.isSaving, true)
+        XCTAssertEqual(bar?.savingStateText, "Saving the recording")
+        XCTAssertEqual(bar?.actionableButtons.allSatisfy(\.isHidden), true)
     }
 
     func testRecordingSurvivesMissingInputMonitoringAndAsksBeforeLosingATake() async throws {
@@ -1210,10 +1211,10 @@ final class Wave2MediaTests: XCTestCase {
         let (editor, root, timeline) = try await open(try await movie(), gif: false)
         defer { editor.close() }
         editor.window?.keyDown(with: try Wave2.key(124, [.shift]))
-        XCTAssertEqual(timeline.playhead, 0.25, accuracy: 0.001)
-        XCTAssertNotNil(try text(root, "0:00.250 / 0:02.000"))
+        XCTAssertEqual(timeline.playhead, 0.5, accuracy: 0.001)
+        XCTAssertNotNil(try text(root, "0:00.500 / 0:02.000"))
         editor.window?.keyDown(with: try Wave2.key(123, []))
-        XCTAssertEqual(timeline.playhead, 0.2, accuracy: 0.001)
+        XCTAssertEqual(timeline.playhead, 0.45, accuracy: 0.001)
     }
 
     func testGIFEditorCountsFramesTrimsByFrameAndUsesPresets() async throws {

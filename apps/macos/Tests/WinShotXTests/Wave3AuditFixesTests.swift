@@ -70,13 +70,25 @@ final class Wave3AuditFixesTests: XCTestCase {
         XCTAssertEqual(quick.hoverKeys.claimedKeys, ["⌘c", "⌘e"])
         for key in ["p", "o", "b", "c", "s", "⌘s", "⌘w"] { quick.hoverKeys.perform(key) }
         XCTAssertEqual([copied, saved, edited], [0, 0, 0], "typing is left alone")
-        quick.hoverKeys.perform("⌘c")
         quick.hoverKeys.perform("⌘e")
-        XCTAssertEqual([copied, edited], [1, 1])
+        XCTAssertEqual([copied, edited], [0, 1])
         card.onPointer?(false)
+        // Bare C copies and keeps the card open.
         XCTAssertTrue(card.performKey(try Wave2.key(8, characters: "c")))
+        XCTAssertEqual([copied, saved], [1, 0])
+        XCTAssertNotNil(quick.panel)
+        // S saves and closes the card.
         XCTAssertTrue(card.performKey(try Wave2.key(1, characters: "s")))
-        XCTAssertEqual([copied, saved], [2, 1])
+        XCTAssertEqual([copied, saved], [1, 1])
+        XCTAssertNil(quick.panel)
+        // Cmd+C on hovered card copies and closes the card.
+        quick.show(try picture(60, 40), present: true, copy: { copied += 1 }, save: { saved += 1 },
+                   edit: { edited += 1 }, pin: {}, text: {})
+        let card2 = try XCTUnwrap(quick.panel?.contentView as? QuickAccessCard)
+        card2.onPointer?(true)
+        quick.hoverKeys.perform("⌘c")
+        XCTAssertEqual([copied, saved, edited], [2, 1, 1])
+        XCTAssertNil(quick.panel)
     }
 
     // MARK: 2 — inline text
@@ -356,9 +368,9 @@ final class Wave3AuditFixesTests: XCTestCase {
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0) && $0.title == "Pinned Capture" })
         defer { window.close() }
         let surface = try XCTUnwrap(window.contentView as? PinSurface)
-        let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp,
+        let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown,
                                           mouseCursorPosition: .zero, mouseButton: .center))
-        surface.otherMouseUp(with: try XCTUnwrap(NSEvent(cgEvent: event)))
+        surface.otherMouseDown(with: try XCTUnwrap(NSEvent(cgEvent: event)))
         for _ in 0..<60 where window.isVisible { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(window.isVisible)
     }
