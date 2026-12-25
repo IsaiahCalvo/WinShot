@@ -112,7 +112,7 @@ enum ScrollHintText {
         case .none: nil
         case .slowDown: "Uncertain join · Scroll back a little"
         case .alreadyCaptured: "Already captured — scroll down to continue"
-        case .moveCursorHere: "Move the pointer over the region to keep scrolling."
+        case .moveCursorHere: "Move the pointer over the region to keep scrolling"
         case .lost: "Lost overlap. Scroll back slowly or save the matched part."
         }
     }
@@ -437,8 +437,8 @@ final class ScrollDimming {
         for screen in screens {
             let bounds = screen.frame
             let panel = RecordingPanel.floating(size: bounds.size, canActivate: false)
-            panel.setFrame(bounds, display: false)
             panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+            panel.setFrame(bounds, display: false)
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
             let view = NSView(frame: CGRect(origin: .zero, size: bounds.size))
@@ -847,11 +847,6 @@ final class ScrollingCapture: NSObject {
         stitchers.first { $0.direction.across == (direction?.across ?? false) } ?? stitchers.first
     }
 
-    /// Rapid scroll displacement approaching the overlap margin before full overlap loss.
-    static func isApproachingOverlapLoss(displacement: Int, pixelExtent: Int) -> Bool {
-        pixelExtent > 0 && abs(displacement) * 10 >= pixelExtent * 7
-    }
-
     private func capture() async {
         var calibration: ScrollCalibration?
         var observedRun = automaticRun
@@ -965,13 +960,9 @@ final class ScrollingCapture: NSObject {
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
                     if grew {
-                        if Self.isApproachingOverlapLoss(displacement: displacement, pixelExtent: pixelExtent) {
-                            setHint(.slowDown)
-                        } else {
-                            say("\(matchedFrames) matched · Scroll or choose Done.")
-                            previewCaption.textColor = ScrollHintText.secondary
-                            previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
-                        }
+                        say("\(matchedFrames) matched · Scroll or choose Done.")
+                        previewCaption.textColor = ScrollHintText.secondary
+                        previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
                     } else {
                         // Back over captured content: nothing is appended until the capture's end is passed.
                         setHint(.alreadyCaptured)

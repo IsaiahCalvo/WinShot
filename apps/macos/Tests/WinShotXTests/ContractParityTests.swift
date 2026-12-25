@@ -4897,10 +4897,15 @@ extension ContractParityTests {
             let output = try Renderer.flattened(view.project)
             XCTAssertEqual(output.width, 148)
             XCTAssertEqual(output.height, 80)
-            XCTAssertEqual(hex(output, 0, 14), "#FFFFFF")
-            XCTAssertEqual(hex(output, 147, 14), "#FFFFFF")
+            // Default CanvasFillMode is Auto (samples edge color #6E6E6E of solid(110)).
+            XCTAssertEqual(hex(output, 0, 14), "#6E6E6E")
+            XCTAssertEqual(hex(output, 147, 14), "#6E6E6E")
             XCTAssertEqual(hex(output, 24, 14), "#6E6E6E")
         }
+        view.project.documentFields["macCanvasFillMode"] = CanvasFillMode.white.rawValue
+        let whiteOutput = try Renderer.flattened(view.project)
+        XCTAssertEqual(hex(whiteOutput, 0, 14), "#FFFFFF")
+        XCTAssertEqual(hex(whiteOutput, 147, 14), "#FFFFFF")
         view.setZoomPercent(100)
         try click(view, -4, 16)
         try key(view, "", code: 51)

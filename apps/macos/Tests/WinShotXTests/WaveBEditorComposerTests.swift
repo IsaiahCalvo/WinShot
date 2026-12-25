@@ -48,8 +48,14 @@ final class WaveBEditorComposerTests: XCTestCase {
         let clusterFrame = cluster.convert(cluster.bounds, to: root)
         let dividerFrame = slotDivider.convert(slotDivider.bounds, to: root)
         let stripFrame = groupStrip.convert(groupStrip.bounds, to: root)
-        XCTAssertEqual(dividerFrame.minX - clusterFrame.maxX, 4, accuracy: 0.5)
-        XCTAssertEqual(stripFrame.minX - dividerFrame.maxX, 6, accuracy: 0.5)
+        XCTAssertEqual(dividerFrame.minX - clusterFrame.maxX, 7, accuracy: 0.5)
+        XCTAssertEqual(stripFrame.minX - dividerFrame.maxX, 9, accuracy: 0.5)
+        let leftDivider = try XCTUnwrap(views(root).first { $0.accessibilityIdentifier() == "editor-pan-select-divider" })
+        let leftDividerFrame = leftDivider.convert(leftDivider.bounds, to: root)
+        XCTAssertEqual(clusterFrame.minX - leftDividerFrame.maxX, 12, accuracy: 0.5)
+        let selectBtn = try XCTUnwrap(button("Select", in: root))
+        let selectFrame = selectBtn.convert(selectBtn.bounds, to: root)
+        XCTAssertEqual(leftDividerFrame.minX - selectFrame.maxX, 10, accuracy: 0.5)
 
         // Switching across every group NEVER shifts the 5 centered group chips
         let baselineMidX = clusterFrame.midX
@@ -176,7 +182,7 @@ final class WaveBEditorComposerTests: XCTestCase {
         XCTAssertFalse(imageTipsBefore.contains { $0.contains("GIF") })
 
         editor.canvas.addImage(try makeImage(width: 60, height: 40))
-        editor.clickGroupChip(4)
+        // Image chip is already open; adding an image refreshes the Image strip with Export GIF.
         let imageTipsAfter = groupStrip.arrangedSubviews.compactMap { ($0 as? ChromeButton)?.toolTip }
         XCTAssertEqual(imageTipsAfter, ["Add screenshot or image… (I)", "Add capture…", "Add background (B)", "Extract text", "Export before/after GIF…"])
     }

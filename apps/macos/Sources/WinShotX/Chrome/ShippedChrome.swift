@@ -3,6 +3,8 @@ import AppKit
 enum ShippedChrome {
     static let canvas = color(0xFF1C1C1E)
     static let chrome = color(0xFF262628)
+    static let popover = color(0xFF323236)
+    static let popoverBorder = color(0xFF38383B)
     static let raised = color(0xFF2E2E30)
     static let field = color(0xFF38383B)
     static let ink = color(0xFFF2F2F4)
@@ -319,7 +321,7 @@ class ChromeButton: NSButton {
         if pressed && isEnabled {
             layer.setAffineTransform(.identity)
             layer.shadowColor = NSColor.black.cgColor
-            layer.shadowOpacity = 0.2
+            layer.shadowOpacity = 0.15
             layer.shadowRadius = 2 // blur 4
             layer.shadowOffset = CGSize(width: 0, height: -1) // depth 1
         } else if hover && isEnabled {
@@ -383,7 +385,7 @@ class ChromeButton: NSButton {
         let baseFill = state == .on ? onFace ?? face : face
         baseFill.setFill()
         shape.fill()
-        if !accentGlyphOnSelect, chipAmount > 0, selectedFace.alphaComponent > 0 {
+        if chipAmount > 0, selectedFace.alphaComponent > 0 {
             selectedFace.withAlphaComponent(selectedFace.alphaComponent * chipAmount).setFill()
             shape.fill()
         }
@@ -884,11 +886,26 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     static func parse(_ text: String) -> NSColor? {
         var value = text.trimmingCharacters(in: .whitespaces)
         if !value.hasPrefix("#") { value = "#" + value }
-        if value.count == 7, let number = UInt32(value.dropFirst(), radix: 16) {
+        let digits = String(value.dropFirst())
+        if digits.count == 3, digits.allSatisfy(\.isHexDigit) {
+            let expanded = digits.map { "\($0)\($0)" }.joined()
+            if let number = UInt32(expanded, radix: 16) {
+                return NSColor(srgbRed: CGFloat((number >> 16) & 0xFF) / 255, green: CGFloat((number >> 8) & 0xFF) / 255,
+                               blue: CGFloat(number & 0xFF) / 255, alpha: 1)
+            }
+        }
+        if digits.count == 4, digits.allSatisfy(\.isHexDigit) {
+            let expanded = digits.map { "\($0)\($0)" }.joined()
+            if let number = UInt32(expanded, radix: 16) {
+                return NSColor(srgbRed: CGFloat((number >> 16) & 0xFF) / 255, green: CGFloat((number >> 8) & 0xFF) / 255,
+                               blue: CGFloat(number & 0xFF) / 255, alpha: CGFloat((number >> 24) & 0xFF) / 255)
+            }
+        }
+        if digits.count == 6, let number = UInt32(digits, radix: 16) {
             return NSColor(srgbRed: CGFloat((number >> 16) & 0xFF) / 255, green: CGFloat((number >> 8) & 0xFF) / 255,
                            blue: CGFloat(number & 0xFF) / 255, alpha: 1)
         }
-        if value.count == 9, let number = UInt32(value.dropFirst(), radix: 16) {
+        if digits.count == 8, let number = UInt32(digits, radix: 16) {
             return NSColor(srgbRed: CGFloat((number >> 16) & 0xFF) / 255, green: CGFloat((number >> 8) & 0xFF) / 255,
                            blue: CGFloat(number & 0xFF) / 255, alpha: CGFloat((number >> 24) & 0xFF) / 255)
         }
@@ -1116,7 +1133,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         stack.addArrangedSubview(footer)
 
         let controller = NSViewController()
-        controller.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
         contentViewController = controller
 
         loadColor(activeWell == .fill ? self.fillColor : self.strokeColor)

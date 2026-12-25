@@ -615,7 +615,7 @@ final class WaveCParityTests: XCTestCase {
         // Exact tooltips
         XCTAssertEqual(bar.actionableButtons[0].toolTip, "Pause recording")
         XCTAssertEqual(bar.actionableButtons[1].toolTip, "Restart the take")
-        XCTAssertEqual(bar.actionableButtons[2].toolTip, "Stop recording (⇧ ⌘ 5)")
+        XCTAssertEqual(bar.actionableButtons[2].toolTip, "Stop and save (Esc or ⇧ ⌘ 5)")
         XCTAssertEqual(bar.actionableButtons[3].toolTip, "Discard the take (Shift+Esc)")
 
         // Distinct discard hover color
@@ -635,10 +635,11 @@ final class WaveCParityTests: XCTestCase {
         XCTAssertTrue(bar.handleKey(try keyEvent(36, characters: "\r")))
         XCTAssertEqual(restarts, 1)
 
-        // Saving state shows "Saving the recording"
+        // Saving state paints "Saving…" visibly and sets accessibility label "Saving the recording"
         RecordingPanel.showSaving(on: panel)
         XCTAssertTrue(bar.isSaving)
-        XCTAssertEqual(bar.savingStateText, "Saving the recording")
+        XCTAssertEqual(bar.savingStateText, "Saving…")
+        XCTAssertEqual(bar.accessibilityLabel(), "Saving the recording")
     }
 
     func testVideoTrimmerAndGifEditorKeyboardStepModifiers() throws {
@@ -677,13 +678,10 @@ final class WaveCParityTests: XCTestCase {
         XCTAssertEqual(gif.playheadSeconds, 10.0 / 30.0, accuracy: 0.002)
     }
 
-    // MARK: - 5. Scrolling .slowDown wire-up
+    // MARK: - 5. Scrolling clean large displacement does NOT falsely trigger .slowDown
 
-    func testScrollingTriggersSlowDownHintNearOverlapMargin() async throws {
-        XCTAssertFalse(ScrollingCapture.isApproachingOverlapLoss(displacement: 80, pixelExtent: 200))
-        XCTAssertTrue(ScrollingCapture.isApproachingOverlapLoss(displacement: 145, pixelExtent: 200))
-
-        // Live tracking loop triggers .slowDown on a large (72% of viewport) displacement
+    func testScrollingCleanLargeDisplacementDoesNotTriggerSlowDown() async throws {
+        // Clean match with a large displacement (72% of viewport) must NOT trigger .slowDown
         let frame0 = try stripedScrollFrame(offset: 0, width: 120, height: 200)
         let frame1 = try stripedScrollFrame(offset: 144, width: 120, height: 200)
         var calls = 0
@@ -703,9 +701,9 @@ final class WaveCParityTests: XCTestCase {
         let task = Task { try await session.run() }
         for _ in 0..<40 where session.panel == nil { try await Task.sleep(for: .milliseconds(10)) }
         session.start()
-        for _ in 0..<60 where session.hint != .slowDown { try await Task.sleep(for: .milliseconds(25)) }
-        XCTAssertEqual(session.hint, .slowDown)
-        XCTAssertEqual(session.status.stringValue, "Uncertain join · Scroll back a little")
+        for _ in 0..<60 where !session.status.stringValue.contains("1 matched") { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(session.hint, .none)
+        XCTAssertTrue(session.status.stringValue.contains("1 matched"))
         session.cancel()
         _ = try? await task.value
     }

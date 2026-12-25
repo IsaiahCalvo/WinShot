@@ -41,6 +41,8 @@ enum EditorTool: String, CaseIterable {
 final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private static let toolbarHeight: CGFloat = 44
     private static let row2Height: CGFloat = 34
+    private static let viewportTopGap: CGFloat = 6
+    private static let row2ReservedHeight: CGFloat = row2Height + viewportTopGap
     private static let footerHeight: CGFloat = 42
     private static let railWidth: CGFloat = 48
 
@@ -94,6 +96,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private var sizePopover: SizeCardPopover?
     private var alignPopover: AlignGridPopover?
     private var quickBarLinePopover: QuickBarLineCardPopover?
+    private(set) var canvasFillPopover: CanvasFillPopover?
     private var formatOverflowPopover: NSPopover?
     private(set) var shortcutWindow: NSWindow?
     private var composerWindow: NSWindow?
@@ -141,8 +144,9 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         window.animationBehavior = .none
         if let root = window.contentView {
             let scroller = window.scroller
+            // Reserve Row 2's 34 px height + 6 px top margin above the canvas viewport (EditorWindow.xaml:389-393).
             scroller.frame = CGRect(x: 0, y: footerHeight, width: root.bounds.width - railWidth,
-                                    height: root.bounds.height - footerHeight - toolbarHeight)
+                                    height: root.bounds.height - footerHeight - toolbarHeight - row2ReservedHeight)
             scroller.autoresizingMask = [.width, .height]
             scroller.contentView = CenteredEditorClip(frame: scroller.bounds)
             scroller.backgroundColor = ShippedChrome.canvas
@@ -285,10 +289,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             }
             imageGroupOpen = false
         case 4:
-            if canvas.currentTool != .select {
+            if canvas.currentTool == .crop {
+                return
+            }
+            if canvas.currentTool != .select && canvas.currentTool != .pan {
                 canvas.currentTool = .select
             }
-            imageGroupOpen = true
+            imageGroupOpen.toggle()
         default: break
         }
         updateTools()
@@ -309,7 +316,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     /// Which group's tools Row 1 shows right of the 5 centered chips (nil for none, 0..4 for groups, 5 for Select modes).
-    private func activeToolBarGroup() -> Int? {
+    func activeToolBarGroup() -> Int? {
+        if canvas.currentTool == .crop { return 4 }
         if let armed = Self.groupIndex(for: canvas.currentTool) {
             imageGroupOpen = false
             return armed
@@ -373,6 +381,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
         // Left utility controls: Undo, Redo, divider, Crop, Rotate CW
         let crop = glyph("Crop", "Crop", tooltip: "Crop") { [weak self] in self?.toggleCropTool() }
+        crop.accentGlyphOnSelect = true
+        crop.selectedFace = ShippedChrome.line // #1FFFFFFF wash (PaintCropChrome)
+        crop.selectedEdge = .clear
+        crop.selectedInk = ShippedChrome.accent // #0A84FF accent glyph
         crop.setAccessibilityLabel("Crop and resize")
         toolButtons[.crop] = crop
         let rotateCw = glyph("Rotate 90° clockwise", "Rotate", tooltip: "Rotate 90° clockwise") { [weak self] in
@@ -449,22 +461,22 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         top.addSubview(groupStrip)
 
         // Exact Windows margins:
-        // Select edge -> leftDivider = 7 + 3 = 10px; leftDivider -> first chip = 4 + 5 + 3 = 12px (with chip 3px visual margin -> 9px leading to chip frame)
-        // Last chip -> ToolSlotDivider = 4px (plus 3px chip margin = 7px); ToolSlotDivider -> groupStrip = 6px
+        // Select -> leftDivider = 10px; leftDivider -> first chip = 12px;
+        // last chip -> ToolSlotDivider = 7px; ToolSlotDivider -> first tool = 9px.
         NSLayoutConstraint.activate([
             centerChips.centerXAnchor.constraint(equalTo: top.centerXAnchor),
             centerChips.centerYAnchor.constraint(equalTo: top.centerYAnchor),
 
-            leftDivider.trailingAnchor.constraint(equalTo: centerChips.leadingAnchor, constant: -9),
+            leftDivider.trailingAnchor.constraint(equalTo: centerChips.leadingAnchor, constant: -12),
             leftDivider.centerYAnchor.constraint(equalTo: top.centerYAnchor),
 
-            panSelectStack.trailingAnchor.constraint(equalTo: leftDivider.leadingAnchor, constant: -7),
+            panSelectStack.trailingAnchor.constraint(equalTo: leftDivider.leadingAnchor, constant: -10),
             panSelectStack.centerYAnchor.constraint(equalTo: top.centerYAnchor),
 
-            slotDivider.leadingAnchor.constraint(equalTo: centerChips.trailingAnchor, constant: 4),
+            slotDivider.leadingAnchor.constraint(equalTo: centerChips.trailingAnchor, constant: 7),
             slotDivider.centerYAnchor.constraint(equalTo: top.centerYAnchor),
 
-            groupStrip.leadingAnchor.constraint(equalTo: slotDivider.trailingAnchor, constant: 6),
+            groupStrip.leadingAnchor.constraint(equalTo: slotDivider.trailingAnchor, constant: 9),
             groupStrip.centerYAnchor.constraint(equalTo: top.centerYAnchor)
         ])
 
@@ -553,12 +565,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         sizeReadout.toolTip = "Canvas size in pixels"
         canvasSizeLabel = sizeReadout
 
-        let fillChip = ChromeButton("Canvas fill", width: 76, height: 26) { [weak self] in
-            self?.toggleCanvasPaddingFill()
+        let fillChip = ChromeButton("Canvas: Auto", width: 112, height: 26) { [weak self] in
+            self?.showCanvasFillPopover()
         }
         fillChip.face = ShippedChrome.raised
         fillChip.edge = ShippedChrome.line
         fillChip.font = ShippedChrome.font(11)
+        fillChip.radius = 6
         fillChip.toolTip = "Expanded canvas fill"
         fillChip.setAccessibilityIdentifier("editor-canvas-fill-chip")
         fillChip.isHidden = true
@@ -571,6 +584,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         let rightStack = NSStackView(views: [sizeReadout, fillChip, pinBtn, copyBtn, centerBtn])
         rightStack.spacing = 6
+        rightStack.setCustomSpacing(12, after: sizeReadout)
         rightStack.alignment = .centerY
         rightStack.translatesAutoresizingMaskIntoConstraints = false
         footer.addSubview(rightStack)
@@ -731,18 +745,79 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         menu.popUp(positioning: nil, at: CGPoint(x: -140, y: fitBtn.bounds.maxY), in: fitBtn)
     }
 
-    private func updateCanvasSizeReadout() {
-        let size = Renderer.canvasBounds(canvas.project).size
-        canvasSizeLabel?.stringValue = "\(Int(size.width.rounded())) × \(Int(size.height.rounded())) px"
-        let hasFill = canvas.project.documentFields["macPaddedCanvas"] as? Bool == true || canvas.project.backdrop != nil
-        canvasFillChip?.isHidden = !hasFill
+    var canvasFillMode: CanvasFillMode { Renderer.canvasFillMode(for: canvas.project) }
+
+    var canvasFillChipTitle: String {
+        let mode = canvasFillMode
+        if mode == .custom {
+            return "Canvas: \(Renderer.customCanvasFillHex(for: canvas.project).uppercased())"
+        }
+        return "Canvas: \(mode.rawValue)"
     }
 
-    private func toggleCanvasPaddingFill() {
-        let padded = canvas.project.documentFields["macPaddedCanvas"] as? Bool == true
-        canvas.project.documentFields["macPaddedCanvas"] = !padded
+    func setCanvasFillMode(_ mode: CanvasFillMode, customHex: String? = nil) {
+        canvas.project.documentFields["macCanvasFillMode"] = mode.rawValue
+        if let customHex {
+            canvas.project.documentFields["macCanvasFillCustom"] = customHex
+        }
         canvas.refresh()
         updateCanvasSizeReadout()
+    }
+
+    func showCanvasFillPopover() {
+        if let existing = canvasFillPopover, existing.isShown {
+            existing.performClose(nil)
+            return
+        }
+        guard let anchor = canvasFillChip else { return }
+        let autoColor = Renderer.canvasFillColor(for: canvas.project, mode: .auto)
+        let customHex = Renderer.customCanvasFillHex(for: canvas.project)
+        let popover = CanvasFillPopover(currentMode: canvasFillMode, autoColor: autoColor, customHex: customHex) { [weak self] mode, hex in
+            self?.setCanvasFillMode(mode, customHex: hex)
+        }
+        canvasFillPopover = popover
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
+
+    private func updateCanvasSizeReadout() {
+        let bounds = Renderer.canvasBounds(canvas.project)
+        let size = bounds.size
+        canvasSizeLabel?.stringValue = "\(Int(size.width.rounded())) × \(Int(size.height.rounded())) px"
+        let expanded = canvas.project.backdrop == nil && (bounds != canvas.project.sourceBounds
+            || canvas.project.documentFields["macPaddedCanvas"] as? Bool == true)
+        canvasFillChip?.isHidden = !expanded
+        if !expanded {
+            canvasFillPopover?.performClose(nil)
+            return
+        }
+        guard let chip = canvasFillChip else { return }
+        let title = canvasFillChipTitle
+        let swatchColor = Renderer.canvasFillColor(for: canvas.project)
+        let font = ShippedChrome.font(11)
+        let textW = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        chip.title = title
+        chip.setAccessibilityLabel(title)
+        chip.setFixedSize(CGSize(width: max(96, 8 + 12 + 6 + textW + 10), height: 26))
+        chip.customGlyphDraw = { rect, col in
+            let dot = CGRect(x: rect.minX + 8, y: rect.midY - 6, width: 12, height: 12)
+            let oval = NSBezierPath(ovalIn: dot)
+            NSGraphicsContext.saveGraphicsState()
+            oval.addClip()
+            if swatchColor.alphaComponent == 0 {
+                ChromeSwatch.drawCheckerboard(in: dot, square: 3)
+            } else {
+                swatchColor.setFill()
+                dot.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            ShippedChrome.color(0x55FFFFFF).setStroke()
+            oval.lineWidth = 1
+            oval.stroke()
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: col]
+            let sz = (title as NSString).size(withAttributes: attrs)
+            (title as NSString).draw(at: CGPoint(x: dot.maxX + 6, y: rect.midY - sz.height / 2), withAttributes: attrs)
+        }
+        chip.needsDisplay = true
     }
 
     /// Retained as a no-op API for WinShotApp preferences compatibility (non-Windows favorites dock removed).
@@ -770,7 +845,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
         button.focusRingType = .default
         button.hoverShadow = true
-        button.hoverRing = true
+        button.hoverRing = false
+        button.pressFace = ShippedChrome.color(0x2E000000)
         button.toolTip = tooltip
         button.setAccessibilityLabel(title)
         if tool == .eraser {
@@ -852,7 +928,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 }
                 btn.focusRingType = .default
                 btn.hoverShadow = true
-                btn.hoverRing = true
+                btn.hoverRing = false
+                btn.pressFace = ShippedChrome.color(0x2E000000)
                 btn.toolTip = tooltip
                 btn.setAccessibilityLabel(title)
                 groupStrip.addArrangedSubview(btn)
@@ -1044,10 +1121,10 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private func installSelectionBar(in root: NSView) {
         let plate = NSView()
         plate.wantsLayer = true
-        plate.layer?.backgroundColor = ShippedChrome.chrome.cgColor
+        plate.layer?.backgroundColor = ShippedChrome.popover.cgColor
         plate.layer?.cornerRadius = 8
         plate.layer?.cornerCurve = .continuous
-        plate.layer?.borderColor = ShippedChrome.line.cgColor
+        plate.layer?.borderColor = ShippedChrome.popoverBorder.cgColor
         plate.layer?.borderWidth = 1
         plate.layer?.masksToBounds = false
         plate.layer?.shadowColor = NSColor.black.cgColor
@@ -1092,7 +1169,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
         let colorGroup = NSStackView(views: colorViews)
         colorGroup.spacing = 4
-        colorGroup.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        colorGroup.edgeInsets = NSEdgeInsets(top: 0, left: 5, bottom: 0, right: 5)
         qbColorGroup = colorGroup
 
         let divA = qbDivider()
@@ -1134,9 +1211,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         moreBtn.toolTip = "More"
         qbMoreBtn = moreBtn
 
-        // Exact ordered contents — NO Lock button!
+        // Exact ordered contents — NO Lock button! (3 px margins on each side of dividers)
         let stack = NSStackView(views: [colorGroup, divA, lineBtn, divB, dupBtn, delBtn, divC, moreBtn])
         stack.spacing = 2
+        for (before, divider) in [(colorGroup as NSView, divA), (lineBtn as NSView, divB), (delBtn as NSView, divC)] {
+            stack.setCustomSpacing(3, after: before)
+            stack.setCustomSpacing(3, after: divider)
+        }
         stack.alignment = .centerY
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1528,8 +1609,33 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         positionSelectionBar()
         guard !collapsed else { return }
 
-        // --- CROP ROW (Ratio, divider, Rotate CCW, Flip H, Flip V, Image size, Snap, Apply crop, Don't crop) ---
+        // --- CROP ROW (Windows left-to-right order: Apply crop, Don't crop [when crop rect exists], Ratio, Rotate CCW, Flip H, Flip V, Image size, Snap) ---
         if kind == "crop" {
+            let apply = ChromeButton("Apply crop", width: 88, height: 24) { [weak self] in
+                guard let self else { return }
+                canvas.applyPendingCrop()
+                window?.makeFirstResponder(canvas)
+            }
+            apply.makePrimary()
+            apply.font = ShippedChrome.font(12, weight: .semibold)
+            apply.isEnabled = canvas.pendingCrop != nil
+            properties.addArrangedSubview(apply)
+
+            let cancel = ChromeButton("Don't crop", width: 84, height: 24) { [weak self] in
+                guard let self else { return }
+                canvas.cancelCrop()
+                armTool(.select)
+            }
+            cancel.face = ShippedChrome.raised
+            cancel.edge = ShippedChrome.line
+            cancel.radius = 12
+            cancel.font = ShippedChrome.font(12, weight: .semibold)
+            cancel.isEnabled = canvas.pendingCrop != nil
+            cancel.isHidden = canvas.pendingCrop == nil
+            properties.addArrangedSubview(cancel)
+
+            properties.addArrangedSubview(rowDivider())
+
             let ratioChoices: [(String, Double?)] = [
                 ("Free", nil), ("1:1", 1.0), ("4:3", 4.0 / 3.0), ("16:9", 16.0 / 9.0), ("9:16", 9.0 / 16.0)
             ]
@@ -1548,8 +1654,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 window?.makeFirstResponder(canvas)
                 refreshProperties()
             }
-
-            properties.addArrangedSubview(rowDivider())
 
             let rotCcw = ChromeButton("Rotate counter-clockwise", glyph: "Rotate", width: 26, height: 24, glyphOnly: true) { [weak self] in
                 self?.transform(.rotation(-.pi / 2))
@@ -1589,27 +1693,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             snapCheck.target = self
             snapCheck.action = #selector(toggleSnap)
 
-            let apply = ChromeButton("Apply crop", width: 88, height: 24) { [weak self] in
-                guard let self else { return }
-                canvas.applyPendingCrop()
-                window?.makeFirstResponder(canvas)
-            }
-            apply.makePrimary()
-            apply.font = ShippedChrome.font(12, weight: .semibold)
-            apply.isEnabled = canvas.pendingCrop != nil
-
-            let cancel = ChromeButton("Don't crop", width: 84, height: 24) { [weak self] in
-                guard let self else { return }
-                canvas.cancelCrop()
-                armTool(.select)
-            }
-            cancel.face = ShippedChrome.raised
-            cancel.edge = ShippedChrome.line
-            cancel.radius = 12
-            cancel.font = ShippedChrome.font(12, weight: .semibold)
-            cancel.isEnabled = canvas.pendingCrop != nil
-
-            for v in [rotCcw, flipH, flipV, imageSize, snapCheck, rowDivider(), apply, cancel] {
+            for v in [rotCcw, flipH, flipV, imageSize, snapCheck] {
                 properties.addArrangedSubview(v)
             }
             return
@@ -2009,7 +2093,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         ])
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         let vc = NSViewController()
-        vc.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        vc.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
         vc.preferredContentSize = stack.fittingSize
         let pop = NSPopover()
         pop.contentViewController = vc
@@ -2555,8 +2639,8 @@ final class EditorDragButton: ChromeButton, NSDraggingSource {
     init(image: @escaping () -> CGImage?) {
         render = image
         super.init("Drag & Drop", glyph: "Grip", width: 116, height: 30, run: {})
-        face = ShippedChrome.raised
-        edge = ShippedChrome.line
+        face = .clear
+        edge = .clear
         font = ShippedChrome.font(13, weight: .medium)
         toolTip = "Drag this image into another app"
     }

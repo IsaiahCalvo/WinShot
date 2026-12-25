@@ -24,16 +24,18 @@ enum EditorSamples {
         let midY = rect.midY
         color.setStroke()
         if style == "cloud" {
+            let flipped = NSGraphicsContext.current?.isFlipped ?? false
             let path = NSBezierPath()
             path.lineWidth = 1.5
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
             let r = 3.25 * sx
-            let baseY = rect.minY + 8.625 * sy
+            // Keep cloud bumps arching upward in both flipped (menu images) and non-flipped (buttons) contexts.
+            let baseY = flipped ? rect.minY + 8.625 * sy : rect.maxY - 8.625 * sy
             var x = rect.minX + 1 * sx
             for _ in 0..<4 {
                 let cx = x + r
-                path.appendArc(withCenter: CGPoint(x: cx, y: baseY), radius: r, startAngle: 180, endAngle: 0, clockwise: false)
+                path.appendArc(withCenter: CGPoint(x: cx, y: baseY), radius: r, startAngle: 180, endAngle: 0, clockwise: !flipped)
                 x += r * 2
             }
             path.stroke()
@@ -250,7 +252,7 @@ final class SizeCardPopover: NSPopover, NSTextFieldDelegate {
         stack.addArrangedSubview(grid)
 
         let controller = NSViewController()
-        controller.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
         controller.view.layoutSubtreeIfNeeded()
         controller.preferredContentSize = CGSize(width: 232, height: controller.view.fittingSize.height)
         contentViewController = controller
@@ -343,7 +345,7 @@ final class QuickBarLineCardPopover: NSPopover {
         }
 
         let controller = NSViewController()
-        controller.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
         controller.view.layoutSubtreeIfNeeded()
         controller.preferredContentSize = CGSize(width: 196, height: controller.view.fittingSize.height)
         contentViewController = controller
@@ -388,11 +390,141 @@ final class AlignGridPopover: NSPopover {
             stack.addArrangedSubview(row)
         }
         let controller = NSViewController()
-        controller.view = windowMaterial(content: stack, fill: ShippedChrome.chrome)
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
         controller.view.layoutSubtreeIfNeeded()
         controller.preferredContentSize = controller.view.fittingSize
         contentViewController = controller
     }
 
     required init?(coder: NSCoder) { nil }
+}
+
+/// Compact Canvas Fill mode popover matching Windows `EditorWindow.CanvasBounds.OnCanvasFillClick`.
+@MainActor
+final class CanvasFillPopover: NSPopover {
+    private let hexField = NSTextField(string: "")
+    private let onSelect: (CanvasFillMode, String?) -> Void
+
+    init(currentMode: CanvasFillMode, autoColor: NSColor, customHex: String,
+         onSelect: @escaping (CanvasFillMode, String?) -> Void) {
+        self.onSelect = onSelect
+        super.init()
+        behavior = .transient
+        appearance = NSAppearance(named: .darkAqua)
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        stack.setAccessibilityIdentifier("editor-canvas-fill-popover")
+
+        let customColor = ChromeColorPicker.parse(customHex) ?? Renderer.color("#6086BC")
+        let entries: [(CanvasFillMode, String, NSColor)] = [
+            (.auto, "Auto", autoColor),
+            (.transparent, "Transparent", NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)),
+            (.white, "White", .white),
+            (.black, "Black", .black),
+            (.custom, "Custom", customColor)
+        ]
+
+        for (mode, title, swatchColor) in entries {
+            let active = mode == currentMode
+            if mode == .custom {
+                let row = NSStackView()
+                row.alignment = .centerY
+                row.spacing = 6
+                let btn = ChromeButton(title, width: 92, height: 26) { [weak self] in
+                    self?.commitCustomHex()
+                }
+                btn.radius = 5
+                btn.selected = active
+                btn.selectedFace = ShippedChrome.field
+                btn.selectedEdge = .clear
+                btn.customGlyphDraw = { rect, _ in
+                    let dot = CGRect(x: rect.minX + 8, y: rect.midY - 7, width: 14, height: 14)
+                    let oval = NSBezierPath(ovalIn: dot)
+                    swatchColor.setFill()
+                    oval.fill()
+                    ShippedChrome.color(0x55FFFFFF).setStroke()
+                    oval.lineWidth = 1
+                    oval.stroke()
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: ShippedChrome.font(12, weight: active ? .semibold : .regular),
+                        .foregroundColor: active ? ShippedChrome.ink : ShippedChrome.muted
+                    ]
+                    let sz = (title as NSString).size(withAttributes: attrs)
+                    (title as NSString).draw(at: CGPoint(x: rect.minX + 30, y: rect.midY - sz.height / 2), withAttributes: attrs)
+                }
+                hexField.stringValue = customHex
+                hexField.placeholderString = "#RRGGBB"
+                hexField.font = ShippedChrome.font(11, weight: .regular)
+                hexField.textColor = ShippedChrome.ink
+                hexField.drawsBackground = true
+                hexField.backgroundColor = ShippedChrome.field
+                hexField.isBordered = false
+                hexField.wantsLayer = true
+                hexField.layer?.cornerRadius = 5
+                hexField.setAccessibilityLabel("Custom canvas hex color")
+                hexField.widthAnchor.constraint(equalToConstant: 78).isActive = true
+                hexField.heightAnchor.constraint(equalToConstant: 24).isActive = true
+                hexField.target = self
+                hexField.action = #selector(commitCustomHex)
+                row.addArrangedSubview(btn)
+                row.addArrangedSubview(hexField)
+                stack.addArrangedSubview(row)
+            } else {
+                let btn = ChromeButton(title, width: 176, height: 26) { [weak self] in
+                    onSelect(mode, nil)
+                    self?.performClose(nil)
+                }
+                btn.radius = 5
+                btn.selected = active
+                btn.selectedFace = ShippedChrome.field
+                btn.selectedEdge = .clear
+                btn.customGlyphDraw = { rect, _ in
+                    let dot = CGRect(x: rect.minX + 8, y: rect.midY - 7, width: 14, height: 14)
+                    let oval = NSBezierPath(ovalIn: dot)
+                    NSGraphicsContext.saveGraphicsState()
+                    oval.addClip()
+                    if swatchColor.alphaComponent == 0 {
+                        ChromeSwatch.drawCheckerboard(in: dot, square: 4)
+                    } else {
+                        swatchColor.setFill()
+                        dot.fill()
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
+                    ShippedChrome.color(0x55FFFFFF).setStroke()
+                    oval.lineWidth = 1
+                    oval.stroke()
+                    let attrs: [NSAttributedString.Key: Any] = [
+                        .font: ShippedChrome.font(12, weight: active ? .semibold : .regular),
+                        .foregroundColor: active ? ShippedChrome.ink : ShippedChrome.muted
+                    ]
+                    let sz = (title as NSString).size(withAttributes: attrs)
+                    (title as NSString).draw(at: CGPoint(x: rect.minX + 30, y: rect.midY - sz.height / 2), withAttributes: attrs)
+                }
+                stack.addArrangedSubview(btn)
+            }
+        }
+
+        let controller = NSViewController()
+        controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
+        controller.view.layoutSubtreeIfNeeded()
+        controller.preferredContentSize = controller.view.fittingSize
+        contentViewController = controller
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func commitCustomHex() {
+        let trimmed = hexField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = ChromeColorPicker.parse(trimmed) else {
+            NSSound.beep()
+            return
+        }
+        let formatted = "#" + Renderer.hex(parsed).suffix(6)
+        onSelect(.custom, formatted)
+        performClose(nil)
+    }
 }

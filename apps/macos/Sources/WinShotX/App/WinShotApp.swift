@@ -571,7 +571,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                     }
                     return try await source.image()
                 }
-            } else if preferences.freezeScreen == false, [.region, .regionTimer, .allInOne].contains(command) {
+            } else if preferences.freezeScreen == false {
                 refresh = { id in
                     let live = try await ScreenCapture.shareable()
                     guard let display = live.displays.first(where: { $0.displayID == id }) else {
@@ -1351,7 +1351,17 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     func recognizeRegion(_ displays: [FrozenDisplay]) async throws {
-        let selection = await FrozenOverlay().pick(displays, preferences: settings.selector ?? .standard, command: .ocr)
+        let preferences = settings.selector ?? .standard
+        let hideIcons = settings.hideDesktopIcons == true
+        let refresh: ((CGDirectDisplayID) async throws -> CGImage)? = preferences.freezeScreen == false ? { id in
+            let live = try await ScreenCapture.shareable()
+            guard let display = live.displays.first(where: { $0.displayID == id }) else {
+                throw WinShotError.message("The selected display is no longer available.")
+            }
+            let filter = ScreenCapture.filter(display, content: live, hideIcons: hideIcons)
+            return try await ScreenCapture.snapshot(filter, showsCursor: false)
+        } : nil
+        let selection = await FrozenOverlay().pick(displays, preferences: preferences, command: .ocr, refresh: refresh)
         finishHintSession(selection)
         try Task.checkCancellation()
         guard case .region(let region, let image, _) = selection else { return }

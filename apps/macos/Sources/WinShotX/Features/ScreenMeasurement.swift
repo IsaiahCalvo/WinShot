@@ -39,6 +39,7 @@ final class MeasurementOverlay {
         panel.acceptsMouseMovedEvents = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.alphaValue = WinShotMotion.enabled ? 0 : 1
         return panel
     }
 
@@ -55,6 +56,7 @@ final class MeasurementOverlay {
                 let view = MeasurementView(frame: CGRect(origin: .zero, size: display.screen.frame.size),
                                            display: display, overlay: self)
                 panel.contentView = view
+                panel.alphaValue = WinShotMotion.enabled ? 0 : 1
                 panel.orderFrontRegardless()
                 return panel
             }
@@ -206,7 +208,12 @@ final class MeasurementView: NSView, FrameReleasing {
         guard let pixels else { return }
         let p = pixel(point)
         let run = pixels.edges(x: Int(p.x), y: Int(p.y), tolerance: overlay.session.tolerance)
-        if run != measured { contrast = nil }
+        if run != measured {
+            contrast = nil
+            hoverMotion.cancel()
+            pillHot = false
+            pillHover = 0
+        }
         measured = run
         measuredAt = point
         if contrast == nil { contrast = pixels.dominantPair(in: run) }

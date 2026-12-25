@@ -261,8 +261,8 @@ final class RecordingLiveOverlay {
     init(area: CGRect) {
         self.area = area
         panel = RecordingPanel.floating(size: area.size, canActivate: false)
-        panel.setFrame(area, display: false)
         panel.level = .statusBar
+        panel.setFrame(area, display: false)
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         root.frame = CGRect(origin: .zero, size: area.size)

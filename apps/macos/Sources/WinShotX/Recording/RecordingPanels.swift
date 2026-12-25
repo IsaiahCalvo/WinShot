@@ -186,7 +186,8 @@ class RecordingPanel: NSPanel {
         spinner.controlSize = .small
         spinner.startAnimation(nil)
         root.addSubview(spinner)
-        let label = ShippedChrome.label("Saving the recording", size: 13, weight: .medium)
+        let label = ShippedChrome.label("Saving…", size: 13, weight: .medium)
+        label.setAccessibilityLabel("Saving the recording")
         label.frame = CGRect(x: 42, y: 11, width: max(160, root.bounds.width - 54), height: 18)
         root.addSubview(label)
         panel.setAccessibilityLabel("Saving the recording")
@@ -229,8 +230,8 @@ final class RecordingControlBarView: NSView {
     private let discardButton: RecordingDiscardCellButton
     private let savingContainer = NSView()
     private let savingSpinner = NSProgressIndicator()
-    private let savingLabel = ShippedChrome.label("Saving the recording", size: 13, weight: .medium)
-    private let stopHotkeyText: String
+    private let savingLabel = ShippedChrome.label("Saving…", size: 13, weight: .medium)
+    private let stopTooltipText: String
     private var dividers: [NSView] = []
 
     private var paused = false
@@ -252,7 +253,11 @@ final class RecordingControlBarView: NSView {
          stop: @escaping () -> Void, discard: @escaping () -> Void) {
         self.timer = timer
         let trimmed = stopHotkey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.stopHotkeyText = trimmed.isEmpty ? "Esc" : trimmed
+        if trimmed.isEmpty || trimmed.caseInsensitiveCompare("Esc") == .orderedSame {
+            self.stopTooltipText = "Stop and save (Esc)"
+        } else {
+            self.stopTooltipText = "Stop and save (Esc or \(trimmed))"
+        }
 
         var onTogglePause: (() -> Void)?
         self.pauseButton = RecordingPauseCellButton { onTogglePause?() }
@@ -300,8 +305,8 @@ final class RecordingControlBarView: NSView {
         stopButton.keyEquivalent = "\u{1b}"
         stopButton.keyEquivalentModifierMask = []
         stopButton.frame = CGRect(x: 156, y: 4, width: 37, height: 32)
-        stopButton.toolTip = "Stop recording (\(stopHotkeyText))"
-        stopButton.setAccessibilityLabel("Stop recording (\(stopHotkeyText))")
+        stopButton.toolTip = stopTooltipText
+        stopButton.setAccessibilityLabel(stopTooltipText)
         addSubview(stopButton)
 
         discardButton.keyEquivalent = "\u{1b}"
@@ -322,6 +327,7 @@ final class RecordingControlBarView: NSView {
         savingContainer.addSubview(savingSpinner)
         savingLabel.frame = CGRect(x: 48, y: 11, width: bounds.width - 62, height: 18)
         savingLabel.alignment = .left
+        savingLabel.setAccessibilityLabel("Saving the recording")
         savingContainer.addSubview(savingLabel)
         addSubview(savingContainer)
 

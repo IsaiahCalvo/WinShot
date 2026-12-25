@@ -157,10 +157,10 @@ final class DisplayPickerCardView: NSView {
         let confirm = ChromeButton(model.confirmTitle, width: 74, height: 30) { [weak model] in model?.confirm() }
         confirm.radius = 8
         let right = Self.padding + Self.rowWidth
-        cancel.frame.origin = CGPoint(x: right - 74, y: y)
-        confirm.frame.origin = CGPoint(x: right - 74 - 8 - 74, y: y)
-        addSubview(confirm)
+        confirm.frame.origin = CGPoint(x: right - 74, y: y)
+        cancel.frame.origin = CGPoint(x: right - 74 - 8 - 74, y: y)
         addSubview(cancel)
+        addSubview(confirm)
         cancelButton = cancel
         confirmButton = confirm
         model.onChange = { [weak self] in self?.refresh() }

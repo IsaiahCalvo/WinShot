@@ -311,7 +311,7 @@ final class EditorCanvas: NSView {
         cg.setFillColor(ShippedChrome.canvas.cgColor)
         cg.fill(sheet)
         cg.restoreGState()
-        Renderer.draw(project, draft: draft)
+        Renderer.draw(project, draft: draft, showTransparentCheckerboard: true)
         cg.setStrokeColor(ShippedChrome.line.cgColor)
         cg.setLineWidth(1 / zoom)
         cg.stroke(sheet.insetBy(dx: -0.5 / zoom, dy: -0.5 / zoom))
@@ -355,7 +355,7 @@ final class EditorCanvas: NSView {
                     drawRotationPill(degrees: deg, near: rotation, above: rotation.y < selection.minY)
                 }
             } else {
-                drawLockBadge(at: CGPoint(x: selection.maxX, y: selection.minY))
+                drawLockBadge(at: lockBadgeCenter(for: selection))
             }
             if selected.count == 1, let index = selected.first {
                 let mark = project.marks[index]
@@ -472,17 +472,38 @@ final class EditorCanvas: NSView {
         }
     }
 
+    /// Top-right corner of the locked selection, rotating with the mark (Windows PlaceLockBadge).
+    func lockBadgeCenter(for selection: CGRect? = nil) -> CGPoint {
+        let fallback = selection ?? selectionBounds
+        if selected.count == 1, let idx = selected.first {
+            let mark = project.marks[idx]
+            let local = mark.localBounds
+            if !local.isNull {
+                let center = CGPoint(x: local.midX + mark.dx, y: local.midY + mark.dy)
+                let topRight = CGPoint(x: local.maxX + mark.dx, y: local.minY + mark.dy)
+                let radians = mark.number("angle") * .pi / 180
+                if abs(radians) > 0.0001 {
+                    let c = cos(radians), s = sin(radians)
+                    let vx = topRight.x - center.x, vy = topRight.y - center.y
+                    return CGPoint(x: center.x + vx * c - vy * s, y: center.y + vx * s + vy * c)
+                }
+                return topRight
+            }
+        }
+        return CGPoint(x: fallback.maxX, y: fallback.minY)
+    }
+
     private func drawLockBadge(at point: CGPoint) {
-        let r = 9 / zoom
+        let r = (Self.rotateButtonDiameterPx / 2) / zoom // 20 px white disc with #0A84FF ring & blue lock glyph
         let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
         let circle = NSBezierPath(ovalIn: rect)
-        ShippedChrome.chrome.setFill()
+        NSColor.white.setFill()
         circle.fill()
-        ShippedChrome.color(0x55FFFFFF).setStroke()
-        circle.lineWidth = 1 / zoom
+        Self.selectionBlue.setStroke()
+        circle.lineWidth = (r / 7)
         circle.stroke()
-        let iconSize = 11 / zoom
-        if let img = ShippedGlyph.image("Lock", size: 12, color: ShippedChrome.ink) {
+        let iconSize = r * 1.25
+        if let img = ShippedGlyph.image("Lock", size: 14, color: Self.selectionBlue) {
             img.draw(in: CGRect(x: point.x - iconSize / 2, y: point.y - iconSize / 2, width: iconSize, height: iconSize))
         }
     }

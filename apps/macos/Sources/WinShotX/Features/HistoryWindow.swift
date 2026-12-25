@@ -64,7 +64,14 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.delegate = self
-        window.onEscape = { [weak self] in self?.handleEscape() ?? false }
+        window.onEscape = { [weak self] in
+            guard let self else { return false }
+            if let responder = self.window?.firstResponder,
+               responder === self.search || responder === self.search.currentEditor() {
+                return self.handleSearchEscape()
+            }
+            return self.handleEscape()
+        }
         setup(window)
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
                                                name: LocalStore.historyChanged, object: nil)
@@ -78,6 +85,19 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.selectionIndexPaths = Set(items.indices.filter { selected.contains(items[$0].id) }
             .map { IndexPath(item: $0, section: 0) })
         updateStatus()
+    }
+
+    /// Escape inside the search field clears non-empty text, or focuses the grid when empty — never closes History.
+    @discardableResult
+    func handleSearchEscape() -> Bool {
+        if !search.stringValue.isEmpty {
+            search.stringValue = ""
+            limit = 60
+            reload()
+            return true
+        }
+        window?.makeFirstResponder(grid)
+        return true
     }
 
     /// 3-level Escape: close quick preview -> exit selection mode -> clear search -> close window.
@@ -129,7 +149,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         grid.delegate = self
         grid.dataSource = self
         grid.register(HistoryCard.self, forItemWithIdentifier: HistoryCard.identifier)
-        grid.activate = { [weak self] in self?.openSelection() }
+        grid.activate = { [weak self] in self?.activateSelection() }
         grid.copy = { [weak self] in self?.copySelection() }
         grid.preview = { [weak self] in self?.togglePreview() }
         grid.escape = { [weak self] in self?.handleEscape() }
@@ -241,8 +261,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         leftMargin.widthAnchor.constraint(equalTo: rightMargin.widthAnchor).isActive = true
 
         bulkButtons = [
-            ChromeButton("Select all", glyph: "SelectAll", width: 91) { [weak self] in
-                self?.selectAllCaptures()
+            ChromeButton("Select all", glyph: "SelectAll", width: 118) { [weak self] in
+                self?.toggleSelectAllCaptures()
             },
             ChromeButton("Copy", glyph: "Copy", width: 67) { [weak self] in self?.copyFiles(self?.selection ?? []) },
             ChromeButton("Copy to", glyph: "CopyTo", width: 84) { [weak self] in self?.exportSelection() },
@@ -456,7 +476,23 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
                 status.stringValue = search.stringValue.isEmpty && filter == 0 ? "No captures yet" : "No matching captures"
             } else { status.stringValue = total }
         }
+        let allSelected = !items.isEmpty && count == items.count
+        if let selectAllButton = bulkButtons.first {
+            selectAllButton.title = allSelected ? "Clear selection" : "Select all"
+            selectAllButton.setAccessibilityLabel(allSelected ? "Clear selection" : "Select all")
+        }
         for (index, button) in bulkButtons.enumerated() { button.isEnabled = index == 0 ? !items.isEmpty : count > 0 }
+    }
+
+    func toggleSelectAllCaptures() {
+        guard selectMode else { return }
+        if !items.isEmpty && selection.count == items.count {
+            grid.deselectAll(nil)
+            grid.selectionAnchor = nil
+            updateStatus()
+        } else {
+            selectAllCaptures()
+        }
     }
 
     func selectAllCaptures() {
@@ -468,12 +504,18 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
 
     func rangeSelect(to target: IndexPath) {
         guard items.indices.contains(target.item) else { return }
-        if !selectMode { toggleSelectMode() }
-        let anchor = grid.selectionAnchor?.item ?? grid.selectionIndexPaths.map(\.item).min() ?? target.item
+        let wasInSelectMode = selectMode
+        let previousAnchor = grid.selectionAnchor
+        let previousSelection = grid.selectionIndexPaths
+        if !wasInSelectMode { toggleSelectMode() }
+        let anchor = (wasInSelectMode ? previousAnchor?.item : nil)
+            ?? (wasInSelectMode ? previousSelection.map(\.item).min() : nil)
+            ?? target.item
         let lo = min(anchor, target.item)
         let hi = max(anchor, target.item)
-        grid.selectionIndexPaths = Set((lo...hi).map { IndexPath(item: $0, section: 0) })
-        if grid.selectionAnchor == nil { grid.selectionAnchor = IndexPath(item: anchor, section: 0) }
+        let range = Set((lo...hi).map { IndexPath(item: $0, section: 0) })
+        grid.selectionIndexPaths = wasInSelectMode ? previousSelection.union(range) : range
+        grid.selectionAnchor = IndexPath(item: anchor, section: 0)
         updateStatus()
     }
 
@@ -498,7 +540,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     func controlTextDidChange(_ obj: Notification) { limit = 60; reload() }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
-        return handleEscape()
+        return handleSearchEscape()
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
@@ -602,8 +644,13 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         }
     }
 
-    private func openSelection() {
-        if let first = selection.first { open(store.url(for: first)) }
+    private func activateSelection() {
+        guard let first = selection.first else { return }
+        if Self.isStill(first.ext), let restoreToQuickAccess {
+            restoreToQuickAccess(first, store.url(for: first))
+        } else {
+            open(store.url(for: first))
+        }
     }
 
     private func rotate(_ item: HistoryItem, by angle: CGFloat) {

@@ -65,7 +65,7 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
 
     private let preview: BackgroundPreview
     private let source: CGImage
-    private let apply: (Project) -> Void
+    private let apply: ((Project) -> Void)?
     private let close: () -> Void
     private let report: @MainActor (Error) -> Void
     private let saveFolder: URL?
@@ -130,7 +130,7 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
 
     init(project: Project, saveFolder: URL? = nil, preferences: UserDefaults = .standard,
          report: (@MainActor (Error) -> Void)? = nil,
-         apply: @escaping (Project) -> Void, close: @escaping () -> Void) {
+         apply: ((Project) -> Void)? = nil, close: @escaping () -> Void) {
         self.preferences = preferences
         preview = BackgroundPreview(project)
         source = project.source
@@ -182,7 +182,7 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
     required init?(coder: NSCoder) { nil }
 
     static func open(project: Project, parent: NSWindow?, saveFolder: URL? = nil,
-                     report: @escaping (Error) -> Void, apply: @escaping (Project) -> Void) -> NSWindow {
+                     report: @escaping (Error) -> Void, apply: ((Project) -> Void)? = nil) -> NSWindow {
         let panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: defaultWidth, height: defaultHeight),
                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         panel.title = "WinShot — Background"
@@ -272,19 +272,8 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
         sizeLabel.frame = CGRect(x: 14, y: commitHeight - 24, width: Self.sidebarWidth - 28, height: 16)
         commitBar.addSubview(sizeLabel)
 
-        let applyBtn = ChromeButton("Apply", width: 58, height: 28) { [weak self] in
-            guard let self else { return }
-            finishGlideImmediately()
-            rememberLastUsed()
-            apply(preview.project)
-            close()
-        }
-        applyBtn.face = ShippedChrome.raised
-        applyBtn.edge = ShippedChrome.line
-        applyBtn.font = ShippedChrome.font(12, weight: .semibold)
-        applyBtn.radius = 6
-
-        let copyBtn = ChromeButton("Copy", width: 64, height: 28) { [weak self] in
+        let standalone = apply == nil
+        let copyBtn = ChromeButton("Copy", width: standalone ? 123 : 64, height: 28) { [weak self] in
             guard let self else { return }
             do { try Images.copyPNG(Images.png(Renderer.flattened(preview.project)), to: .general) }
             catch { report(error) }
@@ -294,7 +283,7 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
         copyBtn.font = ShippedChrome.font(12, weight: .semibold)
         copyBtn.radius = 6
 
-        let saveBtn = ChromeButton("Save as…", width: 88, height: 28) { [weak self] in
+        let saveBtn = ChromeButton("Save as…", width: standalone ? 123 : 88, height: 28) { [weak self] in
             guard let self else { return }
             do { try CaptureFileActions.saveAs(Renderer.flattened(preview.project), folder: saveFolder, named: "WinShot Capture") }
             catch { report(error) }
@@ -303,7 +292,24 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
         saveBtn.font = ShippedChrome.font(12, weight: .semibold)
         saveBtn.radius = 6
 
-        let commitActions = NSStackView(views: [applyBtn, copyBtn, saveBtn])
+        var commitButtons: [NSView] = []
+        if let onApply = apply {
+            let applyBtn = ChromeButton("Apply", width: 58, height: 28) { [weak self] in
+                guard let self else { return }
+                finishGlideImmediately()
+                rememberLastUsed()
+                onApply(preview.project)
+                close()
+            }
+            applyBtn.face = ShippedChrome.raised
+            applyBtn.edge = ShippedChrome.line
+            applyBtn.font = ShippedChrome.font(12, weight: .semibold)
+            applyBtn.radius = 6
+            commitButtons.append(applyBtn)
+        }
+        commitButtons.append(contentsOf: [copyBtn, saveBtn])
+
+        let commitActions = NSStackView(views: commitButtons)
         commitActions.spacing = 6
         commitActions.frame = CGRect(x: 14, y: 10, width: Self.sidebarWidth - 28, height: 28)
         commitBar.addSubview(commitActions)
@@ -422,13 +428,13 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
         // (8) Plain color (18 solids + Transparent checkerboard tile + hex input with red invalid ring + 30×30 preview chip)
         sectionHeader("Plain color")
         swatches = Self.solids.map { hex in
-            let sw = ChromeSwatch(hex, color: Renderer.color(hex), size: 22) { [weak self] in
+            let sw = ChromeSwatch(hex, color: Renderer.color(hex), size: 24) { [weak self] in
                 self?.selectSolid(hex)
             }
             sw.toolTip = hex
             return (sw, hex)
         }
-        let transparentTile = ChromeSwatch("Transparent", color: .clear, size: 22) { [weak self] in
+        let transparentTile = ChromeSwatch("Transparent", color: .clear, size: 24) { [weak self] in
             self?.selectTransparent()
         }
         transparentTile.checkerboard = true
@@ -437,7 +443,8 @@ final class BackgroundComposer: NSViewController, NSTextFieldDelegate {
 
         for rowStart in stride(from: 0, to: swatches.count, by: 9) {
             let row = NSStackView(views: swatches[rowStart..<min(rowStart + 9, swatches.count)].map { $0.0 })
-            row.spacing = 5
+            row.spacing = 4
+            row.edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
             stack.addArrangedSubview(row)
         }
 

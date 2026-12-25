@@ -32,13 +32,17 @@ final class DesktopIconCover {
         windows.removeAll()
     }
 
+    private final class CoverPanel: NSPanel {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
     static func makeWindow(frame: CGRect, color: NSColor, wallpaper: CGImage?,
                            scaling: UInt?, clips: Bool) -> NSWindow {
-        let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: true)
+        let window = CoverPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: true, screen: nil)
+        window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.setFrame(frame, display: false)
         window.isReleasedWhenClosed = false
-        window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         window.hidesOnDeactivate = false
         window.ignoresMouseEvents = true

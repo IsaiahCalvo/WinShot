@@ -3,7 +3,107 @@ import WinShotCoreBridge
 import ImageIO
 import UniformTypeIdentifiers
 
+enum CanvasFillMode: String, CaseIterable {
+    case auto = "Auto"
+    case transparent = "Transparent"
+    case white = "White"
+    case black = "Black"
+    case custom = "Custom"
+}
+
 enum Renderer {
+    static func canvasFillMode(for project: Project) -> CanvasFillMode {
+        if let raw = project.documentFields["macCanvasFillMode"] as? String,
+           let mode = CanvasFillMode(rawValue: raw) {
+            return mode
+        }
+        return .auto
+    }
+
+    static func customCanvasFillHex(for project: Project) -> String {
+        project.documentFields["macCanvasFillCustom"] as? String ?? "#6086BC"
+    }
+
+    static func canvasFillColor(for project: Project, mode: CanvasFillMode? = nil) -> NSColor {
+        switch mode ?? canvasFillMode(for: project) {
+        case .transparent:
+            return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+        case .white:
+            return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+        case .black:
+            return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        case .custom:
+            return color(customCanvasFillHex(for: project))
+        case .auto:
+            return detectCanvasFill(project.source)
+        }
+    }
+
+    /// Samples a 4-pixel ring along the screenshot's outer edges to pick the modal backdrop color,
+    /// matching Windows `EditorWindow.CanvasBounds.SampleCanvasEdge`.
+    static func detectCanvasFill(_ source: CGImage) -> NSColor {
+        let width = source.width, height = source.height
+        guard width > 0, height > 0 else { return .white }
+        let bytesPerPixel = 4
+        let bytesPerRow = width * bytesPerPixel
+        var data = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: bytesPerRow, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return .white
+        }
+        ctx.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let ring = 4
+        let step = 1 + (width + height - 1) / 2048
+        var bins: [Int: (count: Int, r: Int, g: Int, b: Int)] = [:]
+        var allCount = 0, allR = 0, allG = 0, allB = 0
+        var transparent = 0
+        var winnerKey = 0, winnerCount = 0
+
+        func sample(_ x: Int, _ y: Int) {
+            let idx = y * bytesPerRow + x * bytesPerPixel
+            let a = Int(data[idx + 3])
+            if a < 128 { transparent += 1; return }
+            var r = Int(data[idx]), g = Int(data[idx + 1]), b = Int(data[idx + 2])
+            if a < 255 && a > 0 {
+                r = min(255, (r * 255 + a / 2) / a)
+                g = min(255, (g * 255 + a / 2) / a)
+                b = min(255, (b * 255 + a / 2) / a)
+            }
+            let key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)
+            var entry = bins[key] ?? (0, 0, 0, 0)
+            entry.count += 1; entry.r += r; entry.g += g; entry.b += b
+            bins[key] = entry
+            if entry.count > winnerCount { winnerCount = entry.count; winnerKey = key }
+            allCount += 1; allR += r; allG += g; allB += b
+        }
+
+        var y = 0
+        while y < height {
+            if y < ring || y >= height - ring {
+                var x = 0
+                while x < width { sample(x, y); x += step }
+                y += 1
+            } else {
+                for x in 0..<min(ring, width) { sample(x, y) }
+                for x in max(ring, width - ring)..<width { sample(x, y) }
+                y = min(y + step, height - ring)
+            }
+        }
+        if transparent * 10 > (allCount + transparent) * 3 || allCount == 0 {
+            return NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
+        }
+        if let win = bins[winnerKey], win.count * 5 >= allCount {
+            return NSColor(srgbRed: CGFloat((win.r + win.count / 2) / win.count) / 255,
+                           green: CGFloat((win.g + win.count / 2) / win.count) / 255,
+                           blue: CGFloat((win.b + win.count / 2) / win.count) / 255, alpha: 1)
+        }
+        return NSColor(srgbRed: CGFloat((allR + allCount / 2) / allCount) / 255,
+                       green: CGFloat((allG + allCount / 2) / allCount) / 255,
+                       blue: CGFloat((allB + allCount / 2) / allCount) / 255, alpha: 1)
+    }
+
     @inline(never) static func contentBounds(_ project: Project) -> CGRect {
         let source = project.sourceBounds
         let art = project.marks.reduce(CGRect.null) { $0.union($1.bounds) }
@@ -179,14 +279,21 @@ enum Renderer {
             cg.restoreGState()
         } else {
             let source = project.sourceBounds
-            if project.documentFields["macPaddedCanvas"] as? Bool == true {
-                let content = contentBounds(project)
+            let content = contentBounds(project)
+            if content != source || project.documentFields["macPaddedCanvas"] as? Bool == true {
+                let fill = canvasFillColor(for: project)
                 cg.saveGState()
                 cg.addRect(content)
                 cg.addRect(source)
                 cg.clip(using: .evenOdd)
-                cg.setFillColor(gray: 1, alpha: 1)
-                cg.fill(content)
+                if fill.alphaComponent == 0 {
+                    if showTransparentCheckerboard {
+                        drawTransparentCheckerboard(in: content, cg: cg, square: 8)
+                    }
+                } else {
+                    cg.setFillColor(fill.cgColor)
+                    cg.fill(content)
+                }
                 cg.restoreGState()
             }
             drawImage(project.source, in: source)

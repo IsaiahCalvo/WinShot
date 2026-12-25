@@ -25,8 +25,8 @@ final class ActionButton: NSButton {
 }
 
 @MainActor
-func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas) -> NSView {
-    let background = ShippedChrome.surface(fill)
+func windowMaterial(content: NSView, fill: NSColor = ShippedChrome.canvas, border: NSColor? = nil) -> NSView {
+    let background = ShippedChrome.surface(fill, border: border)
     background.appearance = NSAppearance(named: .darkAqua)
     content.translatesAutoresizingMaskIntoConstraints = false
     background.addSubview(content)
@@ -342,6 +342,21 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         let saveImage = { performSave(false) }
         let saveAsImage = { performSave(true) }
+        // Auto-close "Save and close" saves screenshots silently (never opening a Save panel, even
+        // when "Ask where to save" is enabled), and for recordings just closes without prompting.
+        let saveSilentlyForTimeout: () -> Void = { [weak panel, weak imageView] in
+            guard media == nil && backing.mediaURL == nil, let source = imageView?.source else { return }
+            let anchor = panel?.frame
+            if let saveFile {
+                if let saved = saveFile(source, false) {
+                    backing.savedURL = saved
+                    let info = Self.saveConfirmation(url: saved)
+                    Toast.show(info.title, message: info.message, above: anchor)
+                }
+            } else {
+                save(source)
+            }
+        }
         let closeCard = { [weak self, weak panel] in
             if let panel { self?.dismiss(panel) }
         }
@@ -561,7 +576,7 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
         let onTimeout: () -> Void
         switch preferences.timeoutAction ?? .save {
         case .close: onTimeout = {}
-        case .save: onTimeout = saveImage
+        case .save: onTimeout = saveSilentlyForTimeout
         case .copy: onTimeout = { copyAction(false) }
         }
         let export: (URL) throws -> Void = { [weak imageView] folder in
@@ -588,7 +603,8 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
                           onTimeout: onTimeout, export: export, reopen: reopen, clearTemporaryFile: backing.clearTemporaryFile,
                           inHistory: inHistory, remainingTimeout: TimeInterval(max(0, preferences.timeout)),
                           timeoutStartedAt: nil, timeout: nil), at: 0)
-        if cards.count > 5, let oldest = cards.last?.panel {
+        let capacity = Self.stackCapacity(visibleHeight: frame.height, cardHeight: rect.height)
+        while cards.count > capacity, let oldest = cards.last?.panel {
             dismiss(oldest, remember: false, reflow: false)
         }
         updateAllStackMenus()
@@ -678,6 +694,26 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
             action()
             dismiss(panel)
         }
+    }
+
+    /// Clamps stack capacity to both 5 and the number of cards that fit cleanly within `visibleHeight`.
+    static func stackCapacity(visibleHeight: CGFloat, cardHeight: CGFloat = 178, margin: CGFloat = 16, gap: CGFloat = 12) -> Int {
+        guard visibleHeight > 0, cardHeight > 0 else { return 5 }
+        let usable = visibleHeight - margin * 2
+        let fit = Int(floor((usable + gap) / (cardHeight + gap)))
+        return max(1, min(5, fit))
+    }
+
+    /// Fires a card's auto-close timeout immediately (for deterministic testing).
+    func triggerTimeout(for panel: NSPanel) {
+        guard let idx = cards.firstIndex(where: { $0.panel === panel }) else { return }
+        cards[idx].timeout?.cancel()
+        cards[idx].timeout = nil
+        cards[idx].remainingTimeout = 0
+        cards[idx].timeoutStartedAt = nil
+        let action = cards[idx].onTimeout
+        action()
+        dismiss(panel)
     }
 
     @inline(never) private func positionCards(entering: QuickAccessPanel? = nil) {
@@ -1431,6 +1467,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     private var frosted: NSImage?
     private var frostAmount: CGFloat = 0
     private(set) var isDragging = false
+    private(set) var dragKeepOpenAtStart = false
     var onDragStateChanged: ((Bool, Bool) -> Void)?
     var onImageChanged: ((CGImage) -> Void)?
 
@@ -1536,6 +1573,7 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
         guard click.dragged(event), let writer = dragPayload() else { return }
         let item = NSDraggingItem(pasteboardWriter: writer)
         item.setDraggingFrame(bounds, contents: dragGhostImage() ?? image)
+        dragKeepOpenAtStart = event.modifierFlags.contains(.option)
         isDragging = true
         onDragStateChanged?(true, false)
         beginDraggingSession(with: [item], event: event, source: self)
@@ -1547,11 +1585,12 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        completeDrag(operation, keepOpen: NSEvent.modifierFlags.contains(.option))
+        completeDrag(operation, keepOpen: dragKeepOpenAtStart)
     }
 
     func completeDrag(_ operation: NSDragOperation, keepOpen: Bool) {
         isDragging = false
+        dragKeepOpenAtStart = false
         onDragStateChanged?(false, !operation.isEmpty && !keepOpen)
     }
 
@@ -1737,6 +1776,7 @@ final class PinSurface: ContextSurface {
     static let opacityStep: CGFloat = 0.1
     static let minOpacity: CGFloat = 0.3
     static let tooltipDelayMs: Int = 300
+    static let preciseScrollThreshold: CGFloat = 12
 
     var copy: (() -> Void)?
     var save: (() -> Void)?
@@ -1746,6 +1786,7 @@ final class PinSurface: ContextSurface {
     private(set) var scale: CGFloat
     private(set) var opacity: CGFloat = 1
     private(set) var focusedChipKey: String?
+    private var preciseScrollAccum: CGFloat = 0
 
     private let toolbar = ShippedChrome.surface(ShippedChrome.color(0xEB262628), radius: 8, border: ShippedChrome.line)
     private let zoomChip = ShippedChrome.surface(ShippedChrome.color(0xEB262628), radius: 10, border: ShippedChrome.line)
@@ -1817,9 +1858,24 @@ final class PinSurface: ContextSurface {
         return min(1.0, max(minOpacity, (next * 10).rounded() / 10))
     }
 
-    var visibleChipKeys: [String] {
-        locked ? Self.lockedChipOrder : Self.chipOrder
+    /// Windows `FitToWidth`: drop chips from the left (Edit -> Copy -> Save) when narrow so Lock
+    /// and Close always stay inside the pin window and clickable even on an 80 pt pin.
+    static func fitToWidth(availableWidth: CGFloat, locked: Bool) -> [String] {
+        if locked { return lockedChipOrder }
+        var keys = chipOrder
+        let budget = availableWidth - 4
+        while keys.count > lockedChipOrder.count && barWidth(count: keys.count) > budget {
+            keys.removeFirst()
+        }
+        return keys
     }
+
+    var visibleChipKeys: [String] {
+        Self.fitToWidth(availableWidth: bounds.width, locked: locked)
+    }
+
+    func toolbarButton(for key: String) -> ChromeButton? { toolbarButtons[key] }
+    var toolbarFrame: CGRect { toolbar.frame }
 
     var zoomChipText: String { zoomLabel.stringValue }
     var isLockBadgeVisible: Bool { !lockBadge.isHidden }
@@ -1946,7 +2002,10 @@ final class PinSurface: ContextSurface {
 
     override func layout() {
         super.layout()
-        layoutToolbar(width: toolbar.frame.width > 0 ? toolbar.frame.width : Self.barWidth(count: visibleChipKeys.count))
+        let targetWidth = lockSwapMotion.isRunning && toolbar.frame.width > 0
+            ? toolbar.frame.width
+            : Self.barWidth(count: visibleChipKeys.count)
+        layoutToolbar(width: targetWidth)
         layoutZoomChip()
         lockBadge.frame = CGRect(x: 6, y: max(0, bounds.maxY - 6 - 22), width: 22, height: 22)
     }
@@ -1988,7 +2047,7 @@ final class PinSurface: ContextSurface {
     override func rightMouseDown(with event: NSEvent) { super.rightMouseDown(with: event) }
 
     func installToolbar() {
-        let barW = Self.barWidth(count: Self.chipOrder.count)
+        let barW = Self.barWidth(count: visibleChipKeys.count)
         let barH = Self.chipSize + Self.barPad * 2
         toolbar.frame = CGRect(x: bounds.midX - barW / 2, y: max(0, bounds.maxY - Self.barTopInset - barH),
                                width: barW, height: barH)
@@ -2056,6 +2115,7 @@ final class PinSurface: ContextSurface {
         let x = min(max(0, bounds.width - width), max(0, ((bounds.width - width) / 2).rounded()))
         let y = max(0, bounds.maxY - Self.barTopInset - barH)
         toolbar.frame = CGRect(x: x, y: y, width: width, height: barH)
+        let visible = Set(visibleChipKeys)
         // Anchor every chip from the bar's right edge so Lock and Close stay planted as the bar glides.
         let count = Self.chipOrder.count
         for (index, key) in Self.chipOrder.enumerated() {
@@ -2063,6 +2123,10 @@ final class PinSurface: ContextSurface {
             let fromEnd = count - 1 - index
             let chipX = width - Self.barPad - Self.chipSize - CGFloat(fromEnd) * (Self.chipSize + Self.chipGap)
             button.frame = CGRect(x: chipX, y: Self.barPad, width: Self.chipSize, height: Self.chipSize)
+            if !lockSwapMotion.isRunning {
+                button.isHidden = !visible.contains(key)
+                button.alphaValue = visible.contains(key) ? 1 : 0
+            }
         }
     }
 
@@ -2354,11 +2418,38 @@ final class PinSurface: ContextSurface {
         lockSwapMotion.cancel()
     }
 
+    /// Accumulates precise trackpad scroll deltas until `preciseScrollThreshold` is reached before
+    /// firing one discrete step; discrete mouse wheel notches step immediately.
+    func consumeScrollStep(deltaY: CGFloat, precise: Bool, phase: NSEvent.Phase = [],
+                           momentumPhase: NSEvent.Phase = []) -> CGFloat {
+        if phase == .ended || phase == .cancelled || momentumPhase == .ended || momentumPhase == .cancelled {
+            preciseScrollAccum = 0
+        }
+        guard deltaY != 0 else { return 0 }
+        guard precise else {
+            preciseScrollAccum = 0
+            return deltaY > 0 ? 1 : -1
+        }
+        if (preciseScrollAccum > 0 && deltaY < 0) || (preciseScrollAccum < 0 && deltaY > 0) {
+            preciseScrollAccum = 0
+        }
+        preciseScrollAccum += deltaY
+        guard abs(preciseScrollAccum) >= Self.preciseScrollThreshold else { return 0 }
+        let direction: CGFloat = preciseScrollAccum > 0 ? 1 : -1
+        preciseScrollAccum -= direction * Self.preciseScrollThreshold
+        return direction
+    }
+
     override func scrollWheel(with event: NSEvent) {
-        guard !locked, event.scrollingDeltaY != 0 else { return }
+        guard !locked else { return }
+        let step = consumeScrollStep(deltaY: event.scrollingDeltaY,
+                                     precise: event.hasPreciseScrollingDeltas,
+                                     phase: event.phase,
+                                     momentumPhase: event.momentumPhase)
+        guard step != 0 else { return }
         let pointer = event.locationInWindow
         if event.modifierFlags.intersection([.command, .control]).isEmpty {
-            let newScale = Self.adjustScale(scale, deltaY: event.scrollingDeltaY)
+            let newScale = Self.adjustScale(scale, deltaY: step)
             guard abs(newScale - scale) > 0.0001, let panel = window as? RecordingPanel else { return }
             let factor = newScale / scale
             let newSize = CGSize(width: max(1, (naturalSize.width * newScale).rounded()),
@@ -2371,7 +2462,7 @@ final class PinSurface: ContextSurface {
             panel.invalidateShadow()
             updateZoomChip()
         } else if let window {
-            opacity = Self.adjustOpacity(opacity, deltaY: event.scrollingDeltaY)
+            opacity = Self.adjustOpacity(opacity, deltaY: step)
             window.alphaValue = opacity
             showReadout("Opacity \(Int((opacity * 100).rounded()))%", at: pointer)
         }

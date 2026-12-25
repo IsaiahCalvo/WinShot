@@ -999,10 +999,12 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         case 49: togglePlayback()
         case 123: seek(stepped(-1))
         case 124: seek(stepped(1))
-        // Home and End go to the trim points of a GIF and to the ends of a video.
-        case 115: seek(gif ? start.doubleValue : 0)
-        case 119: seek(gif ? time(of: outFrame.integerValue - 1) : duration)
-        case 53: exportTask?.cancel()
+        // Home and End seek to trim bounds in both Video and GIF editors.
+        case 115: seek(start.doubleValue)
+        case 119: seek(gif ? time(of: outFrame.integerValue - 1) : end.doubleValue)
+        case 53:
+            if let exportTask { exportTask.cancel() }
+            else if gif { window?.close() }
         default:
             switch key {
             case "i": setTrim(now, inPoint: true)

@@ -263,7 +263,7 @@ final class Wave1CaptureTests: XCTestCase {
         XCTAssertEqual(window.frame.maxY, start.maxY, accuracy: 1)
 
         let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                                          wheel1: -10, wheel2: 0, wheel3: 0))
+                                          wheel1: -12, wheel2: 0, wheel3: 0))
         wheel.flags = .maskCommand
         surface.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
         XCTAssertEqual(surface.readoutText, "Opacity \(Int((window.alphaValue * 100).rounded()))%")

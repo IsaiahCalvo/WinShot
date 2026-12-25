@@ -506,8 +506,9 @@ final class Wave2CaptureTests: XCTestCase {
     func testDoubleClickConfirmsAreaAndAllInOneAndEdgeClickHints() throws {
         var preferences = SelectorPreferences.standard
         preferences.adjustSelection = true
-        for allInOne in [false, true] {
-            let rig = try Rig(command: allInOne ? .allInOne : .region, allInOne: allInOne, preferences: preferences)
+        // Area with adjustSelection: drag leaves pending selection, edge click hints, double-click confirms
+        do {
+            let rig = try Rig(command: .region, allInOne: false, preferences: preferences)
             defer { rig.close() }
             try rig.drag(CGPoint(x: 100, y: 120), CGPoint(x: 200, y: 200))
             XCTAssertTrue(rig.results.isEmpty)
@@ -515,7 +516,21 @@ final class Wave2CaptureTests: XCTestCase {
             try rig.click(100, 160)
             XCTAssertEqual(rig.view.message, "Nothing on screen to line that edge up with.")
             try rig.click(150, 160, clicks: 2)
-            XCTAssertEqual(rig.results.count, 1, allInOne ? "All-in-One" : "Area")
+            XCTAssertEqual(rig.results.count, 1, "Area")
+        }
+        // All-in-One: dragging ALWAYS auto-confirms (A-P0-2), while a restored selection confirms on double-click
+        do {
+            let rig = try Rig(command: .allInOne, allInOne: true, preferences: preferences)
+            defer { rig.close() }
+            try rig.drag(CGPoint(x: 100, y: 120), CGPoint(x: 200, y: 200))
+            XCTAssertEqual(rig.results.count, 1, "All-in-One drag auto-confirms")
+        }
+        do {
+            let rig = try Rig(command: .allInOne, allInOne: true, preferences: preferences)
+            defer { rig.close() }
+            rig.view.showProofSelection()
+            try rig.click(rig.view.bounds.midX, rig.view.bounds.midY, clicks: 2)
+            XCTAssertEqual(rig.results.count, 1, "All-in-One double-click confirms pending selection")
         }
         let elements = [CGRect(x: 90, y: 100, width: 130, height: 120)]
         let rig = try Rig(windows: [CaptureWindow(id: 1, frame: CGRect(x: 0, y: 0, width: 400, height: 300))],
@@ -747,7 +762,7 @@ final class Wave2ScrollTests: XCTestCase {
         let run = Task { try await session.run() }
         try await Task.sleep(for: .milliseconds(100))
         session.start(auto: true)
-        try await until { session.status.stringValue == "Move the pointer over the region to keep scrolling." }
+        try await until { session.status.stringValue == "Move the pointer over the region to keep scrolling" }
         XCTAssertTrue(page.posts.isEmpty)
         page.inside = true
         try await until { !page.posts.isEmpty }
@@ -915,7 +930,8 @@ final class Wave2RecordingSetupTests: XCTestCase {
         RecordingPanel.showSaving(on: panel)
         let bar = panel.contentView as? RecordingControlBarView
         XCTAssertEqual(bar?.isSaving, true)
-        XCTAssertEqual(bar?.savingStateText, "Saving the recording")
+        XCTAssertEqual(bar?.savingStateText, "Saving…")
+        XCTAssertEqual(bar?.accessibilityLabel(), "Saving the recording")
         XCTAssertEqual(bar?.actionableButtons.allSatisfy(\.isHidden), true)
     }
 
