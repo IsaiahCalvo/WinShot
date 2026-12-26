@@ -70,6 +70,31 @@ public final class StartupContext {
         hotkeys = nil
         conflicts = []
     }
+
+    /// Composites a red recording indicator onto a template status icon, tinting the icon
+    /// with `NSColor.labelColor` at draw time so it stays crisp white in Dark Mode.
+    public static func recordingStatusIcon(from icon: NSImage) -> NSImage {
+        let size = NSSize(width: 19, height: 19)
+        let image = NSImage(size: size, flipped: false) { _ in
+            guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
+            let iconRect = CGRect(x: 0, y: 0.5, width: 18, height: 18)
+            icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+            NSColor.labelColor.setFill()
+            iconRect.fill(using: .sourceIn)
+            cg.saveGState()
+            cg.setBlendMode(.clear)
+            NSBezierPath(ovalIn: CGRect(x: 12, y: 0, width: 7, height: 7)).fill()
+            cg.restoreGState()
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: CGRect(x: 13, y: 1, width: 5, height: 5)).fill()
+            cg.endTransparencyLayer()
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "WinShot X, recording"
+        return image
+    }
 }
 
 

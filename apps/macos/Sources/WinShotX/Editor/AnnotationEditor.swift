@@ -53,6 +53,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private(set) weak var copyButton: ChromeButton?
     private let copyMotion = WinShotMotion.Tween()
     private var copyInProgress = false
+    private var copyHandoffWorkItem: DispatchWorkItem?
     static let copyConfirmationMilliseconds = 360
     static let copyLandingMilliseconds = 220
     var copyLanding: ((CGImage, NSScreen?) -> (frame: CGRect, reveal: () -> Void)?)?
@@ -1348,7 +1349,21 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         } catch { report(error) }
     }
 
-    @objc private func windowWillClose(_ note: Notification) { handBackToCard() }
+    private func cancelPendingCopyHandoff() {
+        copyHandoffWorkItem?.cancel()
+        copyHandoffWorkItem = nil
+        copyMotion.cancel()
+    }
+
+    override func close() {
+        cancelPendingCopyHandoff()
+        super.close()
+    }
+
+    @objc private func windowWillClose(_ note: Notification) {
+        cancelPendingCopyHandoff()
+        handBackToCard()
+    }
 
     @objc private func viewportChanged(_ note: Notification) {
         canvas.placeRotationPill()
@@ -1590,7 +1605,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 let pop = SizeCardPopover(current: current, presets: presets, unit: "pt", dots: dots,
                                           minValue: minValue, maxValue: maxValue) { [weak self] picked in
                     if key == "macStepSize" {
-                        self?.canvas.setStyle(["thickness": picked * 2])
+                        self?.canvas.setCounterSize(CGFloat(picked * 2))
                     } else if key == "eraserSize" {
                         self?.canvas.eraserSize = CGFloat(picked)
                     } else {
@@ -1872,7 +1887,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 ?? (mark == nil ? EditorCanvas.defaultStroke(for: canvas.currentTool) : 2)
             addSizePill(current: current, presets: [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 32, 50], key: "thickness")
         } else if counter {
-            let stepSize = Int((mark.map { Double($0.counterSize) } ?? (fields["thickness"] as? NSNumber)?.doubleValue ?? 34) / 2)
+            let diameter = mark.map { Double($0.counterSize) } ?? Double(canvas.defaultCounterSize)
+            let stepSize = Int((diameter / 2).rounded())
             addSizePill(current: stepSize, presets: [5, 8, 12, 16, 24, 32, 48, 64], dots: true,
                         key: "macStepSize", minValue: 4, maxValue: 76)
         }
@@ -2591,12 +2607,18 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     @objc func copyImage() {
         guard !copyInProgress, let flattened = copyFlattenedImage() else { return }
         copyInProgress = true
+        cancelPendingCopyHandoff()
         copyButton?.glyph = "Check"
         copyButton?.setAccessibilityLabel("Copied")
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window?.isVisible == true {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.copyConfirmationMilliseconds)) { [weak self] in
-                self?.returnCopyToCard(flattened)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.copyHandoffWorkItem != nil else { return }
+                self.copyHandoffWorkItem = nil
+                guard self.window?.isVisible == true else { return }
+                self.returnCopyToCard(flattened)
             }
+            copyHandoffWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.copyConfirmationMilliseconds), execute: work)
         } else {
             returnCopyToCard(flattened)
         }

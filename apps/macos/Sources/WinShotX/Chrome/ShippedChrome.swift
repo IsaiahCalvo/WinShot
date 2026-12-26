@@ -865,8 +865,10 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     private let svBox = ColorPickerSVView(frame: CGRect(x: 0, y: 0, width: 236, height: 150))
     private let hueBar = ColorPickerHueView(frame: CGRect(x: 0, y: 0, width: 176, height: 12))
     private let hueReadout = ShippedChrome.label("0°", size: 11, color: ShippedChrome.ink, mono: true)
+    private let opacityLabel = ShippedChrome.label("Opacity", size: 12, color: ShippedChrome.muted)
     private let opacitySlider = ChromeSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let opacityReadout = ShippedChrome.label("100%", size: 11, color: ShippedChrome.muted, mono: true)
+    private var saveColorBtn: ChromeButton?
     private let previewSwatch = ColorPreviewSwatch(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     private let hex = NSTextField(string: "")
     private let preferences: UserDefaults
@@ -1066,6 +1068,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
             self?.saveColor()
         }
         saveBtn.toolTip = "Save this color"
+        saveColorBtn = saveBtn
         let savedSpacer = NSView()
         let savedRow = NSStackView(views: [savedSection, savedSpacer, saveBtn])
         savedRow.alignment = .bottom
@@ -1122,7 +1125,6 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         stack.addArrangedSubview(paneHost)
 
         // Opacity slider row
-        let opLabel = ShippedChrome.label("Opacity", size: 12, color: ShippedChrome.muted)
         opacitySlider.setAccessibilityLabel("Picker opacity")
         opacitySlider.isContinuous = true
         opacitySlider.target = self
@@ -1130,7 +1132,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         opacitySlider.widthAnchor.constraint(equalToConstant: 158).isActive = true
         opacityReadout.alignment = .right
         opacityReadout.widthAnchor.constraint(equalToConstant: 38).isActive = true
-        let opRow = NSStackView(views: [opLabel, opacitySlider, opacityReadout])
+        let opRow = NSStackView(views: [opacityLabel, opacitySlider, opacityReadout])
         opRow.alignment = .centerY
         opRow.spacing = 8
         opRow.setAccessibilityIdentifier("color-picker-opacity")
@@ -1223,8 +1225,14 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         svBox.brightness = valValue
         hueBar.hue = hueValue
         hueReadout.stringValue = "\(Int((hueValue * 360).rounded()))°"
-        opacitySlider.doubleValue = Double(alphaValue * 100)
-        opacityReadout.stringValue = "\(Int((alphaValue * 100).rounded()))%"
+        let displayedOpacity = Double(rememberedOpacity * 100)
+        opacitySlider.doubleValue = displayedOpacity
+        opacitySlider.isEnabled = !isTransparent
+        opacitySlider.alphaValue = isTransparent ? 0.45 : 1
+        opacityLabel.alphaValue = isTransparent ? 0.45 : 1
+        opacityReadout.alphaValue = isTransparent ? 0.45 : 1
+        opacityReadout.stringValue = "\(Int(displayedOpacity.rounded()))%"
+        saveColorBtn?.isEnabled = !isTransparent
         previewSwatch.color = c
         if !suppressHex {
             hex.stringValue = alphaValue == 0 ? "#00000000" : Self.hexString(c)
@@ -1280,6 +1288,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     }
 
     private func saveColor() {
+        guard !isTransparent, alphaValue > 0 else { return }
         let value = Self.parse(hex.stringValue).map(Self.hexString) ?? Self.hexString(currentColor)
         var values = Self.saved(in: preferences).filter { $0.caseInsensitiveCompare(value) != .orderedSame }
         values.insert(value, at: 0)

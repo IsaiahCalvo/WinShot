@@ -558,6 +558,8 @@ final class RotationDegreePill: NSView, NSTextFieldDelegate {
     var preview: ((CGFloat) -> Void)?
     var finish: ((Bool) -> Void)?
     var hover: ((Bool) -> Void)?
+    var shiftStep: CGFloat = 45
+    private(set) var draftInvalid = false
     private(set) var isHovered = false
     private var tracking: NSTrackingArea?
     private var ending = false
@@ -594,6 +596,7 @@ final class RotationDegreePill: NSView, NSTextFieldDelegate {
 
     func setAngle(_ degrees: CGFloat) {
         angle = degrees
+        draftInvalid = false
         let displayed = Int(degrees.truncatingRemainder(dividingBy: 360).rounded())
         field.stringValue = String((displayed + 360) % 360)
     }
@@ -617,21 +620,30 @@ final class RotationDegreePill: NSView, NSTextFieldDelegate {
     }
 
     func controlTextDidBeginEditing(_ notification: Notification) {
+        draftInvalid = false
         layer?.borderColor = ShippedChrome.color(0xFF4A9EFF).cgColor
         begin?()
     }
 
     func controlTextDidChange(_ notification: Notification) {
         begin?()
-        let text = field.currentEditor()?.string ?? field.stringValue
-        guard let parsed = Double(text.trimmingCharacters(in: .whitespaces)), parsed.isFinite else { return }
+        let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, let parsed = Double(text), parsed.isFinite else {
+            draftInvalid = true
+            return
+        }
+        draftInvalid = false
         angle = parsed
         preview?(angle)
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
         layer?.borderColor = ShippedChrome.color(0xFF2A3140).cgColor
-        if !ending { finish?(true) }
+        if !ending {
+            let commit = !draftInvalid
+            draftInvalid = false
+            finish?(commit)
+        }
     }
 
     func markFocused() { layer?.borderColor = ShippedChrome.color(0xFF4A9EFF).cgColor }
@@ -646,8 +658,7 @@ final class RotationDegreePill: NSView, NSTextFieldDelegate {
             let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
                 || selector == #selector(NSResponder.moveUpAndModifySelection(_:))
                 || selector == #selector(NSResponder.moveDownAndModifySelection(_:))
-            let option = NSApp.currentEvent?.modifierFlags.contains(.option) == true
-            let step: CGFloat = shift ? (option ? 45 : 15) : 1
+            let step: CGFloat = shift ? shiftStep : 1
             setAngle(angle + (up ? step : -step))
             textView.string = field.stringValue
             textView.selectAll(nil)
@@ -655,8 +666,10 @@ final class RotationDegreePill: NSView, NSTextFieldDelegate {
             return true
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)):
             ending = true
+            let commit = selector == #selector(NSResponder.insertNewline(_:)) && !draftInvalid
+            draftInvalid = false
             window?.makeFirstResponder(superview)
-            finish?(selector == #selector(NSResponder.insertNewline(_:)))
+            finish?(commit)
             ending = false
             return true
         default:

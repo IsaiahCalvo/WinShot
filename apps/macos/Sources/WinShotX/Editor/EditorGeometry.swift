@@ -35,20 +35,86 @@ extension Mark {
             fields["angle"] = 0
             fields["tx"] = 0
             fields["ty"] = 0
+            fields["macLinearTransform"] = nil
             return
         }
         let angle = number("angle") * .pi / 180
         let worldAxes = CGAffineTransform(a: mapped.a, b: mapped.b, c: mapped.c, d: mapped.d, tx: 0, ty: 0)
         let axes = worldAxes.concatenating(CGAffineTransform(rotationAngle: -angle))
-        if let rect, ["rectangle", "ellipse"].contains(kind),
-           (fields["lineStyle"] as? String)?.lowercased() != "cloud",
-           abs(axes.b) < 1e-8, abs(axes.c) < 1e-8 {
-            let size = CGSize(width: rect.width * abs(axes.a), height: rect.height * abs(axes.d))
-            fields["rect"] = Mark.rectangle(CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
-                                                   width: size.width, height: size.height))
+        let sheared = abs(axes.b) >= 1e-5 || abs(axes.c) >= 1e-5
+        if !sheared {
+            let sx = axes.a, sy = axes.d
+            let ax = abs(sx), ay = abs(sy)
+            func mapMagnitude(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: localCenter.x + (p.x - localCenter.x) * ax,
+                        y: localCenter.y + (p.y - localCenter.y) * ay)
+            }
+            func mapSigned(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: localCenter.x + (p.x - localCenter.x) * sx,
+                        y: localCenter.y + (p.y - localCenter.y) * sy)
+            }
             fields["macLinearTransform"] = nil
-            fields["macFlipX"] = axes.a < 0 ? true : nil
-            fields["macFlipY"] = axes.d < 0 ? true : nil
+            if let rect {
+                let mappedRect = EditorGeometry.area(mapMagnitude(rect.origin),
+                                                     mapMagnitude(CGPoint(x: rect.maxX, y: rect.maxY)))
+                fields["rect"] = Mark.rectangle(mappedRect)
+                if textOnly, let textRects {
+                    self.textRects = textRects.map { $0.applying(CGAffineTransform(scaleX: ax, y: ay)) }
+                }
+                if kind == "callout", !points.isEmpty {
+                    fields["points"] = points.map { Mark.point(mapMagnitude($0)) }
+                }
+                if (kind == "text" || kind == "callout"), abs(ax - 1) > 1e-4, abs(ay - 1) > 1e-4 {
+                    fields["fontSize"] = max(4, min(512, number("fontSize", default: 24) * min(ax, ay)))
+                }
+                fields["macFlipX"] = sx < 0 ? true : nil
+                fields["macFlipY"] = sy < 0 ? true : nil
+            } else {
+                if let mid = controlPoint, kind != "curvedArrow" {
+                    fields["mid"] = Mark.point(mapSigned(mid))
+                }
+                let segments = curve
+                if !segments.isEmpty {
+                    setCurve(segments.map {
+                        PolylineSegment(a: mapSigned($0.a), b: mapSigned($0.b),
+                                        out: mapSigned($0.out), incoming: mapSigned($0.incoming))
+                    })
+                }
+                if !points.isEmpty {
+                    fields["points"] = points.map { Mark.point(mapSigned($0)) }
+                }
+                if kind == "freehand" || kind == "highlighter" {
+                    let baseThickness = max(0.5, number("thickness", default: 4))
+                    let baseAspect = min(1000, max(0.001, number("penAspect", default: 1)))
+                    let penX = baseThickness * ax
+                    let penY = baseThickness * baseAspect * ay
+                    fields["thickness"] = max(0.5, min(512, penX))
+                    let aspect = penX > 1e-6 ? penY / penX : 1
+                    fields["penAspect"] = abs(aspect - 1) > 1e-6 ? min(1000, max(0.001, aspect)) : nil
+                    let oldInkScale = min(1000, max(0.001, number("inkScale", default: 1)))
+                    let nextInkScale = min(1000, max(0.001, oldInkScale * ax))
+                    fields["inkScale"] = abs(nextInkScale - 1) > 1e-6 ? nextInkScale : nil
+                    let cuts = inkCuts
+                    if !cuts.isEmpty {
+                        fields["inkCuts"] = cuts.map { cut -> [String: Any] in
+                            [
+                                "points": cut.points.map { Mark.point(mapSigned($0)) },
+                                "width": cut.width * ax,
+                                "height": cut.height * ay
+                            ]
+                        }
+                        fields["cuts"] = nil
+                    }
+                }
+                if kind == "text" || kind == "emoji" {
+                    fields["fontSize"] = max(4, min(512, number("fontSize", default: 24) * min(ax, ay)))
+                    fields["macFlipX"] = sx < 0 ? true : nil
+                    fields["macFlipY"] = sy < 0 ? true : nil
+                } else {
+                    fields["macFlipX"] = nil
+                    fields["macFlipY"] = nil
+                }
+            }
         } else {
             fields["macLinearTransform"] = [axes.a, axes.b, axes.c, axes.d]
             fields["macFlipX"] = nil
@@ -329,8 +395,14 @@ extension Mark {
         case let .rotation(angle):
             fields["angle"] = SelectionFrame.wrap(number("angle") * .pi / 180 + angle) * 180 / .pi
         case let .flip(horizontal):
-            let key = horizontal ? "macFlipX" : "macFlipY"
-            fields[key] = !(fields[key] as? Bool ?? false)
+            if let m = fields["macLinearTransform"] as? [CGFloat], m.count == 4 {
+                fields["macLinearTransform"] = horizontal
+                    ? [-m[0], m[1], -m[2], m[3]]
+                    : [m[0], -m[1], m[2], -m[3]]
+            } else {
+                let key = horizontal ? "macFlipX" : "macFlipY"
+                fields[key] = !(fields[key] as? Bool ?? false)
+            }
             fields["angle"] = -number("angle")
         case let .resize(size):
             scale(from: center, x: size.width, y: size.height)

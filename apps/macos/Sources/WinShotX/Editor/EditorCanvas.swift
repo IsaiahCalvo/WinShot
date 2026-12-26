@@ -135,6 +135,9 @@ final class EditorCanvas: NSView {
     private var dragVertex: Int?
     private var dragTangent: Int?
     private(set) var styleFields: [String: Any] = [:]
+    private(set) var defaultCounterSize: CGFloat = 34
+    static func gripRingWidth(zoom: CGFloat) -> CGFloat { 1 * SelectionFrame.gripScale(zoom: zoom) }
+    static func selectionOutlineOpacity(count: Int) -> CGFloat { count > 1 ? 0.6 : 1 }
     enum ZoomMode: String, Codable {
         case fit, fitWidth, fitHeight, manual
     }
@@ -351,14 +354,15 @@ final class EditorCanvas: NSView {
             let locked = selectionLocked
             cg.saveGState()
             cg.concatenate(frame.toWorld)
-            outline(frame.rect)
+            outline(frame.rect, opacity: Self.selectionOutlineOpacity(count: selected.count))
             if !resizeBounds.isNull {
+                let ring = Self.gripRingWidth(zoom: zoom)
                 for grip in frame.handles(zoom: zoom) {
                     let point = frame.gripPoint(grip, zoom: zoom)
                     let size = frame.gripSize(grip, zoom: zoom)
                     drawGrip(at: point, size: size,
-                             shadow: grip.isCorner || frame.cloud ? (1, 3) : (2, 4),
-                             ring: 1, opacity: 0.15)
+                             shadow: grip.isCorner || frame.usesCloudEdgeDots(zoom: zoom) ? (1, 3) : (2, 4),
+                             ring: ring, opacity: 0.15)
                 }
             }
             cg.restoreGState()
@@ -431,8 +435,8 @@ final class EditorCanvas: NSView {
         }
     }
 
-    @inline(never) private func outline(_ rect: CGRect) {
-        Self.selectionBlue.setStroke()
+    @inline(never) private func outline(_ rect: CGRect, opacity: CGFloat = 1) {
+        Self.selectionBlue.withAlphaComponent(opacity).setStroke()
         let path = NSBezierPath(rect: rect)
         path.lineWidth = 2 / zoom
         path.setLineDash([4 / zoom, 4 / zoom], count: 2, phase: 0)
@@ -470,7 +474,7 @@ final class EditorCanvas: NSView {
         let scale = SelectionFrame.gripScale(zoom: zoom)
         let diameter = Self.rotateButtonDiameterPx * scale
         drawGrip(at: point, size: CGSize(width: diameter, height: diameter), shadow: (2, 5),
-                 ring: 1, opacity: 0.10)
+                 ring: Self.gripRingWidth(zoom: zoom), opacity: 0.10)
         let size = 14 * scale
         ShippedGlyph.image("Rotate", size: 14, color: .black)?.draw(
             in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
@@ -817,6 +821,7 @@ final class EditorCanvas: NSView {
             addSubview(pill)
             rotationPill = pill
         }
+        pill.shiftStep = selected.count > 1 ? 15 : 45
         pill.isHidden = false
         if rotationEdit == nil { pill.setAngle(frame.angle * 180 / .pi) }
         placeRotationPill()
@@ -1088,12 +1093,12 @@ final class EditorCanvas: NSView {
 
     @inline(never) private func handle(_ point: CGPoint) {
         let d = Self.handleDiameterPx * SelectionFrame.gripScale(zoom: zoom)
-        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: 1.5 / zoom, opacity: 0.15)
+        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: Self.gripRingWidth(zoom: zoom), opacity: 0.15)
     }
 
     @inline(never) private func secondaryHandle(_ point: CGPoint) {
         let d = Self.secondaryHandleDiameterPx * SelectionFrame.gripScale(zoom: zoom)
-        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: 1 / zoom, opacity: 0.15)
+        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: Self.gripRingWidth(zoom: zoom), opacity: 0.15)
     }
 
     private func textRect(_ line: RecognizedLine) -> CGRect {
@@ -1464,7 +1469,8 @@ final class EditorCanvas: NSView {
                 guard gestureChanged || hypot(p.x - start.x, p.y - start.y) * zoom >= 2 else { return }
                 let center = frame.pivot
                 let angle = atan2(p.x - center.x, center.y - p.y) - atan2(start.x - center.x, center.y - start.y)
-                let target = frame.snappedAngle(frame.angle + angle, fine: event.modifierFlags.contains(.shift) || selected.count > 1,
+                let target = frame.snappedAngle(frame.angle + angle,
+                                                shift: event.modifierFlags.contains(.shift),
                                                 free: event.modifierFlags.contains(.option))
                 applyRotation(target, from: oldProject, frame: frame)
                 showRotationPill()
@@ -1671,6 +1677,7 @@ final class EditorCanvas: NSView {
         switch tool {
         case .highlighter: 20
         case .arrow, .line: 2
+        case .step: 34
         default: 4
         }
     }
@@ -1678,7 +1685,9 @@ final class EditorCanvas: NSView {
     private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool, constrain: Bool) -> Mark? {
         var fields = styleFields
         fields["color"] = Renderer.hex(color)
-        fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
+        if currentTool != .step {
+            fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
+        }
         var b = b
         if constrain {
             switch currentTool {
@@ -1715,12 +1724,15 @@ final class EditorCanvas: NSView {
             if preview { fields["text"] = type.capitalized }
         case .step:
             fields["type"] = "step"
+            fields["thickness"] = defaultCounterSize
+            fields["macStepSize"] = nil
             fields["points"] = (hypot(a.x - b.x, a.y - b.y) > 5 ? [a, b] : [a]).map(Mark.point)
             let series = counterSeries
             series.apply(to: &fields, index: project.marks.count { CounterSeries.matches($0, id: series.id) })
             fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
             if hypot(a.x - b.x, a.y - b.y) > 5 {
-                fields["pointerAngle"] = atan2(b.y - a.y - 17, b.x - a.x - 17) * 180 / .pi
+                let radius = defaultCounterSize / 2
+                fields["pointerAngle"] = atan2(b.y - a.y - radius, b.x - a.x - radius) * 180 / .pi
             }
         default:
             guard rect.width >= 1, rect.height >= 1 else { return nil }
@@ -1934,6 +1946,18 @@ final class EditorCanvas: NSView {
         if isEditingText || !selected.isEmpty { setStyle(["color": Renderer.hex(next), "fontColor": NSNull()]) }
     }
 
+    func setCounterSize(_ diameter: CGFloat) {
+        let clamped = max(12, min(512, diameter))
+        defaultCounterSize = clamped
+        let targets = selected.filter {
+            project.marks.indices.contains($0) && project.marks[$0].kind == "step" && !project.marks[$0].isLocked
+        }
+        guard !targets.isEmpty else { return }
+        register(project, keepingSelection: true)
+        for index in targets { project.marks[index].counterSize = clamped }
+        refresh()
+    }
+
     @inline(never) func setStyle(_ fields: [String: Any], text: String = "") {
         var targets = selected
         // While text is being typed, the controls are aimed at it.
@@ -1946,8 +1970,16 @@ final class EditorCanvas: NSView {
             targets = inlineIndex.map { IndexSet(integer: $0) } ?? []
         }
         if targets.isEmpty {
-            styleFields.merge(fields) { _, new in new }
-            for (key, value) in fields where value is NSNull { styleFields[key] = nil }
+            var remaining = fields
+            if let stepSize = (remaining.removeValue(forKey: "macStepSize") as? NSNumber)?.doubleValue {
+                defaultCounterSize = max(12, min(512, CGFloat(stepSize)))
+            }
+            if currentTool == .step,
+               let diameter = (remaining.removeValue(forKey: "thickness") as? NSNumber)?.doubleValue {
+                defaultCounterSize = max(12, min(512, CGFloat(diameter)))
+            }
+            styleFields.merge(remaining) { _, new in new }
+            for (key, value) in remaining where value is NSNull { styleFields[key] = nil }
             return
         }
         register(project)
@@ -1957,6 +1989,10 @@ final class EditorCanvas: NSView {
             let isText = ["text", "callout", "emoji"].contains(project.marks[index].kind)
             project.marks[index].fields.merge(fields) { _, new in new }
             for (key, value) in fields where value is NSNull { project.marks[index].fields[key] = nil }
+            if project.marks[index].kind == "step",
+               fields["thickness"] != nil || fields["macStepSize"] != nil {
+                project.marks[index].counterSize = project.marks[index].counterSize
+            }
             if isText && !text.isEmpty { project.marks[index].fields["text"] = text }
             if isText && resizesText && project.marks[index].rect != nil { Renderer.fitHeight(&project.marks[index]) }
         }

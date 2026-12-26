@@ -1266,7 +1266,8 @@ final class QuickAccessCard: ContextSurface {
             setHovered(true)
             return true
         }
-        if flags.isEmpty, [36, 49, 76].contains(event.keyCode), let focusedButton {
+        if flags.isEmpty, [36, 49, 76].contains(event.keyCode),
+           let focusedButton, !focusedButton.isHidden, focusedButton.isEnabled {
             focusedButton.performClick(nil)
             return true
         }
@@ -2551,7 +2552,7 @@ final class PinSurface: ContextSurface {
             return true
         }
         if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49), mods.isEmpty,
-           let key = focusedChipKey, let button = toolbarButtons[key] {
+           let key = focusedChipKey, let button = toolbarButtons[key], !button.isHidden, button.isEnabled {
             button.performClick(nil)
             return true
         }

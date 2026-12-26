@@ -501,7 +501,8 @@ enum Renderer {
                 }
                 path.stroke()
             case "spotlight":
-                let mask = NSBezierPath(rect: project.sourceBounds.offsetBy(dx: -mark.dx, dy: -mark.dy))
+                let outer = project.sourceBounds.applying(mark.transform.inverted())
+                let mask = NSBezierPath(rect: outer)
                 mask.appendRect(r)
                 mask.windingRule = .evenOdd
                 NSColor.black.withAlphaComponent(0.65).setFill()
@@ -563,9 +564,13 @@ enum Renderer {
             let badge = CGRect(x: first.x, y: first.y, width: size, height: size)
             let center = CGPoint(x: badge.midX, y: badge.midY)
             let pointer = points.count > 1 ? points.last! : mark.stepPointer(from: center, size: size)
-            path.move(to: center)
-            path.line(to: pointer)
-            path.stroke()
+            let stem = NSBezierPath()
+            stem.lineWidth = max(2.5, size * 0.08)
+            stem.lineCapStyle = .round
+            stem.lineJoinStyle = .round
+            stem.move(to: center)
+            stem.line(to: pointer)
+            stem.stroke()
             NSBezierPath(ovalIn: badge).fill()
             let numeral = CounterFormat(mark: mark).label(Int(mark.number("number", default: 1)))
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: size * 0.59), .foregroundColor: NSColor.white]

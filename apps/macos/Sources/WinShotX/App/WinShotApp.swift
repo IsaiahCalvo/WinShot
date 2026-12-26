@@ -347,7 +347,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                       let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
                     throw WinShotError.message("Choose an existing, readable image file.")
                 }
-                showEditor(Project(source: image))
+                showEditor(Project(source: image), url: url, dragFilename: url.lastPathComponent)
                 break
             }
             NSApp.activate(ignoringOtherApps: true)
@@ -357,7 +357,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         case .clipboard:
             guard let image = Images.clipboard(from: pasteboard) else { throw WinShotError.message("The clipboard has no image.") }
             if let actions = request.actions {
-                deliver(image, actions: actions)
+                deliver(image, actions: actions, playSound: false)
             } else {
                 showEditor(Project(source: image))
             }
@@ -1009,7 +1009,12 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         try await recorder.stop(discard: discard)
         if discard {
             // An explicitly discarded replacement leaves the previous take recoverable.
-            priorTake = nil
+            if let saved = priorTake {
+                priorTake = nil
+                Toast.show("Previous recording kept",
+                           message: "The earlier take is still on disk.",
+                           actions: [.init(title: "Show in Finder", run: { NSWorkspace.shared.activateFileViewerSelecting([saved]) })])
+            }
             return
         }
         let published = try recordingFiles.publish(recorder.url)

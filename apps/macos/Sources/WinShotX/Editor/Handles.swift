@@ -100,6 +100,10 @@ struct SelectionFrame: Equatable {
 
     static func gripScale(zoom: CGFloat) -> CGFloat { sqrt(min(1 / zoom, 3)) }
 
+    func usesCloudEdgeDots(zoom: CGFloat) -> Bool {
+        cloud && min(rect.width, rect.height) / sqrt(1 / zoom) < 47
+    }
+
     func handles(zoom: CGFloat) -> [ResizeHandle] {
         let fit = min(rect.width, rect.height) / sqrt(1 / zoom)
         if cloud || fit >= 47 { return ResizeHandle.allCases }
@@ -109,8 +113,9 @@ struct SelectionFrame: Equatable {
 
     func gripPoint(_ handle: ResizeHandle, zoom: CGFloat) -> CGPoint {
         let point = handle.point(in: rect)
-        guard cloud, !handle.isCorner else { return point }
-        let need = (11 + 8) / 2 * Self.gripScale(zoom: zoom)
+        guard usesCloudEdgeDots(zoom: zoom), !handle.isCorner else { return point }
+        let scale = Self.gripScale(zoom: zoom)
+        let need = ((11 + 8) / 2 + 4) * scale
         let vertical = handle.vertical != 0
         let adjacent = (vertical ? rect.width : rect.height) / 2
         let opposite = vertical ? rect.height : rect.width
@@ -120,9 +125,10 @@ struct SelectionFrame: Equatable {
 
     func gripSize(_ handle: ResizeHandle, zoom: CGFloat) -> CGSize {
         let base: CGSize
-        if cloud || handle.isCorner {
-            let diameter: CGFloat = handle.isCorner ? 11 : 8
-            base = CGSize(width: diameter, height: diameter)
+        if handle.isCorner {
+            base = CGSize(width: 11, height: 11)
+        } else if usesCloudEdgeDots(zoom: zoom) {
+            base = CGSize(width: 8, height: 8)
         } else {
             base = handle.vertical == 0 ? CGSize(width: 8, height: 28) : CGSize(width: 28, height: 8)
         }
@@ -146,9 +152,13 @@ struct SelectionFrame: Equatable {
         return (stem.applying(toWorld), center.applying(toWorld))
     }
 
-    func snappedAngle(_ angle: CGFloat, fine: Bool, free: Bool) -> CGFloat {
+    func snappedAngle(_ angle: CGFloat, shift: Bool, free: Bool) -> CGFloat {
         guard !free else { return Self.wrap(angle) }
-        let increment = CGFloat.pi / (fine ? 12 : 4)
+        if shift {
+            let increment = CGFloat.pi / 12
+            return Self.wrap((angle / increment).rounded() * increment)
+        }
+        let increment = CGFloat.pi / 4
         let nearest = (angle / increment).rounded() * increment
         return Self.wrap(abs(nearest - angle) <= .pi / 60 + 1e-9 ? nearest : angle)
     }
