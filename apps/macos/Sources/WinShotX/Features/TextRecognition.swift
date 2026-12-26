@@ -222,7 +222,6 @@ enum TextRecognition {
         let pool = language == nil ? requests() : Requests()
         let request = pool.text
         let qr = pool.qr
-        if let language { try configureLanguage(language, on: request) }
         defer {
             if language == nil {
                 requestLock.lock()
@@ -231,23 +230,30 @@ enum TextRecognition {
             }
         }
         let handler = VNImageRequestHandler(cgImage: image)
-        var chosen: [RecognizedLine]
-        if language == nil, let crop = textCrop(image), let smaller = reduced(crop) {
-            let fast = pool.fast
-            try handler.perform([fast, qr])
-            try VNImageRequestHandler(cgImage: smaller).perform([request])
-            chosen = recognizedLines(request)
-            // Check the scaled result against the original pixels. Keep the full
-            // accurate pass as a fallback for missing or changed text.
-            if chosen.isEmpty || !(qr.results ?? []).isEmpty || chosen.map(\.text) != recognizedLines(fast).map(\.text) {
+        let barcodeError: Error?
+        do {
+            try handler.perform([qr])
+            barcodeError = nil
+        } catch { barcodeError = error }
+        let barcodes = barcodeError == nil ? qr.results ?? [] : []
+        var chosen: [RecognizedLine] = []
+        var textError: Error?
+        do {
+            if let language { try configureLanguage(language, on: request) }
+            if language == nil, let crop = textCrop(image), let smaller = reduced(crop) {
+                let fast = pool.fast
+                try handler.perform([fast])
+                try VNImageRequestHandler(cgImage: smaller).perform([request])
+                chosen = recognizedLines(request)
+                if chosen.isEmpty || !barcodes.isEmpty || chosen.map(\.text) != recognizedLines(fast).map(\.text) {
+                    try handler.perform([request])
+                    chosen = recognizedLines(request)
+                }
+            } else {
                 try handler.perform([request])
                 chosen = recognizedLines(request)
             }
-        } else {
-            try handler.perform([request, qr])
-            chosen = recognizedLines(request)
-        }
-        let barcodes = qr.results ?? []
+        } catch { textError = error }
         func outsideBarcodes(_ lines: [RecognizedLine], orientation: CGImagePropertyOrientation) -> [RecognizedLine] {
             guard !barcodes.isEmpty else { return lines }
             let regions = barcodes.map { barcode in
@@ -268,10 +274,12 @@ enum TextRecognition {
         func score(_ lines: [RecognizedLine]) -> Float {
             lines.reduce(0) { $0 + $1.confidence * Float($1.text.count) }
         }
-        if rotations && (score(chosen) < 8 || chosen.contains { $0.confidence < 0.65 }) {
+        if textError == nil, rotations && (score(chosen) < 8 || chosen.contains { $0.confidence < 0.65 }) {
             for orientation in [CGImagePropertyOrientation.right, .down, .left] {
-                let rotated = try outsideBarcodes(lines(image, orientation: orientation, language: language), orientation: orientation)
-                if score(rotated) > score(chosen) { chosen = rotated }
+                if let alternate = try? lines(image, orientation: orientation, language: language) {
+                    let rotated = outsideBarcodes(alternate, orientation: orientation)
+                    if score(rotated) > score(chosen) { chosen = rotated }
+                }
             }
         }
         let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
@@ -283,6 +291,7 @@ enum TextRecognition {
         if codes.isEmpty, string.isEmpty, let decoded = try? RustCore.decodeQR(image, deep: true) {
             codes.append(decoded)
         }
+        if codes.isEmpty, string.isEmpty, let textError { throw textError }
         return TextResult(text: string, codes: codes, links: detectLinks ? linkSpans(in: string).map(\.url) : [],
                           linksEnabled: detectLinks, lines: chosen.map(\.text))
     }

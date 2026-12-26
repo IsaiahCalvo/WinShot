@@ -267,7 +267,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         guard writer.canAdd(video) else { throw WinShotError.message("Hardware H.264 could not encode this size.") }
         writer.add(video)
         if options.systemAudio || options.microphone {
-            let mixer = RecordingAudio(mono: options.microphone && options.microphoneMono != false)
+            let mixer = RecordingAudio(mono: options.microphone && options.microphoneMono != false,
+                                       includesSystemAudio: options.systemAudio)
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: mixer.writerSettings)
             input.expectsMediaDataInRealTime = true
             guard writer.canAdd(input) else { throw WinShotError.message("Could not add an audio track.") }

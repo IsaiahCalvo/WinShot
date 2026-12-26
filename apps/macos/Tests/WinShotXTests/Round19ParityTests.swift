@@ -288,26 +288,20 @@ final class Round19ParityTests: XCTestCase {
             let prefs = try XCTUnwrap(store.load("settings.json", fallback: Settings()).quickAccess)
             XCTAssertEqual(prefs.closeAfterDrag, closeAfterDrag)
 
-            // 1. Image drag via NSFilePromiseProvider delivered through an NSPasteboard to a receiver destination.
+            // 1. Image drag uses a readable PNG file URL on the pasteboard.
             let imageQuick = QuickAccess()
             defer { imageQuick.shutDown() }
             imageQuick.show(source, preferences: prefs, present: false,
                             copy: {}, save: {}, edit: {}, pin: {}, text: {})
             let imageThumb = try XCTUnwrap(views(try XCTUnwrap(imageQuick.panel?.contentView), PromiseThumbnail.self).first)
-            let promise = try XCTUnwrap(imageThumb.dragPayload() as? NSFilePromiseProvider)
+            let item = try XCTUnwrap(imageThumb.dragPayload() as? NSURL)
             let board = NSPasteboard.withUniqueName()
             defer { board.releaseGlobally() }
-            XCTAssertTrue(board.writeObjects([promise]))
-            let receiverDir = root.appendingPathComponent("Drop-\(closeAfterDrag)", isDirectory: true)
-            try FileManager.default.createDirectory(at: receiverDir, withIntermediateDirectories: true)
-            let delegate = try XCTUnwrap(promise.delegate)
-            let promisedName = delegate.filePromiseProvider(promise, fileNameForType: promise.fileType)
-            XCTAssertTrue(promisedName.hasSuffix(".png"))
-            let dropURL = receiverDir.appendingPathComponent(promisedName)
-            let writeErr: Error? = await withCheckedContinuation { cont in
-                delegate.filePromiseProvider(promise, writePromiseTo: dropURL) { cont.resume(returning: $0) }
-            }
-            XCTAssertNil(writeErr)
+            XCTAssertTrue(board.writeObjects([item]))
+            XCTAssertTrue(board.types?.contains(.fileURL) == true)
+            let dropURL = item as URL
+            defer { try? FileManager.default.removeItem(at: dropURL.deletingLastPathComponent()) }
+            XCTAssertEqual(dropURL.pathExtension, "png")
             let decoded = try XCTUnwrap(Images.decode(try Data(contentsOf: dropURL)))
             XCTAssertEqual([decoded.width, decoded.height], [120, 80])
             let px = try pixelRGBA(decoded, x: 60, y: 40)

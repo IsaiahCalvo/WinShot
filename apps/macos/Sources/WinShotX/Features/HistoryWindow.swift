@@ -39,6 +39,8 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
     private var list = false
     private var layoutWidth: CGFloat = 0
     private let clipboard: NSPasteboard
+    private var folderWatchers: [DispatchSourceFileSystemObject] = []
+    private var refreshTask: Task<Void, Never>?
 
     init(store: LocalStore, exportFolder: URL? = nil, clipboard: NSPasteboard = .general,
          files: CaptureFileActions.OpenActions? = nil, printCapture: ((CGImage) -> Void)? = nil,
@@ -75,7 +77,43 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         setup(window)
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
                                                name: LocalStore.historyChanged, object: nil)
+        startFolderWatch()
     }
+
+    private func startFolderWatch() {
+        let folder = URL(fileURLWithPath: store.historyPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for path in [folder.path, store.directory.path] {
+            let descriptor = Darwin.open(path, O_EVTONLY | O_CLOEXEC)
+            guard descriptor >= 0 else { continue }
+            let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
+                                                                   eventMask: [.write, .rename, .delete], queue: .main)
+            watcher.setCancelHandler { Darwin.close(descriptor) }
+            watcher.setEventHandler { [weak self, weak watcher] in
+                guard let self else { return }
+                let restart = watcher?.data.intersection([.rename, .delete]).isEmpty == false
+                refreshTask?.cancel()
+                refreshTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(120))
+                    guard let self, !Task.isCancelled else { return }
+                    thumbnails.removeAllObjects()
+                    storeChanged(Notification(name: LocalStore.historyChanged, object: store.historyPath))
+                    if restart { stopFolderWatch(); startFolderWatch() }
+                }
+            }
+            folderWatchers.append(watcher)
+            watcher.activate()
+        }
+    }
+
+    private func stopFolderWatch() {
+        refreshTask?.cancel()
+        refreshTask = nil
+        folderWatchers.forEach { $0.cancel() }
+        folderWatchers.removeAll()
+    }
+
+    deinit { folderWatchers.forEach { $0.cancel() } }
 
     /// Captures added, renamed or deleted while History is open show without losing the selection.
     @objc private func storeChanged(_ notification: Notification) {
@@ -403,14 +441,24 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
         window?.makeFirstResponder(grid)
     }
 
+    static func matches(_ tokens: [String], item: HistoryItem, url: URL, bytes: Int?) -> Bool {
+        guard !tokens.isEmpty else { return true }
+        let kind = item.kind ?? (item.ext == "mp4" ? "recording" : item.ext == "gif" ? "GIF recording" : "screenshot")
+        let date = item.date.formatted(.iso8601.year().month().day().dateSeparator(.dash))
+        let fields = [url.lastPathComponent, label(item), sourceAppName(for: item) ?? "", date, kind,
+                      metadata(bytes: bytes, ext: item.ext), bytes.map(String.init) ?? ""]
+        return tokens.allSatisfy { token in fields.contains { $0.localizedStandardContains(token) } }
+    }
+
     @inline(never) private func reload() {
-        let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokens = search.stringValue.split(whereSeparator: \.isWhitespace).map(String.init)
         let results = store.load("history.json", fallback: [HistoryItem]()).filter { item in
             let type = item.ext == "mp4" ? 3 : item.ext == "gif" ? 4 : item.kind == "scrolling" ? 2 : 1
-            let appMatch = Self.sourceAppName(for: item)?.localizedStandardContains(query) == true
-            return (filter == 0 || filter == type) && (query.isEmpty || appMatch
-                || Self.label(item).localizedStandardContains(query)
-                || store.url(for: item).lastPathComponent.localizedStandardContains(query))
+            guard filter == 0 || filter == type else { return false }
+            let url = store.url(for: item)
+            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  values.isRegularFile == true else { return false }
+            return Self.matches(tokens, item: item, url: url, bytes: values.fileSize)
         }
         let ordered = sorted(results)
         matchedCount = ordered.count
@@ -726,6 +774,7 @@ final class HistoryWindow: NSWindowController, NSCollectionViewDataSource, NSCol
             self.previewPanel = nil
             IdleMemory.schedule()
         } else {
+            stopFolderWatch()
             if let window { try? store.write(window.frame, as: "history-window.json") }
             previewPanel?.closeNow()
             thumbnails.removeAllObjects()

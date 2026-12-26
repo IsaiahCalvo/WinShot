@@ -265,14 +265,9 @@ final class ContractParityTests: XCTestCase {
                     XCTAssertEqual(item as URL, mediaURL)
                     XCTAssertTrue(FileManager.default.fileExists(atPath: mediaURL.path))
                 } else {
-                    let item = try XCTUnwrap(preview.dragPayload() as? NSFilePromiseProvider)
-                    XCTAssertEqual(item.fileType, UTType.png.identifier)
-                    let writer = try XCTUnwrap(item.delegate)
-                    let destination = try scratch().appendingPathComponent(writer.filePromiseProvider(item, fileNameForType: item.fileType))
-                    let error = await withCheckedContinuation { reply in
-                        writer.filePromiseProvider(item, writePromiseTo: destination) { reply.resume(returning: $0) }
-                    }
-                    XCTAssertNil(error)
+                    let destination = try XCTUnwrap(preview.dragPayload() as? NSURL) as URL
+                    defer { try? FileManager.default.removeItem(at: destination.deletingLastPathComponent()) }
+                    XCTAssertEqual(destination.pathExtension, "png")
                     try assertPixels(XCTUnwrap(Images.decode(Data(contentsOf: destination))), source)
                 }
                 preview.completeDrag([], keepOpen: false)
@@ -1727,7 +1722,7 @@ extension ContractParityTests {
             XCTAssertEqual(image.width, 120)
             XCTAssertEqual(image.height, 90)
             XCTAssertEqual(hex(image, 24, 29), "#000000")
-            XCTAssertEqual(hex(image, 88, 33), index == 0 ? "#FFFFFF" : "#FF0000")
+            XCTAssertEqual(hex(image, 88, 33), "#FF0000")
             let metadata = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(opened, index, nil) as? [CFString: Any])
             let timing = try XCTUnwrap(metadata[kCGImagePropertyGIFDictionary] as? [CFString: Any])
             XCTAssertEqual(timing[kCGImagePropertyGIFDelayTime] as? Double, 1.5)
@@ -2415,8 +2410,11 @@ extension ContractParityTests {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: render, flipped: true)
         view.draw(view.bounds)
         let selected = try XCTUnwrap(render.makeImage())
-        let grip = CGPoint(x: view.selectionBounds.maxX + 96, y: view.selectionBounds.maxY + 96)
-        XCTAssertNotEqual(hex(selected, Int(grip.x), Int(grip.y)), "#FFFFFF")
+        let frame = try XCTUnwrap(view.selectionFrame)
+        let corner = frame.gripPoint(.bottomRight, zoom: view.zoomScale).applying(frame.toWorld)
+        let grip = view.displayRect(CGRect(origin: corner, size: .zero)).origin
+        XCTAssertEqual(hex(selected, Int(grip.x), Int(grip.y)), "#FFFFFF")
+        XCTAssertNotEqual(hex(selected, Int(grip.x), Int(grip.y - 5)), "#FFFFFF")
         XCTAssertEqual(hex(selected, 176, 123), "#0000FF")
     }
 
@@ -2645,7 +2643,7 @@ extension ContractParityTests {
             }
             let selection = view.selectionBounds
             let pivot = CGPoint(x: selection.midX, y: selection.midY)
-            let grip = CGPoint(x: pivot.x, y: selection.minY - 20)
+            let grip = view.rotationHandlePoint(for: selection)
             let radians = 18.0 * CGFloat.pi / 180
             let distance = pivot.y - grip.y
             let end = CGPoint(x: pivot.x + distance * sin(radians), y: pivot.y - distance * cos(radians))
@@ -5566,7 +5564,10 @@ extension ContractParityTests {
         try click(view, 55, 40)
         let before = view.selectionBounds
         let corner = CGPoint(x: before.maxX, y: before.maxY)
-        try drag(view, corner, CGPoint(x: before.minX + before.width * 1.5, y: before.minY + before.height * 1.25))
+        let end = CGPoint(x: before.minX + before.width * 1.5, y: before.minY + before.height * 1.25)
+        view.mouseDown(with: try mouse(view, .leftMouseDown, corner))
+        view.mouseDragged(with: try mouse(view, .leftMouseDragged, end, modifiers: .shift))
+        view.mouseUp(with: try mouse(view, .leftMouseUp, end, modifiers: .shift))
         XCTAssertEqual(view.selectionBounds.minX, before.minX, accuracy: 0.1)
         XCTAssertEqual(view.selectionBounds.minY, before.minY, accuracy: 0.1)
         XCTAssertEqual(view.selectionBounds.width / view.selectionBounds.height, before.width / before.height, accuracy: 0.01)
@@ -5578,7 +5579,7 @@ extension ContractParityTests {
         XCTAssertGreaterThan(view.selectionBounds.height, 0)
         XCTAssertEqual(hex(try Renderer.flattened(view.project), 88, 40), "#FFFFFF")
         view.undoChange()
-        XCTAssertEqual(view.selectionBounds.width, before.width * 1.25, accuracy: 0.1)
+        XCTAssertEqual(view.selectionBounds.width, before.width * 1.375, accuracy: 0.1)
     }
 }
 
@@ -5796,9 +5797,10 @@ extension ContractParityTests {
         let bottom = view.rotationHandlePoint(for: box)
         let golden = try round11Bitmap(view)
         let x = Int(bottom.x + 96), y = Int(bottom.y + 96)
-        // 20 px circular rotate button sits at bottom; 13 px out is outside its 10 px radius.
-        XCTAssertNotEqual(hex(golden, x, y), "#FFFFFF")
-        XCTAssertEqual(hex(golden, x + 13, y), "#FFFFFF")
+        // The center is white and the rim remains blue against the white image.
+        XCTAssertEqual(hex(golden, x, y), "#FFFFFF")
+        XCTAssertNotEqual(hex(golden, x + 10, y), "#FFFFFF")
+        XCTAssertEqual(hex(golden, x + 18, y), "#FFFFFF")
         XCTAssertEqual(hex(golden, x, Int(box.minY + 72)), "#FFFFFF")
         try drag(view, CGPoint(x: bottom.x + 6, y: bottom.y),
                  CGPoint(x: bottom.x + 50, y: bottom.y - 20))
@@ -5957,7 +5959,7 @@ extension ContractParityTests {
 
 extension ContractParityTests {
     @MainActor
-    func testRound11EditorCopyPinAndFilePromiseUseTheSameFlattenedImage() async throws {
+    func testRound11EditorCopyPinAndFileDragUseTheSameFlattenedImage() async throws {
         let clipboard = NSPasteboard.withUniqueName()
         defer { clipboard.releaseGlobally() }
         let source = try solid(180, width: 160, height: 110)
@@ -5969,23 +5971,16 @@ extension ContractParityTests {
                                       pin: { pinned = $0 }, report: { XCTFail($0.localizedDescription) })
         editor.installToolbar()
         let root = try XCTUnwrap(window.contentView)
-        try press("Copy", in: root)
-        XCTAssertTrue(clipboard.types?.contains(.png) == true)
-        XCTAssertFalse(clipboard.types?.contains(.fileURL) == true)
-        try assertPixels(XCTUnwrap(Images.clipboard(from: clipboard)), expected)
         try press("Pin to screen", in: root)
         try assertPixels(XCTUnwrap(pinned), expected)
 
         let drag = try XCTUnwrap(views(root, EditorDragButton.self).first)
-        let promise = try XCTUnwrap(drag.filePromise())
-        let provider = try XCTUnwrap(promise.delegate)
-        XCTAssertEqual(promise.fileType, UTType.png.identifier)
-        let filename = provider.filePromiseProvider(promise, fileNameForType: promise.fileType)
-        let url = try scratch().appendingPathComponent(filename)
-        let failure = await withCheckedContinuation { continuation in
-            provider.filePromiseProvider(promise, writePromiseTo: url) { continuation.resume(returning: $0) }
-        }
-        XCTAssertNil(failure)
+        let url = try XCTUnwrap(drag.makeDragPayload()).url as URL
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try press("Copy", in: root)
+        XCTAssertTrue(clipboard.types?.contains(.png) == true)
+        XCTAssertFalse(clipboard.types?.contains(.fileURL) == true)
+        try assertPixels(XCTUnwrap(Images.clipboard(from: clipboard)), expected)
         let container = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
         XCTAssertEqual(CGImageSourceGetType(container) as String?, UTType.png.identifier)
         try assertPixels(XCTUnwrap(CGImageSourceCreateImageAtIndex(container, 0, nil)), expected)

@@ -17,6 +17,7 @@ public final class StartupContext {
     public private(set) var checkForUpdates = false
     public var availableUpdateVersion: String?
     public var setMenuBarVisible: ((Bool) -> Void)?
+    public var setRecordingIndicator: ((Bool) -> Void)?
     public nonisolated static var settingsDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("WinShotX", isDirectory: true)

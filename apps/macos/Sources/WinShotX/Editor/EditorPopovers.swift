@@ -401,9 +401,10 @@ final class AlignGridPopover: NSPopover {
 
 /// Compact Canvas Fill mode popover matching Windows `EditorWindow.CanvasBounds.OnCanvasFillClick`.
 @MainActor
-final class CanvasFillPopover: NSPopover {
+final class CanvasFillPopover: NSPopover, NSTextFieldDelegate {
     private let hexField = NSTextField(string: "")
     private let onSelect: (CanvasFillMode, String?) -> Void
+    private var closedByChoice = false
 
     init(currentMode: CanvasFillMode, autoColor: NSColor, customHex: String,
          onSelect: @escaping (CanvasFillMode, String?) -> Void) {
@@ -468,15 +469,13 @@ final class CanvasFillPopover: NSPopover {
                 hexField.setAccessibilityLabel("Custom canvas hex color")
                 hexField.widthAnchor.constraint(equalToConstant: 78).isActive = true
                 hexField.heightAnchor.constraint(equalToConstant: 24).isActive = true
-                hexField.target = self
-                hexField.action = #selector(commitCustomHex)
+                hexField.delegate = self
                 row.addArrangedSubview(btn)
                 row.addArrangedSubview(hexField)
                 stack.addArrangedSubview(row)
             } else {
                 let btn = ChromeButton(title, width: 176, height: 26) { [weak self] in
-                    onSelect(mode, nil)
-                    self?.performClose(nil)
+                    self?.choose(mode, hex: nil)
                 }
                 btn.radius = 5
                 btn.selected = active
@@ -517,14 +516,221 @@ final class CanvasFillPopover: NSPopover {
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func commitCustomHex() {
-        let trimmed = hexField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === hexField, commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        commitCustomHex()
+        return true
+    }
+
+    private func commitCustomHex() {
+        guard !closedByChoice else { return }
+        let trimmed = (hexField.currentEditor()?.string ?? hexField.stringValue)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = ChromeColorPicker.parse(trimmed) else {
             NSSound.beep()
             return
         }
         let formatted = "#" + Renderer.hex(parsed).suffix(6)
-        onSelect(.custom, formatted)
+        choose(.custom, hex: formatted)
+    }
+
+    private func choose(_ mode: CanvasFillMode, hex: String?) {
+        guard !closedByChoice else { return }
+        closedByChoice = true
+        onSelect(mode, hex)
         performClose(nil)
     }
+}
+
+@MainActor
+final class RotationDegreePill: NSView, NSTextFieldDelegate {
+    final class Input: NSTextField {
+        var gainedFocus: (() -> Void)?
+        override func becomeFirstResponder() -> Bool {
+            let focused = super.becomeFirstResponder()
+            if focused { gainedFocus?() }
+            return focused
+        }
+    }
+
+    let field = Input(frame: .zero)
+    var begin: (() -> Void)?
+    var preview: ((CGFloat) -> Void)?
+    var finish: ((Bool) -> Void)?
+    var hover: ((Bool) -> Void)?
+    private(set) var isHovered = false
+    private var tracking: NSTrackingArea?
+    private var ending = false
+    private var angle: CGFloat = 0
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 60, height: 28))
+        appearance = NSAppearance(named: .darkAqua)
+        wantsLayer = true
+        layer?.backgroundColor = ShippedChrome.color(0xFF181C24).cgColor
+        layer?.borderColor = ShippedChrome.color(0xFF2A3140).cgColor
+        layer?.borderWidth = 1
+        layer?.cornerRadius = 6
+        field.frame = CGRect(x: 4, y: 6, width: 42, height: 17)
+        field.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        field.textColor = .white
+        field.alignment = .center
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.setAccessibilityLabel("Rotation angle")
+        field.delegate = self
+        field.gainedFocus = { [weak self] in
+            self?.markFocused()
+            self?.begin?()
+        }
+        addSubview(field)
+        let degree = ShippedChrome.label("°", size: 13, color: ShippedChrome.muted)
+        degree.frame = CGRect(x: 46, y: 5, width: 12, height: 18)
+        addSubview(degree)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func setAngle(_ degrees: CGFloat) {
+        angle = degrees
+        let displayed = Int(degrees.truncatingRemainder(dividingBy: 360).rounded())
+        field.stringValue = String((displayed + 360) % 360)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        hover?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        hover?(false)
+    }
+
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        layer?.borderColor = ShippedChrome.color(0xFF4A9EFF).cgColor
+        begin?()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        begin?()
+        let text = field.currentEditor()?.string ?? field.stringValue
+        guard let parsed = Double(text.trimmingCharacters(in: .whitespaces)), parsed.isFinite else { return }
+        angle = parsed
+        preview?(angle)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        layer?.borderColor = ShippedChrome.color(0xFF2A3140).cgColor
+        if !ending { finish?(true) }
+    }
+
+    func markFocused() { layer?.borderColor = ShippedChrome.color(0xFF4A9EFF).cgColor }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
+             #selector(NSResponder.moveUpAndModifySelection(_:)), #selector(NSResponder.moveDownAndModifySelection(_:)):
+            begin?()
+            let up = selector == #selector(NSResponder.moveUp(_:))
+                || selector == #selector(NSResponder.moveUpAndModifySelection(_:))
+            let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+                || selector == #selector(NSResponder.moveUpAndModifySelection(_:))
+                || selector == #selector(NSResponder.moveDownAndModifySelection(_:))
+            let option = NSApp.currentEvent?.modifierFlags.contains(.option) == true
+            let step: CGFloat = shift ? (option ? 45 : 15) : 1
+            setAngle(angle + (up ? step : -step))
+            textView.string = field.stringValue
+            textView.selectAll(nil)
+            preview?(angle)
+            return true
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:)):
+            ending = true
+            window?.makeFirstResponder(superview)
+            finish?(selector == #selector(NSResponder.insertNewline(_:)))
+            ending = false
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+@MainActor
+final class ImageResizeControls: NSView, NSTextFieldDelegate {
+    let width = NSTextField(string: "")
+    let height = NSTextField(string: "")
+    let percent = NSTextField(string: "100")
+    let aspectLock = NSButton(checkboxWithTitle: "Lock aspect ratio", target: nil, action: nil)
+    private let original: CGSize
+
+    init(size: CGSize) {
+        original = CGSize(width: max(1, size.width), height: max(1, size.height))
+        super.init(frame: CGRect(x: 0, y: 0, width: 312, height: 88))
+        let rows: [(String, NSTextField, CGRect)] = [
+            ("Width", width, CGRect(x: 54, y: 60, width: 88, height: 24)),
+            ("Height", height, CGRect(x: 204, y: 60, width: 88, height: 24)),
+            ("Scale", percent, CGRect(x: 54, y: 30, width: 70, height: 24))
+        ]
+        for (name, field, frame) in rows {
+            let label = NSTextField(labelWithString: name)
+            label.frame = CGRect(x: frame.minX - 52, y: frame.minY + 3, width: 49, height: 17)
+            field.frame = frame
+            field.delegate = self
+            field.setAccessibilityLabel(name)
+            addSubview(label)
+            addSubview(field)
+        }
+        let units = NSTextField(labelWithString: "%")
+        units.frame = CGRect(x: 128, y: 33, width: 16, height: 17)
+        addSubview(units)
+        for (index, value) in [50, 200].enumerated() {
+            let button = ChromeButton("\(value)%", width: 64, height: 24) { [weak self] in self?.apply(percent: Double(value)) }
+            button.frame = CGRect(x: 150 + 76 * index, y: 30, width: 64, height: 24)
+            addSubview(button)
+        }
+        aspectLock.frame = CGRect(x: 0, y: 0, width: 180, height: 22)
+        aspectLock.state = .on
+        addSubview(aspectLock)
+        apply(percent: 100)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    var targetSize: CGSize { CGSize(width: width.integerValue, height: height.integerValue) }
+
+    func apply(percent: Double) {
+        guard percent.isFinite, percent > 0 else { return }
+        self.percent.stringValue = Self.percentText(percent)
+        width.stringValue = Self.pixelText(original.width * percent / 100)
+        height.stringValue = Self.pixelText(original.height * percent / 100)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField,
+              let value = Double(field.stringValue), value.isFinite, value > 0 else { return }
+        if field === percent {
+            width.stringValue = Self.pixelText(original.width * value / 100)
+            height.stringValue = Self.pixelText(original.height * value / 100)
+        } else {
+            let ratio = field === width ? value / original.width : value / original.height
+            if aspectLock.state == .on {
+                let paired = field === width ? height : width
+                paired.stringValue = Self.pixelText(ratio * (field === width ? original.height : original.width))
+            }
+            percent.stringValue = Self.percentText(ratio * 100)
+        }
+    }
+
+    private static func pixelText(_ value: Double) -> String { String(Int(max(1, min(32_768, value.rounded())))) }
+    private static func percentText(_ value: Double) -> String { String(format: "%.4g", value) }
 }

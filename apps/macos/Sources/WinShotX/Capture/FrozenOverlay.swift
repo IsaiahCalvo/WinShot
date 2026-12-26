@@ -28,7 +28,6 @@ enum Selection {
     case area(CaptureRegion, Command)
     case action(Command)
     case color(ScreenColor)
-    case colorPoint(CGDirectDisplayID, x: Int, y: Int)
     case window(CGWindowID)
     case cancelled
 }
@@ -242,6 +241,7 @@ final class SelectorView: NSView, FrameReleasing {
     private var modifiers: NSEvent.ModifierFlags = []
     private let allInOne: Bool
     private let command: Command
+    private var displayedColor: ScreenColor?
     private let liveColor: Bool
     private let picks: RegionPicks?
     private var mode: Command = .region
@@ -422,7 +422,7 @@ final class SelectorView: NSView, FrameReleasing {
                     finish(.action(item.2))
                     return
                 }
-                if mode == item.2, selection != nil { confirm(); return }
+                if mode == item.2, selection != nil { self.confirm(); return }
                 mode = item.2
                 if mode == .window {
                     pinned = nil
@@ -1486,8 +1486,7 @@ final class SelectorView: NSView, FrameReleasing {
         confirmed?(bareRequested, cmykPick)
         if color, let cursor {
             let (x, y) = pixel(at: cursor)
-            if liveColor { finish(.colorPoint(displayID, x: x, y: y)) }
-            else if let value = ScreenColor.sample(image, x: x, y: y) { finish(.color(value)) }
+            if let value = displayedColor ?? ScreenColor.sample(image, x: x, y: y) { finish(.color(value)) }
             return
         }
         let selected = measure ? .measure : (allInOne ? mode : command)
@@ -1803,6 +1802,7 @@ final class SelectorView: NSView, FrameReleasing {
 
     private func drawColorPreview(_ context: CGContext, image: CGImage, cursor: CGPoint, x: Int, y: Int) {
         guard let value = ScreenColor.sample(image, x: x, y: y) else { return }
+        displayedColor = value
         if colorZoom {
             SelectorLoupe(image: image, imageSize: imageSize, bounds: bounds)
                 .draw(in: context, cursor: cursor, x: x, y: y, detail: "", centered: true)

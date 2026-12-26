@@ -186,21 +186,23 @@ extension RemainingParityTests {
             for index in 0..<30 {
                 let pts = CMTime(value: Int64(index), timescale: 30)
                 try await write(recorder, frame: pixel, at: pts)
-                recorder.writeAudio(try tone(left: 440, right: 440, at: pts), from: .audio)
+                recorder.writeAudio(try tone(left: 440, right: 510, at: pts), from: .audio)
                 recorder.writeAudio(try tone(left: 660, right: 880, at: pts), from: .microphone)
             }
             try await recorder.finishWriting()
-            let pcm = try await audioReadback(url, channels: mono ? 1 : 2)
-            let left = pcm[0]
+            let pcm = try await audioReadback(url, channels: 2)
+            let left = pcm[0], right = pcm[1]
             XCTAssertGreaterThan(amplitude(left, 440), 0.12)
+            XCTAssertLessThan(amplitude(right, 440), 0.02)
+            XCTAssertGreaterThan(amplitude(right, 510), 0.12)
+            XCTAssertLessThan(amplitude(left, 510), 0.02)
             XCTAssertGreaterThan(amplitude(left, 660), mono ? 0.06 : 0.12)
+            XCTAssertGreaterThan(amplitude(right, 880), mono ? 0.06 : 0.12)
             if mono {
                 XCTAssertGreaterThan(amplitude(left, 880), 0.06)
+                XCTAssertGreaterThan(amplitude(right, 660), 0.06)
             } else {
-                let right = pcm[1]
                 XCTAssertLessThan(amplitude(left, 880), 0.02)
-                XCTAssertGreaterThan(amplitude(right, 440), 0.12)
-                XCTAssertGreaterThan(amplitude(right, 880), 0.12)
                 XCTAssertLessThan(amplitude(right, 660), 0.02)
             }
         }

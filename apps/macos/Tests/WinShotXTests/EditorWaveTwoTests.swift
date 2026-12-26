@@ -44,7 +44,9 @@ final class EditorWaveTwoTests: XCTestCase {
         for (index, mark) in loaded.marks.enumerated() {
             var fields = mark.fields
             XCTAssertEqual(fields.removeValue(forKey: "z") as? Int, index)
-            XCTAssertEqual(fields as NSDictionary, specimens[index] as NSDictionary)
+            var expected = specimens[index]
+            if mark.kind == "step" { expected["thickness"] = 34 }
+            XCTAssertEqual(fields as NSDictionary, expected as NSDictionary)
         }
     }
 

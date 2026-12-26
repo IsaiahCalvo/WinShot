@@ -168,7 +168,7 @@ final class MotionParityTests: XCTestCase {
             var resume: (() -> Void)?
             access.show(try image(), preferences: .standard, restoreImage: nil,
                         copy: { _ in }, save: { _ in }, edit: { _ in }, pin: { _ in }, text: { _ in },
-                        editSession: { _, _, finished in resume = finished })
+                        editSession: { _, _, finished, _, _ in resume = finished })
             let panel = try XCTUnwrap(access.panel)
             let card = try XCTUnwrap(panel.contentView as? QuickAccessCard)
             try clickMenu("Open Annotate tool", in: card)

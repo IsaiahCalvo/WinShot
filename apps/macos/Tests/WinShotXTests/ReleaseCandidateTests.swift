@@ -113,7 +113,8 @@ final class ReleaseCandidateTests: XCTestCase {
         let before = try XCTUnwrap(boxOnly.cropping(to: interior))
         let after = try XCTUnwrap(withTail.cropping(to: interior))
         XCTAssertEqual(before.dataProvider?.data, after.dataProvider?.data)
-        XCTAssertNotEqual(ScreenColor.sample(withTail, x: 46, y: 44), ScreenColor.sample(boxOnly, x: 46, y: 44))
+        XCTAssertNotEqual(ScreenColor.sample(withTail, x: 36, y: 44), ScreenColor.sample(boxOnly, x: 36, y: 44))
+        XCTAssertEqual(ScreenColor.sample(withTail, x: 46, y: 44), ScreenColor.sample(boxOnly, x: 46, y: 44))
     }
 
     func testSanitizedWebPFlattensBlurToOpaqueBlack() throws {

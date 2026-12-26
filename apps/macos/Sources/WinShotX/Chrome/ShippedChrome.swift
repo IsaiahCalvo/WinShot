@@ -847,7 +847,16 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     private var hueValue: CGFloat = 0
     private var satValue: CGFloat = 1
     private var valValue: CGFloat = 1
-    private var alphaValue: CGFloat = 1
+    private var isTransparent = false
+    private var strokeOpacity: CGFloat = 1
+    private var fillOpacity: CGFloat = 1
+    private var rememberedOpacity: CGFloat {
+        get { activeWell == .fill ? fillOpacity : strokeOpacity }
+        set {
+            if activeWell == .fill { fillOpacity = newValue } else { strokeOpacity = newValue }
+        }
+    }
+    private var alphaValue: CGFloat { isTransparent ? 0 : rememberedOpacity }
 
     private var currentColor: NSColor {
         NSColor(hue: hueValue, saturation: satValue, brightness: valValue, alpha: alphaValue)
@@ -865,13 +874,12 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     private let spectrumBox = NSStackView()
     private let savedSection = NSStackView()
     private let savedGrid = NSStackView()
-    private weak var savedRowView: NSStackView?
+    private let presetPane = NSStackView()
     private var gridModeBtn: ChromeButton!
     private var spectrumModeBtn: ChromeButton!
     private var fillTabBtn: ChromeButton?
     private var borderTabBtn: ChromeButton?
     private var presetButtons: [(ChromeButton, NSColor)] = []
-    private var isSpectrumMode = false
     private(set) var activeWell: Well
     private var strokeColor: NSColor
     private var fillColor: NSColor
@@ -924,6 +932,8 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         self.strokeColor = color
         self.fillColor = fillColor ?? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
         self.activeWell = showFillBorderTabs ? initialWell : .border
+        strokeOpacity = color.alphaComponent > 0 ? color.alphaComponent : 1
+        fillOpacity = self.fillColor.alphaComponent > 0 ? self.fillColor.alphaComponent : 1
         self.applyStroke = apply
         self.applyFill = applyFill
         super.init()
@@ -982,7 +992,9 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         ])
         let headerSpacer = NSView()
         let header = NSStackView(views: [title, headerSpacer, modePill])
+        header.setAccessibilityIdentifier("color-picker-header")
         header.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        header.heightAnchor.constraint(equalToConstant: 24).isActive = true
         stack.addArrangedSubview(header)
 
         // Optional Fill / Border tabs (Fill first, Border checked by default)
@@ -1004,7 +1016,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         let pick = ChromeButton("Eyedropper", glyph: "Eyedropper", width: 140, height: 28) { [weak self] in
             eyedropper { picked in
                 guard let self, let picked else { return }
-                self.loadColor(picked)
+                self.loadColor(picked, keepingOpacity: true)
                 self.commitLiveColor()
                 self.performClose(nil)
             }
@@ -1026,7 +1038,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
                 let label = isTransparent ? "Transparent" : Self.hexString(preset)
                 let btn = ChromeSwatch(label, color: preset, size: 24) { [weak self] in
                     guard let self else { return }
-                    self.loadColor(preset)
+                    self.loadColor(preset, keepingOpacity: true)
                     self.commitLiveColor()
                 }
                 btn.checkerboard = isTransparent
@@ -1035,10 +1047,13 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
                 return btn
             }
             let row = NSStackView(views: buttons)
-            row.spacing = 9
+            row.spacing = 6
             presetGrid.addArrangedSubview(row)
         }
-        stack.addArrangedSubview(presetGrid)
+        presetPane.orientation = .vertical
+        presetPane.alignment = .leading
+        presetPane.spacing = 10
+        presetPane.addArrangedSubview(presetGrid)
 
         // Saved "My colors" + docked "+" save button
         savedSection.orientation = .vertical
@@ -1055,8 +1070,8 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         let savedRow = NSStackView(views: [savedSection, savedSpacer, saveBtn])
         savedRow.alignment = .bottom
         savedRow.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        savedRowView = savedRow
-        stack.addArrangedSubview(savedRow)
+        savedRow.spacing = 6
+        presetPane.addArrangedSubview(savedRow)
 
         // Spectrum view (236×150 SV box + 176×12 Hue bar, centered in 260 px column)
         spectrumBox.orientation = .vertical
@@ -1069,7 +1084,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
             guard let self else { return }
             self.satValue = s
             self.valValue = v
-            if self.alphaValue == 0 { self.alphaValue = 1 }
+            self.isTransparent = false
             self.syncUI()
             self.commitLiveColor()
         }
@@ -1081,7 +1096,7 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         hueBar.onChange = { [weak self] h in
             guard let self else { return }
             self.hueValue = h
-            if self.alphaValue == 0 { self.alphaValue = 1 }
+            self.isTransparent = false
             self.syncUI()
             self.commitLiveColor()
         }
@@ -1089,9 +1104,22 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         hueReadout.widthAnchor.constraint(equalToConstant: 32).isActive = true
         let hueRow = NSStackView(views: [hueCaption, hueBar, hueReadout])
         hueRow.alignment = .centerY
+        hueRow.heightAnchor.constraint(equalToConstant: 12).isActive = true
         hueRow.spacing = 6
         spectrumBox.addArrangedSubview(hueRow)
-        stack.addArrangedSubview(spectrumBox)
+        let paneHost = NSView()
+        paneHost.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        paneHost.heightAnchor.constraint(equalToConstant: 172).isActive = true
+        for pane in [presetPane, spectrumBox] {
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            paneHost.addSubview(pane)
+            NSLayoutConstraint.activate([
+                pane.leadingAnchor.constraint(equalTo: paneHost.leadingAnchor),
+                pane.trailingAnchor.constraint(equalTo: paneHost.trailingAnchor),
+                pane.topAnchor.constraint(equalTo: paneHost.topAnchor)
+            ])
+        }
+        stack.addArrangedSubview(paneHost)
 
         // Opacity slider row
         let opLabel = ShippedChrome.label("Opacity", size: 12, color: ShippedChrome.muted)
@@ -1105,7 +1133,9 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         let opRow = NSStackView(views: [opLabel, opacitySlider, opacityReadout])
         opRow.alignment = .centerY
         opRow.spacing = 8
+        opRow.setAccessibilityIdentifier("color-picker-opacity")
         opRow.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        opRow.heightAnchor.constraint(equalToConstant: 24).isActive = true
         stack.addArrangedSubview(opRow)
 
         // Hairline divider
@@ -1129,30 +1159,38 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         let footer = NSStackView(views: [previewSwatch, hex])
         footer.alignment = .centerY
         footer.spacing = 8
+        footer.setAccessibilityIdentifier("color-picker-footer")
         footer.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        footer.heightAnchor.constraint(equalToConstant: 32).isActive = true
         stack.addArrangedSubview(footer)
 
         let controller = NSViewController()
         controller.view = windowMaterial(content: stack, fill: ShippedChrome.popover, border: ShippedChrome.popoverBorder)
+        let size = CGSize(width: 284, height: showFillBorderTabs ? 391 : 355)
+        controller.preferredContentSize = size
         contentViewController = controller
+        contentSize = size
 
         loadColor(activeWell == .fill ? self.fillColor : self.strokeColor)
         setMode(spectrum: false)
         syncWellTabs()
         rebuildSaved()
-        resizePopover()
     }
 
     required init?(coder: NSCoder) { nil }
 
     func setMode(spectrum: Bool) {
-        isSpectrumMode = spectrum
-        presetGrid.isHidden = spectrum
-        savedRowView?.isHidden = spectrum
-        spectrumBox.isHidden = !spectrum
+        let outgoing = spectrum ? presetPane : spectrumBox
+        let incoming = spectrum ? spectrumBox : presetPane
+        if let responder = outgoing.window?.firstResponder as? NSView, responder.isDescendant(of: outgoing) {
+            outgoing.window?.makeFirstResponder(spectrum ? spectrumModeBtn : gridModeBtn)
+        }
+        outgoing.isHidden = true
+        incoming.isHidden = false
+        outgoing.setAccessibilityHidden(true)
+        incoming.setAccessibilityHidden(false)
         gridModeBtn.selected = !spectrum
         spectrumModeBtn.selected = spectrum
-        resizePopover()
     }
 
     private func selectWell(_ well: Well) {
@@ -1166,11 +1204,12 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         borderTabBtn?.selected = activeWell == .border
     }
 
-    private func loadColor(_ color: NSColor) {
+    private func loadColor(_ color: NSColor, keepingOpacity: Bool = false) {
         let rgb = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) ?? .red
-        alphaValue = rgb.alphaComponent
-        if alphaValue > 0 {
-            hueValue = rgb.hueComponent
+        isTransparent = rgb.alphaComponent == 0
+        if !isTransparent {
+            if !keepingOpacity { rememberedOpacity = rgb.alphaComponent }
+            hueValue = rgb.hueComponent >= 0.999999 ? 0 : rgb.hueComponent
             satValue = rgb.saturationComponent
             valValue = rgb.brightnessComponent
         }
@@ -1219,7 +1258,9 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     }
 
     @objc private func opacityChanged() {
-        alphaValue = CGFloat(opacitySlider.doubleValue / 100)
+        let opacity = CGFloat(opacitySlider.doubleValue / 100)
+        isTransparent = opacity == 0
+        if opacity > 0 { rememberedOpacity = opacity }
         syncUI()
         commitLiveColor()
     }
@@ -1227,14 +1268,14 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         guard let typed = Self.parse(hex.stringValue) else { return }
         suppressHex = true
-        loadColor(typed)
+        loadColor(typed, keepingOpacity: hex.stringValue.filter(\.isHexDigit).count == 3 || hex.stringValue.filter(\.isHexDigit).count == 6)
         suppressHex = false
         commitLiveColor()
     }
 
     @objc private func typeHex() {
         guard let typed = Self.parse(hex.stringValue) else { return syncUI() }
-        loadColor(typed)
+        loadColor(typed, keepingOpacity: hex.stringValue.filter(\.isHexDigit).count == 3 || hex.stringValue.filter(\.isHexDigit).count == 6)
         commitLiveColor()
     }
 
@@ -1244,21 +1285,19 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         values.insert(value, at: 0)
         preferences.set(Array(values.prefix(Self.savedLimit)), forKey: Self.savedKey)
         rebuildSaved()
-        resizePopover()
     }
 
     private func rebuildSaved() {
         for view in savedSection.arrangedSubviews { savedSection.removeArrangedSubview(view); view.removeFromSuperview() }
         for view in savedGrid.arrangedSubviews { savedGrid.removeArrangedSubview(view); view.removeFromSuperview() }
         let values = Self.saved(in: preferences)
-        savedSection.isHidden = values.isEmpty
         guard !values.isEmpty else { return }
         savedSection.addArrangedSubview(ShippedChrome.label("My colors", size: 11, color: ShippedChrome.muted))
         for start in stride(from: 0, to: values.count, by: 8) {
             let swatches = values[start..<min(start + 8, values.count)].map { value -> ChromeSwatch in
                 let sw = ChromeSwatch("Saved color \(value)", color: Self.parse(value) ?? .black, size: 22) { [weak self] in
                     guard let self, let picked = Self.parse(value) else { return }
-                    self.loadColor(picked)
+                    self.loadColor(picked, keepingOpacity: true)
                     self.commitLiveColor()
                 }
                 sw.radius = 4
@@ -1271,10 +1310,4 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         savedSection.addArrangedSubview(savedGrid)
     }
 
-    private func resizePopover() {
-        guard let content = contentViewController else { return }
-        content.view.layoutSubtreeIfNeeded()
-        let fit = content.view.fittingSize
-        content.preferredContentSize = CGSize(width: 284, height: max(220, fit.height))
-    }
 }

@@ -221,8 +221,7 @@ enum Renderer {
 
     static func beforeAfterGIF(_ project: Project) throws -> Data {
         var before = project
-        before.marks.removeAll { $0.kind != "redact" }
-        before.backdrop = nil
+        before.marks.removeAll { $0.kind == "image" }
         let bounds = canvasBounds(project)
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.gif.identifier as CFString, 2, nil) else {
@@ -431,13 +430,13 @@ enum Renderer {
         try data.write(to: url, options: .atomic)
     }
 
-    @inline(never) private static func drawImage(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1) {
+    @inline(never) private static func drawImage(_ image: CGImage, in rect: CGRect, alpha: CGFloat = 1, interpolation: CGInterpolationQuality = .high) {
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
         cg.translateBy(x: rect.minX, y: rect.maxY)
         cg.scaleBy(x: 1, y: -1)
         cg.setAlpha(alpha)
-        cg.interpolationQuality = .high
+        cg.interpolationQuality = interpolation
         cg.draw(image, in: CGRect(origin: .zero, size: rect.size))
         cg.restoreGState()
     }
@@ -513,8 +512,12 @@ enum Renderer {
                 let area = CGRect(x: target.x - r.width / zoom / 2, y: target.y - r.height / zoom / 2,
                                   width: r.width / zoom, height: r.height / zoom).integral.intersection(project.sourceBounds)
                 guard !area.isEmpty, let image = project.source.cropping(to: area) else { return }
-                drawImage(image, in: r)
-                NSBezierPath(rect: r).stroke()
+                let bubble = NSBezierPath(roundedRect: r, xRadius: min(12, r.width / 4), yRadius: min(12, r.height / 4))
+                cg.saveGState()
+                bubble.addClip()
+                drawImage(image, in: r, interpolation: .none)
+                cg.restoreGState()
+                bubble.stroke()
             case "image":
                 if let index = mark.fields["image"] as? Int, let image = project.images[index] {
                     drawImage(image, in: r, alpha: min(1, max(0, mark.number("alpha", default: 1) * mark.number("macOpacity", default: 1))))
@@ -528,17 +531,18 @@ enum Renderer {
                     let box = CGPath(roundedRect: r, cornerWidth: 7, cornerHeight: 7, transform: nil)
                     if let tip = points.first {
                         let edgeX = tip.x < r.midX ? r.minX : r.maxX
-                        let bend = points.count >= 2 ? points[1] : CGPoint(x: (tip.x + edgeX) / 2, y: r.midY)
+                        let proposed = points.count >= 2 ? points[1] : CGPoint(x: (tip.x + edgeX) / 2, y: r.midY)
+                        let route = EditorGeometry.calloutRoute(tip: tip, knee: proposed, box: r)
                         cg.saveGState()
                         cg.addRect(cg.boundingBoxOfClipPath)
                         cg.addPath(box)
                         cg.clip(using: .evenOdd)
-                        path.move(to: CGPoint(x: r.midX, y: r.midY))
-                        path.line(to: bend)
+                        path.move(to: route.join)
+                        path.line(to: route.knee)
                         path.line(to: tip)
                         path.stroke()
                         stroke.setFill()
-                        arrow(from: bend, to: tip, width: path.lineWidth, style: mark.fields["head"] as? String)
+                        arrow(from: route.knee, to: tip, width: path.lineWidth, style: mark.fields["head"] as? String)
                         cg.restoreGState()
                     }
                     color(mark.fields["fillColor"] as? String, fallback: NSColor.black.withAlphaComponent(0.8)).setFill()
@@ -555,7 +559,7 @@ enum Renderer {
         case "text", "emoji":
             if mark.rect == nil { drawText(mark, in: mark.bounds.offsetBy(dx: -mark.dx, dy: -mark.dy), color: stroke) }
         case "step":
-            let size = max(12, min(512, mark.number("macStepSize", default: 34)))
+            let size = mark.counterSize
             let badge = CGRect(x: first.x, y: first.y, width: size, height: size)
             let center = CGPoint(x: badge.midX, y: badge.midY)
             let pointer = points.count > 1 ? points.last! : mark.stepPointer(from: center, size: size)
@@ -567,19 +571,11 @@ enum Renderer {
             let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: size * 0.59), .foregroundColor: NSColor.white]
             let labelSize = (numeral as NSString).size(withAttributes: attributes)
             (numeral as NSString).draw(at: CGPoint(x: badge.midX - labelSize.width / 2, y: badge.midY - labelSize.height / 2), withAttributes: attributes)
-        case "line", "arrow", "curvedArrow", "freehand", "highlighter", "polygon", "polyline":
+        case "freehand", "highlighter":
+            drawInk(mark, color: stroke, in: cg)
+        case "line", "arrow", "curvedArrow", "polygon", "polyline":
             path.move(to: first)
-            if mark.kind == "highlighter" { cg.setBlendMode(.multiply) }
-            if (mark.kind == "freehand" || mark.kind == "highlighter") && points.count > 2
-                && mark.fields["smooth"] as? Bool != false {
-                var previous = first
-                for point in points.dropFirst() {
-                    let middle = CGPoint(x: (previous.x + point.x) / 2, y: (previous.y + point.y) / 2)
-                    path.curve(to: middle, controlPoint1: previous, controlPoint2: previous)
-                    previous = point
-                }
-                path.line(to: previous)
-            } else if let control = mark.controlPoint, let last = points.last {
+            if let control = mark.controlPoint, let last = points.last {
                 path.curve(to: last, controlPoint1: control, controlPoint2: control)
             } else if mark.fields["polylineCurved"] as? Bool == true, mark.kind == "polyline" {
                 for segment in mark.curve {
@@ -605,6 +601,52 @@ enum Renderer {
             }
         default: break
         }
+    }
+
+    private static func sweptPath(_ points: [CGPoint], width: CGFloat, height: CGFloat, smooth: Bool) -> CGPath? {
+        guard let first = points.first, width > 0, height > 0 else { return nil }
+        let axis = height / width
+        guard axis.isFinite, axis > 0 else { return nil }
+        if points.count == 1 {
+            return CGPath(ellipseIn: CGRect(x: first.x - width / 2, y: first.y - height / 2,
+                                            width: width, height: height), transform: nil)
+        }
+        let path = CGMutablePath()
+        let coords = points.map { CGPoint(x: $0.x, y: $0.y / axis) }
+        path.move(to: coords[0])
+        if smooth && coords.count > 2 {
+            for (a, b) in zip(coords, coords.dropFirst()) {
+                let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+                path.addCurve(to: middle, control1: a, control2: a)
+            }
+            path.addLine(to: coords[coords.count - 1])
+        } else {
+            for point in coords.dropFirst() { path.addLine(to: point) }
+        }
+        var scale = CGAffineTransform(scaleX: 1, y: axis)
+        return path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 1).copy(using: &scale)
+    }
+
+    private static func drawInk(_ mark: Mark, color: NSColor, in cg: CGContext) {
+        let width = max(0.5, mark.number("thickness", default: 4))
+        let scale = min(1000, max(0.001, mark.number("inkScale", default: 1)))
+        let aspect = min(1000, max(0.001, mark.number("penAspect", default: 1)))
+        let authored = mark.points.map { CGPoint(x: $0.x / scale, y: $0.y / scale) }
+        guard let path = sweptPath(authored, width: width / scale, height: width * aspect / scale,
+                                   smooth: mark.fields["smooth"] as? Bool != false) else { return }
+        var restore = CGAffineTransform(scaleX: scale, y: scale)
+        guard let ink = path.copy(using: &restore) else { return }
+        if mark.kind == "highlighter" { cg.setBlendMode(.multiply) }
+        cg.addPath(ink)
+        cg.clip()
+        for cut in mark.inkCuts {
+            guard let mask = sweptPath(cut.points, width: cut.width, height: cut.height, smooth: false) else { continue }
+            cg.addRect(ink.boundingBoxOfPath.union(mask.boundingBoxOfPath).insetBy(dx: -1, dy: -1))
+            cg.addPath(mask)
+            cg.clip(using: .evenOdd)
+        }
+        cg.setFillColor(color.cgColor)
+        cg.fill(ink.boundingBoxOfPath.insetBy(dx: -1, dy: -1))
     }
 
     private static func textFont(_ mark: Mark) -> NSFont {
@@ -703,6 +745,29 @@ enum Renderer {
         return cache
     }()
 
+    private static func cloudPaths(for mark: Mark, filled: Bool) -> CloudPaths? {
+        let geometryKeys: Set = ["type", "linestyle", "rect", "points", "cloudintensity", "cloudfit"]
+        var fields = mark.fields.filter { geometryKeys.contains($0.key.lowercased()) }
+        fields["filled"] = filled
+        guard let key = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return nil }
+        let paths: CloudPaths
+        if let cached = cloudCache.object(forKey: key as NSData) {
+            paths = cached
+        } else {
+            guard let curves = try? RustCore.revisionCloudPaths(key, filled: filled) else { return nil }
+            paths = CloudPaths(stroke: curves.stroke, fill: curves.fill)
+            cloudCache.setObject(paths, forKey: key as NSData)
+        }
+
+        return paths
+    }
+
+    static func cloudHull(for mark: Mark) -> CGRect? {
+        guard let stroke = cloudPaths(for: mark, filled: false)?.stroke, !stroke.isEmpty else { return nil }
+        let half = max(0, mark.number("thickness", default: 2)) / 2
+        return stroke.boundingBoxOfPath.insetBy(dx: -half, dy: -half)
+    }
+
     private static func drawCloud(_ mark: Mark, cg: CGContext) -> Bool {
         let stroke = color(mark.fields["color"] as? String, fallback: .blue)
         let fill: NSColor?
@@ -716,18 +781,7 @@ enum Renderer {
             }
         }
 
-        let geometryKeys: Set = ["type", "linestyle", "rect", "points", "cloudintensity", "cloudfit"]
-        var fields = mark.fields.filter { geometryKeys.contains($0.key.lowercased()) }
-        fields["filled"] = fill != nil
-        guard let key = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return false }
-        let paths: CloudPaths
-        if let cached = cloudCache.object(forKey: key as NSData) {
-            paths = cached
-        } else {
-            guard let curves = try? RustCore.revisionCloudPaths(key, filled: fill != nil) else { return false }
-            paths = CloudPaths(stroke: curves.stroke, fill: curves.fill)
-            cloudCache.setObject(paths, forKey: key as NSData)
-        }
+        guard let paths = cloudPaths(for: mark, filled: fill != nil) else { return false }
 
         cg.setAllowsAntialiasing(true)
         cg.setShouldAntialias(true)

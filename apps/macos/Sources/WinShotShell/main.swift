@@ -47,6 +47,28 @@ final class WinShotShell: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.menu = menu
             status = item
             startup.setMenuBarVisible = { [weak item] in item?.isVisible = $0 }
+            startup.setRecordingIndicator = { [weak item] recording in
+                let icon = Self.statusIcon()
+                if recording {
+                    let size = NSSize(width: 19, height: 19)
+                    let image = NSImage(size: size, flipped: false) { rect in
+                        let tint = NSColor.labelColor
+                        icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+                        tint.setFill()
+                        NSBezierPath(ovalIn: CGRect(x: 12, y: 0, width: 7, height: 7)).fill()
+                        NSColor.systemRed.setFill()
+                        NSBezierPath(ovalIn: CGRect(x: 13, y: 1, width: 5, height: 5)).fill()
+                        return true
+                    }
+                    item?.button?.image = image
+                    item?.button?.toolTip = "WinShot X — Recording"
+                    item?.button?.setAccessibilityLabel("WinShot X, recording")
+                } else {
+                    item?.button?.image = icon
+                    item?.button?.toolTip = "WinShot X"
+                    item?.button?.setAccessibilityLabel("WinShot X")
+                }
+            }
             NSApp.servicesProvider = self
         }
         menuReady = readyPath.map { _ in DispatchTime.now().uptimeNanoseconds }

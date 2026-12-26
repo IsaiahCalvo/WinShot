@@ -6,11 +6,56 @@ extension Mark {
     @inline(never) var transform: CGAffineTransform {
         let center = localBounds
         guard !center.isNull else { return .identity }
-        return CGAffineTransform(translationX: center.midX + dx, y: center.midY + dy)
+        let transform = CGAffineTransform(translationX: center.midX + dx, y: center.midY + dy)
             .rotated(by: number("angle") * .pi / 180)
-            .scaledBy(x: fields["macFlipX"] as? Bool == true ? -1 : 1,
+        if let m = fields["macLinearTransform"] as? [CGFloat], m.count == 4,
+           m.allSatisfy(\.isFinite), abs(m[0] * m[3] - m[1] * m[2]) > 1e-8 {
+            let linear = CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: 0, ty: 0)
+            return linear.concatenating(transform).translatedBy(x: -center.midX, y: -center.midY)
+        }
+        return transform.scaledBy(x: fields["macFlipX"] as? Bool == true ? -1 : 1,
                       y: fields["macFlipY"] as? Bool == true ? -1 : 1)
             .translatedBy(x: -center.midX, y: -center.midY)
+    }
+
+    mutating func resize(using affine: CGAffineTransform, scale: CGSize) {
+        let box = localBounds
+        guard !box.isNull else { return }
+        let localCenter = CGPoint(x: box.midX, y: box.midY)
+        let mapped = transform.concatenating(affine)
+        let target = localCenter.applying(mapped)
+        if kind == "step", let first = points.first {
+            let oldSize = counterSize
+            let center = CGPoint(x: first.x + oldSize / 2, y: first.y + oldSize / 2)
+            let pointer = (points.count > 1 ? points.last! : stepPointer(from: center, size: oldSize)).applying(mapped)
+            let destination = center.applying(mapped)
+            counterSize *= min(abs(scale.width), abs(scale.height))
+            fields["points"] = [CGPoint(x: destination.x - counterSize / 2, y: destination.y - counterSize / 2), pointer]
+                .map(Mark.point)
+            fields["angle"] = 0
+            fields["tx"] = 0
+            fields["ty"] = 0
+            return
+        }
+        let angle = number("angle") * .pi / 180
+        let worldAxes = CGAffineTransform(a: mapped.a, b: mapped.b, c: mapped.c, d: mapped.d, tx: 0, ty: 0)
+        let axes = worldAxes.concatenating(CGAffineTransform(rotationAngle: -angle))
+        if let rect, ["rectangle", "ellipse"].contains(kind),
+           (fields["lineStyle"] as? String)?.lowercased() != "cloud",
+           abs(axes.b) < 1e-8, abs(axes.c) < 1e-8 {
+            let size = CGSize(width: rect.width * abs(axes.a), height: rect.height * abs(axes.d))
+            fields["rect"] = Mark.rectangle(CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                                                   width: size.width, height: size.height))
+            fields["macLinearTransform"] = nil
+            fields["macFlipX"] = axes.a < 0 ? true : nil
+            fields["macFlipY"] = axes.d < 0 ? true : nil
+        } else {
+            fields["macLinearTransform"] = [axes.a, axes.b, axes.c, axes.d]
+            fields["macFlipX"] = nil
+            fields["macFlipY"] = nil
+        }
+        fields["tx"] = target.x - localBounds.midX
+        fields["ty"] = target.y - localBounds.midY
     }
 
     var bend: CGPoint? {
@@ -124,13 +169,13 @@ extension Mark {
         if kind == "text" || kind == "callout" || kind == "emoji" {
             fields["fontSize"] = max(4, min(512, number("fontSize", default: 24) * min(x, y)))
         }
-        if kind == "step" { fields["macStepSize"] = max(12, min(512, number("macStepSize", default: 34) * min(x, y))) }
+        if kind == "step" { counterSize *= min(x, y) }
         let old = localAnchor.applying(before), new = localAnchor.applying(transform)
         shift(old.x - new.x, old.y - new.y)
     }
 
     func erasingInk(at point: CGPoint, radius: CGFloat) -> [Mark] {
-        guard fields["macLocked"] as? Bool != true, kind == "freehand" || kind == "highlighter",
+        guard !isLocked, kind == "freehand" || kind == "highlighter",
               bounds.insetBy(dx: -radius, dy: -radius).contains(point) else { return [self] }
         let center = point.applying(transform.inverted())
         let reach = radius + number("thickness", default: 4) / 2
@@ -189,6 +234,62 @@ enum EditorGeometry {
                        y: closest(point.y, to: bounds.flatMap { [$0.minY, $0.midY, $0.maxY] }))
     }
 
+    static func calloutRoute(tip: CGPoint, knee: CGPoint, box: CGRect) -> (join: CGPoint, knee: CGPoint) {
+        func border(near point: CGPoint) -> CGPoint {
+            let x = min(box.maxX, max(box.minX, point.x)), y = min(box.maxY, max(box.minY, point.y))
+            let sides = [CGPoint(x: box.minX, y: y), CGPoint(x: box.maxX, y: y),
+                         CGPoint(x: x, y: box.minY), CGPoint(x: x, y: box.maxY)]
+            return sides.min { hypot($0.x - point.x, $0.y - point.y) < hypot($1.x - point.x, $1.y - point.y) }!
+        }
+        let interior = box.insetBy(dx: 0.01, dy: 0.01)
+        var lower: CGFloat = 0, upper: CGFloat = 1
+        for (origin, delta, minEdge, maxEdge) in [(tip.x, knee.x - tip.x, interior.minX, interior.maxX),
+                                                  (tip.y, knee.y - tip.y, interior.minY, interior.maxY)] {
+            if abs(delta) < 1e-9 {
+                if origin < minEdge || origin > maxEdge { upper = -1; break }
+            } else {
+                let a = (minEdge - origin) / delta, b = (maxEdge - origin) / delta
+                lower = max(lower, min(a, b))
+                upper = min(upper, max(a, b))
+            }
+        }
+        guard box.insetBy(dx: -0.01, dy: -0.01).contains(knee) || lower <= upper
+                || hypot(knee.x - tip.x, knee.y - tip.y) < 2 else {
+            return (border(near: knee), knee)
+        }
+        let join = border(near: tip)
+        let dx = tip.x - join.x, dy = tip.y - join.y
+        let distance = hypot(dx, dy)
+        guard distance > 0.001 else { return (join, join) }
+        let offset = distance >= 16 ? min(distance - 8, max(8, distance / 2)) : distance / 2
+        return (join, CGPoint(x: join.x + dx * offset / distance, y: join.y + dy * offset / distance))
+    }
+
+    static func snapMove(_ delta: CGPoint, bounds: CGRect, to targets: [CGRect], tolerance: CGFloat)
+        -> (delta: CGPoint, guides: (x: CGFloat?, y: CGFloat?)) {
+        guard !bounds.isNull else { return (delta, (nil, nil)) }
+        let boxes = targets.filter { !$0.isNull }
+        func match(_ lines: [CGFloat], _ guides: [CGFloat], _ delta: CGFloat) -> (CGFloat, CGFloat?) {
+            var best = tolerance
+            var snapped = delta
+            var guide: CGFloat?
+            for line in lines {
+                for next in guides {
+                    let distance = abs(next - line - delta)
+                    if distance <= best {
+                        best = distance
+                        snapped = next - line
+                        guide = next
+                    }
+                }
+            }
+            return (snapped, guide)
+        }
+        let x = match([bounds.minX, bounds.midX, bounds.maxX], boxes.flatMap { [$0.minX, $0.midX, $0.maxX] }, delta.x)
+        let y = match([bounds.minY, bounds.midY, bounds.maxY], boxes.flatMap { [$0.minY, $0.midY, $0.maxY] }, delta.y)
+        return (CGPoint(x: x.0, y: y.0), (x.1, y.1))
+    }
+
     static func stepLabel(_ value: Int, letters: Bool) -> String {
         guard letters, value > 0 else { return String(value) }
         var remainder = value
@@ -226,7 +327,7 @@ extension Mark {
         let target = center.applying(transform)
         switch edit {
         case let .rotation(angle):
-            fields["angle"] = (number("angle") + angle * 180 / .pi).truncatingRemainder(dividingBy: 360)
+            fields["angle"] = SelectionFrame.wrap(number("angle") * .pi / 180 + angle) * 180 / .pi
         case let .flip(horizontal):
             let key = horizontal ? "macFlipX" : "macFlipY"
             fields[key] = !(fields[key] as? Bool ?? false)

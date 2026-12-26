@@ -14,7 +14,7 @@ extension EditorCanvas {
         return IndexSet(project.marks.indices.filter { project.marks[$0].fields["macGroup"] as? String == group })
     }
 
-    private func isLocked(_ index: Int) -> Bool { project.marks[index].fields["macLocked"] as? Bool == true }
+    private func isLocked(_ index: Int) -> Bool { project.marks[index].isLocked }
 
     private func canArrange(front: Bool, toEdge: Bool) -> Bool {
         let count = project.marks.count
