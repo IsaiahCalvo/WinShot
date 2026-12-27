@@ -43,7 +43,17 @@ import {
   resolveCanvasFill
 } from "../../src/annotations.js";
 import { visibleCaptureSemantics } from "../../src/exporters.js";
-import { normalizeSettings, SETTINGS_KEY, updateSettings } from "../../src/settings.js";
+import { DEFAULT_SETTINGS, normalizeSettings, SETTINGS_KEY, updateSettings } from "../../src/settings.js";
+import {
+  DEFAULT_SPRING,
+  MORPH_ICONS,
+  MorphAnimation,
+  MorphPlan,
+  createMorphIcon,
+  parseSvgPath,
+  samplePath,
+  stepSpring
+} from "../../src/morphIcon.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(here, "..", "..");
@@ -437,4 +447,209 @@ test("bundled QR decoding recognizes a QR without browser APIs", () => {
     }
   }
   assert.equal(jsQR(pixels, width, width)?.data, "tile-seven");
+});
+
+test("morphIcon parses SVG commands (M/L/H/V/C/S/Q/T/A/Z), resamples uniformly, and aligns closed winding", () => {
+  const lines = parseSvgPath("M1e0,+2 3-4h5v.5l-2.5.5z m2,3H10V20 L4 14");
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].closed, true);
+  assert.deepEqual(lines[0].points, [
+    [1, 2], [3, -4], [8, -4], [8, -3.5], [5.5, -3], [1, 2]
+  ]);
+  assert.equal(lines[1].closed, false);
+  assert.deepEqual(lines[1].points, [[3, 5], [10, 5], [10, 20], [4, 14]]);
+
+  // Shorthand cubic/quadratic reflection and elliptical arcs
+  const explicit = parseSvgPath("M0 0 C0 4 4 4 4 0 C4-4 8-4 8 0 Q9 4 10 0 Q11-4 12 0");
+  const shorthand = parseSvgPath("M0 0 c0 4 4 4 4 0 s4-4 4 0 q1 4 2 0 t2 0");
+  assert.deepEqual(shorthand[0].points, explicit[0].points);
+
+  const arcs = parseSvgPath("M0 0 a5 5 0 0110 0 A5 5 0 0 0 0 0");
+  assert.equal(arcs[0].points.length, 65);
+  assert.ok(Math.abs(arcs[0].points[16][0] - 5) < 1e-4);
+  assert.ok(Math.abs(arcs[0].points[16][1] + 5) < 1e-4);
+
+  // Uniform arc-length resampling
+  const sampled = samplePath("M0 0H3V5 M0 0H2V2H0Z", 5);
+  assert.deepEqual(sampled[0].points, [[0, 0], [2, 0], [3, 1], [3, 3], [3, 5]]);
+  assert.deepEqual(sampled[1].points, [[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]);
+
+  // Closed stroke phase/winding alignment produces zero rotation on identical geometry
+  const aligned = new MorphPlan("M0 0H8V2H0Z", "M8 2V0H0V2Z", 11);
+  assert.ok(Math.abs(aligned.pairs[0].angle) < 1e-4);
+  const mid = aligned.frame(0.75)[0];
+  assert.equal(mid.closed, true);
+  assert.deepEqual(mid.points, aligned.pairs[0].from.points);
+
+  // Rejects invalid SVG path tokens
+  for (const bad of ["L0 0", "M,0 0", "M0,,0", "M0 0Z3", "M0 0 A4 4 0 2 1 4 4"]) {
+    assert.throws(() => parseSvgPath(bad));
+  }
+});
+
+test("morphIcon Procrustes emergent rotation: Plus to X rotates cleanly without collapsing through center", () => {
+  const plan = new MorphPlan(
+    "M2 12h20 M12 2v20",
+    "M19.07106781 19.07106781L4.92893219 4.92893219 M19.07106781 4.92893219L4.92893219 19.07106781",
+    0
+  );
+  assert.equal(plan.samplesPerStroke, 24);
+  assert.equal(plan.strokeCount, 2);
+  const midFrames = plan.frame(0.5);
+  for (let i = 0; i < plan.pairs.length; i++) {
+    assert.ok(Math.abs(Math.abs(plan.pairs[i].angle) - Math.PI / 4) < 1e-4, "must recover +-45 deg rotation");
+    const pts = midFrames[i].points;
+    for (const endpoint of [pts[0], pts[pts.length - 1]]) {
+      const radius = Math.hypot(endpoint[0] - 12, endpoint[1] - 12);
+      assert.ok(Math.abs(radius - 10) < 1e-3, `endpoint collapsed toward center: radius=${radius}`);
+    }
+  }
+});
+
+test("morphIcon unmatched strokes fade smoothly and collapse in both directions", () => {
+  const one = "M0 0h2";
+  const three = "M0 0h2 M4 0h2 M8 0h2";
+  for (const [from, to, startAlpha, endAlpha, hiddenProgress] of [
+    [one, three, 0, 1, -0.1],
+    [three, one, 1, 0, 1.1]
+  ]) {
+    const plan = new MorphPlan(from, to, 3);
+    assert.equal(plan.strokeCount, 3);
+    assert.ok(plan.frame(0).slice(1).every((f) => f.alpha === startAlpha));
+    assert.ok(plan.frame(0.5).slice(1).every((f) => Math.abs(f.alpha - 0.5) < 1e-6));
+    assert.ok(plan.frame(1).slice(1).every((f) => f.alpha === endAlpha));
+    const hidden = plan.frame(hiddenProgress)[1];
+    assert.equal(hidden.alpha, 0);
+    assert.deepEqual(hidden.points, [[5, 0], [5, 0], [5, 0]]);
+  }
+  // Built-in Copy (2 strokes) <-> Check (1 stroke) matches cleanly
+  const copyToCheck = new MorphPlan(MORPH_ICONS.copy, MORPH_ICONS.check);
+  assert.equal(copyToCheck.strokeCount, 2);
+  assert.equal(copyToCheck.frame(0).every((f) => f.alpha === 1), true);
+  assert.deepEqual(copyToCheck.frame(1).map((f) => f.alpha).sort(), [0, 1]);
+});
+
+test("morphIcon spring converges with small overshoot at 60/120/240 Hz and stays stable on long frames", () => {
+  assert.deepEqual(DEFAULT_SPRING, { stiffness: 380, damping: 28 });
+  for (const hz of [60, 120, 240]) {
+    const state = { position: 0, velocity: 0 };
+    let peak = 0;
+    let settled = false;
+    for (let step = 0; step < hz * 2; step++) {
+      settled = stepSpring(state, 1, 1 / hz);
+      peak = Math.max(peak, state.position);
+      if (settled) break;
+    }
+    assert.ok(peak >= 1.03 && peak <= 1.05, `unexpected peak ${peak} at ${hz} Hz`);
+    assert.equal(settled, true);
+    assert.equal(state.position, 1);
+    assert.equal(state.velocity, 0);
+  }
+  // Long-frame implicit midpoint stability with zero damping
+  const undamped = { position: 0, velocity: 0 };
+  for (let i = 0; i < 10; i++) {
+    stepSpring(undamped, 1, 20, { stiffness: 1e6, damping: 0 });
+    assert.ok(Math.abs(undamped.position - 1) <= 1.0001);
+  }
+  assert.throws(() => stepSpring(undamped, 1, -0.5));
+});
+
+test("morphIcon mid-flight retarget preserves visible geometry, opacity, and projected momentum", () => {
+  const anim = new MorphAnimation("M0 0H2", "M10 0H12 M8 4h2", { samples: 5, reducedMotion: false });
+  for (let i = 0; i < 4; i++) anim.step(1 / 120);
+  const snapshot = () => anim.frames()
+    .filter((f) => f.alpha > 0)
+    .map((f) => ({ points: f.points, alpha: f.alpha, closed: f.closed }));
+
+  const before = snapshot();
+  anim.retarget("M0 0H2");
+  assert.equal(anim.progress, 0);
+  assert.deepEqual(snapshot(), before);
+  assert.ok(anim.velocity < 0, "reversal must preserve momentum in prior direction");
+  anim.step(1 / 240);
+  assert.ok(snapshot()[0].points[0][0] > before[0].points[0][0], "initial substep carries forward momentum before reversing");
+
+  // Invalid retarget leaves existing animation intact
+  const intact = snapshot();
+  assert.throws(() => anim.retarget("bad"));
+  assert.deepEqual(snapshot(), intact);
+});
+
+test("morphIcon respects morphIcons: false setting and prefers-reduced-motion with immediate snap", () => {
+  assert.equal(DEFAULT_SETTINGS.morphIcons, true);
+  assert.equal(normalizeSettings({}).morphIcons, true);
+  assert.equal(normalizeSettings({ morphIcons: false }).morphIcons, false);
+
+  // Reduced-motion MorphAnimation snaps immediately on construction and retarget
+  const reduced = new MorphAnimation("M0 0h2", "M10 0h2", { samples: 3, reducedMotion: true });
+  assert.equal(reduced.step(0), true);
+  assert.equal(reduced.progress, 1);
+  reduced.retarget("M12 0h2 M14 0h2");
+  assert.equal(reduced.progress, 1);
+  assert.deepEqual(
+    reduced.frames().map((f) => [f.alpha, f.points[0]]),
+    [[1, [12, 0]], [1, [14, 0]]]
+  );
+
+  // Minimal fake DOM + RAF harness to verify createMorphIcon gating and zero leaked RAFs
+  const makeEl = (tag) => {
+    const attrs = new Map();
+    const el = {
+      tagName: tag,
+      dataset: {},
+      children: [],
+      isConnected: true,
+      ownerDocument: {},
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      removeAttribute: (k) => attrs.delete(k),
+      appendChild: (c) => { el.children.push(c); return c; },
+      prepend: (c) => { el.children.unshift(c); return c; }
+    };
+    return el;
+  };
+  const origDoc = globalThis.document;
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  const origMatchMedia = globalThis.matchMedia;
+  let rafCalls = 0;
+  let cancelCalls = 0;
+  const pending = new Map();
+  let nextId = 1;
+  let reducedPref = false;
+  globalThis.document = { createElementNS: (_ns, tag) => makeEl(tag) };
+  globalThis.requestAnimationFrame = (cb) => { rafCalls++; const id = nextId++; pending.set(id, cb); return id; };
+  globalThis.cancelAnimationFrame = (id) => { if (pending.delete(id)) cancelCalls++; };
+  globalThis.matchMedia = () => ({ matches: reducedPref });
+
+  try {
+    let settingEnabled = false;
+    const svgA = makeEl("svg");
+    const ctrlA = createMorphIcon(svgA, "copy", { getEnabled: () => settingEnabled });
+    ctrlA.setIcon("check");
+    assert.equal(rafCalls, 0, "morphIcons: false must snap immediately without scheduling RAF");
+    assert.equal(ctrlA.isAnimating(), false);
+    assert.equal(svgA.dataset.morphState, "check");
+
+    // Enabling setting + reduced motion still snaps immediately
+    settingEnabled = true;
+    reducedPref = true;
+    ctrlA.setIcon("copy");
+    assert.equal(rafCalls, 0, "prefers-reduced-motion: reduce must snap immediately");
+    assert.equal(ctrlA.isAnimating(), false);
+
+    // Enabled + motion allowed schedules RAF and destroy() cancels cleanly
+    reducedPref = false;
+    ctrlA.setIcon("check");
+    assert.equal(rafCalls, 1);
+    assert.equal(ctrlA.isAnimating(), true);
+    ctrlA.destroy();
+    assert.equal(cancelCalls, 1);
+    assert.equal(ctrlA.isAnimating(), false);
+  } finally {
+    globalThis.document = origDoc;
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancel;
+    globalThis.matchMedia = origMatchMedia;
+  }
 });

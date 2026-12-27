@@ -125,7 +125,7 @@ input[type="text"] {
 }
 
 .copy-btn {
-  min-width: 68px;
+  min-width: 76px;
 }
 
 .copy-btn.copied {

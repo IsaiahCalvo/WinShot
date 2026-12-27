@@ -16,8 +16,8 @@
       <button id="open-desktop" class="btn-primary" type="button">Edit in WinShot X</button>
       <button id="pin-desktop" type="button">Pin in WinShot X</button>
       <button id="quick-access" type="button">Send to Quick Access</button>
-      <button id="copy-clipboard" type="button">Copy</button>
-      <button id="copy-text" type="button">Copy text</button>
+      <button id="copy-clipboard" class="icon-btn" type="button"><svg id="copy-clipboard-icon" class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"></svg><span class="btn-label">Copy</span></button>
+      <button id="copy-text" class="icon-btn" type="button"><svg id="copy-text-icon" class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"></svg><span class="btn-label">Copy text</span></button>
       <button id="save-png" type="button">Save PNG</button>
       <button id="save-jpeg" type="button">Save JPEG</button>
       <button id="save-webp" type="button">Save WebP</button>
@@ -36,7 +36,7 @@
       <section id="warnings" hidden><h2>Warnings</h2><ul></ul></section>
 
       <section class="panel-box" id="canvas-fill-section">
-        <h2>Canvas Fill</h2>
+        <h2 class="panel-heading"><span>Canvas Fill</span><svg id="canvas-fill-icon" class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></h2>
         <div class="chip-row" id="canvas-fill-modes" role="radiogroup" aria-label="Canvas fill mode">
           <button type="button" class="chip" data-fill="auto" aria-pressed="true">Auto</button>
           <button type="button" class="chip" data-fill="transparent" aria-pressed="false">Transparent</button>
@@ -101,6 +101,7 @@
             </button>
             <div id="color-popover" class="color-popover" hidden>
               <div class="popover-tabs" role="tablist">
+                <span class="popover-mode-badge" aria-hidden="true"><svg id="color-mode-icon" class="morph-icon" viewBox="0 0 24 24" aria-hidden="true"></svg></span>
                 <button type="button" role="tab" class="tab-btn active" id="tab-presets" data-color-tab="presets" aria-selected="true">Presets</button>
                 <button type="button" role="tab" class="tab-btn" id="tab-spectrum" data-color-tab="spectrum" aria-selected="false">Spectrum</button>
               </div>

@@ -1,6 +1,8 @@
 import { deleteCapture, getTiles, listRecords } from "./store.js";
 import { exportPng } from "./exporters.js";
 import { HANDOFF_ACTIONS, handoffImageToDesktop } from "./desktopBridge.js";
+import { SETTINGS_KEY, loadSettings, normalizeSettings } from "./settings.js";
+import { createMorphIcon } from "./morphIcon.js";
 
 const PAGE_SIZE = 50;
 const list = document.querySelector("#list");
@@ -14,8 +16,22 @@ const toast = document.querySelector("#toast");
 let records = [];
 let shown = 0;
 let objectUrls = [];
+let morphIconsEnabled = true;
+const rowMorphIcons = new Set();
 const rows = new Map(); // id -> { row, checkbox }
 const selected = new Set(); // record ids — spans records that are not rendered yet
+
+function syncMorphIconsSetting(enabled) {
+  morphIconsEnabled = enabled !== false;
+  for (const controller of rowMorphIcons) controller.setEnabled(morphIconsEnabled);
+}
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes[SETTINGS_KEY]) return;
+  syncMorphIconsSetting(normalizeSettings(changes[SETTINGS_KEY].newValue).morphIcons);
+});
+
+loadSettings().then((settings) => syncMorphIconsSetting(settings.morphIcons)).catch(() => {});
 
 function showToast(message) {
   if (!toast) return;
@@ -25,21 +41,28 @@ function showToast(message) {
   showToast.timer = setTimeout(() => toast.classList.remove("show"), 3000);
 }
 
-function flashButtonCheck(button, text = "✓") {
+function flashButtonCheck(button, morphIcon, text = "Copied") {
   clearTimeout(button._checkTimer);
-  const original = button.dataset.label || button.textContent;
+  const labelNode = button.querySelector(".btn-label");
+  const original = button.dataset.label || (labelNode ? labelNode.textContent : button.textContent);
   button.dataset.label = original;
   button.classList.add("copied");
-  button.textContent = text;
+  if (labelNode) labelNode.textContent = text;
+  else button.textContent = text;
+  morphIcon?.setIcon("check");
   button._checkTimer = setTimeout(() => {
     button.classList.remove("copied");
-    button.textContent = original;
+    if (labelNode) labelNode.textContent = original;
+    else button.textContent = original;
+    morphIcon?.setIcon("copy");
   }, 1200);
 }
 
 function releaseObjectUrls() {
   for (const url of objectUrls) URL.revokeObjectURL(url);
   objectUrls = [];
+  for (const controller of rowMorphIcons) controller.destroy();
+  rowMorphIcons.clear();
 }
 
 function matches(record, query) {
@@ -136,12 +159,13 @@ function renderRow(record) {
   const actions = document.createElement("div");
   actions.className = "row-actions";
 
-  const copyBtn = makeInlineButton("Copy", "action-copy", !hasPixels, async (btn) => {
+  let copyIcon;
+  const copyBtn = makeInlineButton("", "action-copy icon-btn", !hasPixels, async (btn) => {
     btn.disabled = true;
     try {
       const item = new ClipboardItem({ "image/png": exportRecordPng(record) });
       await navigator.clipboard.write([item]);
-      flashButtonCheck(btn, "✓ Copied");
+      flashButtonCheck(btn, copyIcon, "Copied");
       showToast("Copied PNG to clipboard.");
     } catch (error) {
       showToast(`Copy failed: ${error.message}`);
@@ -149,6 +173,12 @@ function renderRow(record) {
       btn.disabled = !hasPixels;
     }
   });
+  const copyLabel = document.createElement("span");
+  copyLabel.className = "btn-label";
+  copyLabel.textContent = "Copy";
+  copyBtn.append(copyLabel);
+  copyIcon = createMorphIcon(copyBtn, "copy", { getEnabled: () => morphIconsEnabled });
+  rowMorphIcons.add(copyIcon);
 
   const desktopBtn = makeInlineButton("Open in WinShot X", "action-desktop", !hasPixels, async (btn) => {
     btn.disabled = true;

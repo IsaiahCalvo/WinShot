@@ -1,5 +1,6 @@
 import { apcaContrast, formatColorValues, wcagContrast } from "./colorMath.js";
-import { loadSettings, normalizeHexColor, saveSettings } from "./settings.js";
+import { SETTINGS_KEY, loadSettings, normalizeHexColor, normalizeSettings, saveSettings } from "./settings.js";
+import { createMorphIcon } from "./morphIcon.js";
 
 const openPicker = document.querySelector("#eyedropper");
 const result = document.querySelector("#color-result");
@@ -21,23 +22,47 @@ const status = document.querySelector("#status");
 let currentHex = "";
 let backgroundHex = "#1C1C1E";
 let recentColors = [];
+let morphIconsEnabled = true;
 
-function flashCheckmark(button, label) {
+const copyIcons = new Map();
+for (const btn of [copyHexButton, copyRgbButton, copyHslButton, copyCmykButton]) {
+  const svg = btn?.querySelector("svg.morph-icon");
+  if (svg) {
+    copyIcons.set(btn, createMorphIcon(svg, "copy", { getEnabled: () => morphIconsEnabled }));
+  }
+}
+
+function syncMorphIconsSetting(enabled) {
+  morphIconsEnabled = enabled !== false;
+  for (const controller of copyIcons.values()) controller.setEnabled(morphIconsEnabled);
+}
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes[SETTINGS_KEY]) return;
+  syncMorphIconsSetting(normalizeSettings(changes[SETTINGS_KEY].newValue).morphIcons);
+});
+
+function flashCheckmark(button, label = "Copied") {
   clearTimeout(button._checkTimer);
-  const original = button.dataset.label || button.textContent;
+  const labelNode = button.querySelector(".btn-label");
+  const original = button.dataset.label || (labelNode ? labelNode.textContent : button.textContent);
   button.dataset.label = original;
   button.classList.add("copied");
-  button.textContent = label || "✓ Copied";
+  if (labelNode) labelNode.textContent = label;
+  else button.textContent = label;
+  copyIcons.get(button)?.setIcon("check");
   button._checkTimer = setTimeout(() => {
     button.classList.remove("copied");
-    button.textContent = original;
+    if (labelNode) labelNode.textContent = original;
+    else button.textContent = original;
+    copyIcons.get(button)?.setIcon("copy");
   }, 1200);
 }
 
 async function copyField(input, button, fallbackHint) {
   try {
     await navigator.clipboard.writeText(input.value);
-    flashCheckmark(button, "✓");
+    flashCheckmark(button, "Copied");
     status.textContent = `Copied ${input.value}`;
   } catch {
     input.select();
@@ -176,8 +201,13 @@ swapButton.addEventListener("click", () => {
   status.textContent = `Swapped foreground (${currentHex}) and background (${backgroundHex})`;
 });
 
-// Load persisted recent colors without auto-opening #color-result before the user picks.
+// Load persisted recent colors and morph icon preference without auto-opening #color-result before the user picks.
 loadSettings().then((settings) => {
   recentColors = settings.recentColors || [];
+  syncMorphIconsSetting(settings.morphIcons);
   renderRecentSwatches();
 }).catch(() => renderRecentSwatches());
+
+addEventListener("pagehide", () => {
+  for (const controller of copyIcons.values()) controller.destroy();
+});

@@ -20,6 +20,7 @@ const nodes = {
   historyRetentionDays: document.querySelector("#opt-retention"),
   captureInfiniteGrowth: document.querySelector("#opt-infinite"),
   contextMenu: document.querySelector("#opt-context-menu"),
+  morphIcons: document.querySelector("#opt-morph-icons"),
   fileNameTemplate: document.querySelector("#opt-filename"),
   fileNameCounter: document.querySelector("#opt-counter"),
   fileNameCounterPad: document.querySelector("#opt-counter-pad"),
@@ -72,6 +73,7 @@ function renderSettings() {
   nodes.historyRetentionDays.value = String(settings.historyRetentionDays);
   nodes.captureInfiniteGrowth.checked = settings.captureInfiniteGrowth;
   nodes.contextMenu.checked = settings.contextMenu;
+  nodes.morphIcons.checked = settings.morphIcons;
   nodes.fileNameTemplate.value = settings.fileNameTemplate;
   nodes.fileNameCounter.value = String(settings.fileNameCounter);
   nodes.fileNameCounterPad.value = String(settings.fileNameCounterPad);
@@ -105,6 +107,7 @@ async function persist(message = "Settings saved.") {
     historyRetentionDays: Number(nodes.historyRetentionDays.value),
     captureInfiniteGrowth: nodes.captureInfiniteGrowth.checked,
     contextMenu: nodes.contextMenu.checked,
+    morphIcons: nodes.morphIcons.checked,
     fileNameTemplate: nodes.fileNameTemplate.value,
     fileNameCounter: Number(nodes.fileNameCounter.value),
     fileNameCounterPad: Number(nodes.fileNameCounterPad.value),

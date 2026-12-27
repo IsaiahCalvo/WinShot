@@ -1,8 +1,9 @@
 import { getRecord, getTiles } from "./store.js";
 import { exportJpeg, exportPdf, exportPng, exportWebp, isVisibleCaptureRect, visibleCaptureSemantics } from "./exporters.js";
-import { loadSettings, normalizeHexColor, updateSettings } from "./settings.js";
+import { SETTINGS_KEY, loadSettings, normalizeHexColor, normalizeSettings, updateSettings } from "./settings.js";
 import { HANDOFF_ACTIONS, handoffImageToDesktop } from "./desktopBridge.js";
 import { hexToHsv, hsvToHex } from "./colorMath.js";
+import { createMorphIcon } from "./morphIcon.js";
 import {
   SURVEY_PRESET_COLORS,
   clampCropRect,
@@ -105,6 +106,35 @@ const history = createHistoryStack({ annotations: [], activeCrop: null, nextCoun
 let dragState = null; // { kind: 'draw'|'move'|'resize'|'rotate'|'crop', ... }
 let spectrumHsv = hexToHsv(activeColor);
 
+const CANVAS_FILL_ICONS = Object.freeze({
+  auto: "fillAuto",
+  transparent: "fillTransparent",
+  white: "fillWhite",
+  black: "fillBlack",
+  custom: "fillCustom"
+});
+
+const morphOpts = { getEnabled: () => settings.morphIcons !== false };
+const copyMorphIcon = createMorphIcon(document.querySelector("#copy-clipboard-icon"), "copy", morphOpts);
+const copyTextMorphIcon = createMorphIcon(document.querySelector("#copy-text-icon"), "text", morphOpts);
+const canvasFillMorphIcon = createMorphIcon(
+  document.querySelector("#canvas-fill-icon"),
+  CANVAS_FILL_ICONS[canvasFillMode] || "fillAuto",
+  morphOpts
+);
+const colorModeMorphIcon = createMorphIcon(document.querySelector("#color-mode-icon"), "presets", morphOpts);
+const morphControllers = [copyMorphIcon, copyTextMorphIcon, canvasFillMorphIcon, colorModeMorphIcon];
+
+function syncMorphIconSetting(enabled) {
+  for (const controller of morphControllers) controller.setEnabled(enabled);
+}
+
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes[SETTINGS_KEY]) return;
+  settings = normalizeSettings(changes[SETTINGS_KEY].newValue);
+  syncMorphIconSetting(settings.morphIcons);
+});
+
 function showToast(message) {
   toast.textContent = message;
   toast.classList.add("show");
@@ -112,15 +142,36 @@ function showToast(message) {
   showToast.timer = setTimeout(() => toast.classList.remove("show"), 3500);
 }
 
-function flashButtonCheckmark(button, label = "✓ Copied") {
+function setButtonLabel(button, text, { copiedMark = false } = {}) {
+  const labelNode = button.querySelector(".btn-label");
+  if (!labelNode) {
+    button.textContent = copiedMark ? `✓ ${text}` : text;
+    return;
+  }
+  labelNode.textContent = "";
+  if (copiedMark) {
+    const sr = document.createElement("span");
+    sr.className = "sr-only";
+    sr.setAttribute("aria-hidden", "true");
+    sr.textContent = "✓ ";
+    labelNode.append(sr, document.createTextNode(text));
+  } else {
+    labelNode.textContent = text;
+  }
+}
+
+function flashButtonCheckmark(button, morphIcon, baseIcon, label = "Copied") {
   clearTimeout(button._checkTimer);
-  const original = button.dataset.origLabel || button.textContent;
+  const labelNode = button.querySelector(".btn-label");
+  const original = button.dataset.origLabel || (labelNode ? labelNode.textContent : button.textContent);
   button.dataset.origLabel = original;
   button.classList.add("copied");
-  button.textContent = label;
+  setButtonLabel(button, label, { copiedMark: true });
+  morphIcon?.setIcon("check");
   button._checkTimer = setTimeout(() => {
     button.classList.remove("copied");
-    button.textContent = original;
+    setButtonLabel(button, original);
+    morphIcon?.setIcon(baseIcon);
   }, 1200);
 }
 
@@ -204,6 +255,7 @@ function applyCanvasFillPreview() {
   customFillRow.hidden = canvasFillMode !== "custom";
   canvasFillColorInput.value = canvasFillColor;
   canvasFillHexInput.value = canvasFillColor;
+  canvasFillMorphIcon.setIcon(CANVAS_FILL_ICONS[canvasFillMode] || "fillAuto");
   renderOverlay();
 }
 
@@ -316,6 +368,7 @@ function initColorPopover() {
       }
       panePresets.hidden = target !== "presets";
       paneSpectrum.hidden = target !== "spectrum";
+      colorModeMorphIcon.setIcon(target === "spectrum" ? "spectrum" : "presets");
       if (target === "spectrum") drawSpectrumCanvas();
     });
   }
@@ -798,16 +851,18 @@ document.querySelector("#save-jpeg").addEventListener("click", (event) => runExp
 document.querySelector("#save-webp").addEventListener("click", (event) => runExport(event.currentTarget, "WebP", "webp", exportWebp));
 
 async function copyCompositedPng() {
-  const original = copyButton.dataset.origLabel || copyButton.textContent;
+  const labelNode = copyButton.querySelector(".btn-label");
+  const original = copyButton.dataset.origLabel || (labelNode ? labelNode.textContent : copyButton.textContent);
   copyButton.dataset.origLabel = original;
   try {
-    copyButton.textContent = "Copying…";
+    setButtonLabel(copyButton, "Copying…");
     const item = new ClipboardItem({ "image/png": exportPng(record, tiles, () => {}, currentExportOptions()) });
     await navigator.clipboard.write([item]);
-    flashButtonCheckmark(copyButton, "✓ Copied");
+    flashButtonCheckmark(copyButton, copyMorphIcon, "copy", "Copied");
     showToast("Copied PNG to clipboard.");
   } catch (error) {
-    copyButton.textContent = original;
+    setButtonLabel(copyButton, original);
+    copyMorphIcon.setIcon("copy");
     showToast(`Copy failed: ${error.message}. Very large captures can exceed the clipboard limit — use Save PNG instead.`);
   }
 }
@@ -878,7 +933,7 @@ copyTextButton.addEventListener("click", async () => {
       return;
     }
     await navigator.clipboard.writeText(combined);
-    flashButtonCheckmark(copyTextButton, "✓ Copied");
+    flashButtonCheckmark(copyTextButton, copyTextMorphIcon, "text", "Copied");
     showToast(qrValues.length
       ? `Copied text and ${qrValues.length} QR value(s) to clipboard.`
       : `Copied ${textEntries.length} text snippet(s) to clipboard.`);
@@ -1109,7 +1164,10 @@ globalThis.__winshotEditorTest = Object.freeze({
   }
 });
 
-addEventListener("unload", () => objectUrls.forEach((url) => URL.revokeObjectURL(url)));
+addEventListener("unload", () => {
+  for (const controller of morphControllers) controller.destroy();
+  objectUrls.forEach((url) => URL.revokeObjectURL(url));
+});
 
 try {
   if (!id) throw new Error("Missing capture ID.");
