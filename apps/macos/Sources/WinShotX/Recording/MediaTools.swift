@@ -523,9 +523,10 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             view.bottomAnchor.constraint(equalTo: stage.bottomAnchor)
         ])
 
-        let play = ChromeButton("Play", glyph: gif ? "Play" : nil, width: gif ? 36 : 72, glyphOnly: gif) {
+        let play = ChromeButton("Play", glyph: "Play", width: gif ? 36 : 82, glyphOnly: gif) {
             [weak self] in self?.togglePlayback()
         }
+        play.glyphSize = gif ? 16 : 14
         play.radius = 8
         if !gif {
             play.face = ShippedChrome.raised
@@ -1003,8 +1004,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
 
     private func updatePlayButton(playing: Bool) {
         if !isGIF { playButton?.title = playing ? "Pause" : "Play" }
-        playButton?.glyph = isGIF && !playing ? "Play" : nil
-        playButton?.fallbackSymbol = isGIF && playing ? "pause.fill" : nil
+        playButton?.setGlyph(playing ? "Pause" : "Play", morph: true)
         playButton?.setAccessibilityLabel(playing ? "Pause" : "Play")
     }
 

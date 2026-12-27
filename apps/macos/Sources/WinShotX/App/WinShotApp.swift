@@ -14,7 +14,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private let pasteboardOverride: NSPasteboard?
     private let systemNotification: ((String) -> Bool)?
     private var pasteboard: NSPasteboard { pasteboardOverride ?? .general }
-    private lazy var settings = store.load("settings.json", fallback: Settings())
+    private lazy var settings: Settings = {
+        let loaded = store.load("settings.json", fallback: Settings())
+        MorphIconSettings.enabled = loaded.morphIcons ?? true
+        return loaded
+    }()
     private let startup: StartupContext
     private var menuNeedsItems = true
     private(set) var commandTask: Task<Void, Never>?
@@ -451,6 +455,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             current.selector?.hintSessions = hintSessions
         }
         settings = current
+        MorphIconSettings.enabled = current.morphIcons ?? true
         if levelChanged {
             let level: NSWindow.Level = current.editorAlwaysOnTop == true ? .floating : .normal
             for editor in windows where editor is AnnotationEditor { editor.window?.level = level }

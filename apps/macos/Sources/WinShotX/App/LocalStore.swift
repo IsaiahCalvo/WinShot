@@ -66,6 +66,7 @@ struct Settings: Codable {
     var editorDockLeft: Bool?
     var editorZoomMode: EditorCanvas.ZoomMode?
     var launchAtStartup: Bool?
+    var morphIcons: Bool? = true
     var windowsSnapshotRemainder: Data?
 
     // Keep the persisted names in one table instead of generating an enum
@@ -81,7 +82,7 @@ struct Settings: Codable {
         case gifFPS, gifWidth, gifPaletteSize, optimizeGIFs, recordingCountdown, showRecordingControls
         case showRecordingTimer, measureTolerance, trimWindowShadow, notifyOCR, notifyCopy, notifySave
 
-        case editorSnapping, editorDockLeft, editorZoomMode, launchAtStartup, windowsSnapshotRemainder
+        case editorSnapping, editorDockLeft, editorZoomMode, launchAtStartup, morphIcons, windowsSnapshotRemainder
 
         static let names = [
             "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
@@ -93,7 +94,7 @@ struct Settings: Codable {
             "historyRetentionDays", "imageExportFormat", "selector", "ocrLanguage", "smoothPencil", "expandForAddedCapture",
             "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
             "showRecordingTimer", "measureTolerance", "trimWindowShadow", "notifyOCR", "notifyCopy", "notifySave",
-            "editorSnapping", "editorDockLeft", "editorZoomMode", "launchAtStartup", "windowsSnapshotRemainder",
+            "editorSnapping", "editorDockLeft", "editorZoomMode", "launchAtStartup", "morphIcons", "windowsSnapshotRemainder",
         ]
 
         var stringValue: String { Self.names[rawValue] }
