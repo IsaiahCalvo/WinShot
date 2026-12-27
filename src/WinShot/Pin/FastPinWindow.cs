@@ -84,6 +84,7 @@ public sealed class FastPinWindow : LayeredCardForm
 
     private readonly SD.Bitmap _image;
     private readonly SettingsService? _settings;
+    private readonly MorphIconAnimator _lockIcon;
     private readonly int _naturalWidth;
     private readonly int _naturalHeight;
     private readonly WF.ContextMenuStrip _menu;
@@ -158,6 +159,7 @@ public sealed class FastPinWindow : LayeredCardForm
     {
         _image = image;
         _settings = settings;
+        _lockIcon = new(MorphIcon.Unlock, settings, Invalidate);
         // The fallbacks match Settings' own defaults. They used to be false, so any
         // settings-less caller got a hard-square, shadowless pin that looked nothing like
         // the one users actually see.
@@ -303,6 +305,7 @@ public sealed class FastPinWindow : LayeredCardForm
         _visibilityFade = null;
         _lockFade?.Dispose();
         _lockFade = null;
+        _lockIcon.Dispose();
         _lockedHoverTimer.Stop();
         _lockedHoverTimer.Dispose();
         _readoutTimer.Dispose();
@@ -716,7 +719,7 @@ public sealed class FastPinWindow : LayeredCardForm
             DrawButton(
                 g,
                 ChipBounds(bar, i),
-                IconAssetFor(i),
+                _toolbarButtons[i],
                 i == _hoverButton,
                 i == _pressedButton,
                 i == _focusButton && ContainsFocus,
@@ -735,7 +738,7 @@ public sealed class FastPinWindow : LayeredCardForm
                 foreach (int i in _lockSwapFrom)
                 {
                     if (!current.Contains(i))
-                        DrawButton(g, ChipBounds(bar, i), IconAssetFor(i), false, false, false, leavingAlpha);
+                        DrawButton(g, ChipBounds(bar, i), _toolbarButtons[i], false, false, false, leavingAlpha);
                 }
                 g.Restore(state);
             }
@@ -828,15 +831,7 @@ public sealed class FastPinWindow : LayeredCardForm
         return $"{Math.Max(percent, 0.1d):0.0}%";
     }
 
-    private string IconAssetFor(int index)
-    {
-        // The lock toggle reflects current state: closed padlock when locked, open when unlocked.
-        if (string.Equals(_toolbarButtons[index].Tip, "Lock", StringComparison.Ordinal))
-            return _locked ? "quick-access-lock.svg" : "quick-access-unlock.svg";
-        return _toolbarButtons[index].IconAsset;
-    }
-
-    private void DrawButton(SD.Graphics g, SD.Rectangle bounds, string iconAsset, bool hot,
+    private void DrawButton(SD.Graphics g, SD.Rectangle bounds, ToolbarButton button, bool hot,
         bool pressed, bool focused, double chip = 1d)
     {
         // Rest = dim glyph, hover = HoverFill circle, pressed = that same wash with the press
@@ -857,16 +852,12 @@ public sealed class FastPinWindow : LayeredCardForm
         // Never wider than the chip that holds it: on a pin too small for a full-size bar the
         // chip shrinks, and a fixed 16 px glyph would spill over its own hover circle.
         int iconSize = Math.Max(1, Math.Min(Ui(ToolbarIconSizeLogical), bounds.Width - Ui(4)));
-        SD.Bitmap? icon = SvgIcons.Get(iconAsset, iconSize, glyphColor);
-        if (icon is not null)
-        {
-            var at = new SD.Rectangle(
-                bounds.Left + (bounds.Width - icon.Width) / 2,
-                bounds.Top + (bounds.Height - icon.Height) / 2,
-                icon.Width,
-                icon.Height);
+        var at = new SD.Rectangle(bounds.Left + (bounds.Width - iconSize) / 2,
+            bounds.Top + (bounds.Height - iconSize) / 2, iconSize, iconSize);
+        if (button.Tip == "Lock")
+            _lockIcon.Draw(g, at, Fade(glyphColor, chip), 1.85f);
+        else if (SvgIcons.Get(button.IconAsset, iconSize, glyphColor) is { } icon)
             DrawFaded(g, icon, at, chip);
-        }
 
         if (focused)
         {
@@ -1380,6 +1371,7 @@ public sealed class FastPinWindow : LayeredCardForm
 
         int[] leaving = VisibleButtons; // read before the flip; it is what the swap dissolves
         _locked = locked;
+        _lockIcon.SetIcon(locked ? MorphIcon.Lock : MorphIcon.Unlock, Visible);
         if (locked)
         {
             _focusButton = -1;

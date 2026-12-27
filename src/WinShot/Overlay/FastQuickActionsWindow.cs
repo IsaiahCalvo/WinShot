@@ -117,6 +117,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     private bool _dragging;
     private bool _closed;
     private IDisposable? _copiedDwell;
+    private readonly MorphIconAnimator _copyIcon;
     private bool _exitMotionStarted;
     // Off screen but still owned: the annotate editor is holding it, or "Temporarily hide"
     // cleared the corner. Either way it is NOT part of the stack — see StackedCards.
@@ -215,6 +216,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
         _standby = standby;
         _image = image;
         _settings = settings;
+        _copyIcon = new(MorphIcon.QuickCopy, settings, Invalidate);
         _mediaFilePath = mediaFilePath;
         _mediaCanEdit = mediaCanEdit;
         _mediaDuration = mediaDuration;
@@ -908,6 +910,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
             EndStatusFlash();
             _copiedDwell?.Dispose();
             _copiedDwell = null;
+            _copyIcon.Dispose();
             HideActionTooltip();
             _tooltipTimer.Dispose();
             _dragPreview?.Dispose();
@@ -1018,9 +1021,9 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
             action,
             ActionButtonShape.Pill,
             height / 2,
-            CreateSvgIcon("quick-access-copy.svg", Math.Max(14, (int)Math.Round(height * 0.52)), _visuals.Glyph))
+            null)
         {
-            Label = label,
+            Label = _copyIcon.Icon == MorphIcon.Check ? "Copied" : label,
             // 25px in the 512px HTML reference scales to roughly 9px on this 192px card.
             LabelFont = ThemePalette.UiFont(ThemePalette.PinnedCardLabelPt),
         });
@@ -1475,17 +1478,14 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
         if (button.Label is not null && button.LabelFont is not null)
         {
             var flags = WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.NoPadding;
-            SD.Size labelSize = WF.TextRenderer.MeasureText(g, button.Label, button.LabelFont, SD.Size.Empty, flags);
-            int iconWidth = button.Icon?.Width ?? 0;
-            int gap = button.Icon is null ? 0 : Math.Max(4, button.Bounds.Height / 7);
+            SD.Size labelSize = WF.TextRenderer.MeasureText(g, "Copied", button.LabelFont, SD.Size.Empty, flags);
+            int iconWidth = Math.Max(14, (int)Math.Round(button.Bounds.Height * 0.52));
+            int gap = Math.Max(4, button.Bounds.Height / 7);
             int contentWidth = iconWidth + gap + labelSize.Width;
             int contentX = button.Bounds.Left + (button.Bounds.Width - contentWidth) / 2;
 
-            if (button.Icon is not null)
-            {
-                int iconY = button.Bounds.Top + (button.Bounds.Height - button.Icon.Height) / 2;
-                DrawGlyph(g, button.Icon, contentX, iconY, alpha);
-            }
+            int iconY = button.Bounds.Top + (button.Bounds.Height - iconWidth) / 2;
+            _copyIcon.Draw(g, new SD.Rectangle(contentX, iconY, iconWidth, iconWidth), glyph, 1.85f);
 
             var labelBounds = new SD.Rectangle(
                 contentX + iconWidth + gap,
@@ -3592,6 +3592,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
             }
             if (_closed || IsDisposed) return;
 
+            _copyIcon.SetIcon(MorphIcon.Check, Visible);
             if (!keepOpen)
             {
                 // No "Copied" toast: Isaiah found it ugly and asked for it gone (2026-11-03).
@@ -3600,9 +3601,6 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
                 return;
             }
 
-            // The button itself, not its index into _buttons: BuildLayout clears and rebuilds
-            // that list (OnHandleCreated does it on a DPI correction), and an index resolved
-            // 1200 ms ago is only still valid because the count happens to be fixed per card.
             ActionButton? copy = _buttons.Find(b => b.Tip.StartsWith("Copy", StringComparison.Ordinal));
             if (copy is null) return;
 
@@ -3615,8 +3613,10 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
             {
                 _copiedDwell = null;
                 if (_closed || IsDisposed) return;
-                copy.Label = "Copy";
-                Invalidate(copy.Bounds);
+                // DPI changes can rebuild the buttons during the confirmation.
+                if (_buttons.Find(b => b.Tip.StartsWith("Copy", StringComparison.Ordinal)) is { } currentCopy)
+                    currentCopy.Label = "Copy";
+                _copyIcon.SetIcon(MorphIcon.QuickCopy, Visible);
             });
         }
         catch (Exception ex)

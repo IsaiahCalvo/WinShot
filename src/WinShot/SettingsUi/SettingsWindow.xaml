@@ -510,6 +510,13 @@
                                     <CheckBox x:Name="UpdatesCheck" Content="Check for updates on startup"/>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="MorphIconsCheck" Content="Morph icons"
+                                              AutomationProperties.HelpText="Smoothly morph icons between states using spring physics"/>
+                                </DockPanel>
+                                <TextBlock Style="{StaticResource SubHint}" TextWrapping="Wrap"
+                                           Text="Smoothly morph icons between states using spring physics"/>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel x:Name="SoundsRow" Style="{StaticResource Row}">
                                     <CheckBox x:Name="PlaySoundsCheck" Content="Play a capture sound"/>
                                 </DockPanel>

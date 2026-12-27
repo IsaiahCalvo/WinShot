@@ -26,9 +26,21 @@
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <WinShotRustTargetDir>$(MSBuildProjectDirectory)\obj\winshot-rust</WinShotRustTargetDir>
     <!-- DPI awareness is declared in app.manifest (PerMonitorV2); the WinForms analyzer hint doesn't apply to a WPF host. -->
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="$(WinShotRustTargetDir)\x86_64-pc-windows-msvc\release\winshot_ffi.dll"
+             Link="winshot_ffi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="BuildWinShotFfi" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(MSBuildProjectName)' == 'WinShot'">
+    <Exec Command="cargo build --locked --release -p winshot-ffi --target x86_64-pc-windows-msvc --target-dir &quot;$(WinShotRustTargetDir)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)\..\.." />
+  </Target>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>

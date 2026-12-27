@@ -334,6 +334,7 @@ public partial class EditorWindow : Window
         ThemeResources.EnsureLoaded();
         InitializeComponent();
         _settings = settings;
+        CopyIcon.Settings = FitModeIcon.Settings = SnappingIcon.Settings = settings;
         _history = history;
 
         WireSelectionQuickBar();
@@ -1162,17 +1163,17 @@ public partial class EditorWindow : Window
     private void SyncZoomPresetChrome()
     {
         if (FitMenuBtn is null || FitModeIcon is null) return;
-        (string label, string icon) = _viewFitMode switch
+        (string label, MorphIcon icon) = _viewFitMode switch
         {
-            ViewFitMode.Fit => ("Fit page", "SurveyIcon.FitPage"),
-            ViewFitMode.FitWidth => ("Fit width", "SurveyIcon.FitWidth"),
-            ViewFitMode.FitHeight => ("Fit height", "SurveyIcon.FitHeight"),
-            _ => ($"Manual {Math.Round(_zoom * 100)}%", "SurveyIcon.FitPage"),
+            ViewFitMode.Fit => ("Fit page", MorphIcon.FitPage),
+            ViewFitMode.FitWidth => ("Fit width", MorphIcon.FitWidth),
+            ViewFitMode.FitHeight => ("Fit height", MorphIcon.FitHeight),
+            _ => ($"Manual {Math.Round(_zoom * 100)}%", MorphIcon.FitPage),
         };
         // Survey prefixes every state with "Page fit: " and carries the live percentage in
         // manual (AppShell.jsx:3072; PDFViewer.jsx:7865-7870).
         FitMenuBtn.ToolTip = $"Page fit: {label}";
-        FitModeIcon.Content = FindResource(icon);
+        FitModeIcon.Icon = icon;
         // AppShell.jsx:3073 recolours the whole cell — chevron included — rather than
         // dimming the glyph: #e8e2d4 while a fit mode is active, #8d96a6 in manual.
         FitMenuBtn.Foreground = (Brush)FindResource(

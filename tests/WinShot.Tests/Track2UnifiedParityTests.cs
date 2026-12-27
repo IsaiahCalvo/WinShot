@@ -378,7 +378,8 @@ public partial class Track2UnifiedParityTests
             Assert.Equal(1, clipCalls);
             Assert.Equal(1, stageCalls);
             Assert.Equal(1, revealCalls);
-            Assert.Equal("\uE73E", ((Button)editor.FindName("BtnCopy")!).Content);
+            var copyIcon = Assert.IsType<MorphIconControl>(((Button)editor.FindName("BtnCopy")!).Content);
+            Assert.Equal(MorphIcon.Check, copyIcon.Icon);
 
             // Failure path: clipboard failure keeps editor open and does not stage/reveal.
             var editor2 = new EditorWindow(new SD.Bitmap(160, 100), settings, history) { ShowInTaskbar = false };

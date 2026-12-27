@@ -997,7 +997,7 @@ public partial class EditorWindow : Window
 
             // 3. Turn the Copy button into a checkmark for 360 ms.
             _copyFeedback?.Stop();
-            BtnCopy.Content = "\uE73E";
+            CopyIcon.Icon = MorphIcon.Check;
             if (Motion.AnimationsEnabled() && CopyCheckmarkDwellMs > 0)
                 await Task.Delay(CopyCheckmarkDwellMs);
 
@@ -1071,6 +1071,7 @@ public partial class EditorWindow : Window
             flat?.Dispose();
             _copyHandoffInProgress = false;
             _dismissing = false;
+            CopyIcon.Icon = MorphIcon.Copy;
             Log.Error("Editor copy failed", ex);
             if (!_closed && IsVisible) ThemedMessageDialog.Show(this, "Couldn't copy",
                 "WinShot could not copy the edited image. Try again or use Save as…");

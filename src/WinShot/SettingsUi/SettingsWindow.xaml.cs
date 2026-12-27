@@ -526,6 +526,7 @@ public partial class SettingsWindow : Window
     {
         SaveFolderBox.Text = s.SaveFolder;
         StartupCheck.IsChecked = s.LaunchAtStartup;
+        MorphIconsCheck.IsChecked = s.MorphIcons;
         UpdatesCheck.IsChecked = s.CheckForUpdatesOnStartup;
         if (UpdateService.IsStoreManaged)
             UpdatesCheck.Visibility = Visibility.Collapsed;
@@ -1155,6 +1156,7 @@ public partial class SettingsWindow : Window
     {
         // General
         s.LaunchAtStartup = StartupCheck.IsChecked == true;
+        s.MorphIcons = MorphIconsCheck.IsChecked == true;
         s.CheckForUpdatesOnStartup = UpdatesCheck.IsChecked == true;
         s.HideDesktopIconsDuringCapture = HideIconsCheck.IsChecked == true;
         s.PlaySounds = PlaySoundsCheck.IsChecked == true;
@@ -1334,6 +1336,8 @@ public partial class SettingsWindow : Window
             return;
         if (sender is CheckBox startup && ReferenceEquals(startup, StartupCheck))
             _startupRegistrationDirty = true;
+        if (ReferenceEquals(sender, MorphIconsCheck))
+            _settings.Current.MorphIcons = MorphIconsCheck.IsChecked == true;
 
         // Coalesce: dragging a slider raises ValueChanged per pixel, and each save is a
         // serialize plus two backup copies.

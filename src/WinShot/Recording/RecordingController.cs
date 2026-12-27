@@ -530,7 +530,7 @@ public sealed class RecordingController
 
         if (p.ShowControls)
         {
-            _bar = new FastRecordingControlBar(screenRect, p.ShowTimer, _settings.Current.HotkeyRecord);
+            _bar = new FastRecordingControlBar(screenRect, p.ShowTimer, _settings.Current.HotkeyRecord, _settings);
             _bar.StopRequested += () => StopRecording(discard: false);
             _bar.CancelRequested += () => ConfirmEndTake(restart: false);
             _bar.PauseRequested += PauseRecording;

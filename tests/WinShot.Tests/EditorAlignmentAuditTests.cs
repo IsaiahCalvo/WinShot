@@ -177,7 +177,7 @@ public class EditorAlignmentAuditTests(ITestOutputHelper output)
                     Leaf(row, cell, key);
                 else
                 {
-                    var parts = Descendants(cell).Where(e => e is SurveyGlyph or TextBlock ||
+                    var parts = Descendants(cell).Where(e => e is SurveyGlyph or MorphIconControl or TextBlock ||
                         e is ShapePath { Parent: not Canvas, Opacity: > 0 } && cell is not CheckBox ||
                         e is Canvas { Width: 12 or 24 } || e.Name == "AlignTriggerGrid" ||
                         e is Grid { Width: 22 or 24 } && cell is Button).ToList();

@@ -1,6 +1,7 @@
 <Window x:Class="WinShot.Editor.EditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:core="clr-namespace:WinShot.Core"
         Title="WinShot Editor" Background="{StaticResource WindowBgBrush}"
         MinWidth="980" MinHeight="520"
         AllowDrop="True" Drop="OnEditorDrop" DragOver="OnEditorDragOver"
@@ -1409,9 +1410,11 @@
                     <Button x:Name="BtnPin" Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.Pin}" ToolTip="Pin to screen"
                             Click="OnPin" AutomationProperties.Name="Pin to screen"
                             AutomationProperties.HelpText="Open the edited image in a local always-on-top pin window."/>
-                    <Button x:Name="BtnCopy" Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.Copy}"
+                    <Button x:Name="BtnCopy" Style="{StaticResource CompactToolIconButton}"
                             ToolTip="Copy to clipboard (Ctrl+C)" Click="OnCopy" AutomationProperties.Name="Copy"
-                            AutomationProperties.HelpText="Copy the source-resolution edited image. Shortcut Ctrl+C."/>
+                            AutomationProperties.HelpText="Copy the source-resolution edited image. Shortcut Ctrl+C.">
+                        <core:MorphIconControl x:Name="CopyIcon" Icon="Copy" Width="16" Height="16"/>
+                    </Button>
                     <Button x:Name="BtnCenter" Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.FitScreen}"
                             ToolTip="Fit &amp; center (Ctrl+0)" Click="OnCenterView" AutomationProperties.Name="Fit and center"
                             AutomationProperties.HelpText="Fit and center the whole image. Shortcut Ctrl+0."/>
@@ -1482,7 +1485,7 @@
                                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
                                 </Canvas>
                                 <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <ContentControl x:Name="FitModeIcon" Content="{StaticResource SurveyIcon.FitPage}"/>
+                                    <core:MorphIconControl x:Name="FitModeIcon" Icon="FitPage" Width="16" Height="16"/>
                                 </Viewbox>
                             </Grid>
                         </Button>
@@ -1526,17 +1529,7 @@
                         <Button x:Name="SnappingBtn" Style="{StaticResource RailButton}" Click="OnSnappingToggleClick"
                                 AutomationProperties.Name="Snapping"
                                 ToolTipService.Placement="Left" ToolTipService.HorizontalOffset="-8">
-                            <Viewbox Width="16" Height="16">
-                                <Canvas Width="24" Height="24">
-                                    <Path Data="M5 3h5v9a2 2 0 0 0 4 0V3h5v9a7 7 0 0 1-14 0V3Z" StrokeThickness="1.5" StrokeLineJoin="Round"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    <Path Data="M5 7h5M14 7h5" StrokeThickness="1.5"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                    <Path x:Name="SnappingOffSlash" Data="M3 21 21 3" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                          Visibility="Collapsed"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                </Canvas>
-                            </Viewbox>
+                            <core:MorphIconControl x:Name="SnappingIcon" Icon="Magnet" Width="16" Height="16"/>
                         </Button>
                     </StackPanel>
                 </Border>

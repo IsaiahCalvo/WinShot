@@ -99,6 +99,7 @@ public partial class VideoEditorWindow : Window
     {
         if (Application.Current is null) ThemeResources.EnsureLoaded(Resources);
         InitializeComponent();
+        PlayPauseIcon.Settings = settings;
         MonitorPlacement.ForRegion(targetWorkingArea).CenterOnOpen(this);
         _mp4Path = mp4Path;
         _settings = settings;
@@ -151,7 +152,7 @@ public partial class VideoEditorWindow : Window
         _seekTimer.Stop();
         _pendingSeek = null;
         _playing = _scrubbing = false;
-        BtnPlay.Content = "Play";
+        SyncPlaybackButton();
         try { Media.Close(); Media.Source = null; }
         catch (Exception ex) { Log.Error("Failed to close media preview", ex); }
     }
@@ -166,7 +167,7 @@ public partial class VideoEditorWindow : Window
         Media.Play();
         Media.Pause();
         _playing = false;
-        BtnPlay.Content = "Play";
+        SyncPlaybackButton();
         _positionTimer.Stop();
     }
 
@@ -259,12 +260,18 @@ public partial class VideoEditorWindow : Window
             "Cannot open this video. Check the file and reopen it.";
     }
 
+    private void SyncPlaybackButton()
+    {
+        PlayPauseIcon.Icon = _playing ? MorphIcon.Pause : MorphIcon.Play;
+        PlayPauseLabel.Text = _playing ? "Pause" : "Play";
+    }
+
     private void PausePreview()
     {
         if (!_playing) return;
         _positionTimer.Stop();
         _playing = false;
-        BtnPlay.Content = "Play";
+        SyncPlaybackButton();
         try { Media.Pause(); }
         catch (Exception ex) { PreviewFailed(ex); }
     }
@@ -280,7 +287,7 @@ public partial class VideoEditorWindow : Window
         {
             Media.Play();
             _playing = true;
-            BtnPlay.Content = "Pause";
+            SyncPlaybackButton();
             _positionTimer.Start();
         }
         catch (Exception ex) { PreviewFailed(ex); }

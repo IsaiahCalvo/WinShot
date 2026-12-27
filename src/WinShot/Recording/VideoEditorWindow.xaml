@@ -1,6 +1,7 @@
 ﻿<Window x:Class="WinShot.Recording.VideoEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:local="clr-namespace:WinShot.Recording"
+        xmlns:core="clr-namespace:WinShot.Core"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="WinShot — Video Editor" Width="760" Height="600" MinWidth="620" MinHeight="480"
         Background="{x:Static local:StudioPalette.Chrome}" WindowStartupLocation="Manual"
@@ -28,10 +29,15 @@
 
         <DockPanel Grid.Row="1" Margin="0,8,0,0">
             <Button x:Name="BtnPlay" DockPanel.Dock="Left" Style="{StaticResource PillButtonSecondary}"
-                    Width="72" Margin="0" Content="Play" Click="OnPlayPause"
+                    Width="88" Margin="0" Click="OnPlayPause"
                     AutomationProperties.Name="Play or pause video"
                     AutomationProperties.HelpText="Plays or pauses the preview. Keyboard shortcut: Space."
-                    AutomationProperties.AcceleratorKey="Space"/>
+                    AutomationProperties.AcceleratorKey="Space">
+                <StackPanel Orientation="Horizontal">
+                    <core:MorphIconControl x:Name="PlayPauseIcon" Icon="Play" Width="16" Height="16" Margin="0,0,4,0"/>
+                    <TextBlock x:Name="PlayPauseLabel" Text="Play" Width="38"/>
+                </StackPanel>
+            </Button>
             <Button x:Name="BtnFrame" DockPanel.Dock="Right" Style="{StaticResource PillButtonSecondary}"
                     Content="Save frame" Margin="12,0,0,0" Click="OnSaveFrame" ToolTip="Save current frame as PNG (Ctrl+Shift+E)"
                     AutomationProperties.AcceleratorKey="Control+Shift+E" AutomationProperties.Name="Save current frame as PNG"/>

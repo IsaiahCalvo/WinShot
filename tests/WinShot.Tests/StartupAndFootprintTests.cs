@@ -132,6 +132,7 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
             ];
             var buildFiles = new DirectoryInfo(build).GetFiles("*", SearchOption.AllDirectories);
             Assert.Contains(buildFiles, file => file.Name == "WinShot.dll");
+            Assert.Contains(files, file => file.Name == "winshot_ffi.dll");
             foreach (string name in retiredLibraries)
                 Assert.DoesNotContain(buildFiles.Concat(files), file => file.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             Assert.DoesNotContain(files, file => file.Extension.Equals(".pdb", StringComparison.OrdinalIgnoreCase));

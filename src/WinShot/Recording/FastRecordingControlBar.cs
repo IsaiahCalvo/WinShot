@@ -20,8 +20,6 @@ public sealed class FastRecordingControlBar : LayeredCardForm
     private static readonly SD.Color PausedAmber = ThemePalette.Warn;
 
     // Segoe Fluent / MDL2 codepoints, one family and one size across the pill.
-    private const string GlyphPause = "\uE769";
-    private const string GlyphResume = "\uE768";
     private const string GlyphRestart = "\uE72C";
     private const string GlyphStop = "\uE71A";
     private const string GlyphDiscard = "\uE74D";
@@ -70,9 +68,8 @@ public sealed class FastRecordingControlBar : LayeredCardForm
     private readonly HoverWash<int> _hover;
     private readonly HoverWash<int> _press;
     private readonly StateAmount _dim;
-    // Pause and resume are a state change like every other one on this bar, so they ease:
-    // 0 is recording, 1 is paused, and the glyph cross-fade and the dot's colour both read it.
     private readonly StateAmount _pause;
+    private readonly MorphIconAnimator _pauseIcon;
     private string _elapsedText = "00:00";
     private int _hoverIndex = -1;
     private int _focusIndex = -1;
@@ -86,7 +83,8 @@ public sealed class FastRecordingControlBar : LayeredCardForm
     public FastRecordingControlBar(
         SD.Rectangle? recordingRegion = null,
         bool showTimer = true,
-        string? stopHotkey = null)
+        string? stopHotkey = null,
+        SettingsService? settings = null)
     {
         _recordingRegion = recordingRegion;
         _showTimer = showTimer;
@@ -108,6 +106,7 @@ public sealed class FastRecordingControlBar : LayeredCardForm
         _press = new HoverWash<int>(InvalidateSafely);
         _dim = new StateAmount(InvalidateSafely);
         _pause = new StateAmount(InvalidateSafely);
+        _pauseIcon = new(MorphIcon.Pause, settings, InvalidateSafely);
         // Pixel-unit faces: every coordinate here is already multiplied by _scale, and a
         // point-size font would apply the monitor's scale to itself a second time.
         _glyphFont = ThemePalette.IconFontPx(S(GlyphFontDip));
@@ -286,6 +285,7 @@ public sealed class FastRecordingControlBar : LayeredCardForm
         _press.Dispose();
         _dim.Dispose();
         _pause.Dispose();
+        _pauseIcon.Dispose();
     }
 
     private static string FormatElapsed(TimeSpan t) =>
@@ -507,14 +507,12 @@ public sealed class FastRecordingControlBar : LayeredCardForm
         color = DarkControlPalette.Mix(
             color, ThemePalette.Over(SD.Color.FromArgb(0x60, color), Back), _dim.Value);
 
-        // Pause↔resume was the one state on this bar that still cut: the glyph swapped and the
-        // dot jumped colour in a single frame while everything around them eased. The two
-        // glyphs cross-fade through the pill's own fill over the same QuickMs.
-        double paused = _pause.Value;
-        if (cell == RecordingControlBarCell.PauseResume && paused > 0.002 && paused < 0.998)
+        if (cell == RecordingControlBarCell.PauseResume)
         {
-            DrawGlyph(g, GlyphPause, bounds, Fade(Fade(color, leave), paused));
-            DrawGlyph(g, GlyphResume, bounds, Fade(Fade(color, leave), 1 - paused));
+            int size = S(GlyphFontDip);
+            var at = new SD.Rectangle(bounds.Left + (bounds.Width - size) / 2,
+                bounds.Top + (bounds.Height - size) / 2, size, size);
+            _pauseIcon.Draw(g, at, Fade(color, leave), 2.25f);
             return;
         }
 
@@ -576,8 +574,7 @@ public sealed class FastRecordingControlBar : LayeredCardForm
             bounds.Top + ((bounds.Height - dot) / 2),
             dot,
             dot);
-        // Both ends of the pause state ride the same eased amount as the glyph above: the
-        // breathing red settles into a steady amber instead of jumping to it.
+        // Ease the breathing red into steady amber while paused.
         double paused = _pause.Value;
         using (var brush = new SD.SolidBrush(SD.Color.FromArgb(
             (int)Math.Round((_dotAlpha + ((255 - _dotAlpha) * paused)) * (1 - leave)),
@@ -598,7 +595,6 @@ public sealed class FastRecordingControlBar : LayeredCardForm
 
     private string GlyphFor(RecordingControlBarCell cell) => cell switch
     {
-        RecordingControlBarCell.PauseResume => _paused ? GlyphResume : GlyphPause,
         RecordingControlBarCell.Restart => GlyphRestart,
         RecordingControlBarCell.Stop => GlyphStop,
         _ => GlyphDiscard,
@@ -831,6 +827,7 @@ public sealed class FastRecordingControlBar : LayeredCardForm
             return;
 
         _paused = !_paused;
+        _pauseIcon.SetIcon(_paused ? MorphIcon.Play : MorphIcon.Pause, Visible);
         _pause.To(_paused ? 1 : 0);
         if (_paused)
         {
@@ -861,6 +858,7 @@ public sealed class FastRecordingControlBar : LayeredCardForm
             return;
 
         _paused = paused;
+        _pauseIcon.SetIcon(paused ? MorphIcon.Play : MorphIcon.Pause, Visible);
         _pause.To(paused ? 1 : 0);
         if (paused)
             _elapsed.Stop();

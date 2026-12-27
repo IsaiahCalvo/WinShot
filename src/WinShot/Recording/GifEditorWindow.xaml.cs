@@ -52,6 +52,7 @@ public partial class GifEditorWindow : Window
     {
         if (Application.Current is null) ThemeResources.EnsureLoaded(Resources);
         InitializeComponent();
+        PlayPauseIcon.Settings = settings;
         MonitorPlacement.ForRegion(targetWorkingArea).CenterOnOpen(this);
         _gifPath = gifPath;
         _settings = settings;
@@ -201,11 +202,17 @@ public partial class GifEditorWindow : Window
         else if (_playing) _playback.Start();
     }
 
+    private void SyncPlaybackButton()
+    {
+        PlayPauseIcon.Icon = _playing ? MorphIcon.Pause : MorphIcon.Play;
+        PlayPauseLabel.Text = _playing ? "Pause" : "Play";
+    }
+
     private void StopPlayback()
     {
         _playing = false;
         _playback.Stop();
-        BtnPlay.Content = "Play";
+        SyncPlaybackButton();
     }
 
     private void OnOptionsChanged(object sender, RoutedEventArgs e)
@@ -242,7 +249,7 @@ public partial class GifEditorWindow : Window
 
         if (_playing) { StopPlayback(); return; }
         _playing = true;
-        BtnPlay.Content = "Pause";
+        SyncPlaybackButton();
         _completedRepeats = 0;
         _playOffset = _current < _first || _current >= _last ? 0 : _current - _first;
         ShowFrame(_first + _playOffset);

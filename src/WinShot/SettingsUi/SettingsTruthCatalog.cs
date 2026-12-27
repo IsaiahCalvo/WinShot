@@ -30,6 +30,7 @@ internal static class SettingsTruthCatalog
             "GifFps",
             "RecordAudio",
             "LaunchAtStartup",
+            "MorphIcons",
             "FileNameTemplate",
             "DownscaleHiDpi",
             "SelfTimerSeconds",

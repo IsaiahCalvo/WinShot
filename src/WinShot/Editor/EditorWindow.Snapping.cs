@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using WinShot.Core;
 
 namespace WinShot.Editor;
 
@@ -83,7 +84,7 @@ public partial class EditorWindow
         if (SnappingBtn is null) return;
         bool on = SnappingOn;
         SnappingBtn.Foreground = (Brush)FindResource(on ? "TextPrimaryBrush" : "TextSecondaryBrush");
-        SnappingOffSlash.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        SnappingIcon.Icon = on ? MorphIcon.Magnet : MorphIcon.MagnetOff;
         SnappingBtn.ToolTip = on
             ? "Snapping on (Shift+S). Hold Alt while dragging to skip it"
             : "Snapping off (Shift+S)";

@@ -40,6 +40,7 @@ public class Settings
     public int GifFps { get; set; } = 12;
     public bool RecordAudio { get; set; } = false;
     public bool LaunchAtStartup { get; set; } = false;
+    public bool MorphIcons { get; set; } = true;
 
     // Naming & output
     public string FileNameTemplate { get; set; } = "WinShot {date} at {time}";
