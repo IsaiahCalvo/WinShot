@@ -19,6 +19,8 @@ final class Toast: NSObject {
     private(set) var checkbox: ChromeCheckbox?
     private var checked: ((Bool) -> Void)?
     private var timer: Timer?
+    private var remaining: TimeInterval?
+    private var deadline: TimeInterval?
 
     /// Shows one banner, replacing the previous one. A nil duration keeps it until dismissed.
     @discardableResult
@@ -29,11 +31,8 @@ final class Toast: NSObject {
         let toast = Toast(title: title, message: message, actions: actions, checkbox: checkbox)
         current = toast
         toast.present(above: anchor)
-        if let duration {
-            toast.timer = Timer.scheduledTimer(withTimeInterval: duration, repeats: false) { [weak toast] _ in
-                MainActor.assumeIsolated { toast?.close() }
-            }
-        }
+        toast.remaining = duration
+        toast.scheduleDismissal()
         return toast
     }
 
@@ -111,7 +110,17 @@ final class Toast: NSObject {
             stack.addArrangedSubview(control)
         }
 
-        let root = ShippedChrome.surface(ShippedChrome.chrome, radius: 12, border: ShippedChrome.line)
+        let root = ToastSurface()
+        root.wantsLayer = true
+        root.layer?.backgroundColor = ShippedChrome.chrome.cgColor
+        root.layer?.cornerRadius = 12
+        root.layer?.borderColor = ShippedChrome.line.cgColor
+        root.layer?.borderWidth = 1
+        if !actions.isEmpty || box != nil {
+            root.hover = { [weak self] inside in
+                if inside { self?.pauseDismissal() } else { self?.scheduleDismissal() }
+            }
+        }
         root.appearance = NSAppearance(named: .darkAqua)
         root.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -124,6 +133,24 @@ final class Toast: NSObject {
         stack.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
         panel.setContentSize(size)
         panel.contentView = root
+    }
+
+    private func pauseDismissal() {
+        guard let deadline else { return }
+        remaining = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        self.deadline = nil
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func scheduleDismissal() {
+        guard timer == nil, let remaining else { return }
+        deadline = ProcessInfo.processInfo.systemUptime + remaining
+        let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func present(above anchor: CGRect?) {
@@ -148,4 +175,20 @@ final class Toast: NSObject {
         panel.orderOut(nil)
         if Toast.current === self { Toast.current = nil }
     }
+}
+
+private final class ToastSurface: NSView {
+    var hover: ((Bool) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.inVisibleRect, .mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover?(true) }
+    override func mouseExited(with event: NSEvent) { hover?(false) }
 }

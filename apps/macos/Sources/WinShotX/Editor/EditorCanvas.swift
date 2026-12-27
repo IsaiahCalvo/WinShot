@@ -6,9 +6,24 @@ final class EditorCanvas: NSView {
     private let changes = UndoManager()
     private let inverseArrow: Bool
     private let smoothPencil: Bool
-    private(set) var selected = IndexSet()
+    private(set) var selected = IndexSet() {
+        didSet {
+            if oldValue != selected {
+                groupFrame = nil
+                if rotationEdit == nil { rotationPill?.isHidden = true }
+            }
+        }
+    }
     private var marquee = false
-    private var resizeHandle: ResizeHandle?
+    private var resizeDrag: SelectionResize?
+    private var groupFrame: SelectionFrame?
+    private var gestureFrame: SelectionFrame?
+    private var rotationSide: Bool?
+    private var rotationPill: RotationDegreePill?
+    private var rotationHoverTask: Task<Void, Never>?
+    private var rotationHideTask: Task<Void, Never>?
+    private var rotationEdit: (project: Project, frame: SelectionFrame)?
+    private var rotationPreviewChanged = false
     private var rotatesSelection = false
     private var duplicatesOnDrag = false
     private var beforeDuplicate: Project?
@@ -24,7 +39,6 @@ final class EditorCanvas: NSView {
     private var tracking: NSTrackingArea?
     private var inlineMark: Mark?
     private var inlineIndex: Int?
-    private var originalSelection = CGRect.null
     private var polygon: [CGPoint] = []
     private var gestureChanged = false
     private var textTask: Task<Void, Never>?
@@ -57,7 +71,6 @@ final class EditorCanvas: NSView {
     var eraserSize: CGFloat = 20 { didSet { needsDisplay = true } }
     private var hoveredMarkIndex: Int?
     private var pointerLocation: CGPoint?
-    private var rotatingDegrees: Int?
     private var eyedropperCompletion: ((NSColor?) -> Void)?
     var isEyedropperActive: Bool { eyedropperCompletion != nil }
     var openBackground: (() -> Void)?
@@ -122,6 +135,9 @@ final class EditorCanvas: NSView {
     private var dragVertex: Int?
     private var dragTangent: Int?
     private(set) var styleFields: [String: Any] = [:]
+    private(set) var defaultCounterSize: CGFloat = 34
+    static func gripRingWidth(zoom: CGFloat) -> CGFloat { 1 * SelectionFrame.gripScale(zoom: zoom) }
+    static func selectionOutlineOpacity(count: Int) -> CGFloat { count > 1 ? 0.6 : 1 }
     enum ZoomMode: String, Codable {
         case fit, fitWidth, fitHeight, manual
     }
@@ -186,7 +202,7 @@ final class EditorCanvas: NSView {
         concealMode = mode
         let editable = selected.filter { index in
             let mark = project.marks[index]
-            return mark.kind == "redact" && mark.fields["macLocked"] as? Bool != true && ConcealMode(mark: mark) != mode
+            return mark.kind == "redact" && !mark.isLocked && ConcealMode(mark: mark) != mode
         }
         if !editable.isEmpty {
             register(project, keepingSelection: true)
@@ -209,7 +225,7 @@ final class EditorCanvas: NSView {
         let editable = selected.filter { index in
             let mark = project.marks[index]
             return mark.kind == "redact" && mark.concealEffect == effect && mark.concealStrength(effect) != value &&
-                mark.fields["macLocked"] as? Bool != true
+                !mark.isLocked
         }
         guard !editable.isEmpty else { return }
         if strengthTracking {
@@ -294,6 +310,7 @@ final class EditorCanvas: NSView {
         }
         needsDisplay = true
         selectionGeometryChanged?()
+        placeRotationPill()
         scanConcealText()
     }
 
@@ -333,27 +350,31 @@ final class EditorCanvas: NSView {
                 NSColor.controlAccentColor.withAlphaComponent(pickedText.contains(index) ? 0.42 : 0.16).setFill()
                 box.fill()
             }
-        } else if !selection.isNull {
-            let locked = selected.contains { project.marks[$0].fields["macLocked"] as? Bool == true }
-            if selected.count > 1 {
-                groupOutline(selection)
-            } else {
-                outline(selection)
+        } else if let frame = selectionFrame {
+            let locked = selectionLocked
+            cg.saveGState()
+            cg.concatenate(frame.toWorld)
+            outline(frame.rect, opacity: Self.selectionOutlineOpacity(count: selected.count))
+            if !resizeBounds.isNull {
+                let ring = Self.gripRingWidth(zoom: zoom)
+                for grip in frame.handles(zoom: zoom) {
+                    let point = frame.gripPoint(grip, zoom: zoom)
+                    let size = frame.gripSize(grip, zoom: zoom)
+                    drawGrip(at: point, size: size,
+                             shadow: grip.isCorner || frame.usesCloudEdgeDots(zoom: zoom) ? (1, 3) : (2, 4),
+                             ring: ring, opacity: 0.15)
+                }
             }
-            let box = resizeBounds
-            if !box.isNull { ResizeHandle.allCases.forEach { handle($0.point(in: box)) } }
+            cg.restoreGState()
             if !locked {
-                let rotation = rotationHandle(selection)
-                Self.selectionBlue.setStroke()
+                let grip = rotationGrip(frame)
+                ShippedChrome.color(0xFFD1D1D1).setStroke()
                 let stem = NSBezierPath()
                 stem.lineWidth = 1.5 / zoom
-                stem.move(to: CGPoint(x: selection.midX, y: rotation.y < selection.minY ? selection.minY : selection.maxY))
-                stem.line(to: rotation)
+                stem.move(to: grip.stem)
+                stem.line(to: grip.center)
                 stem.stroke()
-                drawRotateButton(at: rotation)
-                if let deg = rotatingDegrees {
-                    drawRotationPill(degrees: deg, near: rotation, above: rotation.y < selection.minY)
-                }
+                drawRotateButton(at: grip.center)
             } else {
                 drawLockBadge(at: lockBadgeCenter(for: selection))
             }
@@ -414,19 +435,11 @@ final class EditorCanvas: NSView {
         }
     }
 
-    @inline(never) private func outline(_ rect: CGRect) {
-        Self.selectionBlue.setStroke()
+    @inline(never) private func outline(_ rect: CGRect, opacity: CGFloat = 1) {
+        Self.selectionBlue.withAlphaComponent(opacity).setStroke()
         let path = NSBezierPath(rect: rect)
         path.lineWidth = 2 / zoom
         path.setLineDash([4 / zoom, 4 / zoom], count: 2, phase: 0)
-        path.stroke()
-    }
-
-    @inline(never) private func groupOutline(_ rect: CGRect) {
-        Self.selectionBlue.withAlphaComponent(0.6).setStroke()
-        let path = NSBezierPath(rect: rect)
-        path.lineWidth = 1.5 / zoom
-        path.setLineDash([4 / zoom, 3 / zoom], count: 2, phase: 0)
         path.stroke()
     }
 
@@ -458,18 +471,13 @@ final class EditorCanvas: NSView {
     }
 
     private func drawRotateButton(at point: CGPoint) {
-        let r = (Self.rotateButtonDiameterPx / 2) / zoom
-        let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
-        let circle = NSBezierPath(ovalIn: rect)
-        Self.selectionBlue.setFill()
-        circle.fill()
-        NSColor.white.setStroke()
-        circle.lineWidth = 1.5 / zoom
-        circle.stroke()
-        let iconSize = 11 / zoom
-        if let img = ShippedGlyph.image("Rotate", size: 14, color: .white) {
-            img.draw(in: CGRect(x: point.x - iconSize / 2, y: point.y - iconSize / 2, width: iconSize, height: iconSize))
-        }
+        let scale = SelectionFrame.gripScale(zoom: zoom)
+        let diameter = Self.rotateButtonDiameterPx * scale
+        drawGrip(at: point, size: CGSize(width: diameter, height: diameter), shadow: (2, 5),
+                 ring: Self.gripRingWidth(zoom: zoom), opacity: 0.10)
+        let size = 14 * scale
+        ShippedGlyph.image("Rotate", size: 14, color: .black)?.draw(
+            in: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
     }
 
     /// Top-right corner of the locked selection, rotating with the mark (Windows PlaceLockBadge).
@@ -506,33 +514,6 @@ final class EditorCanvas: NSView {
         if let img = ShippedGlyph.image("Lock", size: 14, color: Self.selectionBlue) {
             img.draw(in: CGRect(x: point.x - iconSize / 2, y: point.y - iconSize / 2, width: iconSize, height: iconSize))
         }
-    }
-
-    private func drawRotationPill(degrees: Int, near point: CGPoint, above: Bool) {
-        let w = 60 / zoom, h = 28 / zoom
-        let y = above ? point.y - 14 / zoom - h : point.y + 14 / zoom
-        let pillRect = CGRect(x: point.x - w / 2, y: y, width: w, height: h)
-        let path = NSBezierPath(roundedRect: pillRect, xRadius: 6 / zoom, yRadius: 6 / zoom)
-        if let cg = NSGraphicsContext.current?.cgContext {
-            cg.saveGState()
-            cg.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: NSColor.black.withAlphaComponent(0.3).cgColor)
-            ShippedChrome.chrome.setFill()
-            path.fill()
-            cg.restoreGState()
-        } else {
-            ShippedChrome.chrome.setFill()
-            path.fill()
-        }
-        ShippedChrome.accent.setStroke()
-        path.lineWidth = 1 / zoom
-        path.stroke()
-        let text = "\(degrees)°" as NSString
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: ShippedChrome.font(13 / zoom, weight: .medium),
-            .foregroundColor: ShippedChrome.ink
-        ]
-        let sz = text.size(withAttributes: attrs)
-        text.draw(at: CGPoint(x: pillRect.midX - sz.width / 2, y: pillRect.midY - sz.height / 2), withAttributes: attrs)
     }
 
     private func drawEraserRing(at point: CGPoint) {
@@ -612,7 +593,7 @@ final class EditorCanvas: NSView {
     private static let endpointKinds: Set<String> = ["line", "arrow", "curvedArrow"]
 
     private func pointHandles(_ mark: Mark) -> [Int] {
-        guard mark.fields["macLocked"] as? Bool != true else { return [] }
+        guard !mark.isLocked else { return [] }
         switch mark.kind {
         case "polygon", "polyline": return Array(mark.points.indices)
         case "line", "arrow", "curvedArrow": return mark.points.count > 1 ? [0, mark.points.count - 1] : []
@@ -622,10 +603,45 @@ final class EditorCanvas: NSView {
         }
     }
 
+    private var selectionLocked: Bool { selected.contains { project.marks[$0].isLocked } }
+
+    var selectionFrame: SelectionFrame? {
+        guard !selected.isEmpty else { return nil }
+        if selected.count > 1, let groupFrame {
+            var padded = groupFrame
+            padded.rect = padded.rect.insetBy(dx: -2, dy: -2)
+            return padded
+        }
+        return makeSelectionFrame(padded: true)
+    }
+
+    private func makeSelectionFrame(padded: Bool) -> SelectionFrame? {
+        if selected.count == 1, let index = selected.first {
+            let mark = project.marks[index]
+            let bounds = mark.localBounds
+            guard !bounds.isNull else { return nil }
+            let angle = mark.number("angle") * .pi / 180
+            let localCenter = CGPoint(x: bounds.midX, y: bounds.midY)
+            let pivot = localCenter.applying(mark.transform)
+            let cloud = (mark.fields["lineStyle"] as? String)?.lowercased() == "cloud"
+            let flush = ["rectangle", "ellipse", "image", "redact", "spotlight"].contains(mark.kind)
+            let inner = cloud ? Renderer.cloudHull(for: mark) ?? bounds : (mark.rect != nil && flush ? mark.rect! : bounds)
+            let frame = SelectionFrame(rect: .zero, pivot: pivot, angle: angle, cloud: cloud)
+            let local = inner.applying(mark.transform.concatenating(frame.toWorld.inverted()))
+            let pad: CGFloat = padded && !cloud && !flush ? 2 : 0
+            return SelectionFrame(rect: local.insetBy(dx: -pad, dy: -pad), pivot: pivot, angle: angle, cloud: cloud)
+        }
+        let box = selectionBounds
+        guard !box.isNull else { return nil }
+        let pad: CGFloat = padded ? 2 : 0
+        return SelectionFrame(rect: box.offsetBy(dx: -box.midX, dy: -box.midY).insetBy(dx: -pad, dy: -pad),
+                              pivot: CGPoint(x: box.midX, y: box.midY), angle: 0)
+    }
+
     /// The box that carries the eight resize handles; null when the selection resizes another way or not at all.
     var resizeBounds: CGRect {
         guard selectsMarks, !selected.isEmpty,
-              !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return .null }
+              !selected.contains(where: { project.marks[$0].isLocked }) else { return .null }
         if selected.count == 1, let index = selected.first {
             let kind = project.marks[index].kind
             if Self.endpointKinds.contains(kind) || kind == "polygon" || kind == "polyline" { return .null }
@@ -742,12 +758,14 @@ final class EditorCanvas: NSView {
         }
     }
 
-    func rotationHandlePoint(for rect: CGRect) -> CGPoint { rotationHandle(rect) }
+    func rotationHandlePoint(for rect: CGRect) -> CGPoint {
+        selectionFrame.map { rotationGrip($0).center } ?? CGPoint(x: rect.midX, y: rect.minY)
+    }
 
     func beginEditingSelectedText() {
         guard let index = selected.first, project.marks.indices.contains(index),
               ["text", "callout"].contains(project.marks[index].kind),
-              project.marks[index].fields["macLocked"] as? Bool != true else { return }
+              !project.marks[index].isLocked else { return }
         editInline(project.marks[index], index: index)
     }
 
@@ -757,10 +775,132 @@ final class EditorCanvas: NSView {
         needsDisplay = true
     }
 
-    private func rotationHandle(_ rect: CGRect) -> CGPoint {
-        let top = rect.minY - 24 / zoom
+    private func rotationGrip(_ frame: SelectionFrame) -> (stem: CGPoint, center: CGPoint) {
+        let top = frame.rotationGrip(below: false, zoom: zoom)
         let viewport = visibleRect.minY / zoom + visibleBounds.minY
-        return CGPoint(x: rect.midX, y: top < viewport + 12 / zoom ? rect.maxY + 24 / zoom : top)
+        return rotationSide ?? (top.center.y < viewport + 12 / zoom)
+            ? frame.rotationGrip(below: true, zoom: zoom) : top
+    }
+
+    private func rotationHit(_ point: CGPoint) -> Bool {
+        guard selectsMarks, !selectionLocked, let frame = selectionFrame else { return false }
+        let center = rotationGrip(frame).center
+        let radius = max(10 * SelectionFrame.gripScale(zoom: zoom), 8 / zoom)
+        return hypot(point.x - center.x, point.y - center.y) <= radius
+    }
+
+    func placeRotationPill() {
+        guard let pill = rotationPill, !pill.isHidden, let selection = selectionFrame else { return }
+        let grip = rotationGrip(selection).center
+        let dx = grip.x - selection.pivot.x, dy = grip.y - selection.pivot.y
+        let length = max(1, hypot(dx, dy))
+        let reach = (10 * SelectionFrame.gripScale(zoom: zoom)) * zoom + 16 + 30
+        let origin = displayRect(CGRect(origin: grip, size: .zero)).origin
+        let viewport = visibleRect.insetBy(dx: 4, dy: 4)
+        let x = min(max(viewport.minX, origin.x + dx / length * reach - 30), max(viewport.minX, viewport.maxX - 60))
+        let y = min(max(viewport.minY, origin.y + dy / length * reach - 14), max(viewport.minY, viewport.maxY - 28))
+        pill.frame.origin = CGPoint(x: x.rounded(), y: y.rounded())
+    }
+
+    func showRotationPill(focus: Bool = false) {
+        guard let frame = selectionFrame, !selectionLocked else { return }
+        rotationHoverTask?.cancel()
+        rotationHoverTask = nil
+        rotationHideTask?.cancel()
+        let pill: RotationDegreePill
+        if let existing = rotationPill {
+            pill = existing
+        } else {
+            pill = RotationDegreePill()
+            pill.begin = { [weak self] in self?.beginRotationEdit() }
+            pill.preview = { [weak self] value in self?.previewRotation(value) }
+            pill.finish = { [weak self] save in self?.finishRotationEdit(save: save) }
+            pill.hover = { [weak self] inside in
+                if inside { self?.rotationHideTask?.cancel() } else { self?.scheduleRotationHide() }
+            }
+            addSubview(pill)
+            rotationPill = pill
+        }
+        pill.shiftStep = selected.count > 1 ? 15 : 45
+        pill.isHidden = false
+        if rotationEdit == nil { pill.setAngle(frame.angle * 180 / .pi) }
+        placeRotationPill()
+        if focus {
+            window?.makeFirstResponder(pill.field)
+            pill.field.selectText(nil)
+            pill.markFocused()
+            beginRotationEdit()
+        }
+    }
+
+    private func scheduleRotationHide() {
+        rotationHoverTask?.cancel()
+        rotationHoverTask = nil
+        rotationHideTask?.cancel()
+        rotationHideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self, !rotatesSelection, rotationEdit == nil,
+                  rotationPill?.isHovered != true else { return }
+            rotationPill?.isHidden = true
+        }
+    }
+
+    private func updateRotationHover(at point: CGPoint) {
+        guard rotationHit(point) else { scheduleRotationHide(); return }
+        rotationHideTask?.cancel()
+        guard rotationPill?.isHidden != false, rotationHoverTask == nil else { return }
+        rotationHoverTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.showRotationPill()
+        }
+    }
+
+    private func beginRotationEdit() {
+        guard rotationEdit == nil, let frame = groupFrame ?? makeSelectionFrame(padded: false) else { return }
+        rotationEdit = (project, frame)
+        rotationPreviewChanged = false
+        rotationHideTask?.cancel()
+    }
+
+    private func previewRotation(_ angle: CGFloat) {
+        guard let edit = rotationEdit, angle.isFinite else { return }
+        let target = SelectionFrame.wrap(angle.truncatingRemainder(dividingBy: 360) * .pi / 180)
+        rotationPreviewChanged = abs(target - SelectionFrame.wrap(edit.frame.angle)) > 1e-9
+        applyRotation(target, from: edit.project, frame: edit.frame)
+        invalidateMovedText(from: edit.project)
+        refresh()
+    }
+
+    private func finishRotationEdit(save: Bool) {
+        guard let edit = rotationEdit else { return }
+        rotationEdit = nil
+        if save && rotationPreviewChanged {
+            register(edit.project, keepingSelection: true, frame: edit.frame)
+        } else {
+            project = edit.project
+            if selected.count > 1 { groupFrame = edit.frame }
+        }
+        rotationPreviewChanged = false
+        if let frame = selectionFrame { rotationPill?.setAngle(frame.angle * 180 / .pi) }
+        refresh()
+        scheduleRotationHide()
+    }
+
+    private func applyRotation(_ target: CGFloat, from previous: Project, frame: SelectionFrame) {
+        let edit = CanvasTransform.rotation(target - frame.angle)
+        let atPivot = CGRect(origin: frame.pivot, size: .zero)
+        let transform = edit.affine(in: atPivot, at: frame.pivot)
+        for index in selected {
+            var mark = previous.marks[index]
+            mark.reorient(edit, transform: transform)
+            project.marks[index] = mark
+        }
+        if selected.count > 1 {
+            var rotated = frame
+            rotated.angle = target
+            groupFrame = rotated
+        }
     }
 
     private func editInline(_ mark: Mark, index: Int? = nil) {
@@ -858,6 +998,7 @@ final class EditorCanvas: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        scheduleRotationHide()
         if hoveredMarkIndex != nil || pointerLocation != nil {
             hoveredMarkIndex = nil
             pointerLocation = nil
@@ -874,6 +1015,7 @@ final class EditorCanvas: NSView {
             hoveredMarkIndex = nextHover
             needsDisplay = true
         }
+        updateRotationHover(at: p)
         cursor(at: p).set()
     }
 
@@ -894,7 +1036,10 @@ final class EditorCanvas: NSView {
                 return hypot(p.x - q.x, p.y - q.y) <= 8 / zoom
             }) { return .crosshair }
         }
-        if let handle = ResizeHandle.hit(p, in: resizeBounds, tolerance: 8 / zoom) { return handle.cursor }
+        if rotationHit(p) { return .crosshair }
+        if !resizeBounds.isNull, let frame = selectionFrame, let handle = frame.hit(p, zoom: zoom) {
+            return handle.rotated(by: frame.angle).cursor
+        }
         return markIndex(at: p) == nil ? .arrow : .openHand
     }
 
@@ -928,24 +1073,32 @@ final class EditorCanvas: NSView {
         selectText(from: 0, to: textWords.count - 1)
     }
 
-    @inline(never) private func handle(_ point: CGPoint) {
-        let radius = (Self.handleDiameterPx / 2) / zoom
-        let path = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-        Self.selectionBlue.setFill()
-        path.fill()
-        NSColor.white.setStroke()
-        path.lineWidth = 1.75 / zoom
+    private func drawGrip(at point: CGPoint, size: CGSize, shadow: (CGFloat, CGFloat), ring: CGFloat, opacity: CGFloat) {
+        let rect = CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+                          width: size.width, height: size.height)
+        let radius = min(size.width, size.height) / 2
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        if let cg = NSGraphicsContext.current?.cgContext {
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: -shadow.0), blur: shadow.1,
+                         color: NSColor.black.withAlphaComponent(opacity).cgColor)
+            NSColor.white.setFill()
+            path.fill()
+            cg.restoreGState()
+        }
+        Self.selectionBlue.setStroke()
+        path.lineWidth = ring
         path.stroke()
     }
 
+    @inline(never) private func handle(_ point: CGPoint) {
+        let d = Self.handleDiameterPx * SelectionFrame.gripScale(zoom: zoom)
+        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: Self.gripRingWidth(zoom: zoom), opacity: 0.15)
+    }
+
     @inline(never) private func secondaryHandle(_ point: CGPoint) {
-        let radius = (Self.secondaryHandleDiameterPx / 2) / zoom
-        let path = NSBezierPath(ovalIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-        Self.selectionBlue.setFill()
-        path.fill()
-        NSColor.white.setStroke()
-        path.lineWidth = 1.5 / zoom
-        path.stroke()
+        let d = Self.secondaryHandleDiameterPx * SelectionFrame.gripScale(zoom: zoom)
+        drawGrip(at: point, size: CGSize(width: d, height: d), shadow: (1, 3), ring: Self.gripRingWidth(zoom: zoom), opacity: 0.15)
     }
 
     private func textRect(_ line: RecognizedLine) -> CGRect {
@@ -983,6 +1136,16 @@ final class EditorCanvas: NSView {
         return CGPoint(x: p.x / zoom + visibleBounds.minX, y: p.y / zoom + visibleBounds.minY)
     }
 
+    private func snappedMove(_ delta: CGPoint, in original: Project) -> CGPoint {
+        guard snaps else { return delta }
+        let box = selected.reduce(CGRect.null) { $0.union(original.marks[$1].bounds) }
+        let targets = [Renderer.canvasBounds(original)] + original.marks.indices
+            .filter { !selected.contains($0) }.map { original.marks[$0].bounds }
+        let result = EditorGeometry.snapMove(delta, bounds: box, to: targets, tolerance: 7 / zoom)
+        snapGuides = result.guides
+        return result.delta
+    }
+
     @inline(never) private func snap(_ p: CGPoint) -> CGPoint {
         guard snaps else { return p }
         let bounds = [project.sourceBounds] + project.marks.indices.filter { !selected.contains($0) }.map { project.marks[$0].bounds }
@@ -1009,7 +1172,7 @@ final class EditorCanvas: NSView {
 
     private func vertexItems(_ index: Int, at point: CGPoint) -> [NSMenuItem] {
         let mark = project.marks[index]
-        guard ["polygon", "polyline"].contains(mark.kind), mark.fields["macLocked"] as? Bool != true else { return [] }
+        guard ["polygon", "polyline"].contains(mark.kind), !mark.isLocked else { return [] }
         let local = point.applying(mark.transform.inverted())
         let points = mark.points
         let menu = NSMenu()
@@ -1133,31 +1296,34 @@ final class EditorCanvas: NSView {
         gestureChanged = false
         selectionGeometryChanged?()
         marquee = false
-        resizeHandle = nil
+        resizeDrag = nil
         duplicatesOnDrag = false
         beforeDuplicate = nil
         rotatesSelection = false
+        rotationSide = nil
+        gestureFrame = nil
         dragBendsArrow = false
         dragVertex = nil
         dragTangent = nil
         let tolerance = 8 / zoom
         let hit = project.marks.lastIndex {
-            (selectsMarks || $0.fields["macLocked"] as? Bool != true) && $0.contains(p, tolerance: 3 / zoom)
+            (selectsMarks || !$0.isLocked) && $0.contains(p, tolerance: 3 / zoom)
         }
         switch currentTool {
         case .select, .lasso:
             let multiple = event.modifierFlags.contains(.shift)
-            originalSelection = selectionBounds
             if event.clickCount == 2, let hit, ["text", "callout"].contains(project.marks[hit].kind),
-               project.marks[hit].fields["macLocked"] as? Bool != true {
+               !project.marks[hit].isLocked {
                 selected = IndexSet(integer: hit)
                 oldProject = nil
                 start = nil
                 editInline(project.marks[hit], index: hit)
                 return
             }
-            let rotation = rotationHandle(originalSelection)
-            if !originalSelection.isNull, hypot(p.x - rotation.x, p.y - rotation.y) <= tolerance {
+            if rotationHit(p), let frame = selectionFrame {
+                let top = frame.rotationGrip(below: false, zoom: zoom)
+                rotationSide = rotationGrip(frame).center != top.center
+                gestureFrame = groupFrame ?? makeSelectionFrame(padded: false)
                 rotatesSelection = true
             } else if selected.count == 1, let index = selected.first,
                let vertex = pointHandles(project.marks[index]).first(where: {
@@ -1171,10 +1337,13 @@ final class EditorCanvas: NSView {
             } else if selected.count == 1, let bend = selected.first.flatMap({ project.marks[$0].bend }),
                hypot(p.x - bend.x, p.y - bend.y) <= tolerance {
                 dragBendsArrow = true
-            } else if let handle = ResizeHandle.hit(p, in: resizeBounds, tolerance: tolerance),
+            } else if !resizeBounds.isNull, let frame = selectionFrame, let handle = frame.hit(p, zoom: zoom),
                       // Shift- or Command-clicking a neighbouring mark adds it, even beside a handle.
                       !(multiple && hit.map { !selected.contains($0) } == true) {
-                resizeHandle = handle
+                if let frame = groupFrame ?? makeSelectionFrame(padded: false) {
+                    resizeDrag = SelectionResize(frame: frame, handle: handle, press: p)
+                    gestureFrame = frame
+                }
             } else if let hit {
                 duplicatesOnDrag = event.modifierFlags.contains(.option)
                 let group = project.marks[hit].fields["macGroup"] as? String
@@ -1183,6 +1352,7 @@ final class EditorCanvas: NSView {
                     if indices.isSubset(of: selected) { selected.subtract(indices) }
                     else { selected.formUnion(indices) }
                 } else if !selected.contains(hit) { selected = indices }
+                gestureFrame = groupFrame
             } else {
                 if !multiple { selected.removeAll() }
                 marquee = true
@@ -1204,8 +1374,15 @@ final class EditorCanvas: NSView {
     }
 
     private func eraseInk(at p: CGPoint) {
+        let radius = max(4, eraserSize / 2)
         project.marks = project.marks.flatMap { mark in
-            let pieces = mark.erasingInk(at: p, radius: max(4, eraserSize / 2))
+            guard !mark.isLocked else { return [mark] }
+            if mark.kind != "freehand", mark.kind != "highlighter" {
+                guard mark.contains(p, tolerance: radius) else { return [mark] }
+                gestureChanged = true
+                return []
+            }
+            let pieces = mark.erasingInk(at: p, radius: radius)
             if pieces.count != 1 || pieces.first?.points != mark.points { gestureChanged = true }
             return pieces
         }
@@ -1252,7 +1429,6 @@ final class EditorCanvas: NSView {
             let begin = project.marks.count
             project.marks += copies
             selected = IndexSet(begin..<project.marks.count)
-            originalSelection = selectionBounds
             oldProject = project
             self.oldProject = project
         }
@@ -1261,7 +1437,7 @@ final class EditorCanvas: NSView {
         if currentTool != .lasso || hypot(p.x - last.x, p.y - last.y) * zoom >= 2 { paths.append(p) }
         switch currentTool {
         case .select where !marquee, .lasso where !marquee:
-            guard !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return }
+            guard !selected.contains(where: { project.marks[$0].isLocked }) else { return }
             if let tangent = dragTangent, let index = selected.first {
                 var mark = oldProject.marks[index]
                 var segments = mark.curve
@@ -1289,29 +1465,27 @@ final class EditorCanvas: NSView {
                 let shifted = fixed.applying(mark.transform)
                 mark.shift(fixedPoint.x - shifted.x, fixedPoint.y - shifted.y)
                 project.marks[index] = mark
-            } else if rotatesSelection {
-                let center = CGPoint(x: originalSelection.midX, y: originalSelection.midY)
-                let angle = atan2(p.y - center.y, p.x - center.x) - atan2(start.y - center.y, start.x - center.x)
-                let increment = CGFloat.pi / 12
-                let finalAngle = event.modifierFlags.contains(.shift) ? (angle / increment).rounded() * increment : angle
-                let deg = Int(((finalAngle * 180 / .pi).rounded()).truncatingRemainder(dividingBy: 360))
-                rotatingDegrees = deg < 0 ? deg + 360 : deg
-                let edit = CanvasTransform.rotation(finalAngle)
-                let transform = edit.affine(in: originalSelection, at: center)
+            } else if rotatesSelection, let frame = gestureFrame {
+                guard gestureChanged || hypot(p.x - start.x, p.y - start.y) * zoom >= 2 else { return }
+                let center = frame.pivot
+                let angle = atan2(p.x - center.x, center.y - p.y) - atan2(start.x - center.x, center.y - start.y)
+                let target = frame.snappedAngle(frame.angle + angle,
+                                                shift: event.modifierFlags.contains(.shift),
+                                                free: event.modifierFlags.contains(.option))
+                applyRotation(target, from: oldProject, frame: frame)
+                showRotationPill()
+            } else if let resizeDrag {
+                let canFlip = selected.count == 1 && selected.first.map {
+                    ["rectangle", "ellipse"].contains(oldProject.marks[$0].kind)
+                } == true
+                let edit = resizeDrag.edit(to: p, symmetric: event.modifierFlags.contains(.option),
+                                           proportional: event.modifierFlags.contains(.shift), canFlip: canFlip)
                 for index in selected {
                     var mark = oldProject.marks[index]
-                    mark.reorient(edit, transform: transform)
+                    mark.resize(using: edit.transform, scale: edit.scale)
                     project.marks[index] = mark
                 }
-            } else if let handle = resizeHandle {
-                // Keep the grab offset so the box does not jump on the first move.
-                // Scale the shapes themselves, not the outline around their strokes, so an edge follows the pointer.
-                let shapes = selected.reduce(CGRect.null) { $0.union(oldProject.marks[$1].shapeBounds) }
-                let grabbed = handle.point(in: shapes)
-                let target = CGPoint(x: grabbed.x + p.x - start.x, y: grabbed.y + p.y - start.y)
-                let scale = handle.scale(of: shapes, to: target,
-                                         keepRatio: selected.count > 1 || event.modifierFlags.contains(.shift))
-                scaleSelection(oldProject, anchor: handle.anchor(in: shapes), x: scale.width, y: scale.height)
+                if selected.count > 1 { groupFrame = edit.frame }
             } else if dragBendsArrow, let index = selected.first {
                 var mark = oldProject.marks[index]
                 if let first = mark.points.first, let last = mark.points.last {
@@ -1332,17 +1506,23 @@ final class EditorCanvas: NSView {
                     project.marks[index] = mark
                 }
             } else {
-                let end = snap(p)
+                let proposed = CGPoint(x: p.x - start.x, y: p.y - start.y)
+                let offset = snappedMove(proposed, in: oldProject)
                 for index in selected {
                     var moved = oldProject.marks[index]
-                    moved.shift(end.x - start.x, end.y - start.y)
+                    moved.shift(offset.x, offset.y)
                     project.marks[index] = moved
+                }
+                if var frame = gestureFrame {
+                    frame.pivot.x += offset.x
+                    frame.pivot.y += offset.y
+                    groupFrame = frame
                 }
             }
             gestureChanged = !selected.isEmpty
             invalidateMovedText(from: oldProject)
         case .eraser:
-            if let hit = project.marks.lastIndex(where: { $0.fields["macLocked"] as? Bool != true && $0.contains(p, tolerance: 3 / zoom) }) {
+            if let hit = project.marks.lastIndex(where: { !$0.isLocked && $0.contains(p, tolerance: 3 / zoom) }) {
                 project.marks.remove(at: hit)
                 gestureChanged = true
             }
@@ -1448,13 +1628,17 @@ final class EditorCanvas: NSView {
         }
         if gestureChanged {
             if project.marks.count < previous.marks.count { renumberAfterRemoval(previous) }
-            register(beforeDuplicate ?? previous, keepingSelection: resizeHandle != nil)
+            register(beforeDuplicate ?? previous, keepingSelection: resizeDrag != nil || rotatesSelection || groupFrame != nil,
+                     frame: gestureFrame)
         }
         beforeDuplicate = nil
         duplicatesOnDrag = false
-        resizeHandle = nil
+        resizeDrag = nil
+        let rotationClick = rotatesSelection && !gestureChanged
+        if rotatesSelection { scheduleRotationHide() }
         rotatesSelection = false
-        rotatingDegrees = nil
+        gestureFrame = nil
+        rotationSide = nil
         self.start = nil
         snapGuides = (nil, nil)
         paths = []
@@ -1465,6 +1649,7 @@ final class EditorCanvas: NSView {
         marquee = false
         refresh()
         selectionChanged?()
+        if rotationClick { showRotationPill(focus: true) }
         if let textToEdit { editInline(textToEdit) }
     }
 
@@ -1492,6 +1677,7 @@ final class EditorCanvas: NSView {
         switch tool {
         case .highlighter: 20
         case .arrow, .line: 2
+        case .step: 34
         default: 4
         }
     }
@@ -1499,7 +1685,9 @@ final class EditorCanvas: NSView {
     private func makeMark(_ a: CGPoint, _ b: CGPoint, preview: Bool, constrain: Bool) -> Mark? {
         var fields = styleFields
         fields["color"] = Renderer.hex(color)
-        fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
+        if currentTool != .step {
+            fields["thickness"] = fields["thickness"] ?? Self.defaultStroke(for: currentTool)
+        }
         var b = b
         if constrain {
             switch currentTool {
@@ -1536,12 +1724,15 @@ final class EditorCanvas: NSView {
             if preview { fields["text"] = type.capitalized }
         case .step:
             fields["type"] = "step"
+            fields["thickness"] = defaultCounterSize
+            fields["macStepSize"] = nil
             fields["points"] = (hypot(a.x - b.x, a.y - b.y) > 5 ? [a, b] : [a]).map(Mark.point)
             let series = counterSeries
             series.apply(to: &fields, index: project.marks.count { CounterSeries.matches($0, id: series.id) })
             fields["createdAt"] = Int64(Date().timeIntervalSince1970 * 1_000)
             if hypot(a.x - b.x, a.y - b.y) > 5 {
-                fields["pointerAngle"] = atan2(b.y - a.y - 17, b.x - a.x - 17) * 180 / .pi
+                let radius = defaultCounterSize / 2
+                fields["pointerAngle"] = atan2(b.y - a.y - radius, b.x - a.x - radius) * 180 / .pi
             }
         default:
             guard rect.width >= 1, rect.height >= 1 else { return nil }
@@ -1608,7 +1799,7 @@ final class EditorCanvas: NSView {
     static let annotationType = NSPasteboard.PasteboardType("com.kalvoe.winshotx.annotations")
 
     func copyAnnotations(to pasteboard: NSPasteboard, cut: Bool = false) -> Bool {
-        let indices = selected.filter { !cut || project.marks[$0].fields["macLocked"] as? Bool != true }
+        let indices = selected.filter { !cut || !project.marks[$0].isLocked }
         guard !indices.isEmpty else { return false }
         let marks = indices.map { project.marks[$0] }
         let ids = Set(marks.compactMap { $0.fields["image"] as? Int })
@@ -1693,7 +1884,7 @@ final class EditorCanvas: NSView {
 
     func deleteSelection() {
         commitInlineText()
-        let unlocked = selected.filter { project.marks[$0].fields["macLocked"] as? Bool != true }
+        let unlocked = selected.filter { !project.marks[$0].isLocked }
         guard !unlocked.isEmpty else { return }
         let previous = project
         register(previous)
@@ -1755,6 +1946,18 @@ final class EditorCanvas: NSView {
         if isEditingText || !selected.isEmpty { setStyle(["color": Renderer.hex(next), "fontColor": NSNull()]) }
     }
 
+    func setCounterSize(_ diameter: CGFloat) {
+        let clamped = max(12, min(512, diameter))
+        defaultCounterSize = clamped
+        let targets = selected.filter {
+            project.marks.indices.contains($0) && project.marks[$0].kind == "step" && !project.marks[$0].isLocked
+        }
+        guard !targets.isEmpty else { return }
+        register(project, keepingSelection: true)
+        for index in targets { project.marks[index].counterSize = clamped }
+        refresh()
+    }
+
     @inline(never) func setStyle(_ fields: [String: Any], text: String = "") {
         var targets = selected
         // While text is being typed, the controls are aimed at it.
@@ -1767,17 +1970,29 @@ final class EditorCanvas: NSView {
             targets = inlineIndex.map { IndexSet(integer: $0) } ?? []
         }
         if targets.isEmpty {
-            styleFields.merge(fields) { _, new in new }
-            for (key, value) in fields where value is NSNull { styleFields[key] = nil }
+            var remaining = fields
+            if let stepSize = (remaining.removeValue(forKey: "macStepSize") as? NSNumber)?.doubleValue {
+                defaultCounterSize = max(12, min(512, CGFloat(stepSize)))
+            }
+            if currentTool == .step,
+               let diameter = (remaining.removeValue(forKey: "thickness") as? NSNumber)?.doubleValue {
+                defaultCounterSize = max(12, min(512, CGFloat(diameter)))
+            }
+            styleFields.merge(remaining) { _, new in new }
+            for (key, value) in remaining where value is NSNull { styleFields[key] = nil }
             return
         }
         register(project)
         let resizesText = !Set(["fontSize", "fontFamily", "bold", "italic"]).isDisjoint(with: fields.keys)
         for index in targets where project.marks.indices.contains(index)
-            && project.marks[index].fields["macLocked"] as? Bool != true {
+            && !project.marks[index].isLocked {
             let isText = ["text", "callout", "emoji"].contains(project.marks[index].kind)
             project.marks[index].fields.merge(fields) { _, new in new }
             for (key, value) in fields where value is NSNull { project.marks[index].fields[key] = nil }
+            if project.marks[index].kind == "step",
+               fields["thickness"] != nil || fields["macStepSize"] != nil {
+                project.marks[index].counterSize = project.marks[index].counterSize
+            }
             if isText && !text.isEmpty { project.marks[index].fields["text"] = text }
             if isText && resizesText && project.marks[index].rect != nil { Renderer.fitHeight(&project.marks[index]) }
         }
@@ -1786,9 +2001,9 @@ final class EditorCanvas: NSView {
 
     func toggleLock() {
         guard !selected.isEmpty else { return }
-        let lock = !selected.allSatisfy { project.marks[$0].fields["macLocked"] as? Bool == true }
+        let lock = !selected.allSatisfy { project.marks[$0].isLocked }
         register(project)
-        for index in selected { project.marks[index].fields["macLocked"] = lock }
+        for index in selected { project.marks[index].isLocked = lock }
         needsDisplay = true
         selectionChanged?()
     }
@@ -1844,7 +2059,7 @@ final class EditorCanvas: NSView {
         if selected.isEmpty {
             try changed.transform(edit)
         } else {
-            guard !selected.contains(where: { project.marks[$0].fields["macLocked"] as? Bool == true }) else { return }
+            guard !selected.contains(where: { project.marks[$0].isLocked }) else { return }
             let bounds = selectionBounds
             switch edit {
             case let .resize(size):
@@ -1857,7 +2072,15 @@ final class EditorCanvas: NSView {
                 invalidateMovedText(from: previous)
                 refresh()
                 return
-            default:
+            case let .rotation(delta):
+                if let frame = groupFrame ?? makeSelectionFrame(padded: false) {
+                    register(project, keepingSelection: true, frame: frame)
+                    applyRotation(SelectionFrame.wrap(frame.angle + delta), from: changed, frame: frame)
+                    invalidateMovedText(from: changed)
+                    refresh()
+                    return
+                }
+            case .flip:
                 let transform = edit.affine(in: bounds, at: CGPoint(x: bounds.midX, y: bounds.midY))
                 for index in selected { changed.marks[index].reorient(edit, transform: transform) }
             }
@@ -1869,22 +2092,37 @@ final class EditorCanvas: NSView {
         refresh()
     }
 
-    private func register(_ project: Project, keepingSelection: Bool = false) {
+    private func register(_ project: Project, keepingSelection: Bool = false, frame: SelectionFrame? = nil) {
         let selection = keepingSelection ? selected : nil
+        let savedFrame = keepingSelection ? frame ?? groupFrame : nil
         let needsGroup = !changes.isUndoing && !changes.isRedoing
         if needsGroup { changes.beginUndoGrouping() }
-        changes.registerUndo(withTarget: self) { owner in owner.restore(project, selection: selection) }
+        changes.registerUndo(withTarget: self) { owner in owner.restore(project, selection: selection, frame: savedFrame) }
         if needsGroup { changes.endUndoGrouping() }
     }
 
-    private func restore(_ snapshot: Project, selection: IndexSet?) {
+    private func restore(_ snapshot: Project, selection: IndexSet?, frame: SelectionFrame?) {
         register(project, keepingSelection: selection != nil)
+        let fillChanged = Renderer.canvasFillMode(for: project) != Renderer.canvasFillMode(for: snapshot)
+            || Renderer.customCanvasFillHex(for: project) != Renderer.customCanvasFillHex(for: snapshot)
         project = snapshot
+        if fillChanged { canvasSizeChanged?(Renderer.canvasBounds(project).size) }
         selected = IndexSet((selection ?? []).filter { snapshot.marks.indices.contains($0) })
+        groupFrame = selected.count > 1 ? frame : nil
         if currentTool == .textSelect { recognizeLines() }
         if pendingCrop != nil { cancelCrop() }
         refresh()
         selectionChanged?()
+    }
+
+    func setCanvasFillMode(_ mode: CanvasFillMode, customHex: String?) {
+        let currentMode = Renderer.canvasFillMode(for: project)
+        let currentHex = Renderer.customCanvasFillHex(for: project)
+        guard currentMode != mode || (customHex.map { $0 != currentHex } ?? false) else { return }
+        register(project, keepingSelection: true)
+        project.documentFields["macCanvasFillMode"] = mode.rawValue
+        if let customHex { project.documentFields["macCanvasFillCustom"] = customHex }
+        refresh()
     }
 
     var hasChanges: Bool { changes.canUndo }
@@ -2012,7 +2250,7 @@ final class EditorCanvas: NSView {
             register(previous)
             let amount: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
             let delta: [(CGFloat, CGFloat)] = [(-amount, 0), (amount, 0), (0, amount), (0, -amount)]
-            for index in selected where project.marks[index].fields["macLocked"] as? Bool != true {
+            for index in selected where !project.marks[index].isLocked {
                 project.marks[index].shift(delta[Int(event.keyCode) - 123].0, delta[Int(event.keyCode) - 123].1)
             }
             invalidateMovedText(from: previous)

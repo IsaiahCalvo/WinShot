@@ -6,13 +6,21 @@ final class RecordingAudio {
     private static let block = 480
     private static let holdback = 24 * block
     private let channels: Int
+    private let microphoneMono: Bool
     private var converters: [Int: AVAudioConverter] = [:]
     private var pending: [Int: [Float]] = [:]
     private var written = 0
     private var received = 0
 
-    init(mono: Bool) {
-        channels = mono ? 1 : 2
+    init(mono: Bool, includesSystemAudio: Bool = false) {
+        microphoneMono = mono
+        channels = mono && !includesSystemAudio ? 1 : 2
+    }
+
+    func mixChannels(left: Float, right: Float, source: Int) -> (Float, Float) {
+        guard source == 1, microphoneMono else { return (left, right) }
+        let average = (left + right) * 0.5
+        return (average, average)
     }
 
     var writerSettings: [String: Any] {
@@ -71,12 +79,10 @@ final class RecordingAudio {
             for frame in position..<limit {
                 let inputIndex = frame - first
                 let index = frame % Self.block * channels
-                let left = data[0][inputIndex], right = data[Int(count) - 1][inputIndex]
-                if channels == 1 { values[index] += (left + right) * 0.5 }
-                else {
-                    values[index] += left
-                    values[index + 1] += right
-                }
+                let (left, right) = mixChannels(left: data[0][inputIndex], right: data[Int(count) - 1][inputIndex],
+                                                source: source)
+                values[index] += channels == 1 ? (left + right) * 0.5 : left
+                if channels == 2 { values[index + 1] += right }
             }
             pending[blockIndex] = values
             position = limit

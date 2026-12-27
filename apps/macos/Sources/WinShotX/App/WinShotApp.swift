@@ -30,6 +30,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private var spareEditorWindow: AnnotationEditor.EditorWindow?
     private var recorder: ScreenRecorder?
     private var recordingGIF = false
+    private var priorTake: URL?
     private var hud: NSPanel?
     private var recordingDimming: RecordingDimming?
     private var recordingOverlay: RecordingLiveOverlay?
@@ -48,7 +49,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     var confirmTakeLoss: (String) async -> Bool = { verb in
         let alert = NSAlert()
         alert.messageText = "\(verb) this recording?"
-        alert.informativeText = "What you have recorded so far will be deleted."
+        alert.informativeText = verb == "Restart"
+            ? "The previous take stays on disk until the new take finishes."
+            : "What you have recorded so far will be deleted."
         alert.addButton(withTitle: verb)
         alert.addButton(withTitle: "Keep Recording")
         NSApp.activate()
@@ -336,13 +339,28 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             history.historyChanged = { [weak self] in self?.menuNeedsItems = true }
             show(history)
         case .open:
+            if let url = request.imageURL {
+                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true,
+                      let size = values.fileSize, (1...536_870_912).contains(size),
+                      let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
+                      let image = Images.decode(try Data(contentsOf: url, options: .mappedIfSafe)) else {
+                    throw WinShotError.message("Choose an existing, readable image file.")
+                }
+                showEditor(Project(source: image), url: url, dragFilename: url.lastPathComponent)
+                break
+            }
             NSApp.activate(ignoringOtherApps: true)
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.image, .movie, UTType(filenameExtension: "winshot") ?? .data]
             if panel.runModal() == .OK, let url = panel.url { openFile(url) }
         case .clipboard:
             guard let image = Images.clipboard(from: pasteboard) else { throw WinShotError.message("The clipboard has no image.") }
-            showEditor(Project(source: image))
+            if let actions = request.actions {
+                deliver(image, actions: actions, playSound: false)
+            } else {
+                showEditor(Project(source: image))
+            }
         case .restore:
             if quickAccess?.restore() == true { return }
             if let last = try readLastCapture() { showEditor(Project(source: last)) }
@@ -604,17 +622,6 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 action.command = next
                 try await capture(action)
             case .color(let color): offerColor(color, cmyk: overlay.wantsCMYK)
-            case .colorPoint(let id, let x, let y):
-                guard let refresh, let expected = geometry.first(where: { $0.id == id }) else {
-                    throw WinShotError.message("The selected display is no longer available.")
-                }
-                let image = try await refresh(id)
-                try Task.checkCancellation()
-                guard CGSize(width: image.width, height: image.height) == expected.size,
-                      let color = ScreenColor.sample(image, x: x, y: y) else {
-                    throw WinShotError.message("The display changed. Pick a color again.")
-                }
-                offerColor(color, cmyk: overlay.wantsCMYK)
             case .regions(let picks):
                 let tiles = picks.compactMap { pick -> (CGImage, CGRect, CGFloat)? in
                     guard let display = geometry.first(where: { $0.id == pick.region.displayID }) else { return nil }
@@ -868,6 +875,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             throw error
         }
         self.recorder = recorder
+        startup.setRecordingIndicator?(true)
         recordingGIF = gif
         menuNeedsItems = true
         if let screenRegion {
@@ -904,10 +912,19 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                     timer.togglePause(at: .now)
                 }) else { return }
                 do {
-                    try await self.endRecord(discard: true, gif: gif)
+                    try await self.endRecord(discard: false, gif: gif, restarting: true)
                     try await self.startRecord(filter: filter, rect: rect, options: options, gif: gif,
                                                screenRegion: screenRegion, display: display)
-                } catch { self.report(error) }
+                } catch {
+                    let saved = self.priorTake
+                    if let saved {
+                        self.priorTake = nil
+                        Toast.show("Previous recording kept", message: error.localizedDescription,
+                                   actions: [.init(title: "Show in Finder", run: { NSWorkspace.shared.activateFileViewerSelecting([saved]) })])
+                    } else {
+                        self.report(error)
+                    }
+                }
             }
         }, discard: { [weak self] in
             Task {
@@ -968,11 +985,12 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         }
     }
 
-    func endRecord(discard: Bool, gif: Bool) async throws {
+    func endRecord(discard: Bool, gif: Bool, restarting: Bool = false) async throws {
         guard let recorder, !stoppingRecord else { return }
         stoppingRecord = true
         defer {
             self.recorder = nil
+            startup.setRecordingIndicator?(false)
             stoppingRecord = false
             menuNeedsItems = true
             IdleMemory.schedule()
@@ -989,8 +1007,21 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         recordingOverlay = nil
         recorder.endShortcutMonitor()
         try await recorder.stop(discard: discard)
-        guard !discard else { return }
+        if discard {
+            // An explicitly discarded replacement leaves the previous take recoverable.
+            if let saved = priorTake {
+                priorTake = nil
+                Toast.show("Previous recording kept",
+                           message: "The earlier take is still on disk.",
+                           actions: [.init(title: "Show in Finder", run: { NSWorkspace.shared.activateFileViewerSelecting([saved]) })])
+            }
+            return
+        }
         let published = try recordingFiles.publish(recorder.url)
+        if restarting {
+            priorTake = recordingFiles.replaceRestartBackup(priorTake, with: published)
+            return
+        }
         if gif {
             let palette = settings.optimizeGIFs == true ? (settings.gifPaletteSize ?? 256) : nil
             let output = try await recordingFiles.exportGIF(published, width: settings.gifWidth ?? 640,
@@ -1000,6 +1031,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         } else {
             try await deliverRecording(published, gif: false)
         }
+        recordingFiles.removeRestartBackup(priorTake)
+        priorTake = nil
     }
 
     func deliverRecording(_ url: URL, gif: Bool) async throws {
@@ -1183,7 +1216,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     private func showQuickAccessCard(_ image: CGImage, kind: String? = nil,
                                      foreground: CaptureForeground = .desktop,
-                                     savedURL: URL? = nil, restoreImage: FileHandle? = nil) {
+                                     savedURL: URL? = nil, restoreImage: FileHandle? = nil,
+                                     landingScreen: CGRect? = nil) {
         let quick = quickAccess ?? QuickAccess()
         quickAccess = quick
         let dragFilename = savedURL?.lastPathComponent ?? settings.captureFilename(kind: kind ?? "screenshot", for: image)
@@ -1197,12 +1231,13 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                        return saveAs ? saveQuickAccessAs(source) : save(source, kind: kind, foreground: foreground)
                    },
                    backdrop: { [weak self] in self?.editQuickAccessBackdrop($0, apply: $1) },
-                   editSession: { [weak self] image, apply, finished in
+                   editSession: { [weak self] image, apply, finished, cardFrame, filename in
                        guard let self else { finished(); return }
-                       showEditor(Project(source: image), applyToCard: apply, onClose: finished)
+                       showEditor(Project(source: image), applyToCard: apply, cardFrame: cardFrame,
+                                  dragFilename: filename, onClose: finished)
                    },
                    pinFromRect: { [weak self] image, rect in self?.pin(image, growFrom: rect) ?? false },
-                   suggestedFilename: dragFilename, inHistory: settings.keepHistory)
+                   suggestedFilename: dragFilename, inHistory: settings.keepHistory, landingScreen: landingScreen)
     }
 
     func restoreFromHistory(_ item: HistoryItem, url: URL) {
@@ -1611,6 +1646,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     @inline(never) private func showEditor(_ project: Project, url: URL? = nil,
                             profile: EditorProfile? = nil, applyToCard: ((CGImage) -> Void)? = nil,
+                            cardFrame: (() -> CGRect?)? = nil, dragFilename: String? = nil,
                             onClose: (() -> Void)? = nil) {
         var project = project
         if url == nil { project.documentFields["macPaddedCanvas"] = true }
@@ -1633,6 +1669,17 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                       saveFolder: settings.saveFolder, clipboard: pasteboard,
                                       pin: { [weak self] in self?.pin($0) }, report: report)
         editor.applyToCard = applyToCard
+        editor.originCardFrame = cardFrame
+        editor.suggestedDragFilename = dragFilename ?? url?.lastPathComponent
+            ?? settings.captureFilename(for: project.source)
+        editor.copyLanding = { [weak self] image, screen in
+            guard let self, let screen = screen ?? NSScreen.main else { return nil }
+            showQuickAccessCard(image, landingScreen: screen.visibleFrame)
+            guard let quickAccess, let panel = quickAccess.panel else { return nil }
+            return (panel.frame, { [weak quickAccess, weak panel] in
+                if let panel { quickAccess?.revealLandingCard(panel) }
+            })
+        }
         editor.dockSideChanged = { [weak self] left in
             self?.settings.editorDockLeft = left
             self?.persist()

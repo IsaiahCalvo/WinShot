@@ -614,9 +614,9 @@ enum Images {
         copyPNG(try png(image))
     }
 
-    @inline(never) static func copyPNG(_ data: Data, to clipboard: NSPasteboard = .general) {
+    @discardableResult @inline(never) static func copyPNG(_ data: Data, to clipboard: NSPasteboard = .general) -> Bool {
         clipboard.clearContents()
-        clipboard.setData(data, forType: .png)
+        return clipboard.setData(data, forType: .png) && clipboard.data(forType: .png) == data
     }
 
     @inline(never) static func clipboard(from clipboard: NSPasteboard = .general) -> CGImage? {

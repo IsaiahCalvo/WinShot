@@ -50,6 +50,15 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     private(set) weak var zoomReadout: NSTextField?
     private weak var canvasSizeLabel: NSTextField?
     private weak var canvasFillChip: ChromeButton?
+    private(set) weak var copyButton: ChromeButton?
+    private let copyMotion = WinShotMotion.Tween()
+    private var copyInProgress = false
+    private var copyHandoffWorkItem: DispatchWorkItem?
+    static let copyConfirmationMilliseconds = 360
+    static let copyLandingMilliseconds = 220
+    var copyLanding: ((CGImage, NSScreen?) -> (frame: CGRect, reveal: () -> Void)?)?
+    var originCardFrame: (() -> CGRect?)?
+    var suggestedDragFilename: String?
     private weak var fitMenuButton: ChromeButton?
     private var viewportSize: CGSize = .zero
     let canvas: EditorCanvas
@@ -539,11 +548,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
         let saveBtn = glyph("Save as", "Download", tooltip: "Save as… (⌘⇧S)") { [weak self] in self?.exportPNG() }
         let done = ChromeButton("Done", width: 72, height: 30) { [weak self] in
-            guard let self else { return }
-            if copyFlattened() {
-                handBackToCard()
-                close()
-            }
+            guard let self, !copyInProgress, let flattened = copyFlattenedImage() else { return }
+            copyInProgress = true
+            applyToCard?(flattened)
+            applyToCard = nil
+            close()
         }
         done.makePrimary()
         done.focusRingType = .default
@@ -552,7 +561,9 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         done.toolTip = "Copy and close"
         _ = place([saveBtn, done], in: footer, x: 12, y: 6, spacing: 6)
 
-        let drag = EditorDragButton(image: { [weak self] in
+        let drag = EditorDragButton(filename: { [weak self] in
+            self?.suggestedDragFilename ?? self?.projectURL?.lastPathComponent ?? DragPNG.filename()
+        }, report: report, image: { [weak self] in
             guard let self else { return nil }
             canvas.commitInlineText()
             do { return try Renderer.flattened(canvas.project) } catch { report(error); return nil }
@@ -579,6 +590,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
 
         let pinBtn = glyph("Pin to screen", "Pin", tooltip: "Pin to screen") { [weak self] in self?.pinImage() }
         let copyBtn = glyph("Copy", "Copy", tooltip: "Copy to clipboard (⌘C)") { [weak self] in self?.copyImage() }
+        copyButton = copyBtn
         let centerBtn = glyph("Fit and center", "FitScreen", tooltip: "Fit & center (⌘0)") { [weak self] in
             self?.canvas.fitZoom()
         }
@@ -756,11 +768,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     }
 
     func setCanvasFillMode(_ mode: CanvasFillMode, customHex: String? = nil) {
-        canvas.project.documentFields["macCanvasFillMode"] = mode.rawValue
-        if let customHex {
-            canvas.project.documentFields["macCanvasFillCustom"] = customHex
-        }
-        canvas.refresh()
+        canvas.setCanvasFillMode(mode, customHex: customHex)
         updateCanvasSizeReadout()
     }
 
@@ -1341,9 +1349,24 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         } catch { report(error) }
     }
 
-    @objc private func windowWillClose(_ note: Notification) { handBackToCard() }
+    private func cancelPendingCopyHandoff() {
+        copyHandoffWorkItem?.cancel()
+        copyHandoffWorkItem = nil
+        copyMotion.cancel()
+    }
+
+    override func close() {
+        cancelPendingCopyHandoff()
+        super.close()
+    }
+
+    @objc private func windowWillClose(_ note: Notification) {
+        cancelPendingCopyHandoff()
+        handBackToCard()
+    }
 
     @objc private func viewportChanged(_ note: Notification) {
+        canvas.placeRotationPill()
         if let clip = note.object as? NSClipView, clip.bounds.size != viewportSize {
             viewportSize = clip.bounds.size
             canvas.fitZoom(mode: canvas.zoomMode)
@@ -1370,7 +1393,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         }
 
         let kinds = canvas.selected.map { canvas.project.marks[$0].kind }
-        let locked = canvas.selected.contains { canvas.project.marks[$0].fields["macLocked"] as? Bool == true }
+        let locked = canvas.selected.contains { canvas.project.marks[$0].isLocked }
         let noPaint: Set<String> = ["image", "emoji", "redact", "spotlight", "magnifier"]
         let widthKinds: Set<String> = ["rectangle", "ellipse", "line", "arrow", "curvedArrow", "polyline", "polygon", "freehand", "highlighter", "text", "callout"]
         let styleKinds: Set<String> = ["rectangle", "ellipse", "line", "arrow", "polyline", "polygon", "text", "callout"]
@@ -1582,7 +1605,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 let pop = SizeCardPopover(current: current, presets: presets, unit: "pt", dots: dots,
                                           minValue: minValue, maxValue: maxValue) { [weak self] picked in
                     if key == "macStepSize" {
-                        self?.canvas.setStyle(["macStepSize": picked * 2])
+                        self?.canvas.setCounterSize(CGFloat(picked * 2))
                     } else if key == "eraserSize" {
                         self?.canvas.eraserSize = CGFloat(picked)
                     } else {
@@ -1750,7 +1773,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             words.setAccessibilityLabel("Redact text only")
             words.toolTip = "Cover only the words in the region, leaving pictures visible"
             words.state = mode.textOnly ? .on : .off
-            words.isEnabled = mode.textVariant != nil && mark?.fields["macLocked"] as? Bool != true
+            words.isEnabled = mode.textVariant != nil && mark?.isLocked != true
             words.target = self
             words.action = #selector(changeTextOnly(_:))
             properties.addArrangedSubview(words)
@@ -1783,7 +1806,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 }
                 slider.target = slider
                 slider.action = #selector(ConcealStrengthSlider.changed(_:))
-                slider.isEnabled = mark?.fields["macLocked"] as? Bool != true
+                slider.isEnabled = mark?.isLocked != true
                 properties.addArrangedSubview(slider)
                 properties.addArrangedSubview(readout)
             }
@@ -1864,7 +1887,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
                 ?? (mark == nil ? EditorCanvas.defaultStroke(for: canvas.currentTool) : 2)
             addSizePill(current: current, presets: [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 32, 50], key: "thickness")
         } else if counter {
-            let stepSize = Int(((fields["macStepSize"] as? NSNumber)?.doubleValue ?? 28) / 2)
+            let diameter = mark.map { Double($0.counterSize) } ?? Double(canvas.defaultCounterSize)
+            let stepSize = Int((diameter / 2).rounded())
             addSizePill(current: stepSize, presets: [5, 8, 12, 16, 24, 32, 48, 64], dots: true,
                         key: "macStepSize", minValue: 4, maxValue: 76)
         }
@@ -2543,17 +2567,13 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "Resize in Pixels"
         let bounds = canvas.selectionBounds.isNull ? canvas.project.sourceBounds : canvas.selectionBounds
-        let width = NSTextField(string: String(Int(bounds.width.rounded())))
-        width.placeholderString = "Width"
-        let height = NSTextField(string: String(Int(bounds.height.rounded())))
-        height.placeholderString = "Height"
-        let inputs = NSStackView(views: [NSTextField(labelWithString: "Width"), width, NSTextField(labelWithString: "Height"), height])
-        inputs.frame = CGRect(x: 0, y: 0, width: 310, height: 28)
-        alert.accessoryView = inputs
+        let controls = ImageResizeControls(size: bounds.size)
+        alert.accessoryView = controls
+        alert.window.initialFirstResponder = controls.width
         alert.addButton(withTitle: "Resize")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        transform(.resize(CGSize(width: width.integerValue, height: height.integerValue)))
+        transform(.resize(controls.targetSize))
     }
 
     @objc private func cropAspect() {
@@ -2570,16 +2590,87 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         armTool(.crop)
     }
 
-    @objc private func copyImage() { _ = copyFlattened() }
-
-    private func copyFlattened() -> Bool {
+    private func copyFlattenedImage() -> CGImage? {
         canvas.commitInlineText()
         do {
-            try Images.copyPNG(Images.png(Renderer.flattened(canvas.project)), to: clipboard)
-            return true
+            let flattened = try Renderer.flattened(canvas.project)
+            guard try Images.copyPNG(Images.png(flattened), to: clipboard) else {
+                throw WinShotError.message("Could not write the image to the clipboard.")
+            }
+            return flattened
         } catch {
             report(error)
-            return false
+            return nil
+        }
+    }
+
+    @objc func copyImage() {
+        guard !copyInProgress, let flattened = copyFlattenedImage() else { return }
+        copyInProgress = true
+        cancelPendingCopyHandoff()
+        copyButton?.glyph = "Check"
+        copyButton?.setAccessibilityLabel("Copied")
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window?.isVisible == true {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.copyHandoffWorkItem != nil else { return }
+                self.copyHandoffWorkItem = nil
+                guard self.window?.isVisible == true else { return }
+                self.returnCopyToCard(flattened)
+            }
+            copyHandoffWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Self.copyConfirmationMilliseconds), execute: work)
+        } else {
+            returnCopyToCard(flattened)
+        }
+    }
+
+    private func returnCopyToCard(_ image: CGImage) {
+        guard let window else { return }
+        var landing: (frame: CGRect, reveal: () -> Void)?
+        let existing = originCardFrame?()
+        if let applyToCard, existing != nil || copyLanding == nil {
+            applyToCard(image)
+            if let existing { landing = (existing, {}) }
+        } else {
+            landing = copyLanding?(image, window.screen)
+        }
+        applyToCard = nil
+        guard let landing, window.isVisible, WinShotMotion.enabled,
+              let content = window.contentView, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            landing?.reveal()
+            window.orderOut(nil)
+            close()
+            return
+        }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let preview = NSImage(size: content.bounds.size)
+        preview.addRepresentation(rep)
+        let origin = window.frame
+        let snapshot = NSPanel(contentRect: origin, styleMask: [.borderless, .nonactivatingPanel],
+                               backing: .buffered, defer: false)
+        snapshot.isReleasedWhenClosed = false
+        snapshot.animationBehavior = .none
+        snapshot.backgroundColor = .clear
+        snapshot.isOpaque = false
+        snapshot.ignoresMouseEvents = true
+        snapshot.level = .floating
+        let imageView = NSImageView(image: preview)
+        imageView.imageScaling = .scaleAxesIndependently
+        imageView.wantsLayer = true
+        imageView.layer?.cornerRadius = 10
+        imageView.layer?.masksToBounds = true
+        snapshot.contentView = imageView
+        snapshot.setFrame(origin, display: true)
+        let screen = window.screen
+        let scale = window.backingScaleFactor
+        snapshot.orderFrontRegardless()
+        window.orderOut(nil)
+        copyMotion.run(Self.copyLandingMilliseconds, on: screen, ease: WinShotMotion.easeInCubic) { progress in
+            snapshot.setFrame(WinShotMotion.rect(origin, landing.frame, progress, scale: scale), display: true)
+        } done: { [weak self] in
+            snapshot.close()
+            landing.reveal()
+            self?.close()
         }
     }
 
@@ -2635,9 +2726,15 @@ private final class ConcealStrengthSlider: ChromeSlider {
 
 final class EditorDragButton: ChromeButton, NSDraggingSource {
     private let render: () -> CGImage?
+    private let filename: () -> String
+    private let report: (Error) -> Void
+    private var press: CGPoint?
+    private var draggedURL: URL?
 
-    init(image: @escaping () -> CGImage?) {
+    init(filename: @escaping () -> String, report: @escaping (Error) -> Void, image: @escaping () -> CGImage?) {
         render = image
+        self.filename = filename
+        self.report = report
         super.init("Drag & Drop", glyph: "Grip", width: 116, height: 30, run: {})
         face = .clear
         edge = .clear
@@ -2647,21 +2744,34 @@ final class EditorDragButton: ChromeButton, NSDraggingSource {
 
     required init?(coder: NSCoder) { nil }
 
-    func filePromise() -> NSFilePromiseProvider? { render().map(ImageFilePromise.make) }
+    func makeDragPayload() throws -> (url: NSURL, image: CGImage)? {
+        guard let image = render() else { return nil }
+        return (try DragPNG.write(image, filename: filename()) as NSURL, image)
+    }
 
-    override func mouseDown(with event: NSEvent) {
-        guard let window else { return }
-        let origin = event.locationInWindow
-        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
-            guard next.type == .leftMouseDragged else { return }
-            let p = next.locationInWindow
-            guard hypot(p.x - origin.x, p.y - origin.y) >= 4 else { continue }
-            guard let promise = filePromise() else { return }
-            let item = NSDraggingItem(pasteboardWriter: promise)
-            item.setDraggingFrame(bounds, contents: ImageFilePromise.preview(promise))
-            beginDraggingSession(with: [item], event: next, source: self)
-            return
-        }
+    override func mouseDown(with event: NSEvent) { press = event.locationInWindow }
+    override func mouseUp(with event: NSEvent) { press = nil }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = event.locationInWindow
+        guard let press, hypot(point.x - press.x, point.y - press.y) >= 4 else { return }
+        self.press = nil
+        do {
+            guard let payload = try makeDragPayload() else { return }
+            draggedURL = payload.url as URL
+            let item = NSDraggingItem(pasteboardWriter: payload.url)
+            let ratio = min(160 / CGFloat(payload.image.width), 120 / CGFloat(payload.image.height), 1)
+            let size = CGSize(width: CGFloat(payload.image.width) * ratio, height: CGFloat(payload.image.height) * ratio)
+            let localPoint = convert(point, from: nil)
+            item.setDraggingFrame(CGRect(x: localPoint.x - size.width / 2, y: localPoint.y - size.height / 2,
+                                         width: size.width, height: size.height), contents: Images.appKit(payload.image))
+            beginDraggingSession(with: [item], event: event, source: self)
+        } catch { report(error) }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if let draggedURL { DragPNG.retire(draggedURL) }
+        draggedURL = nil
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }

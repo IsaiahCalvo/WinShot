@@ -47,6 +47,17 @@ struct RecordingFiles {
         return result
     }
 
+    func replaceRestartBackup(_ previous: URL?, with completed: URL) -> URL {
+        removeRestartBackup(previous)
+        return completed
+    }
+
+    func removeRestartBackup(_ backup: URL?) {
+        guard let backup, backup.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
+              backup.pathExtension == "mp4", Self.owner(of: backup.deletingPathExtension().lastPathComponent) != nil else { return }
+        try? FileManager.default.removeItem(at: backup)
+    }
+
     func exportGIF(_ movie: URL, width: Int, fps: Int32, palette: Int?) async throws -> URL {
         let asset = AVURLAsset(url: movie)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {

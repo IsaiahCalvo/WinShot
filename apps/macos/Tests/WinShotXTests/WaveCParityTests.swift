@@ -296,8 +296,9 @@ final class WaveCParityTests: XCTestCase {
         let dragPanel = try XCTUnwrap(qa.panel)
         let dragCard = try XCTUnwrap(dragPanel.contentView as? QuickAccessCard)
         let thumb = try XCTUnwrap(descendants(dragCard, PromiseThumbnail.self).first)
-        let provider = try XCTUnwrap(thumb.dragPayload() as? NSFilePromiseProvider)
-        XCTAssertEqual(ImageFilePromise.fileName(of: provider), "Screenshot-2026-12-25.png")
+        let url = try XCTUnwrap(thumb.dragPayload() as? NSURL) as URL
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        XCTAssertEqual(url.lastPathComponent, "Screenshot-2026-12-25.png")
         XCTAssertNotNil(thumb.dragGhostImage())
         thumb.onDragStateChanged?(true, false)
         XCTAssertEqual(dragPanel.alphaValue, 0.35, accuracy: 0.01)

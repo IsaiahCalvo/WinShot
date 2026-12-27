@@ -19,6 +19,50 @@ struct AspectPreset {
     }
 }
 
+struct GIFPlaybackPlan {
+    let positions: [Double]
+    let ends: [Double]
+    let sourceDelays: [Double]
+    let plays: Int?
+    var duration: Double { ends.last ?? 0 }
+
+    init(positions: [Double], delays: [Double], speed: Double, pingPong: Bool, repeats: Int?) {
+        let sequence = GIFTiming.indices(positions.count, pingPong: pingPong)
+        self.positions = sequence.map { positions[$0] }
+        sourceDelays = sequence.map { delays[$0] }
+        var elapsed = 0.0
+        ends = sequence.map { index in
+            elapsed += max(0.001, delays[index] / max(0.01, speed))
+            return elapsed
+        }
+        plays = repeats == 0 ? nil : max(1, (repeats ?? 0) + 1)
+    }
+
+    func startOffset(for time: Double) -> Double {
+        guard let index = positions.indices.first(where: {
+            positions[$0] <= time && time < positions[$0] + sourceDelays[$0]
+        }) else { return 0 }
+        let start = index == 0 ? 0 : ends[index - 1]
+        let fraction = (time - positions[index]) / sourceDelays[index]
+        return start + fraction * (ends[index] - start)
+    }
+
+    func position(at elapsed: Double) -> (time: Double, playhead: Double, finished: Bool)? {
+        guard let last = positions.last, let lastDelay = sourceDelays.last, duration > 0 else { return nil }
+        if let plays, elapsed >= duration * Double(plays) { return (last, last + lastDelay, true) }
+        let within = max(0, elapsed).truncatingRemainder(dividingBy: duration)
+        var first = 0, end = ends.count
+        while first < end {
+            let middle = (first + end) / 2
+            if within < ends[middle] { end = middle } else { first = middle + 1 }
+        }
+        let index = min(first, positions.count - 1)
+        let start = index == 0 ? 0 : ends[index - 1]
+        let fraction = (within - start) / (ends[index] - start)
+        return (positions[index], positions[index] + sourceDelays[index] * fraction, false)
+    }
+}
+
 enum GIFTiming {
     static func indices(_ count: Int, pingPong: Bool) -> [Int] {
         guard (1...1_000_000).contains(count) else { return [] }
@@ -581,6 +625,8 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
             loopPolicy.action = #selector(changeLoopPolicy)
             loops.integerValue = 2
             loops.setAccessibilityLabel("Repeat count")
+            loops.target = self
+            loops.action = #selector(changeLoopPolicy)
             loops.widthAnchor.constraint(equalToConstant: 42).isActive = true
             loops.isHidden = true
             secondary.addArrangedSubview(loopPolicy)
@@ -800,6 +846,7 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
         if isGIF {
             inFrame.integerValue = frame(at: start.doubleValue) + 1
             outFrame.integerValue = end.doubleValue >= duration - 0.000_001 ? frameCount : frame(at: end.doubleValue) + 1
+            restartGIFPlaybackIfNeeded()
         } else {
             trimInLabel.stringValue = "In \(Self.clock(start.doubleValue))"
             trimRangeLabel.stringValue = Self.clock(end.doubleValue - start.doubleValue)
@@ -895,32 +942,51 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
     }
 
     private func togglePlayback() {
-        if gifSource != nil {
+        if isGIF {
             if let gifPlayback {
                 gifPlayback.cancel()
                 self.gifPlayback = nil
                 updatePlayButton(playing: false)
                 return
             }
-            if timeline.playhead >= end.doubleValue || timeline.playhead < start.doubleValue { seek(start.doubleValue) }
+            let lo = start.doubleValue, hi = end.doubleValue
+            guard duration > 0, hi >= lo else { return }
+            let positions: [Double], delays: [Double]
+            if let source = gifSource {
+                let range = source.index(at: lo)...source.index(at: hi)
+                positions = range.map(source.start(of:))
+                delays = range.map { source.start(of: $0 + 1) - source.start(of: $0) }
+            } else {
+                let frameDuration = 1 / gifExportFPS
+                let count = min(3600, max(1, Int(ceil((hi - lo) / frameDuration))))
+                positions = (0..<count).map { lo + Double($0) * frameDuration }
+                delays = Array(repeating: frameDuration, count: count)
+            }
+            let repeatCount: Int? = switch loopPolicy.indexOfSelectedItem {
+            case 1: nil
+            case 2: min(65535, max(1, loops.integerValue))
+            default: 0
+            }
+            let plan = GIFPlaybackPlan(positions: positions, delays: delays, speed: gifExportSpeed,
+                                       pingPong: ping.state == .on, repeats: repeatCount)
+            let head = timeline.playhead
+            let offset = head > lo && head < hi ? plan.startOffset(for: head) : 0
             gifPlayback = Task { [weak self] in
-                let clock = ContinuousClock()
-                var last = clock.now
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-                    guard let self else { return }
-                    let now = clock.now
-                    let elapsed = last.duration(to: now).components
-                    last = now
-                    let time = min(end.doubleValue, timeline.playhead + Double(elapsed.seconds) +
-                                   Double(elapsed.attoseconds) / 1e18)
-                    seek(time)
-                    if time >= end.doubleValue {
-                        gifPlayback = nil
-                        updatePlayButton(playing: false)
-                        return
+                let clock = ContinuousClock(), start = clock.now
+                var lastPosition: Double?
+                while !Task.isCancelled, let self {
+                    let elapsed = start.duration(to: clock.now).components
+                    guard let next = plan.position(at: offset + Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18) else { break }
+                    if next.time != lastPosition {
+                        seek(next.time)
+                        lastPosition = next.time
                     }
+                    updateTime(min(duration, next.playhead))
+                    if next.finished { break }
+                    do { try await Task.sleep(for: .milliseconds(12)) } catch { return }
                 }
+                self?.gifPlayback = nil
+                self?.updatePlayButton(playing: false)
             }
             updatePlayButton(playing: true)
             return
@@ -1036,7 +1102,17 @@ final class MediaEditor: NSWindowController, NSWindowDelegate {
                            end: CMTime(seconds: last, preferredTimescale: 600))
     }
 
-    @objc private func changeLoopPolicy() { loops.isHidden = loopPolicy.indexOfSelectedItem != 2 }
+    @objc private func changeLoopPolicy() {
+        loops.isHidden = loopPolicy.indexOfSelectedItem != 2
+        restartGIFPlaybackIfNeeded()
+    }
+
+    private func restartGIFPlaybackIfNeeded() {
+        guard let gifPlayback else { return }
+        gifPlayback.cancel()
+        self.gifPlayback = nil
+        togglePlayback()
+    }
 
     @objc private func changeDestination() {
         guard destination.indexOfSelectedItem == 2 else {

@@ -20,14 +20,32 @@ public struct CommandRequest {
     public var command: Command
     public var delay: Int?
     public var actions: Set<AfterCapture>?
+    public var imageURL: URL?
 
     public init(_ command: Command) { self.command = command }
 
     public static func commandLineURL(_ argument: String) -> URL? {
         if let url = URL(string: argument), CommandRequest(url: url) != nil { return url }
+        if argument.lowercased().hasPrefix("edit:"), let imageURL = imagePath(String(argument.dropFirst(5))) {
+            var parts = URLComponents()
+            parts.scheme = "winshot"
+            parts.host = Command.open.rawValue
+            parts.queryItems = [URLQueryItem(name: "path", value: imageURL.path)]
+            return parts.url
+        }
         let name = argument.hasPrefix("--") ? String(argument.dropFirst(2)) : argument
-        guard let command = Command(rawValue: name) else { return nil }
+        guard let command = command(for: name) else { return nil }
         return URL(string: "winshot://\(command.rawValue)")
+    }
+
+    private static func command(for name: String) -> Command? {
+        let name = name.lowercased()
+        return name == "pick-color" ? .color : Command(rawValue: name)
+    }
+
+    private static func imagePath(_ path: String) -> URL? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        return URL(fileURLWithPath: path).standardizedFileURL
     }
 
     public init?(url: URL) {
@@ -35,9 +53,15 @@ public struct CommandRequest {
               parts.scheme?.lowercased() == "winshot",
               parts.user == nil, parts.password == nil, parts.port == nil,
               parts.path.isEmpty || parts.path == "/",
-              let command = parts.host.flatMap({ Command(rawValue: $0.lowercased()) }) else { return nil }
+              let command = parts.host.flatMap(Self.command(for:)) else { return nil }
         self.command = command
         let items = parts.queryItems ?? []
+        let paths = items.filter { $0.name.lowercased() == "path" }
+        if !paths.isEmpty {
+            guard command == .open, paths.count == 1, let path = paths[0].value,
+                  let imageURL = Self.imagePath(path) else { return nil }
+            self.imageURL = imageURL
+        }
         if let value = items.first(where: { $0.name.lowercased() == "delayed" })?.value,
            let seconds = Int(value), (1...60).contains(seconds) { delay = seconds }
         if let value = items.first(where: { $0.name.lowercased() == "then" })?.value {

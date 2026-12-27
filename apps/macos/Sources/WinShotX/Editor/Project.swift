@@ -62,6 +62,38 @@ struct Mark {
     var fields: [String: Any]
 
     @inline(never) var kind: String { fields["type"] as? String ?? "" }
+    var isLocked: Bool {
+        get { (fields["locked"] as? Bool ?? fields["macLocked"] as? Bool) == true }
+        set {
+            fields["locked"] = newValue
+            fields["macLocked"] = nil
+        }
+    }
+
+    var counterSize: CGFloat {
+        get { max(12, min(512, number("thickness", default: number("macStepSize", default: 34)))) }
+        set {
+            fields["thickness"] = max(12, min(512, newValue))
+            fields["macStepSize"] = nil
+        }
+    }
+
+    struct InkCut {
+        let points: [CGPoint]
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    var inkCuts: [InkCut] {
+        let cuts = (fields["inkCuts"] ?? fields["cuts"]) as? [[String: Any]] ?? []
+        return cuts.compactMap { raw in
+            let cut = Mark(fields: raw)
+            let width = cut.number("width"), height = cut.number("height", default: width)
+            guard width > 0, height > 0, !cut.points.isEmpty else { return nil }
+            return InkCut(points: cut.points, width: width, height: height)
+        }
+    }
+
     @inline(never) var points: [CGPoint] {
         (fields["points"] as? [[NSNumber]] ?? []).compactMap { pair in
             let values = pair.map { CGFloat($0.doubleValue) }
@@ -88,7 +120,7 @@ struct Mark {
     }
 
     @inline(never) var localBounds: CGRect {
-        let line = max(0.5, number("thickness", default: 4))
+        let line = kind == "step" ? 4 : max(0.5, number("thickness", default: 4))
         let inset = (kind == "rectangle" && fields["lineStyle"] as? String == "cloud" ? 20 : 0) + line / 2 + 1
         var vertices = points + (controlPoint.map { [$0] } ?? [])
         if kind == "polyline" {
@@ -108,11 +140,15 @@ struct Mark {
             return CGRect(origin: first, size: CGSize(width: max(30, CGFloat(text.count) * fontSize), height: fontSize * 1.4))
         }
         if kind == "step" {
-            let size = max(12, min(512, number("macStepSize", default: 34)))
+            let size = counterSize
             let badge = CGRect(origin: first, size: CGSize(width: size, height: size))
             let pointer = stepPointer(from: CGPoint(x: badge.midX, y: badge.midY), size: size)
             return badge.union(vertices.count > 1 ? vertexBounds : CGRect(origin: pointer, size: .zero))
                 .insetBy(dx: -line / 2, dy: -line / 2)
+        }
+        if kind == "freehand" || kind == "highlighter" {
+            let aspect = min(1000, max(0.001, number("penAspect", default: 1)))
+            return vertexBounds.insetBy(dx: -inset, dy: -(line * aspect / 2 + 1))
         }
         let padding = kind == "arrow" || kind == "curvedArrow" ? max(inset, line * 3, 10) : inset
         return vertexBounds.insetBy(dx: -padding, dy: -padding)
@@ -289,6 +325,8 @@ struct Project {
             if mark.kind == "redact", mark.fields["effect"] != nil || mark.textOnly {
                 mark.setConceal(mark.concealEffect, textOnly: mark.textOnly)
             }
+            if mark.fields["locked"] != nil || mark.fields["macLocked"] != nil { mark.isLocked = mark.isLocked }
+            if mark.kind == "step" { mark.counterSize = mark.counterSize }
             var fields = mark.fields
             fields["z"] = index
             if let id = fields["image"] as? Int {
