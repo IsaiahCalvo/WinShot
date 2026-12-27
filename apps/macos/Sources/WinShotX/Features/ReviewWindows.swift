@@ -1410,10 +1410,12 @@ final class QuickAccessCard: ContextSurface {
         guard let button = hoverViews.compactMap({ $0 as? ContextChromeButton })
                 .first(where: { $0.title == "Copy" }) else { return }
         button.displayTitle = "Copied"
+        button.setGlyph("Check", morph: true)
         copyDwell?.cancel()
         copyDwell = Task { [weak self, weak button] in
             do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
             button?.displayTitle = nil
+            button?.setGlyph("quick-access-copy", morph: true)
             self?.copyDwell = nil
         }
     }
@@ -2233,7 +2235,7 @@ final class PinSurface: ContextSurface {
     private func updateLockButtonLabels() {
         guard let lock = toolbarButtons["Lock"] else { return }
         lock.title = locked ? "Unlock" : "Lock"
-        lock.glyph = locked ? "quick-access-lock" : "quick-access-unlock"
+        lock.setGlyph(locked ? "quick-access-lock" : "quick-access-unlock", morph: true)
         lock.setAccessibilityLabel(lock.title)
         lock.toolTip = tooltipText(for: "Lock")
     }

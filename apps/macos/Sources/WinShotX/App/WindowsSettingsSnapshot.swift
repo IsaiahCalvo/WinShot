@@ -103,6 +103,7 @@ extension Settings {
         result.windowPadding = option("WindowCapturePadding", ["min": 24, "default": 48, "max": 96])
         result.hideDesktopIcons = take("HideDesktopIconsDuringCapture")
         result.launchAtStartup = take("LaunchAtStartup")
+        result.morphIcons = take("MorphIcons") ?? result.morphIcons
         result.checkForUpdates = take("CheckForUpdatesOnStartup")
         result.playSounds = take("PlaySounds") ?? result.playSounds
         result.shutterSound = option("ShutterSound", ["default": .default, "classic": .classic, "subtle": .subtle, "silent": .silent]) ?? result.shutterSound

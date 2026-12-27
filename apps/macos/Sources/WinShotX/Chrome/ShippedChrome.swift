@@ -1,4 +1,12 @@
 import AppKit
+import QuartzCore
+import WinShotCoreBridge
+
+@MainActor
+enum MorphIconSettings {
+    static var enabled: Bool = true
+    static var shouldAnimate: Bool { enabled && WinShotMotion.enabled }
+}
 
 enum ShippedChrome {
     static let canvas = color(0xFF1C1C1E)
@@ -165,29 +173,191 @@ enum ShippedGlyph {
         }
     }
 
-    private static let records: [Substring: Substring] = Dictionary(uniqueKeysWithValues:
-        shippedIconData.split(separator: "@").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { entry in
-            let nameEnd = entry.firstIndex(of: " ")!
-            return (entry[..<nameEnd], entry[entry.index(after: nameEnd)...])
+    private static let extraIconData = """
+@Unlock 24 24
+1.5|0|1|R|0|-|R 4 11 16 10 1.11
+1.5|0|1|R|0|-|M 8 11 L 8 7 C 8 4.790861 9.790861 3 12 3 C 13.86 3 15.43 4.27 15.87 6
+@Pause 24 24
+1.5|0|1|R|0|-|M 8.5 6.5 L 8.5 17.5
+1.5|0|1|R|0|-|M 15.5 6.5 L 15.5 17.5
+@Eye 24 24
+1.5|0|1|R|0|-|M 2 12 C 4.5 7 8 5 12 5 C 16 5 19.5 7 22 12 C 19.5 17 16 19 12 19 C 8 19 4.5 17 2 12 Z
+1.5|0|1|R|0|-|O 12 12 3
+@EyeOff 24 24
+1.5|0|1|R|0|-|M 2 12 C 4.5 7 8 5 12 5 C 16 5 19.5 7 22 12 C 19.5 17 16 19 12 19 C 8 19 4.5 17 2 12 Z
+1.5|0|1|R|0|-|O 12 12 3
+1.5|0|1|R|0|-|M 3 21 L 21 3
+@Close 24 24
+1.5|0|1|R|0|-|M 6 6 L 18 18 M 18 6 L 6 18
+@ChevronUp 24 24
+1.5|0|1|R|0|-|M 6 15 L 12 9 L 18 15
+@Grid 24 24
+1.5|0|1|R|0|-|R 4 4 6.5 6.5 1
+1.5|0|1|R|0|-|R 13.5 4 6.5 6.5 1
+1.5|0|1|R|0|-|R 4 13.5 6.5 6.5 1
+1.5|0|1|R|0|-|R 13.5 13.5 6.5 6.5 1
+@Spectrum 24 24
+1.5|0|1|R|0|-|M 12 3 L 14.5 9.5 L 21 12 L 14.5 14.5 L 12 21 L 9.5 14.5 L 3 12 L 9.5 9.5 Z
+"""
+
+    private static let aliases: [String: String] = [
+        "Magnet": "Snapping",
+        "MagnetOff": "SnappingOff"
+    ]
+
+    private static let records: [Substring: Substring] = {
+        var map: [Substring: Substring] = [:]
+        for source in [shippedIconData, extraIconData] {
+            for entry in source.split(separator: "@") where !entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let nameEnd = entry.firstIndex(of: " ")!
+                map[entry[..<nameEnd]] = entry[entry.index(after: nameEnd)...]
+            }
         }
-    )
+        return map
+    }()
     private static var artwork: [String: Artwork] = [:]
+    private static var svgPaths: [String: String] = [:]
     private static let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 256
         return cache
     }()
 
+    private static func resolveName(_ name: String) -> String {
+        aliases[name] ?? name
+    }
+
+    static func strokeWidth(_ name: String) -> CGFloat {
+        let resolved = resolveName(name)
+        guard let record = records[resolved[...]] else { return 1.5 }
+        let lines = record.split(separator: "\n")
+        guard lines.count >= 2 else { return 1.5 }
+        let dimensions = lines[0].split(separator: " ").compactMap { Double($0) }
+        let fields = lines[1].split(separator: "|")
+        guard dimensions.count >= 2, let rawWidth = fields.first.flatMap({ Double($0) }), rawWidth > 0 else { return 1.5 }
+        let scale = 24.0 / max(1.0, max(dimensions[0], dimensions[1]))
+        return CGFloat(rawWidth * scale)
+    }
+
+    /// Returns a 24×24 coordinate-space SVG `d` path string suitable for the shared Rust MorphIcons engine.
+    static func svgPath(_ name: String) -> String? {
+        let resolved = resolveName(name)
+        if let cached = svgPaths[resolved] { return cached }
+        guard let record = records[resolved[...]] else { return nil }
+        let lines = record.split(separator: "\n")
+        guard let header = lines.first else { return nil }
+        let dimensions = header.split(separator: " ").compactMap { Double($0) }
+        guard dimensions.count >= 2 else { return nil }
+        let width = dimensions[0], height = dimensions[1]
+        let scale = 24.0 / max(1.0, max(width, height))
+        let offsetX = (24.0 - width * scale) / 2.0
+        let offsetY = (24.0 - height * scale) / 2.0
+        let normalize = CGAffineTransform(a: CGFloat(scale), b: 0, c: 0, d: CGFloat(scale),
+                                          tx: CGFloat(offsetX), ty: CGFloat(offsetY))
+
+        var segments: [String] = []
+        segments.reserveCapacity(lines.count)
+        for line in lines.dropFirst() {
+            let fields = line.split(separator: "|")
+            guard fields.count >= 7 else { continue }
+            let partTransform: CGAffineTransform
+            switch fields[5] {
+            case "Small": partTransform = CGAffineTransform(a: 0.93, b: 0, c: 0, d: 0.93, tx: 0.84, ty: 0.84)
+            case "Undo": partTransform = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 24.5, ty: 22.5)
+            case "Redo": partTransform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -0.5, ty: 22.5)
+            case "Text": partTransform = CGAffineTransform(a: 0.9, b: 0, c: 0, d: 0.9, tx: 1.2, ty: -0.85)
+            case "Eraser":
+                partTransform = CGAffineTransform(translationX: 12, y: 12)
+                    .rotated(by: 225 * .pi / 180).translatedBy(x: -12, y: -12)
+            default: partTransform = .identity
+            }
+            let tx = partTransform.concatenating(normalize)
+            let svg = Self.convertCommandsToSVG(fields[6], transform: tx)
+            if !svg.isEmpty { segments.append(svg) }
+        }
+        let combined = segments.joined(separator: " ")
+        svgPaths[resolved] = combined
+        return combined
+    }
+
+    private static func convertCommandsToSVG(_ commands: Substring, transform: CGAffineTransform) -> String {
+        var tokens = commands.split(separator: " ").makeIterator()
+        func number() -> CGFloat { CGFloat(Double(tokens.next() ?? "0") ?? 0) }
+        func rawPoint() -> CGPoint { CGPoint(x: number(), y: number()) }
+        func fmt(_ v: CGFloat) -> String {
+            let rounded = (Double(v) * 10000.0).rounded() / 10000.0
+            if rounded == rounded.rounded() { return String(Int(rounded)) }
+            return String(format: "%.4f", rounded).replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+        }
+        func pt(_ p: CGPoint) -> String {
+            let t = p.applying(transform)
+            return "\(fmt(t.x)) \(fmt(t.y))"
+        }
+        let kappa: CGFloat = 0.5522847498307936
+        var out: [String] = []
+        while let command = tokens.next() {
+            switch command {
+            case "M":
+                out.append("M \(pt(rawPoint()))")
+            case "L":
+                out.append("L \(pt(rawPoint()))")
+            case "C":
+                let c1 = rawPoint(), c2 = rawPoint(), end = rawPoint()
+                out.append("C \(pt(c1)) \(pt(c2)) \(pt(end))")
+            case "Q":
+                let c = rawPoint(), end = rawPoint()
+                out.append("Q \(pt(c)) \(pt(end))")
+            case "Z":
+                out.append("Z")
+            case "O":
+                let c = rawPoint(), r = number(), k = r * kappa
+                let p0 = CGPoint(x: c.x + r, y: c.y)
+                let p1 = CGPoint(x: c.x, y: c.y + r)
+                let p2 = CGPoint(x: c.x - r, y: c.y)
+                let p3 = CGPoint(x: c.x, y: c.y - r)
+                out.append("M \(pt(p0))")
+                out.append("C \(pt(CGPoint(x: c.x + r, y: c.y + k))) \(pt(CGPoint(x: c.x + k, y: c.y + r))) \(pt(p1))")
+                out.append("C \(pt(CGPoint(x: c.x - k, y: c.y + r))) \(pt(CGPoint(x: c.x - r, y: c.y + k))) \(pt(p2))")
+                out.append("C \(pt(CGPoint(x: c.x - r, y: c.y - k))) \(pt(CGPoint(x: c.x - k, y: c.y - r))) \(pt(p3))")
+                out.append("C \(pt(CGPoint(x: c.x + k, y: c.y - r))) \(pt(CGPoint(x: c.x + r, y: c.y - k))) \(pt(p0)) Z")
+            case "R":
+                let o = rawPoint(), w = number(), h = number(), rawR = number()
+                let r = max(0, min(rawR, min(w / 2, h / 2)))
+                if r <= 0.0001 {
+                    out.append("M \(pt(CGPoint(x: o.x, y: o.y)))")
+                    out.append("L \(pt(CGPoint(x: o.x + w, y: o.y)))")
+                    out.append("L \(pt(CGPoint(x: o.x + w, y: o.y + h)))")
+                    out.append("L \(pt(CGPoint(x: o.x, y: o.y + h))) Z")
+                } else {
+                    let k = r * kappa
+                    out.append("M \(pt(CGPoint(x: o.x + r, y: o.y)))")
+                    out.append("L \(pt(CGPoint(x: o.x + w - r, y: o.y)))")
+                    out.append("C \(pt(CGPoint(x: o.x + w - r + k, y: o.y))) \(pt(CGPoint(x: o.x + w, y: o.y + r - k))) \(pt(CGPoint(x: o.x + w, y: o.y + r)))")
+                    out.append("L \(pt(CGPoint(x: o.x + w, y: o.y + h - r)))")
+                    out.append("C \(pt(CGPoint(x: o.x + w, y: o.y + h - r + k))) \(pt(CGPoint(x: o.x + w - r + k, y: o.y + h))) \(pt(CGPoint(x: o.x + w - r, y: o.y + h)))")
+                    out.append("L \(pt(CGPoint(x: o.x + r, y: o.y + h)))")
+                    out.append("C \(pt(CGPoint(x: o.x + r - k, y: o.y + h))) \(pt(CGPoint(x: o.x, y: o.y + h - r + k))) \(pt(CGPoint(x: o.x, y: o.y + h - r)))")
+                    out.append("L \(pt(CGPoint(x: o.x, y: o.y + r)))")
+                    out.append("C \(pt(CGPoint(x: o.x, y: o.y + r - k))) \(pt(CGPoint(x: o.x + r - k, y: o.y))) \(pt(CGPoint(x: o.x + r, y: o.y))) Z")
+                }
+            default:
+                break
+            }
+        }
+        return out.joined(separator: " ")
+    }
+
     static func image(_ name: String, size: CGFloat = 16, color: NSColor = ShippedChrome.ink) -> NSImage? {
-        guard let record = records[name[...]] else { return nil }
-        let key = "\(name)/\(size)/\(color)" as NSString
+        let resolved = resolveName(name)
+        guard let record = records[resolved[...]] else { return nil }
+        let key = "\(resolved)/\(size)/\(color)" as NSString
         if let cached = images.object(forKey: key) { return cached }
         let icon: Artwork
-        if let cached = artwork[name] {
+        if let cached = artwork[resolved] {
             icon = cached
         } else {
             icon = Artwork(record)
-            artwork[name] = icon
+            artwork[resolved] = icon
         }
         let scale = size / max(icon.width, icon.height)
         let image = NSImage(size: CGSize(width: size, height: size), flipped: true) { rect in
@@ -217,6 +387,215 @@ enum ShippedGlyph {
     }
 }
 
+/// Zero-allocation per-frame SVG morph animator driven by `WinShotMotion.DisplayClock` (up to 120 Hz ProMotion)
+/// backed by the shared Rust MorphIcons C ABI (`winshot_morph_animation_*`).
+@MainActor
+final class MorphIconAnimator {
+    private var animation: RustMorphAnimation?
+    private var buffers = RustMorphBuffers(initialStrokeCapacity: 8, samplesPerStroke: 24)
+    private var clockSource: WinShotMotion.DisplayClock?
+    private var clockToken: UInt64?
+    private var lastTimestamp: Double?
+    private var onFrame: (() -> Void)?
+    private var onComplete: (() -> Void)?
+    private(set) var isAnimating = false
+    private(set) var currentGlyph: String?
+    private(set) var targetGlyph: String?
+    private(set) var strokeWidth: CGFloat = 1.5
+    private(set) var hasClockSubscription = false
+
+    var evaluatedStrokeCount: Int { buffers.activeStrokeCount }
+    var evaluatedPointsXY: [Float] { buffers.pointsXY }
+    var evaluatedStrokeCounts: [UInt32] { buffers.strokeCounts }
+    var evaluatedStrokeClosed: [UInt8] { buffers.strokeClosed }
+    var evaluatedStrokeAlphas: [Float] { buffers.strokeAlphas }
+
+    deinit {
+        if let clockSource, let token = clockToken {
+            Task { @MainActor in
+                clockSource.unsubscribe(token: token)
+            }
+        }
+    }
+
+    func cancel() {
+        stopClock()
+        animation = nil
+        onFrame = nil
+        onComplete = nil
+        isAnimating = false
+        lastTimestamp = nil
+    }
+
+    private func stopClock() {
+        if let token = clockToken {
+            clockSource?.unsubscribe(token: token)
+            clockToken = nil
+        }
+        clockSource = nil
+        hasClockSubscription = false
+        lastTimestamp = nil
+    }
+
+    /// Starts or mid-flight retargets a morph from `from` to `to`.
+    /// Returns `true` if a live spring animation is running, or `false` if it snapped immediately
+    /// (e.g. when `MorphIconSettings.enabled == false` or reduced motion is active).
+    @discardableResult
+    func morph(from: String, to: String, screen: NSScreen? = nil,
+               onFrame: @escaping () -> Void, onComplete: (() -> Void)? = nil) -> Bool {
+        guard from != to,
+              let fromSVG = ShippedGlyph.svgPath(from),
+              let toSVG = ShippedGlyph.svgPath(to) else {
+            cancel()
+            currentGlyph = to
+            targetGlyph = to
+            onFrame()
+            onComplete?()
+            return false
+        }
+
+        strokeWidth = ShippedGlyph.strokeWidth(to)
+
+        // Honor both user `morphIcons` toggle and macOS Reduce Motion with zero timer overhead.
+        guard MorphIconSettings.shouldAnimate else {
+            stopClock()
+            if let snapped = RustMorphAnimation(fromSVG: fromSVG, toSVG: toSVG, samplesPerStroke: 24, reducedMotion: true) {
+                _ = snapped.eval(into: &buffers)
+            }
+            animation = nil
+            currentGlyph = to
+            targetGlyph = to
+            isAnimating = false
+            self.onFrame = nil
+            self.onComplete = nil
+            onFrame()
+            onComplete?()
+            return false
+        }
+
+        // Mid-flight interruption retargeting preserves spring momentum and stroke continuity.
+        if isAnimating, let existing = animation, existing.retarget(toSVG: toSVG) {
+            targetGlyph = to
+            self.onFrame = onFrame
+            self.onComplete = onComplete
+            _ = existing.eval(into: &buffers)
+            onFrame()
+            return true
+        }
+
+        stopClock()
+        guard let created = RustMorphAnimation(fromSVG: fromSVG, toSVG: toSVG, samplesPerStroke: 24, reducedMotion: false) else {
+            animation = nil
+            currentGlyph = to
+            targetGlyph = to
+            isAnimating = false
+            onFrame()
+            onComplete?()
+            return false
+        }
+
+        animation = created
+        currentGlyph = from
+        targetGlyph = to
+        self.onFrame = onFrame
+        self.onComplete = onComplete
+        _ = created.eval(into: &buffers)
+        isAnimating = true
+        lastTimestamp = nil
+        onFrame()
+
+        let source = WinShotMotion.DisplayClock.clock(for: screen)
+        clockSource = source
+        hasClockSubscription = true
+        clockToken = source.subscribe(screen: screen) { [weak self] time in
+            self?.tick(at: time)
+        }
+        return true
+    }
+
+    private func tick(at timestamp: Double) {
+        let dt: Float
+        if let last = lastTimestamp {
+            dt = Float(min(0.05, max(1.0 / 240.0, timestamp - last)))
+        } else {
+            dt = 1.0 / 120.0
+        }
+        lastTimestamp = timestamp
+        advance(dtSeconds: dt)
+    }
+
+    /// Advances the spring by `dtSeconds` and evaluates into the reusable flat buffers.
+    /// Returns `true` while still moving, `false` once settled.
+    @discardableResult
+    func advance(dtSeconds: Float) -> Bool {
+        guard let animation else {
+            cancel()
+            return false
+        }
+        let result = animation.step(dtSeconds: dtSeconds)
+        _ = animation.eval(into: &buffers)
+        switch result {
+        case .moving:
+            onFrame?()
+            return true
+        case .settled, .invalid:
+            let frameCallback = onFrame
+            let completeCallback = onComplete
+            currentGlyph = targetGlyph
+            stopClock()
+            self.animation = nil
+            self.onFrame = nil
+            self.onComplete = nil
+            isAnimating = false
+            frameCallback?()
+            completeCallback?()
+            return false
+        }
+    }
+
+    /// Draws the current evaluated morph frame into `cg` with zero per-frame allocations.
+    func draw(in rect: CGRect, context cg: CGContext, color: NSColor, isFlipped: Bool = true) {
+        let count = buffers.activeStrokeCount
+        guard count > 0 else { return }
+        cg.saveGState()
+        if isFlipped {
+            cg.translateBy(x: rect.minX, y: rect.minY)
+            cg.scaleBy(x: rect.width / 24.0, y: rect.height / 24.0)
+        } else {
+            cg.translateBy(x: rect.minX, y: rect.maxY)
+            cg.scaleBy(x: rect.width / 24.0, y: -rect.height / 24.0)
+        }
+        cg.setStrokeColor(color.cgColor)
+        cg.setLineWidth(strokeWidth)
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+
+        var pointOffset = 0
+        for s in 0..<count {
+            let vertices = Int(buffers.strokeCounts[s])
+            let alpha = CGFloat(buffers.strokeAlphas[s])
+            let closed = buffers.strokeClosed[s] != 0
+            if vertices >= 2, alpha > 0.004 {
+                cg.setAlpha(min(1, max(0, alpha)))
+                cg.beginPath()
+                cg.move(to: CGPoint(x: CGFloat(buffers.pointsXY[pointOffset]),
+                                    y: CGFloat(buffers.pointsXY[pointOffset + 1])))
+                var idx = pointOffset + 2
+                let endIdx = pointOffset + vertices * 2
+                while idx < endIdx {
+                    cg.addLine(to: CGPoint(x: CGFloat(buffers.pointsXY[idx]),
+                                           y: CGFloat(buffers.pointsXY[idx + 1])))
+                    idx += 2
+                }
+                if closed { cg.closePath() }
+                cg.strokePath()
+            }
+            pointOffset += vertices * 2
+        }
+        cg.restoreGState()
+    }
+}
+
 @MainActor
 class ChromeButton: NSButton {
     private let run: () -> Void
@@ -227,8 +606,19 @@ class ChromeButton: NSButton {
     private var chipAmount: CGFloat = 0
     private lazy var fillMotion = WinShotMotion.Tween()
     private lazy var chipMotion = WinShotMotion.Tween()
+    private lazy var morphAnimator = MorphIconAnimator()
+    private var settingGlyphInternally = false
     private var tracking: NSTrackingArea?
-    var glyph: String? { didSet { needsDisplay = true } }
+    var glyph: String? {
+        didSet {
+            if !settingGlyphInternally, glyph != oldValue {
+                morphAnimator.cancel()
+            }
+            needsDisplay = true
+        }
+    }
+    var isMorphingGlyph: Bool { morphAnimator.isAnimating }
+    var hasMorphTimer: Bool { morphAnimator.hasClockSubscription }
     var glyphSize: CGFloat = 16
     var fallbackSymbol: String?
     var onFallbackSymbol: String?
@@ -286,6 +676,26 @@ class ChromeButton: NSButton {
         invalidateIntrinsicContentSize()
         needsDisplay = true
     }
+
+    /// Updates `glyph`, smoothly morphing via the shared Rust MorphIcons engine when enabled.
+    func setGlyph(_ newGlyph: String, morph: Bool = true) {
+        let previous = glyph
+        guard previous != newGlyph else { return }
+        settingGlyphInternally = true
+        glyph = newGlyph
+        settingGlyphInternally = false
+        guard morph, let from = previous,
+              ShippedGlyph.svgPath(from) != nil,
+              ShippedGlyph.svgPath(newGlyph) != nil else {
+            morphAnimator.cancel()
+            needsDisplay = true
+            return
+        }
+        _ = morphAnimator.morph(from: from, to: newGlyph, screen: window?.screen, onFrame: { [weak self] in
+            self?.needsDisplay = true
+        })
+    }
+
     @objc private func press() { run() }
 
     private func configureLayerForLift() {
@@ -420,17 +830,27 @@ class ChromeButton: NSButton {
             customGlyphDraw(bounds, color)
             return
         }
-        let image = glyph.flatMap { ShippedGlyph.image($0, size: glyphSize, color: color) }
+        let isMorphing = morphAnimator.isAnimating
+        let image: NSImage? = isMorphing ? nil : (
+            glyph.flatMap { ShippedGlyph.image($0, size: glyphSize, color: color) }
             ?? (state == .on ? onFallbackSymbol ?? fallbackSymbol : fallbackSymbol).flatMap { symbol in
                 NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
                     .withSymbolConfiguration(.init(pointSize: glyphSize, weight: .regular).applying(.init(paletteColors: [color])))
             }
+        )
         let text = glyphOnly ? "" : (displayTitle ?? title)
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? ShippedChrome.font(13), .foregroundColor: color]
         let textSize = (text as NSString).size(withAttributes: attrs)
-        let iconSpace = image.map { $0.size.width + (text.isEmpty ? 0 : 6) } ?? 0
+        let iconWidth: CGFloat? = isMorphing ? glyphSize : image?.size.width
+        let iconHeight: CGFloat? = isMorphing ? glyphSize : image?.size.height
+        let iconSpace = iconWidth.map { $0 + (text.isEmpty ? 0 : 6) } ?? 0
         let x = checkbox ? bounds.minX + 25 : textLeft ? bounds.minX + 12 : bounds.midX - (iconSpace + textSize.width) / 2
-        if let image {
+        if isMorphing, let iconW = iconWidth, let iconH = iconHeight, let cg = NSGraphicsContext.current?.cgContext {
+            let imageX = iconAbove ? bounds.midX - iconW / 2 : x
+            let imageY = iconAbove ? bounds.midY - iconH - 3 : bounds.midY - iconH / 2
+            morphAnimator.draw(in: CGRect(x: imageX, y: imageY, width: iconW, height: iconH),
+                               context: cg, color: color, isFlipped: isFlipped)
+        } else if let image {
             let imageX = iconAbove ? bounds.midX - image.size.width / 2 : x
             let imageY = iconAbove ? bounds.midY - image.size.height - 3 : bounds.midY - image.size.height / 2
             image.draw(in: CGRect(x: imageX, y: imageY, width: image.size.width, height: image.size.height))
@@ -869,6 +1289,8 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
     private let opacitySlider = ChromeSlider(value: 100, minValue: 0, maxValue: 100, target: nil, action: nil)
     private let opacityReadout = ShippedChrome.label("100%", size: 11, color: ShippedChrome.muted, mono: true)
     private var saveColorBtn: ChromeButton?
+    private var saveFeedbackTask: Task<Void, Never>?
+    private var eyedropperBtn: ChromeButton?
     private let previewSwatch = ColorPreviewSwatch(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     private let hex = NSTextField(string: "")
     private let preferences: UserDefaults
@@ -952,35 +1374,16 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         // Header: "Color" + Grid/Spectrum toggle pill
         let title = ShippedChrome.label("Color", size: 13, weight: .semibold)
         let modePill = ShippedChrome.surface(ShippedChrome.line, radius: 4)
-        gridModeBtn = ChromeButton("Preset colors", width: 22, height: 20, glyphOnly: true) { [weak self] in
+        gridModeBtn = ChromeButton("Preset colors", glyph: "Grid", width: 22, height: 20, glyphOnly: true) { [weak self] in
             self?.setMode(spectrum: false)
         }
+        gridModeBtn.glyphSize = 13
         gridModeBtn.radius = 2
-        gridModeBtn.customGlyphDraw = { rect, col in
-            col.setFill()
-            let ox = rect.midX - 5, oy = rect.midY - 5
-            for (dx, dy) in [(0, 0), (6, 0), (0, 6), (6, 6)] {
-                CGRect(x: ox + CGFloat(dx), y: oy + CGFloat(dy), width: 4, height: 4).fill()
-            }
-        }
-        spectrumModeBtn = ChromeButton("Color spectrum", width: 22, height: 20, glyphOnly: true) { [weak self] in
+        spectrumModeBtn = ChromeButton("Color spectrum", glyph: "Spectrum", width: 22, height: 20, glyphOnly: true) { [weak self] in
             self?.setMode(spectrum: true)
         }
+        spectrumModeBtn.glyphSize = 13
         spectrumModeBtn.radius = 2
-        spectrumModeBtn.customGlyphDraw = { rect, col in
-            col.setFill()
-            let p = NSBezierPath()
-            p.move(to: CGPoint(x: rect.midX, y: rect.midY + 6))
-            p.line(to: CGPoint(x: rect.midX + 2, y: rect.midY + 2))
-            p.line(to: CGPoint(x: rect.midX + 6, y: rect.midY))
-            p.line(to: CGPoint(x: rect.midX + 2, y: rect.midY - 2))
-            p.line(to: CGPoint(x: rect.midX, y: rect.midY - 6))
-            p.line(to: CGPoint(x: rect.midX - 2, y: rect.midY - 2))
-            p.line(to: CGPoint(x: rect.midX - 6, y: rect.midY))
-            p.line(to: CGPoint(x: rect.midX - 2, y: rect.midY + 2))
-            p.close()
-            p.fill()
-        }
         let modeRow = NSStackView(views: [gridModeBtn, spectrumModeBtn])
         modeRow.spacing = 2
         modeRow.edgeInsets = NSEdgeInsets(top: 2, left: 2, bottom: 2, right: 2)
@@ -1018,11 +1421,13 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         let pick = ChromeButton("Eyedropper", glyph: "Eyedropper", width: 140, height: 28) { [weak self] in
             eyedropper { picked in
                 guard let self, let picked else { return }
+                self.eyedropperBtn?.setGlyph("Check", morph: true)
                 self.loadColor(picked, keepingOpacity: true)
                 self.commitLiveColor()
                 self.performClose(nil)
             }
         }
+        eyedropperBtn = pick
         pick.displayTitle = "Pick from image"
         pick.font = ShippedChrome.font(12)
         pick.textLeft = true
@@ -1294,6 +1699,17 @@ final class ChromeColorPicker: NSPopover, NSTextFieldDelegate {
         values.insert(value, at: 0)
         preferences.set(Array(values.prefix(Self.savedLimit)), forKey: Self.savedKey)
         rebuildSaved()
+        saveColorBtn?.setGlyph("Check", morph: true)
+        saveFeedbackTask?.cancel()
+        saveFeedbackTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+            self?.saveColorBtn?.setGlyph("Plus", morph: true)
+            self?.saveFeedbackTask = nil
+        }
+    }
+
+    deinit {
+        saveFeedbackTask?.cancel()
     }
 
     private func rebuildSaved() {

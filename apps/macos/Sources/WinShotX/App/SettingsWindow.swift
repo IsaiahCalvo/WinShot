@@ -213,6 +213,15 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         let hideIcons = toggle("Hide desktop icons while capturing", \.hideDesktopIcons)
         behavior.addArrangedSubview(hideIcons)
         hideIcons.widthAnchor.constraint(equalTo: behavior.widthAnchor, constant: -32).isActive = true
+        rule(in: behavior)
+        let morphIcons = ToggleButton("Morph icons", isOn: settings.morphIcons ?? true) { [weak self] enabled in
+            self?.value.morphIcons = enabled
+            MorphIconSettings.enabled = enabled
+            self?.apply()
+        }
+        switchRow(morphIcons, in: behavior)
+        behavior.addArrangedSubview(ShippedChrome.label("Smoothly morph icons between states using spring physics",
+                                                       size: 11, color: ShippedChrome.muted))
 
         let lowerGeneral = NSStackView()
         lowerGeneral.alignment = .top
@@ -886,6 +895,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.shutterSound = nil
             value.showMenuBar = nil
             value.hideDesktopIcons = nil
+            value.morphIcons = baseline.morphIcons
+            MorphIconSettings.enabled = baseline.morphIcons ?? true
             value.pinRoundedCorners = nil
             value.pinShadow = nil
             value.pinBorder = nil

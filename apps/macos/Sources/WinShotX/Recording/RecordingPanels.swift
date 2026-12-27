@@ -400,6 +400,7 @@ final class RecordingControlBarView: NSView {
         let tip = paused ? "Resume recording" : "Pause recording"
         pauseButton.toolTip = tip
         pauseButton.setAccessibilityLabel(tip)
+        pauseButton.setGlyph(paused ? "Play" : "Pause", morph: true)
         let from = pauseAmount
         let target: CGFloat = paused ? 1.0 : 0.0
         pauseMotion.run(WinShotMotion.quick, on: window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
@@ -482,52 +483,21 @@ final class RecordingControlBarView: NSView {
     }
 }
 
-/// Pause/Resume cell with smooth glyph cross-fade between pause.fill and play.fill.
+/// Pause/Resume cell with smooth Rust MorphIcons transition between Pause and Play.
 final class RecordingPauseCellButton: ChromeButton {
-    var crossfade: CGFloat = 0 { didSet { needsDisplay = true } }
+    var crossfade: CGFloat = 0
 
     init(run: @escaping () -> Void) {
-        super.init("Pause or resume", width: 38, height: 32, glyphOnly: true, run: run)
-        fallbackSymbol = "pause.fill"
-        onFallbackSymbol = "play.fill"
+        super.init("Pause or resume", glyph: "Pause", width: 38, height: 32, glyphOnly: true, run: run)
+        glyphSize = 15
+        radius = 7
         face = .clear
         edge = .clear
+        hoverFace = ShippedChrome.color(0x1EFFFFFF)
+        pressFace = ShippedChrome.color(0x34FFFFFF)
     }
 
     required init?(coder: NSCoder) { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        // Draw hover/press pill backdrop without double-drawing the glyph.
-        if isHighlighted || bounds.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) {
-            let fill = isHighlighted ? ShippedChrome.color(0x34FFFFFF) : ShippedChrome.color(0x1EFFFFFF)
-            fill.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 2), xRadius: 7, yRadius: 7).fill()
-        }
-        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        let pauseAlpha = max(0, 1 - crossfade)
-        let playAlpha = max(0, crossfade)
-        if pauseAlpha > 0.01, let img = NSImage(systemSymbolName: "pause.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(cfg) {
-            drawTinted(img, alpha: pauseAlpha)
-        }
-        if playAlpha > 0.01, let img = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(cfg) {
-            drawTinted(img, alpha: playAlpha)
-        }
-    }
-
-    private func drawTinted(_ symbol: NSImage, alpha: CGFloat) {
-        let size = symbol.size
-        let rect = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
-                          width: size.width, height: size.height)
-        let tinted = NSImage(size: size)
-        tinted.lockFocus()
-        symbol.draw(in: CGRect(origin: .zero, size: size))
-        ShippedChrome.ink.withAlphaComponent(alpha).set()
-        CGRect(origin: .zero, size: size).fill(using: .sourceAtop)
-        tinted.unlockFocus()
-        tinted.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-    }
 }
 
 /// Discard cell with distinct destructive red hover/press styling.

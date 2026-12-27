@@ -60,6 +60,8 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
     var originCardFrame: (() -> CGRect?)?
     var suggestedDragFilename: String?
     private weak var fitMenuButton: ChromeButton?
+    private lazy var fitGlyphAnimator = MorphIconAnimator()
+    private var currentFitGlyph = "FitPage"
     private var viewportSize: CGSize = .zero
     let canvas: EditorCanvas
 
@@ -640,7 +642,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.toggleSnap()
         }
         canvas.snappingChanged = { [weak snap] on in
-            snap?.glyph = on ? "Snapping" : "SnappingOff"
+            snap?.setGlyph(on ? "Snapping" : "SnappingOff", morph: true)
             snap?.toolTip = on ? "Snapping: On (Shift+S)" : "Snapping: Off (Shift+S)"
         }
 
@@ -716,9 +718,16 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         case .fitHeight: ("FitHeight", "Page fit: Fit height")
         default: ("FitPage", "Page fit: Fit page")
         }
+        let previousGlyph = currentFitGlyph
+        currentFitGlyph = iconName
+        if previousGlyph != iconName {
+            _ = fitGlyphAnimator.morph(from: previousGlyph, to: iconName, screen: window?.screen) { [weak fitBtn] in
+                fitBtn?.needsDisplay = true
+            }
+        }
         fitBtn.toolTip = label
         fitBtn.ink = canvas.zoomMode == .manual ? ShippedChrome.muted : ShippedChrome.ink
-        fitBtn.customGlyphDraw = { rect, col in
+        fitBtn.customGlyphDraw = { [weak self, weak fitBtn] rect, col in
             // Left chevron (12×12 at 1.25 stroke) + centered 16×16 fit icon
             let chev = NSBezierPath()
             chev.lineWidth = 1.25
@@ -731,8 +740,11 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             chev.line(to: CGPoint(x: cx + 2, y: cy - 3.5))
             col.setStroke()
             chev.stroke()
-            if let img = ShippedGlyph.image(iconName, size: 16, color: col) {
-                img.draw(in: CGRect(x: rect.midX - 5, y: rect.midY - 8, width: 16, height: 16))
+            let iconRect = CGRect(x: rect.midX - 5, y: rect.midY - 8, width: 16, height: 16)
+            if let self, self.fitGlyphAnimator.isAnimating, let cg = NSGraphicsContext.current?.cgContext {
+                self.fitGlyphAnimator.draw(in: iconRect, context: cg, color: col, isFlipped: fitBtn?.isFlipped ?? true)
+            } else if let img = ShippedGlyph.image(iconName, size: 16, color: col) {
+                img.draw(in: iconRect)
             }
         }
     }
@@ -2608,7 +2620,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         guard !copyInProgress, let flattened = copyFlattenedImage() else { return }
         copyInProgress = true
         cancelPendingCopyHandoff()
-        copyButton?.glyph = "Check"
+        copyButton?.setGlyph("Check", morph: true)
         copyButton?.setAccessibilityLabel("Copied")
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, window?.isVisible == true {
             let work = DispatchWorkItem { [weak self] in
