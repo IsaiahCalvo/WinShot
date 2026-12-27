@@ -5,6 +5,7 @@ pub mod color;
 pub mod command;
 pub mod document;
 pub mod geometry;
+pub mod morph_icon;
 pub mod naming;
 pub mod ocr;
 pub mod pixels;

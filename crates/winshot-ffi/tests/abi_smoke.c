@@ -1,6 +1,33 @@
 #include "winshot_core.h"
 #include <string.h>
 
+static int morph_smoke(void) {
+    const char *from = "M0 0H2";
+    const char *to = "M4 0H6";
+    WinshotMorphPlan *plan = winshot_morph_plan_create(from, to, 2);
+    if (!plan || winshot_morph_plan_stroke_count(plan) != 1) return 11;
+
+    float xy[4], alpha;
+    uint32_t count;
+    uint8_t closed;
+    int32_t result = winshot_morph_plan_eval(plan, 0.5f, xy, 4, &count, &closed, &alpha, 1);
+    winshot_morph_plan_destroy(plan);
+    if (result != WINSHOT_OK || xy[0] != 2.0f || xy[2] != 4.0f ||
+        count != 2 || closed != 0 || alpha != 1.0f) return 12;
+
+    float position = 0.0f, velocity = 0.0f;
+    if (winshot_morph_spring_step(&position, &velocity, 1.0f, 0.016f, 380.0f, 28.0f) != 0
+        || position <= 0.0f) return 13;
+
+    WinshotMorphAnimation *animation = winshot_morph_animation_create(from, to, 2, 1);
+    if (!animation || winshot_morph_animation_stroke_count(animation) != 1) return 14;
+    if (winshot_morph_animation_retarget(animation, from) != WINSHOT_OK
+        || winshot_morph_animation_step(animation, 0.0f) != 1) return 15;
+    result = winshot_morph_animation_eval(animation, xy, 4, &count, &closed, &alpha, 1);
+    winshot_morph_animation_destroy(animation);
+    return result == WINSHOT_OK && xy[0] == 0.0f && xy[2] == 2.0f ? 0 : 16;
+}
+
 int main(void) {
     if (winshot_core_abi_version() != 1) return 1;
 
@@ -39,5 +66,5 @@ int main(void) {
                                       &decoded) != WINSHOT_OK) return 9;
     const int portable = decoded.width == 4 && decoded.height == 1 && decoded.buffer.len == 16;
     winshot_buffer_free(decoded.buffer);
-    return portable ? 0 : 10;
+    return portable ? morph_smoke() : 10;
 }

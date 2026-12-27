@@ -36,6 +36,21 @@ internal static class AbiSmoke
     [DllImport("winshot_ffi", CallingConvention = CallingConvention.Cdecl)]
     private static extern void winshot_buffer_free(Buffer value);
 
+    [DllImport("winshot_ffi", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr winshot_morph_plan_create(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to, uint samples);
+
+    [DllImport("winshot_ffi", CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint winshot_morph_plan_stroke_count(IntPtr plan);
+
+    [DllImport("winshot_ffi", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int winshot_morph_plan_eval(IntPtr plan, float progress,
+        [Out] float[] xy, UIntPtr xyCapacity, [Out] uint[] counts, [Out] byte[] closed,
+        [Out] float[] alphas, UIntPtr strokeCapacity);
+
+    [DllImport("winshot_ffi", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void winshot_morph_plan_destroy(IntPtr plan);
+
     public static int Main()
     {
         if (winshot_core_abi_version() != 1) return 1;
@@ -52,11 +67,30 @@ internal static class AbiSmoke
             if (timeline.Length.ToUInt64() != 24) return 4;
             byte[] bytes = new byte[24];
             Marshal.Copy(timeline.Data, bytes, 0, bytes.Length);
-            return bytes[4] == 3 && bytes[10] == 4 && bytes[18] == 1 ? 0 : 5;
+            if (bytes[4] != 3 || bytes[10] != 4 || bytes[18] != 1) return 5;
         }
         finally
         {
             winshot_buffer_free(timeline);
+        }
+
+        var plan = winshot_morph_plan_create("M0 0H2", "M4 0H6", 2);
+        if (plan == IntPtr.Zero) return 6;
+        try
+        {
+            if (winshot_morph_plan_stroke_count(plan) != 1) return 7;
+            var xy = new float[4];
+            var counts = new uint[1];
+            var closed = new byte[1];
+            var alphas = new float[1];
+            var result = winshot_morph_plan_eval(plan, 0.5f, xy, (UIntPtr)xy.Length,
+                counts, closed, alphas, (UIntPtr)counts.Length);
+            return result == 0 && xy[0] == 2 && xy[2] == 4 && counts[0] == 2
+                && closed[0] == 0 && alphas[0] == 1 ? 0 : 8;
+        }
+        finally
+        {
+            winshot_morph_plan_destroy(plan);
         }
     }
 }

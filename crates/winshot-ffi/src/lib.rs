@@ -1,7 +1,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 //! The safety contracts for exported functions are in include/winshot_core.h.
 
+mod morph_icon;
 mod native;
+pub use morph_icon::*;
 pub use native::*;
 
 use std::{ffi::c_char, ptr, slice};

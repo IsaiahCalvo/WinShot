@@ -52,6 +52,8 @@ typedef struct winshot_raster {
 
 typedef struct winshot_project_handle winshot_project_handle;
 typedef struct winshot_scroll_handle winshot_scroll_handle;
+typedef struct winshot_morph_plan WinshotMorphPlan;
+typedef struct winshot_morph_animation WinshotMorphAnimation;
 typedef struct winshot_gif_config {
     uint32_t fps, speed_num, speed_den, ping_pong;
 } winshot_gif_config;
@@ -83,6 +85,41 @@ WINSHOT_API uint32_t winshot_core_abi_version(void);
 /* NUL-terminated static string. Do not free. */
 WINSHOT_API const char *winshot_core_abi_version_string(void);
 WINSHOT_API void winshot_buffer_free(winshot_buffer value);
+
+/* Morph input is NUL-terminated UTF-8 SVG path data in a shared coordinate space.
+   Empty paths are allowed. Use 0 for 24 samples, or 2..256. Each path has at most
+   64 strokes and 65536 bytes. Create returns NULL on invalid input or limit errors. */
+WINSHOT_API WinshotMorphPlan *winshot_morph_plan_create(const char *from_svg_utf8, const char *to_svg_utf8,
+                                                       uint32_t samples_per_stroke);
+WINSHOT_API void winshot_morph_plan_destroy(WinshotMorphPlan *plan);
+WINSHOT_API uint32_t winshot_morph_plan_stroke_count(const WinshotMorphPlan *plan);
+/* out_points_cap counts floats, 2 * samples * stroke count. out_stroke_cap is
+   the capacity of each metadata array. Output is sequential x,y per vertex, with
+   one count, closed flag (0/1), and alpha per stroke. Closed strokes repeat their
+   first point. NULL buffers are allowed for zero strokes. Progress accepts [-4, 5].
+   Eval returns WINSHOT_OK or WINSHOT_INVALID_INPUT and allocates no memory. */
+WINSHOT_API int32_t winshot_morph_plan_eval(const WinshotMorphPlan *plan, float progress,
+                                            float *out_points_xy_f32, size_t out_points_cap,
+                                            uint32_t *out_stroke_counts, uint8_t *out_stroke_closed,
+                                            float *out_stroke_alphas, size_t out_stroke_cap);
+/* Spring step returns 1 when settled, 0 while moving, or -1 on invalid input.
+   Use stiffness 380 and damping 28 for the animation defaults. */
+WINSHOT_API int32_t winshot_morph_spring_step(float *pos_ptr, float *vel_ptr, float target,
+                                               float dt_seconds, float stiffness, float damping);
+
+/* Stateful evaluation uses the same buffers and default spring.
+   Pass reduced_motion != 0 to start and retarget at the end state.
+   Query stroke count again after retarget. Step uses the spring return values. */
+WINSHOT_API WinshotMorphAnimation *winshot_morph_animation_create(const char *from_svg_utf8, const char *to_svg_utf8,
+                                                                 uint32_t samples_per_stroke, uint8_t reduced_motion);
+WINSHOT_API void winshot_morph_animation_destroy(WinshotMorphAnimation *animation);
+WINSHOT_API int32_t winshot_morph_animation_retarget(WinshotMorphAnimation *animation, const char *to_svg_utf8);
+WINSHOT_API int32_t winshot_morph_animation_step(WinshotMorphAnimation *animation, float dt_seconds);
+WINSHOT_API uint32_t winshot_morph_animation_stroke_count(const WinshotMorphAnimation *animation);
+WINSHOT_API int32_t winshot_morph_animation_eval(const WinshotMorphAnimation *animation,
+                                                 float *out_points_xy_f32, size_t out_points_cap,
+                                                 uint32_t *out_stroke_counts, uint8_t *out_stroke_closed,
+                                                 float *out_stroke_alphas, size_t out_stroke_cap);
 
 WINSHOT_API int32_t winshot_geometry_intersect(winshot_rect a, winshot_rect b, winshot_rect *out);
 WINSHOT_API int32_t winshot_geometry_recording_aspect(winshot_rect region, winshot_rect bounds,
