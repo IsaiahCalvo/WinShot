@@ -18,15 +18,32 @@ internal sealed class ScreenColorResultsWindow : WF.Form
     private readonly List<SwatchButton> _swatches = [];
     private readonly WF.TextBox[] _values;
     private readonly WF.Label _status;
+    private readonly WF.Label _contrastLabel;
     private readonly RoundedPanel _sample;
+    private readonly RoundedPanel _bgSwatch;
     private SD.Color _selected;
+    private SD.Color _background = SD.Color.White;
     private int _selectionGeneration;
     private bool _canCloak = true;
     private bool _parked;
+    private bool _hiding;
     private nint _previousForeground;
-    private const int ClientHeight = 259;
+    private const int ClientHeight = 304;
     private const int CmykIndex = 3;
     private static readonly string[] Formats = ["HEX", "RGB", "HSL", "CMYK"];
+
+    internal SD.Color ContrastBackground => _background;
+    internal string ContrastReadoutText => _contrastLabel.Text;
+
+    internal static string FormatContrastReadout(SD.Color foreground, SD.Color background)
+    {
+        double wcag = ColorMath.ContrastRatio(foreground, background);
+        double apca = ColorMath.ApcaLc(foreground, background);
+        string sign = apca >= 0 ? "+" : "";
+        return string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"WCAG {wcag:0.00}:1   APCA {sign}{apca:0.00} Lc");
+    }
 
     internal static ScreenColorResultsWindow Acquire(ScreenColorResultsWindow? cached,
         MonitorPlacement target, Action pickAnother, Action openSettings)
@@ -66,8 +83,6 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         {
             DarkTitleBar.ApplyToHandle(Handle);
             PopupChrome.TryApplyNativeCorners(Handle);
-            int disabled = 1;
-            DwmSetWindowAttribute(Handle, DwmwaTransitionsForcedDisabled, ref disabled, sizeof(int));
         };
 
         var pick = Button("New", "New color", 14, 10, 63, 24, ThemePalette.AccentDeep, pickAnother);
@@ -84,7 +99,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
         _history = new WF.Panel { Bounds = Box(83, 8, 304, 28), AccessibleName = "Recent colors" };
         Controls.Add(_history);
-        _sample = new RoundedPanel(S(7)) { Bounds = Box(14, 54, 26, 160) };
+        _sample = new RoundedPanel(S(7), drawHairline: true) { Bounds = Box(14, 54, 26, 160) };
         Controls.Add(_sample);
 
         _values = new WF.TextBox[Formats.Length];
@@ -110,17 +125,64 @@ internal sealed class ScreenColorResultsWindow : WF.Form
             Controls.Add(row);
         }
 
-        _status = new WF.Label { Bounds = Box(50, 217, 376, 26), ForeColor = ThemePalette.TextSecondary };
+        // Built-in WCAG + APCA contrast checker bar matching macOS Color Picker results.
+        var contrastRow = new RoundedPanel(S(7)) { Bounds = Box(14, 222, 412, 42), BackColor = ThemePalette.SurfaceAlt };
+        _bgSwatch = new RoundedPanel(S(4), drawHairline: true)
+        {
+            Bounds = Box(10, 10, 22, 22), BackColor = _background, AccessibleName = "Contrast background color",
+        };
+        contrastRow.Controls.Add(_bgSwatch);
+        _contrastLabel = new WF.Label
+        {
+            Bounds = Box(38, 0, 214, 42), Font = _codeFont, ForeColor = ThemePalette.TextPrimary,
+            BackColor = ThemePalette.SurfaceAlt, TextAlign = SD.ContentAlignment.MiddleLeft,
+            AccessibleName = "Contrast readout",
+        };
+        contrastRow.Controls.Add(_contrastLabel);
+        Button("Set Background", "Set Background", 254, 7, 100, 28, ThemePalette.WindowBg, SetContrastBackground, parent: contrastRow);
+        Button("Swap", "Swap", 358, 7, 46, 28, ThemePalette.WindowBg, SwapContrastColors, parent: contrastRow);
+        Controls.Add(contrastRow);
+
+        _status = new WF.Label { Bounds = Box(14, 272, 412, 24), ForeColor = ThemePalette.TextSecondary };
         Controls.Add(_status);
         Controls.Add(new WF.Panel { Bounds = Box(0, 44, 440, 1), BackColor = ThemePalette.SurfaceAlt });
     }
 
-    private sealed class RoundedPanel(int radius) : WF.Panel
+    private void SetContrastBackground()
+    {
+        _background = _selected;
+        UpdateContrastReadout();
+    }
+
+    private void SwapContrastColors()
+    {
+        SD.Color previousSelected = _selected;
+        _background = previousSelected;
+        SelectColor(_bgSwatch.BackColor);
+    }
+
+    private void UpdateContrastReadout()
+    {
+        _bgSwatch.BackColor = _background;
+        _bgSwatch.Invalidate();
+        _contrastLabel.Text = FormatContrastReadout(_selected, _background);
+    }
+
+    private sealed class RoundedPanel(int radius, bool drawHairline = false) : WF.Panel
     {
         protected override void OnPaintBackground(WF.PaintEventArgs e)
         {
             e.Graphics.Clear(Parent?.BackColor ?? ThemePalette.WindowBg);
             PopupChrome.DrawFace(e.Graphics, ClientRectangle, radius, BackColor);
+            if (!drawHairline || ClientRectangle.Width <= 1 || ClientRectangle.Height <= 1)
+                return;
+            var prev = e.Graphics.SmoothingMode;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var rect = new SD.Rectangle(0, 0, ClientRectangle.Width - 1, ClientRectangle.Height - 1);
+            using var path = GdiPaths.RoundedRect(rect, Math.Max(1, radius));
+            using var hairline = new SD.Pen(SD.Color.FromArgb(64, 255, 255, 255), 1f);
+            e.Graphics.DrawPath(hairline, path);
+            e.Graphics.SmoothingMode = prev;
         }
     }
 
@@ -129,7 +191,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
     protected override bool ShowWithoutActivation => true;
 
-    internal bool IsPresented => !_parked && IsHandleCreated && IsWindowVisible(Handle);
+    internal bool IsPresented => !_parked && !_hiding && IsHandleCreated && IsWindowVisible(Handle);
 
     internal static SD.Rectangle Place(SD.Rectangle area, SD.Size size)
     {
@@ -150,7 +212,16 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
     internal void ShowResults()
     {
+        bool wasHidden = _parked || !Visible;
+        bool resumeFade = wasHidden || _hiding;
+        _hiding = false;
+        WindowMotion.CancelFormMotion(this);
         nint foreground = GetForegroundWindow();
+        if (wasHidden && Motion.AnimationsEnabled())
+            Opacity = 0d;
+        else if (!Motion.AnimationsEnabled())
+            Opacity = 1d;
+
         if (!_parked)
         {
             if (Visible)
@@ -172,6 +243,8 @@ internal sealed class ScreenColorResultsWindow : WF.Form
             if (!IsWindowVisible(Handle))
                 ShowWindow(Handle, SwShowNoActivate);
         }
+        if (resumeFade)
+            WindowMotion.PlayFormEntrance(this);
         if (foreground != Handle)
             _previousForeground = foreground;
         BeginInvoke(() =>
@@ -183,12 +256,25 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
     internal void HideResults()
     {
+        if (_hiding)
+            return;
+        _hiding = true;
+        WindowMotion.PlayFormExit(this, CompleteHideResults);
+    }
+
+    private void CompleteHideResults()
+    {
+        if (IsDisposed || !_hiding)
+            return;
+        _hiding = false;
         bool hadFocus = GetForegroundWindow() == Handle;
         if (!SetCloaked(true))
             ShowWindow(Handle, SwHide);
         if (hadFocus && GetForegroundWindow() == Handle
             && (!IsWindow(_previousForeground) || !SetForegroundWindow(_previousForeground)))
             ShowWindow(Handle, SwHide);
+        if (!IsDisposed)
+            Opacity = 1d;
     }
 
     private bool SetCloaked(bool cloak)
@@ -204,7 +290,6 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
     private const int SwHide = 0;
     private const int SwShowNoActivate = 4;
-    private const int DwmwaTransitionsForcedDisabled = 3;
     private const int DwmwaCloak = 13;
     private const uint UpdateChildrenNow = 0x0100 | 0x0080; // UPDATENOW | ALLCHILDREN
     // Keep the current bounds and owner order. Raise only this window.
@@ -301,6 +386,7 @@ internal sealed class ScreenColorResultsWindow : WF.Form
         _values[CmykIndex].Text = ScreenColorFormats.Cmyk(color);
         foreach (SwatchButton chip in _history.Controls)
             chip.Checked = chip.SwatchColor.ToArgb() == color.ToArgb();
+        UpdateContrastReadout();
         _status.Text = "";
     }
 
@@ -352,6 +438,8 @@ internal sealed class ScreenColorResultsWindow : WF.Form
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing)
+            WindowMotion.CancelFormMotion(this);
         base.Dispose(disposing);
         if (!disposing)
             return;
@@ -398,6 +486,9 @@ internal sealed class ScreenColorResultsWindow : WF.Form
             float radius = 8 * (float)_scale;
             using var fill = new SD.SolidBrush(SwatchColor);
             g.FillEllipse(fill, cx - radius, cy - radius, 2 * radius, 2 * radius);
+            // Crisp 1 px hairline around every swatch circle so dark colors stand out on #1C1C1E.
+            using var hairline = new SD.Pen(SD.Color.FromArgb(72, 255, 255, 255), 1f);
+            g.DrawEllipse(hairline, cx - radius, cy - radius, 2 * radius, 2 * radius);
             using var ring = new SD.Pen(Checked ? SwatchColor : ThemePalette.BorderStrong, 1.5f * (float)_scale);
             if (Checked || Focused && ShowFocusCues)
             {

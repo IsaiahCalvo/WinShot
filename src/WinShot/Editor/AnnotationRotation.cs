@@ -20,6 +20,28 @@ internal static class AnnotationRotation
     /// </summary>
     public const double SnapIncrementDegrees = 15;
 
+    /// <summary>Survey's single-mark Shift snap increment (useSVGInteraction.js: 45°).</summary>
+    public const double SingleMarkSnapIncrementDegrees = 45;
+
+    /// <summary>Survey's multi-selection group Shift snap increment (useSVGInteraction.js: 15°).</summary>
+    public const double GroupSnapIncrementDegrees = 15;
+
+    /// <summary>
+    /// Soft-snaps <paramref name="degrees"/> within <paramref name="threshold"/> (default 3°)
+    /// of 45° for single marks or 15° for multi-selection groups (Survey useSVGInteraction.js).
+    /// </summary>
+    public static double SoftSnapShift(double degrees, bool isGroup, double threshold = SnapThresholdDegrees)
+    {
+        double a = Normalize(degrees);
+        double increment = isGroup ? GroupSnapIncrementDegrees : SingleMarkSnapIncrementDegrees;
+        double nearest = Math.Round(a / increment) * increment;
+        return Math.Abs(a - nearest) <= threshold ? Normalize(nearest) : a;
+    }
+
+    /// <summary>Keyboard Shift+Up/Down step size: 45° for single marks, 15° for groups.</summary>
+    public static double ShiftStepDegrees(bool isGroup) =>
+        isGroup ? GroupSnapIncrementDegrees : SingleMarkSnapIncrementDegrees;
+
     /// <summary>
     /// Floor on the distance from the top edge to the rotation handle's centre. Survey:
     /// <c>Math.max(36, rotationR + topHandleHalfHeight + minGap)</c>

@@ -126,33 +126,82 @@ public static partial class OcrService
             long snapshotMs = total.ElapsedMilliseconds;
 
             var step = Stopwatch.StartNew();
-            bool scannedAllRows = false;
-            QrDetection? code = null;
-            try { code = NativeQrDecoder.DecodeFast(snapshot, out scannedAllRows); }
-            catch (Exception ex) { Log.Error("QR decode failed", ex); }
+            QrDetection? code = DetectQr(snapshot, out long deepBarcodeMs);
             long barcodeMs = step.ElapsedMilliseconds;
             step.Restart();
             List<Reading> detected = engine is null ? [] :
                 await ReadDirectionsAsync(engine, snapshot, layout: false, code);
             long recognizeMs = step.ElapsedMilliseconds;
+            if (code is { } detectedQr)
+                detected = FilterLinesInsideQr(detected, [detectedQr.Bounds]);
             var lines = detected.Select(line => line.Text).ToList();
             string text = OcrTextFormatter.Format(lines, joinLines);
 
-            long deepBarcodeMs = 0;
-            if (code is null && string.IsNullOrWhiteSpace(text))
-            {
-                step.Restart();
-                try { code = NativeQrDecoder.DecodeDeep(snapshot, skipGlobalScan: scannedAllRows); }
-                catch (Exception ex) { Log.Error("QR decode failed", ex); }
-                deepBarcodeMs = step.ElapsedMilliseconds;
-                barcodeMs += deepBarcodeMs;
-            }
             LogOcrBreakdown(snapshot, snapshotMs, recognizeMs, barcodeMs, deepBarcodeMs, total.ElapsedMilliseconds);
             if (engine is null && code is null)
                 throw new OcrUnavailableException(
                     "No OCR language pack is installed. Add one in Settings > Time & language.");
             return new OcrCaptureResult(text, code is { } hit ? [hit.Text] : [], lines);
         });
+
+    internal static QrDetection? DetectQr(BgraSnapshot snapshot, out long deepMs)
+    {
+        deepMs = 0;
+        try
+        {
+            var code = NativeQrDecoder.DecodeFast(snapshot, out bool scannedAllRows);
+            if (code is not null) return code;
+
+            var deepScan = Stopwatch.StartNew();
+            try { return NativeQrDecoder.DecodeDeep(snapshot, skipGlobalScan: scannedAllRows); }
+            finally { deepMs = deepScan.ElapsedMilliseconds; }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("QR decode failed", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns true when the center point of <paramref name="lineBounds"/> falls inside
+    /// <paramref name="qrBounds"/> — used to strip garbled OCR lines read off a QR barcode.
+    /// </summary>
+    internal static bool IsLineCenterInsideQr(SD.Rectangle lineBounds, SD.Rectangle qrBounds)
+    {
+        if (lineBounds.Width <= 0 || lineBounds.Height <= 0 || qrBounds.Width <= 0 || qrBounds.Height <= 0)
+            return false;
+        int cx = lineBounds.X + (lineBounds.Width / 2);
+        int cy = lineBounds.Y + (lineBounds.Height / 2);
+        return qrBounds.Contains(cx, cy);
+    }
+
+    internal static List<T> FilterLinesInsideQrBoxes<T>(
+        IEnumerable<T> lines,
+        Func<T, SD.Rectangle> boundsSelector,
+        IReadOnlyList<SD.Rectangle> qrBoxes)
+    {
+        if (qrBoxes.Count == 0)
+            return lines as List<T> ?? lines.ToList();
+
+        var kept = new List<T>();
+        foreach (T item in lines)
+        {
+            SD.Rectangle bounds = boundsSelector(item);
+            bool insideAny = false;
+            for (int i = 0; i < qrBoxes.Count; i++)
+            {
+                if (IsLineCenterInsideQr(bounds, qrBoxes[i]))
+                {
+                    insideAny = true;
+                    break;
+                }
+            }
+            if (!insideAny)
+                kept.Add(item);
+        }
+        return kept;
+    }
 
     /// <summary>
     /// Whether an empty read is worth one more pass at a bigger scale, and at what scale.
@@ -250,7 +299,10 @@ public static partial class OcrService
             var image = new SD.Rectangle(0, 0, bmp.Width, bmp.Height);
             double fit = Math.Min(1, OcrEngine.MaxImageDimension / (double)Math.Max(image.Width, image.Height));
             using var snapshot = SnapshotAtScale(bmp, fit);
-            var lines = await ReadDirectionsAsync(engine, snapshot, layout);
+            var code = layout ? DetectQr(snapshot, out _) : null;
+            var lines = await ReadDirectionsAsync(engine, snapshot, layout, code);
+            if (code is { } qr)
+                lines = FilterLinesInsideQr(lines, [qr.Bounds]);
             double sx = image.Width / (double)snapshot.Width, sy = image.Height / (double)snapshot.Height;
             return lines.SelectMany((line, i) => line.Words.Select(w => new OcrTextWord(w.Text,
                 ScaleWordBox(w.Box.X * sx, w.Box.Y * sy, w.Box.Width * sx, w.Box.Height * sy, 1, image), i))).ToArray();

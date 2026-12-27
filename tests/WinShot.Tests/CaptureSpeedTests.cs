@@ -42,7 +42,14 @@ public class CaptureSpeedTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void FourKDimMedianBeatsBrushUnderLoad()
+    public Task FourKDimMedianBeatsBrushUnderLoad() =>
+        IsolatedWpfTest.RunAsync<CaptureSpeedTests>(() =>
+        {
+            CheckFourKDimMedian();
+            return Task.CompletedTask;
+        });
+
+    private void CheckFourKDimMedian()
     {
         var bounds = new Rectangle(0, 0, 3840, 2160);
         using var frame = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppRgb);

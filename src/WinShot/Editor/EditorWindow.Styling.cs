@@ -1159,22 +1159,34 @@ public partial class EditorWindow : Window
     private void OnCustomSwatchClick(object sender, RoutedEventArgs e)
     {
         BuildColorPickerPalette();
-        bool fill = _colorWell == ColorWell.Fill && EditorShellContract.ContextFor(ChromeTool(),
+        bool hasFillStrokeTabs = EditorShellContract.ContextFor(ChromeTool(),
             ChromeFilledRectangle()).HasFlag(EditorContextControls.FillStrokeTabs);
+        SyncColorPickerCardHeight(hasFillStrokeTabs);
+        bool fill = _colorWell == ColorWell.Fill && hasFillStrokeTabs;
         SyncColorPickerInputs(fill ? CurrentFillBrush() : CurrentStrokeBrush());
         // Survey's useState('grid') resets on every mount (CompactColorPicker.jsx:86).
         PickerGridModeBtn.IsChecked = true;
         ColorPickerPopup.IsOpen = true;
     }
 
+    private void SyncColorPickerCardHeight(bool hasFillStrokeTabs)
+    {
+        if (ColorPickerCard is null) return;
+        ColorPickerCard.Width = 284;
+        ColorPickerCard.Height = hasFillStrokeTabs ? 391 : 355;
+    }
+
     /// <summary>
     /// Survey's picker is MODAL between the preset grid and the spectrum — `mode === 'grid' ?
-    /// ... : ...` (CompactColorPicker.jsx:367, :430). Only one is ever on screen.
+    /// ... : ...` (CompactColorPicker.jsx:367, :430). Both live inside the fixed 260x172
+    /// ColorPickerModeHost so switching modes never changes popover width or height.
     /// </summary>
     private void OnPickerModeChecked(object sender, RoutedEventArgs e)
     {
         if (ColorPickerGrid is null || ColorPickerSpectrum is null) return;
         bool grid = PickerGridModeBtn.IsChecked == true;
+        if (ColorPickerPresetsPane is not null)
+            ColorPickerPresetsPane.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
         ColorPickerGrid.Visibility = grid ? Visibility.Visible : Visibility.Collapsed;
         ColorPickerSpectrum.Visibility = grid ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -1278,8 +1290,8 @@ public partial class EditorWindow : Window
         if (_suppressHexEvents || ColorPickerPreview is null) return;
         if (ColorPickerHex.Text is string s && TryParseHexLoose(s, out var c))
         {
-            ColorPickerPreview.Fill = new SolidColorBrush(c);
-            ApplyCustomColor(c);
+            SyncColorPickerInputsCore(c, keepHsv: false, updateHexText: false);
+            ApplyCustomColor(c, applyOpaqueAlpha: true);
         }
     }
 
@@ -1301,7 +1313,8 @@ public partial class EditorWindow : Window
     {
         if (ColorPickerHex.Text is string s && TryParseHexLoose(s, out var c))
         {
-            ApplyCustomColor(c);
+            SyncColorPickerInputsCore(c, keepHsv: false, updateHexText: true);
+            ApplyCustomColor(c, applyOpaqueAlpha: true);
             ColorPickerPopup.IsOpen = false;
         }
     }
@@ -1309,15 +1322,23 @@ public partial class EditorWindow : Window
     /// <summary>Refreshes the popup's preview + hex box to a color without re-triggering the live preview handler.</summary>
     private bool _syncingPickerOpacity;
 
-    private void SyncColorPickerInputs(Color c, bool keepHsv = false)
+    private void SyncColorPickerInputs(Color c, bool keepHsv = false) =>
+        SyncColorPickerInputsCore(c, keepHsv, updateHexText: true);
+
+    private void SyncColorPickerInputsCore(Color c, bool keepHsv, bool updateHexText)
     {
         // Every path that moves the picker's colour (grid, hex, spectrum, hue, opacity) lands
         // here, so this is the one place the selected-swatch ring has to be re-derived.
         SyncPickerSelection(ColorPickerGrid, c);
-        _suppressHexEvents = true;
         ColorPickerPreview.Fill = c.A == 0 ? Brushes.Transparent : new SolidColorBrush(c);
-        ColorPickerHex.Text = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-        _suppressHexEvents = false;
+        if (updateHexText)
+        {
+            _suppressHexEvents = true;
+            ColorPickerHex.Text = c.A == 0
+                ? "#00000000"
+                : $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            _suppressHexEvents = false;
+        }
         // RGB loses hue at zero saturation and loses both hue and saturation at black.
         var (h, s, v) = keepHsv ? (_pickerHue, _pickerSat, _pickerVal) : AnnotationStyle.ToHsv(c);
         _pickerHue = h;
@@ -1327,8 +1348,9 @@ public partial class EditorWindow : Window
             SvHueRect.Fill = new SolidColorBrush(AnnotationStyle.FromHsv(h, 1, 1));
         if (SvCursor is not null && ColorPickerSv is not null)
         {
-            Canvas.SetLeft(SvCursor, Math.Clamp(s * ColorPickerSv.Width - 5, 0, ColorPickerSv.Width - 10));
-            Canvas.SetTop(SvCursor, Math.Clamp((1 - v) * ColorPickerSv.Height - 5, 0, ColorPickerSv.Height - 10));
+            double cw = SvCursor.Width, ch = SvCursor.Height;
+            Canvas.SetLeft(SvCursor, Math.Clamp(s * ColorPickerSv.Width - cw / 2, 0, ColorPickerSv.Width - cw));
+            Canvas.SetTop(SvCursor, Math.Clamp((1 - v) * ColorPickerSv.Height - ch / 2, 0, ColorPickerSv.Height - ch));
         }
         if (HueCursor is not null && ColorPickerHue is not null)
         {
@@ -1342,7 +1364,13 @@ public partial class EditorWindow : Window
         if (PickerOpacitySlider is not null)
         {
             _syncingPickerOpacity = true;
-            try { PickerOpacitySlider.Value = AnnotationStyle.OpacityOf(c) * 100; }
+            try
+            {
+                double pct = AnnotationStyle.OpacityOf(c) * 100;
+                PickerOpacitySlider.Value = pct;
+                if (PickerOpacityValue is not null)
+                    PickerOpacityValue.Text = $"{Math.Round(pct)}%";
+            }
             finally { _syncingPickerOpacity = false; }
         }
     }
@@ -1352,7 +1380,7 @@ public partial class EditorWindow : Window
     /// active stroke color, and (when an annotation is selected) restyles it via the normal path.
     /// Also used by the eyedropper so a sampled color lands in the same persistent swatch.
     /// </summary>
-    private void ApplyCustomColor(Color c)
+    private void ApplyCustomColor(Color c, bool applyOpaqueAlpha = false)
     {
         _customColor = c.A == 0 ? _customColor : c;
         CustomSwatch.Background = c.A == 0
@@ -1365,7 +1393,7 @@ public partial class EditorWindow : Window
             return;
         }
         SetCurrentColor(AnnotationStyle.Opaque(c));
-        if (c.A < 255)
+        if (c.A < 255 || applyOpaqueAlpha)
             SetOpacityPercent(c.A / 2.55, restyle: true);
     }
 
@@ -1373,7 +1401,22 @@ public partial class EditorWindow : Window
     {
         if (!IsLoaded || PickerOpacityValue is null) return;
         PickerOpacityValue.Text = $"{Math.Round(e.NewValue)}%";
-        if (!_syncingPickerOpacity) SetOpacityPercent(e.NewValue, restyle: true);
+        if (!_syncingPickerOpacity)
+        {
+            SetOpacityPercent(e.NewValue, restyle: true);
+            var preview = PickerColor();
+            SyncPickerSelection(ColorPickerGrid, preview);
+            if (ColorPickerPreview is not null)
+                ColorPickerPreview.Fill = preview.A == 0 ? Brushes.Transparent : new SolidColorBrush(preview);
+            if (ColorPickerHex is not null && !ColorPickerHex.IsKeyboardFocused)
+            {
+                _suppressHexEvents = true;
+                ColorPickerHex.Text = preview.A == 0
+                    ? "#00000000"
+                    : $"#{preview.R:X2}{preview.G:X2}{preview.B:X2}";
+                _suppressHexEvents = false;
+            }
+        }
     }
 
     private void OnColorPickerSvDown(object sender, MouseButtonEventArgs e)

@@ -41,6 +41,35 @@ public sealed partial class FastRegionSelectorDialog
     private (SD.Color Background, SD.Color Foreground)? _contrast;
     private SD.Rectangle _contrastFor;
 
+    /// <summary>Arbitrary two-point pixel contrast sampler (Shift+Alt+Click): Point A -> Point B.</summary>
+    private (SD.Point Point, SD.Color Color)? _contrastPointA;
+    private (SD.Point Point, SD.Color Color)? _contrastPointB;
+
+    internal static string FormatTwoPointContrast(SD.Color a, SD.Color b) =>
+        string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"WCAG {ColorMath.ContrastRatio(a, b):0.0}:1 · {ScreenColorFormats.Hex(a)} → {ScreenColorFormats.Hex(b)}");
+
+    internal string? TwoPointContrastLabelForRender
+    {
+        get
+        {
+            if (_contrastPointA is not var (_, colorA))
+                return null;
+            if (_contrastPointB is var (_, colorB))
+                return FormatTwoPointContrast(colorA, colorB);
+            if (TrySampleFrozenPixel(_currentScreen, out SD.Color liveColor))
+                return FormatTwoPointContrast(colorA, liveColor);
+            return null;
+        }
+    }
+
+    internal string? SampleTwoPointContrastForTest(SD.Point screen)
+    {
+        SampleTwoPointContrast(screen);
+        return TwoPointContrastLabelForRender;
+    }
+
     /// <summary>The guide being dragged: which axis, and where it currently sits.</summary>
     private (bool Vertical, int At)? _draggingGuide;
 
@@ -243,6 +272,8 @@ public sealed partial class FastRegionSelectorDialog
         _measurePillHover = 0;
         _contrast = null;
         _contrastFor = SD.Rectangle.Empty;
+        _contrastPointA = null;
+        _contrastPointB = null;
         _draggingGuide = null;
         _measureKeysDown.Clear();
         _freezeFailed = false;
@@ -618,9 +649,8 @@ public sealed partial class FastRegionSelectorDialog
                 return true;
 
             case WF.Keys.Escape:
-                // First press clears the canvas, second one leaves. Anything else would make
-                // an hour of measuring one slip away from gone.
-                if (_measure.HasAnything)
+                // First press clears the canvas (including any two-point contrast sample), second one leaves.
+                if (_measure.HasAnything || _contrastPointA is not null)
                 {
                     ClearMeasurements();
                     Handled(e);
@@ -714,8 +744,13 @@ public sealed partial class FastRegionSelectorDialog
     /// back". Both paths say it now.</summary>
     private void ClearMeasurements()
     {
+        bool hadTwoPoint = _contrastPointA is not null || _contrastPointB is not null;
+        _contrastPointA = null;
+        _contrastPointB = null;
         if (_measure.ClearOnEscape())
             MeasureToast("Measurements cleared. Backspace restores them.");
+        else if (hadTwoPoint)
+            MeasureToast("Contrast points cleared.");
     }
 
     /// <summary>Every message this mode raises, on the monitor being measured. Measure is a
@@ -769,7 +804,14 @@ public sealed partial class FastRegionSelectorDialog
         if (e.Button != WF.MouseButtons.Left)
             return;
 
-        if ((WF.Control.ModifierKeys & WF.Keys.Alt) == WF.Keys.Alt)
+        bool altHeld = (WF.Control.ModifierKeys & WF.Keys.Alt) == WF.Keys.Alt;
+        bool shiftHeld = (WF.Control.ModifierKeys & WF.Keys.Shift) == WF.Keys.Shift;
+        if (altHeld && shiftHeld)
+        {
+            SampleTwoPointContrast(screen);
+            return;
+        }
+        if (altHeld)
         {
             ToggleContrastScale();
             return;
@@ -901,6 +943,51 @@ public sealed partial class FastRegionSelectorDialog
             return;
         }
         CopyToClipboard(text, _measure.Holds.Count > 1 ? "Measurements copied." : "Dimensions copied.");
+    }
+
+    private bool TrySampleFrozenPixel(SD.Point at, out SD.Color color)
+    {
+        color = default;
+        if (_frozen is null)
+            return false;
+        try
+        {
+            using var snap = EdgeSnap.Lock(_frozen);
+            int x = at.X - _vs.X;
+            int y = at.Y - _vs.Y;
+            if (x < 0 || y < 0 || x >= snap.Width || y >= snap.Height)
+                return false;
+            color = snap.ColorAt(x, y);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Reading the pixel colour under the cursor failed", ex);
+            return false;
+        }
+    }
+
+    private void SampleTwoPointContrast(SD.Point screen)
+    {
+        if (!TrySampleFrozenPixel(screen, out SD.Color picked))
+        {
+            NothingToMeasureYet();
+            return;
+        }
+
+        if (_contrastPointA is null || _contrastPointB is not null)
+        {
+            _contrastPointA = (screen, picked);
+            _contrastPointB = null;
+            MeasureToast($"Point A {ScreenColorFormats.Hex(picked)} — Shift+Alt+Click second point");
+        }
+        else
+        {
+            _contrastPointB = (screen, picked);
+            string summary = FormatTwoPointContrast(_contrastPointA.Value.Color, picked);
+            MeasureToast(summary, ToastSeverity.Success);
+        }
+        InvalidateAllSurfaces();
     }
 
     private void CopyPixelColor(SD.Point at)
@@ -1290,6 +1377,7 @@ public sealed partial class FastRegionSelectorDialog
 
         PaintGuidePairs(g, monitorBounds, guideBlue);
         PaintHolds(g, monitorBounds, crimson);
+        PaintTwoPointContrast(g, monitorBounds, scale);
 
         if (cursorOnThisSurface)
         {
@@ -1307,6 +1395,60 @@ public sealed partial class FastRegionSelectorDialog
 
             PaintHintStrip(g, monitorBounds);
         }
+    }
+
+    private void PaintTwoPointContrast(SD.Graphics g, SD.Rectangle monitorBounds, double scale)
+    {
+        if (_contrastPointA is not var (ptA, colorA))
+            return;
+
+        SD.Point ptB;
+        SD.Color colorB;
+        if (_contrastPointB is var (lockedPt, lockedColor))
+        {
+            ptB = lockedPt;
+            colorB = lockedColor;
+        }
+        else if (TrySampleFrozenPixel(_currentScreen, out SD.Color liveColor))
+        {
+            ptB = _currentScreen;
+            colorB = liveColor;
+        }
+        else
+        {
+            return;
+        }
+
+        SD.Point localA = ToLocal(ptA, monitorBounds);
+        SD.Point localB = ToLocal(ptB, monitorBounds);
+        var prevSmooth = g.SmoothingMode;
+        g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+        try
+        {
+            using var linePen = new SD.Pen(SD.Color.FromArgb(220, ThemePalette.Accent), Math.Max(1.5f, (float)(1.5 * scale)));
+            g.DrawLine(linePen, localA, localB);
+
+            void DrawSwatchDot(SD.Point pt, SD.Color fill)
+            {
+                float r = Math.Max(4f, (float)(5.0 * scale));
+                using var b = new SD.SolidBrush(fill);
+                using var outer = new SD.Pen(SD.Color.White, Math.Max(1.5f, (float)(1.5 * scale)));
+                g.FillEllipse(b, pt.X - r, pt.Y - r, r * 2, r * 2);
+                g.DrawEllipse(outer, pt.X - r, pt.Y - r, r * 2, r * 2);
+            }
+
+            DrawSwatchDot(localA, colorA);
+            DrawSwatchDot(localB, colorB);
+        }
+        finally { g.SmoothingMode = prevSmooth; }
+
+        string label = FormatTwoPointContrast(colorA, colorB);
+        SD.Size pill = SelectorChrome.MeasureLabel(label, scale);
+        int midX = (localA.X + localB.X) / 2;
+        int midY = Math.Min(localA.Y, localB.Y) - pill.Height - (int)Math.Round(10 * scale);
+        int x = Math.Clamp(midX - (pill.Width / 2), 4, Math.Max(4, monitorBounds.Width - pill.Width - 4));
+        int y = Math.Clamp(midY, 4, Math.Max(4, monitorBounds.Height - pill.Height - 4));
+        SelectorChrome.DrawLabel(g, monitorBounds.Size, label, x, y, scale, 1d, fullyRounded: true);
     }
 
     private void PaintLiveMeasurement(

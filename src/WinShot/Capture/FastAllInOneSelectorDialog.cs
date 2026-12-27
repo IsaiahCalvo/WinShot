@@ -285,8 +285,18 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         {
             Task<SD.Bitmap> grab = Task.Run(SelectorFreeze.DeferredGrab);
             if (await Task.WhenAny(grab, Task.Delay(SelectorFreeze.HoldFocusMaxMs)) != grab &&
-                _completion == session && !IsDisposed)
-                ReleaseFocusHold();
+                !IsDisposed && IsHandleCreated)
+            {
+                try
+                {
+                    BeginInvoke(() =>
+                    {
+                        if (_completion == session && !_sessionEnded && !IsDisposed)
+                            ReleaseFocusHold();
+                    });
+                }
+                catch (InvalidOperationException) when (IsDisposed || !IsHandleCreated) { }
+            }
             snapshot = await grab;
         }
         catch (Exception ex)
@@ -294,9 +304,24 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             Log.Error("Screen-freeze capture failed; selecting over a plain dim instead", ex);
         }
 
+        // The selector can outlive the WinForms synchronization context that showed it.
+        if (!IsDisposed && IsHandleCreated && InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(() => FinishFreeze(session, snapshot));
+                return;
+            }
+            catch (InvalidOperationException) when (IsDisposed || !IsHandleCreated) { }
+        }
+        FinishFreeze(session, snapshot);
+    }
+
+    private void FinishFreeze(TaskCompletionSource<WF.DialogResult> session, SD.Bitmap? snapshot)
+    {
         // _sessionEnded too: Complete keeps the same _completion, so a frame that lands after
         // a cancel used to pass this check and fade the parked surfaces up to the freeze.
-        if (_completion != session || IsDisposed || _sessionEnded)
+        if (_completion != session || IsDisposed || !IsHandleCreated || _sessionEnded)
         {
             snapshot?.Dispose(); // stale: touch nothing shared
             return;

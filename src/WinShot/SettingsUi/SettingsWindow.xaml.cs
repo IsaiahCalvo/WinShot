@@ -93,6 +93,7 @@ public partial class SettingsWindow : Window
         }
         CrossFade(sections, index);
         UpdateTitleForSection(index);
+        AnimateNavTabPill(index, animate: IsLoaded && IsVisible);
         // About has nothing to restore, and a live button whose only outcome is a dead-end
         // "nothing to restore" prompt says that worse than a disabled one does.
         if (RestoreDefaultsButton is not null)
@@ -187,7 +188,94 @@ public partial class SettingsWindow : Window
 
     /// <summary>The window scales up from 92% and fades in — the entrance every other piece
     /// of arriving chrome in the app now uses. Runs on Show(), not on re-activation.</summary>
-    private void PlayEntrance() => WindowMotion.PlayEntrance(ShellRoot, ShellScale);
+    private void PlayEntrance()
+    {
+        WindowMotion.PlayEntrance(ShellRoot, ShellScale);
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() => AnimateNavTabPill(Math.Max(0, SectionList.SelectedIndex), animate: false)));
+    }
+
+    /// <summary>Slides the active nav tab pill cleanly to the selected tab over 140 ms (MotionQuick).</summary>
+    internal void AnimateNavTabPill(int index, bool animate)
+    {
+        if (NavTabPill is null || NavTabPillTransform is null || SectionList is null || NavTabBarHost is null)
+            return;
+        if (index < 0 || index >= SectionList.Items.Count)
+            return;
+        if (SectionList.Items[index] is not ListBoxItem tab || tab.ActualWidth <= 0)
+            return;
+
+        Point origin = tab.TransformToAncestor(NavTabBarHost).Transform(new Point(0, 0));
+        double targetX = origin.X;
+        double targetW = tab.ActualWidth;
+        double targetH = tab.ActualHeight;
+        NavTabPill.Height = targetH;
+        NavTabPill.Margin = new Thickness(0, origin.Y, 0, 0);
+        NavTabPill.Opacity = 1;
+
+        if (!animate || AnimationsOff)
+        {
+            NavTabPillTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            NavTabPill.BeginAnimation(WidthProperty, null);
+            NavTabPillTransform.X = targetX;
+            NavTabPill.Width = targetW;
+            return;
+        }
+
+        Duration quick = TryFindResource("MotionQuick") as Duration?
+            ?? new Duration(TimeSpan.FromMilliseconds(Motion.QuickMs));
+        IEasingFunction ease = TryFindResource("EaseOutCubic") as IEasingFunction
+            ?? new CubicEase { EasingMode = EasingMode.EaseOut };
+
+        NavTabPillTransform.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(targetX, quick) { EasingFunction = ease });
+        NavTabPill.BeginAnimation(WidthProperty,
+            new DoubleAnimation(targetW, quick) { EasingFunction = ease });
+    }
+
+    private void OnOverlayCornerClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            SelectByTag(OverlayPositionCombo, tag, fallbackIndex: 7);
+            SyncCornerWidget(tag, OverlayCornerTL, OverlayCornerTR, OverlayCornerBL, OverlayCornerBR);
+        }
+    }
+
+    private void OnOverlayPositionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (OverlayPositionCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            SyncCornerWidget(tag, OverlayCornerTL, OverlayCornerTR, OverlayCornerBL, OverlayCornerBR);
+    }
+
+    private void OnWebcamCornerClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            SelectByTag(WebcamCombo, tag, fallbackIndex: 4);
+            SyncCornerWidget(tag, WebcamCornerTL, WebcamCornerTR, WebcamCornerBL, WebcamCornerBR);
+        }
+    }
+
+    private void OnWebcamPositionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (WebcamCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            SyncCornerWidget(tag, WebcamCornerTL, WebcamCornerTR, WebcamCornerBL, WebcamCornerBR);
+    }
+
+    private void SyncCornerWidget(string? activeTag, params Button?[] buttons)
+    {
+        if (TryFindResource("PillButtonPrimary") is not Style primary ||
+            TryFindResource("PillButtonSecondary") is not Style secondary)
+            return;
+        foreach (Button? btn in buttons)
+        {
+            if (btn is null) continue;
+            bool active = string.Equals(btn.Tag as string, activeTag, StringComparison.OrdinalIgnoreCase);
+            btn.Style = active ? primary : secondary;
+        }
+    }
 
     /// <summary>The title names the pane you are on, the way the tab bar already does, so
     /// Alt-Tab and the taskbar preview carry the same answer the window does.</summary>
@@ -459,7 +547,8 @@ public partial class SettingsWindow : Window
 
     private void LoadQuickAccess(Settings s)
     {
-        SelectByTag(OverlayPositionCombo, s.OverlayPosition, fallbackIndex: 5);
+        SelectByTag(OverlayPositionCombo, s.OverlayPosition, fallbackIndex: 7);
+        SyncCornerWidget(s.OverlayPosition, OverlayCornerTL, OverlayCornerTR, OverlayCornerBL, OverlayCornerBR);
         OverlayMoveToActiveScreenCheck.IsChecked = s.OverlayMoveToActiveScreen;
         OverlaySizeSlider.Value = Math.Clamp(s.OverlaySizePercent, 0, 100);
         OverlayAutoCloseCheck.IsChecked = s.OverlayAutoClose;
@@ -494,6 +583,7 @@ public partial class SettingsWindow : Window
         DimScreenCheck.IsChecked = s.DimScreenWhileRecording;
         CountdownBox.Text = s.RecordingCountdownSeconds.ToString();
         SelectByTag(WebcamCombo, s.WebcamOverlayPosition, fallbackIndex: 0);
+        SyncCornerWidget(s.WebcamOverlayPosition, WebcamCornerTL, WebcamCornerTR, WebcamCornerBL, WebcamCornerBR);
         WebcamSizeBox.Text = RecordingOptions.ClampWebcamSizePercent(s.WebcamOverlaySizePercent).ToString();
         if (_devicesLoaded || SectionList.SelectedIndex == 3)
             PopulateDevices(s);

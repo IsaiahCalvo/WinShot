@@ -52,6 +52,7 @@ public partial class VideoEditorWindow : Window
     private bool _scrubbing;       // dragging the filmstrip to move the playhead
     private bool _exporting;
     private bool _closed;
+    private bool _dismissing;
     private bool _exportCancellationRequested;
     private bool _exportCompleted;
     private string? _pendingOutputPath;
@@ -80,7 +81,14 @@ public partial class VideoEditorWindow : Window
     private long _sourceBytes;
     private long _mediaBytes;
     private string? _chosenFolder;      // remembered for the session when "Choose folder…" is used
+    private string? _chosenSaveAsPath;  // remembered when "Save as…" is selected
     private int _lastDestinationIndex;  // to restore the picker when a folder choice is cancelled
+
+    /// <summary>
+    /// Optional callback invoked with the final exported MP4 path so an originating Quick
+    /// Access card updates its thumbnail and file path in place.
+    /// </summary>
+    internal Action<string>? ExportCompleted { get; set; }
 
     // Drag handles are 16px wide; the accent bar sits on their inner edge so the
     // selection spans from the start-thumb's right edge to the end-thumb's left.
@@ -100,9 +108,23 @@ public partial class VideoEditorWindow : Window
 
         _seekTimer.Tick += (_, _) => FlushSeek();
         _positionTimer.Tick += OnPositionTimer;
+        SourceInitialized += (_, _) =>
+        {
+            WindowMotion.PrepareWholeWindowEntrance(this, ShellRoot, ShellScale);
+            WindowMotion.AttachSystemCloseExit(this, () => !_dismissing && !_closed, () =>
+            {
+                if (_exporting) Close();
+                else Dismiss();
+            });
+        };
+        ContentRendered += (_, _) =>
+        {
+            if (!_dismissing) WindowMotion.PlayWholeWindowEntrance(this, ShellRoot, ShellScale);
+        };
         Closed += (_, _) =>
         {
             _closed = true;
+            WindowMotion.CancelWindowMotion(this);
             _zoomTween?.Dispose();
             _zoomTween = null;
             _positionTimer.Stop();
@@ -267,9 +289,12 @@ public partial class VideoEditorWindow : Window
     private void OnWindowKeyDown(object sender, KeyEventArgs e)
     {
         if (_closed) return;
-        if (e.Key == Key.Escape && _exporting)
+        if (e.Key == Key.Escape)
         {
-            CancelExport();
+            if (_exporting)
+                CancelExport();
+            else
+                Dismiss();
             e.Handled = true;
             return;
         }
@@ -835,6 +860,32 @@ public partial class VideoEditorWindow : Window
         if (DestinationCombo is null)
             return;
 
+        if (DestinationCombo.SelectedIndex == VideoExportDestination.SaveAs)
+        {
+            var saveDialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Save exported video as",
+                Filter = "MP4 video|*.mp4",
+                DefaultExt = ".mp4",
+                FileName = VideoExportDestination.EditedFileName(_mp4Path),
+                InitialDirectory = Directory.Exists(_chosenFolder)
+                    ? _chosenFolder!
+                    : Path.GetDirectoryName(_mp4Path) ?? _settings.Current.SaveFolder,
+            };
+            if (saveDialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(saveDialog.FileName))
+            {
+                _chosenSaveAsPath = saveDialog.FileName;
+                ((ComboBoxItem)DestinationCombo.Items[VideoExportDestination.SaveAs]!).Content =
+                    Path.GetFileName(_chosenSaveAsPath);
+                _lastDestinationIndex = VideoExportDestination.SaveAs;
+            }
+            else
+            {
+                DestinationCombo.SelectedIndex = _lastDestinationIndex;
+            }
+            return;
+        }
+
         if (DestinationCombo.SelectedIndex != VideoExportDestination.ChooseFolder)
         {
             _lastDestinationIndex = DestinationCombo.SelectedIndex;
@@ -870,10 +921,11 @@ public partial class VideoEditorWindow : Window
             FrameRateCombo is null || MuteCheck is null || MonoCheck is null)
             return;
 
-        VideoResolutionPreset preset = SelectedResolution;
+        VideoCropRect crop = SelectedCrop;
+        (uint outWidth, uint outHeight) = EffectiveOutputSize(crop);
         var video = VideoExportVideoSettings.FromSize(
-            preset.Width,
-            preset.Height,
+            outWidth,
+            outHeight,
             sourceFrameRate: _sourceFps,
             QualityCombo.SelectedIndex,
             FrameRateCombo.SelectedIndex);
@@ -894,8 +946,31 @@ public partial class VideoEditorWindow : Window
         long estimate = NativeVideo.Estimate(CopyOriginal || _mediaBytes <= 0 ? SourceBytes() : _mediaBytes, _durationSec, seconds, _resolutions[0],
             _sourceFps, video, QualityCombo.SelectedIndex, muted, CopyOriginal);
         string size = estimate > 0 ? $"~{VideoExportEstimate.FormatBytes(estimate)}  ·  " : "";
+        string cropTag = crop.IsCropped ? $"{SelectedComboText(CropCombo, "")}  ·  " : "";
         OutputSummaryText.Text =
-            $"{size}{video.Width} × {video.Height}  ·  {quality}  ·  {frameRate}  ·  {audio}";
+            $"{size}{cropTag}{video.Width} × {video.Height}  ·  {quality}  ·  {frameRate}  ·  {audio}";
+    }
+
+    internal VideoCropRect SelectedCrop
+    {
+        get
+        {
+            VideoResolutionPreset orig = _resolutions[0];
+            int idx = CropCombo?.SelectedIndex ?? 0;
+            return VideoCropRect.Calculate(orig.Width, orig.Height, VideoCropRect.ParsePresetIndex(idx));
+        }
+    }
+
+    internal (uint Width, uint Height) EffectiveOutputSize(VideoCropRect crop)
+    {
+        VideoResolutionPreset orig = _resolutions[0];
+        VideoResolutionPreset preset = SelectedResolution;
+        if (!crop.IsCropped)
+            return (preset.Width, preset.Height);
+        double scale = orig.Width > 0 ? preset.Width / (double)orig.Width : 1.0;
+        uint w = (uint)Math.Max(2, ((int)Math.Round(crop.Width * scale)) & ~1);
+        uint h = (uint)Math.Max(2, ((int)Math.Round(crop.Height * scale)) & ~1);
+        return (w, h);
     }
 
     /// <summary>The size it really came out at, and how that compares to the source — the
@@ -939,10 +1014,21 @@ public partial class VideoEditorWindow : Window
 
     private bool CopyOriginal => ResolutionCombo.SelectedIndex == 0 && QualityCombo.SelectedIndex == 0 &&
         FrameRateCombo.SelectedIndex == 0 && MuteCheck.IsChecked != true && MonoCheck.IsChecked != true &&
-        VolumeSlider.Value == 1 && _trimStartSec == 0 && _trimEndSec >= _durationSec;
+        VolumeSlider.Value == 1 && !SelectedCrop.IsCropped && _trimStartSec == 0 && _trimEndSec >= _durationSec;
 
-    private string Destination => VideoExportDestination.Resolve(DestinationCombo.SelectedIndex, _mp4Path,
-        _settings.Current.SaveFolder, _chosenFolder, Directory.Exists);
+    private string Destination
+    {
+        get
+        {
+            if (DestinationCombo.SelectedIndex == VideoExportDestination.SaveAs
+                && !string.IsNullOrWhiteSpace(_chosenSaveAsPath)
+                && Path.GetDirectoryName(_chosenSaveAsPath) is { Length: > 0 } dir
+                && Directory.Exists(dir))
+                return dir;
+            return VideoExportDestination.Resolve(DestinationCombo.SelectedIndex, _mp4Path,
+                _settings.Current.SaveFolder, _chosenFolder, Directory.Exists);
+        }
+    }
 
     private async void OnSaveFrame(object sender, RoutedEventArgs e)
     {
@@ -1024,14 +1110,26 @@ public partial class VideoEditorWindow : Window
             ThrowIfExportCanceled();
             await RenderAsync(trimOnly, trimRange);
             ThrowIfExportCanceled();
-            string savedPath = NativeVideo.Publish(_pendingOutputPath!,
-                VideoExportDestination.EditedFileName(_mp4Path), cancel.Token);
+            bool explicitSaveAs = DestinationCombo.SelectedIndex == VideoExportDestination.SaveAs
+                && !string.IsNullOrWhiteSpace(_chosenSaveAsPath);
+            string savedPath;
+            if (explicitSaveAs)
+            {
+                File.Move(_pendingOutputPath!, _chosenSaveAsPath!, overwrite: true);
+                savedPath = _chosenSaveAsPath!;
+            }
+            else
+            {
+                savedPath = NativeVideo.Publish(_pendingOutputPath!,
+                    VideoExportDestination.EditedFileName(_mp4Path), cancel.Token);
+            }
             _exportCompleted = true;
             _pendingOutputPath = null;
 
             // History is written AFTER the replace choice, so replacing never leaves an entry
             // pointing at a file that was moved out from under it.
-            savedPath = OfferReplaceOriginal(savedPath);
+            if (!explicitSaveAs)
+                savedPath = OfferReplaceOriginal(savedPath);
             string finalPath = savedPath;
             _ = Task.Run(() =>
             {
@@ -1041,12 +1139,19 @@ public partial class VideoEditorWindow : Window
 
             StatusText.Text = $"Saved {Path.GetFileName(savedPath)}{DescribeSavedSize(savedPath)}";
             Log.Info($"Edited video exported to {savedPath}");
-            var area = MonitorPlacement.ForWindow(this).WorkingArea;
-            RecordingCompletionOverlay.Show(
-                savedPath,
-                _settings,
-                onEdit: () => new VideoEditorWindow(finalPath, _settings, _history, area).Show(),
-                targetWorkingArea: area);
+            if (ExportCompleted is { } notifyQuickAccess)
+            {
+                notifyQuickAccess(finalPath);
+            }
+            else
+            {
+                var area = MonitorPlacement.ForWindow(this).WorkingArea;
+                RecordingCompletionOverlay.Show(
+                    savedPath,
+                    _settings,
+                    onEdit: path => new VideoEditorWindow(path, _settings, _history, area).Show(),
+                    targetWorkingArea: area);
+            }
         }
         catch (Exception ex) when (_exportCompleted)
         {
@@ -1094,8 +1199,9 @@ public partial class VideoEditorWindow : Window
     private async Task RenderAsync(bool trimOnly, VideoTrimRange trimRange)
     {
         using var job = App.HoldWorkerJob();
-        var preset = SelectedResolution;
-        var settings = VideoExportVideoSettings.FromSize(preset.Width, preset.Height, _sourceFps,
+        VideoCropRect crop = trimOnly ? default : SelectedCrop;
+        (uint outWidth, uint outHeight) = EffectiveOutputSize(crop);
+        var settings = VideoExportVideoSettings.FromSize(outWidth, outHeight, _sourceFps,
             QualityCombo.SelectedIndex, FrameRateCombo.SelectedIndex);
         var audio = VideoExportAudioSettings.FromControls(MuteCheck.IsChecked == true,
             VolumeSlider.Value, MonoCheck.IsChecked == true);
@@ -1107,7 +1213,8 @@ public partial class VideoEditorWindow : Window
             StatusText.Text = $"Exporting... {percent}%";
         });
         _pendingOutputPath = await NativeVideo.StageAsync(_mp4Path, Destination, trimRange, _durationSec,
-            CopyOriginal, trimOnly, settings, audio, cancel?.Token ?? CancellationToken.None, progress);
+            CopyOriginal, trimOnly, settings, audio, cancel?.Token ?? CancellationToken.None, progress,
+            crop.IsCropped ? crop : null);
     }
 
     /// <summary>
@@ -1159,10 +1266,17 @@ public partial class VideoEditorWindow : Window
 
     private void OnCancelExport(object sender, RoutedEventArgs e) => CancelExport();
 
-    private void OnCloseEditor(object sender, RoutedEventArgs e)
+    private void OnCloseEditor(object sender, RoutedEventArgs e) => Dismiss();
+
+    private void Dismiss()
     {
-        if (!_exporting)
-            Close();
+        if (_exporting || _dismissing || _closed)
+            return;
+        _dismissing = true;
+        WindowMotion.PlayWholeWindowExit(this, ShellRoot, ShellScale, () =>
+        {
+            if (!_closed) Close();
+        });
     }
 
     private void CancelExport()
@@ -1283,10 +1397,11 @@ internal static class NativeVideo
 
     internal static async Task<string> StageAsync(string source, string folder, VideoTrimRange range,
         double duration, bool copyOriginal, bool trimOnly, VideoExportVideoSettings video,
-        VideoExportAudioSettings audio, CancellationToken token, IProgress<int>? progress = null)
+        VideoExportAudioSettings audio, CancellationToken token, IProgress<int>? progress = null,
+        VideoCropRect? crop = null)
     {
         token.ThrowIfCancellationRequested();
-        bool copy = copyOriginal && range.StartSeconds == 0 && range.EndSeconds >= duration;
+        bool copy = copyOriginal && crop is null && range.StartSeconds == 0 && range.EndSeconds >= duration;
         string path = Path.Combine(folder, $".winshot-{Guid.NewGuid():N}.mp4");
         using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
@@ -1309,8 +1424,10 @@ internal static class NativeVideo
                 clip.Set(9, range.EndSeconds >= duration ? 0L :
                     Math.Max(0, length - TimeSpan.FromSeconds(range.EndSeconds).Ticks));
                 clip.Set(19, audio.ClipVolume);
+                if (crop is { IsCropped: true } cropRect)
+                    ApplyCropEffect(clip, cropRect, video.Width, video.Height);
                 using var composition = Compose(clip);
-                using var profile = await ProfileAsync(src, trimOnly, video, audio);
+                using var profile = await ProfileAsync(src, trimOnly && crop is null, video, audio);
                 using var file = await FileAsync(path);
                 token.ThrowIfCancellationRequested();
                 // Fast trimming rounds to sync samples, even with a source profile.
@@ -1429,6 +1546,36 @@ internal static class NativeVideo
     {
         using var factory = Factory("Windows.Media.Editing.MediaClip", "FA402B68-928F-43C4-BC6E-783A1A359656");
         return ResultAsync(factory.Object(7, file.Ptr));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinRtSize
+    {
+        public float Width, Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinRtRect
+    {
+        public float X, Y, Width, Height;
+    }
+
+    /// <summary>
+    /// Attaches a WinRT <c>VideoTransformEffectDefinition</c> to <paramref name="clip"/> so
+    /// aspect-ratio crops render natively through <c>MediaComposition</c>.
+    /// </summary>
+    internal static unsafe void ApplyCropEffect(ComPtr clip, VideoCropRect crop, uint outputWidth, uint outputHeight)
+    {
+        using var transform = Activate(
+            "Windows.Media.Effects.VideoTransformEffectDefinition",
+            "9664BB6A-1EA6-4AA6-8074-ABE8851ECAE2"); // IVideoTransformEffectDefinition
+        var size = new WinRtSize { Width = outputWidth, Height = outputHeight };
+        Check(((delegate* unmanaged[Stdcall]<nint, WinRtSize, int>)transform[9])(transform.Ptr, size)); // put_OutputSize
+        var rect = new WinRtRect { X = crop.X, Y = crop.Y, Width = crop.Width, Height = crop.Height };
+        Check(((delegate* unmanaged[Stdcall]<nint, WinRtRect, int>)transform[11])(transform.Ptr, rect)); // put_CropRectangle
+        using var effectDef = transform.Query("39F38CF0-8D0F-4F3E-84FC-2D46A5297943"); // IVideoEffectDefinition
+        using var effects = clip.Object(23); // IMediaClip.get_VideoEffectDefinitions
+        effects.Set(13, effectDef.Ptr); // IVector<IVideoEffectDefinition>.Append
     }
 
     internal static ComPtr Compose(ComPtr clip)

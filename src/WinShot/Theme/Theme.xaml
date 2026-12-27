@@ -2334,6 +2334,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Grid>
+                        <Border x:Name="Hover" Opacity="0" CornerRadius="4"
+                                Background="{StaticResource HoverFillBrush}" IsHitTestVisible="False"/>
                         <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent"
                                 BorderThickness="0,0,0,2" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -2353,6 +2355,8 @@
                         </Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                            <Trigger.EnterActions><BeginStoryboard Storyboard="{StaticResource HoverIn}"/></Trigger.EnterActions>
+                            <Trigger.ExitActions><BeginStoryboard Storyboard="{StaticResource HoverOut}"/></Trigger.ExitActions>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

@@ -36,6 +36,11 @@ public sealed class CommandServer : IDisposable
         return ParseArguments(args[1..]);
     }
 
+    private static readonly Dictionary<string, string> CommandAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["color-picker"] = "pick-color",
+    };
+
     private static readonly HashSet<string> ValidCommands = new(StringComparer.OrdinalIgnoreCase)
     {
         "capture-area",
@@ -248,6 +253,9 @@ public sealed class CommandServer : IDisposable
         // args ride in the command itself, so it bypasses the fixed-name table.
         if (s.StartsWith("scroll-region:", StringComparison.OrdinalIgnoreCase))
             return s;
+
+        if (CommandAliases.TryGetValue(s, out string? aliased))
+            return aliased;
 
         return ValidCommands.TryGetValue(s, out string? command) ? command : null;
     }

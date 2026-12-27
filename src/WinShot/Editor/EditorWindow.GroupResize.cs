@@ -54,15 +54,38 @@ public partial class EditorWindow
 
     // Group rotate (Survey 'group-rotate', useSVGInteraction.js:2754-2850): every member's
     // centre orbits the union centre and its own angle takes the same turn, so the group
-    // turns as one rigid frame. The frame is drawn turned while the drag lasts.
+    // turns as one rigid frame. The tilted frame and frozen pivot persist across repeated
+    // rotations and group resizes until the selection changes.
     private bool _groupRotating;
     private Point _groupPivot;
     private double _groupStartBearing;
-    private double _groupDelta;
+    private double _groupStartAngle;
     private Rect _groupRotateBox;
+    private double _groupFrameAngle;
+    private Rect? _groupBaseBox;
+    private Point? _groupFramePivot;
+    private Rect? _groupResizeBaseBoxStart;
+    private Point? _groupResizePivotStart;
+    private double _groupResizeAngleStart;
     private Rect _groupFrame;            // the padded union the grabbers sit on, at press
+    private Vector _groupGrabOffset;     // press-time grab offset in the group's local frame
     private double _groupMinScaleX, _groupMinScaleY;
     private bool _groupForcesProportions;
+
+    internal void ResetGroupFrame()
+    {
+        _groupFrameAngle = 0;
+        _groupBaseBox = null;
+        _groupFramePivot = null;
+    }
+
+    internal void OffsetGroupFrame(double dx, double dy)
+    {
+        if (_groupBaseBox is Rect b)
+            _groupBaseBox = new Rect(b.X + dx, b.Y + dy, b.Width, b.Height);
+        if (_groupFramePivot is Point p)
+            _groupFramePivot = new Point(p.X + dx, p.Y + dy);
+    }
 
     /// <summary>Survey canGroupResizeMember plus WinShot's own marks that have no box resize.</summary>
     private static bool CanGroupResizeType(string? type) => type is
@@ -181,19 +204,23 @@ public partial class EditorWindow
         return union;
     }
 
-    /// <summary>
-    /// The frame's eight grabbers and its rotate grip. Survey hides the grip when a callout
-    /// is in the selection: a callout has no turn of its own.
-    /// </summary>
-    private void LayoutGroupHandles(Rect union)
+    private (Rect Box, double Angle, Point Pivot) GroupFrameFor(Rect union)
     {
         if (_groupRotating)
-        {
-            var c = new Point(_groupRotateBox.Left + _groupRotateBox.Width / 2, _groupRotateBox.Top + _groupRotateBox.Height / 2);
-            LayoutBoxHandles(_groupRotateBox, _groupDelta, GroupFramePadding, rotationCentre: c);
-            return;
-        }
-        LayoutBoxHandles(union, 0, GroupFramePadding);
+            return (_groupRotateBox, _groupFrameAngle, _groupPivot);
+
+        var center = new Point(union.Left + union.Width / 2, union.Top + union.Height / 2);
+        if (_groupBaseBox is { } box && Math.Abs(_groupFrameAngle) >= 0.01)
+            return (box, _groupFrameAngle,
+                _groupFramePivot ?? new Point(box.Left + box.Width / 2, box.Top + box.Height / 2));
+        return (union, 0, center);
+    }
+
+    /// <summary>The frame's eight resize handles and its rotate grip.</summary>
+    private void LayoutGroupHandles(Rect union)
+    {
+        var (box, angle, pivot) = GroupFrameFor(union);
+        LayoutBoxHandles(box, angle, GroupFramePadding, rotationCentre: pivot);
         if (_selection.OfType<CalloutAnnotation>().Any()) HideRotateThumb();
     }
 
@@ -231,20 +258,39 @@ public partial class EditorWindow
         }
         if (members.Count < 2) return;
         _groupResize = members;
+        _groupResizeAngleStart = _groupFrameAngle;
+        _groupResizeBaseBoxStart = _groupBaseBox;
+        _groupResizePivotStart = _groupFramePivot;
         Rect union = SelectionUnion();
         if (handle == RotateHandleIndex)
         {
             _groupRotating = true;
-            _groupRotateBox = union;
-            _groupPivot = new Point(union.Left + union.Width / 2, union.Top + union.Height / 2);
+            Rect baseBox = _groupBaseBox ?? union;
+            Point pivot = _groupFramePivot ?? new Point(baseBox.Left + baseBox.Width / 2, baseBox.Top + baseBox.Height / 2);
+            _groupRotateBox = baseBox;
+            _groupBaseBox = baseBox;
+            _groupPivot = pivot;
+            _groupFramePivot = pivot;
+            _groupStartAngle = _groupFrameAngle;
             _groupStartBearing = AnnotationRotation.AngleFromPointer(_groupPivot, pos);
-            _groupDelta = 0;
             return;
         }
-        union.Inflate(GroupFramePadding, GroupFramePadding);
-        _groupFrame = union;
+
+        Rect frameBase = (_groupBaseBox is Rect existing && Math.Abs(_groupFrameAngle) >= 0.01) ? existing : union;
+        Point framePivot = _groupFramePivot ?? new Point(frameBase.Left + frameBase.Width / 2, frameBase.Top + frameBase.Height / 2);
+        Rect padded = frameBase;
+        padded.Inflate(GroupFramePadding, GroupFramePadding);
+        _groupFrame = padded;
+        Point pressLocal = Math.Abs(_groupFrameAngle) >= 0.01
+            ? AnnotationRotation.RotatePoint(pos, framePivot, -_groupFrameAngle)
+            : pos;
+        _groupGrabOffset = handle is >= 0 and < 8
+            ? BoxHandlePoints(_groupFrame)[handle] - pressLocal
+            : default;
+
         (_groupMinScaleX, _groupMinScaleY) = GroupMinimumScale(members.Select(m => m.Box));
-        _groupForcesProportions = members.Any(m => MemberNeedsUniformScale(m.Meta, m.Angle, handle));
+        _groupForcesProportions = Math.Abs(_groupFrameAngle) >= 0.01
+            || members.Any(m => MemberNeedsUniformScale(m.Meta, m.Angle, handle));
 
         // Survey snaps the dragged edge to the other marks' edges (canvas audit chunk 2).
         _snapOthers = new List<Rect> { new(0, 0, AnnotationCanvas.ActualWidth, AnnotationCanvas.ActualHeight) };
@@ -270,7 +316,7 @@ public partial class EditorWindow
         double raw = AnnotationRotation.AngleFromPointer(_groupPivot, pos) - _groupStartBearing;
         double delta = AnnotationRotation.ResolveDrag(raw, ShapeConstraint.ShiftHeld,
             free: (Keyboard.Modifiers & ModifierKeys.Alt) != 0);
-        _groupDelta = delta;
+        _groupFrameAngle = AnnotationRotation.Normalize(_groupStartAngle + delta);
         foreach (var m in members)
         {
             FrameworkElement fe = m.Element;
@@ -300,6 +346,10 @@ public partial class EditorWindow
         if (_groupRotating) { DragGroupRotate(pos); return; }
         Rect u = _groupFrame;
         int handle = _activeHandle;
+        bool tilted = Math.Abs(_groupFrameAngle) >= 0.01;
+        Point framePivot = _groupResizePivotStart ?? new Point(u.Left + u.Width / 2, u.Top + u.Height / 2);
+        Point localPos = (tilted ? AnnotationRotation.RotatePoint(pos, framePivot, -_groupFrameAngle) : pos) + _groupGrabOffset;
+
         bool fromCentre = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         Point centre = new(u.Left + u.Width / 2, u.Top + u.Height / 2);
         Point anchor = fromCentre ? centre : ShapeConstraint.AnchorPoint(u, handle);
@@ -307,9 +357,9 @@ public partial class EditorWindow
         double origDx = grip.X - anchor.X; if (origDx == 0) origDx = 1;
         double origDy = grip.Y - anchor.Y; if (origDy == 0) origDy = 1;
         bool keep = ShapeConstraint.ShiftHeld || _groupForcesProportions;
-        double liveDx = pos.X - anchor.X, liveDy = pos.Y - anchor.Y;
+        double liveDx = localPos.X - anchor.X, liveDy = localPos.Y - anchor.Y;
 
-        if (SnappingOn && !keep && !fromCentre && _snapOthers is { } others)
+        if (!tilted && SnappingOn && !keep && !fromCentre && _snapOthers is { } others)
         {
             double tol = MoveSnapScreenPx / Math.Max(0.01, _zoom);
             if (HandleAffectsX(handle)) liveDx += ObjectSnap.EdgeOffset(anchor.X + liveDx, others, axisX: true, tol);
@@ -318,7 +368,30 @@ public partial class EditorWindow
 
         var (sx, sy) = ResolveGroupResizeScale(handle, liveDx / origDx, liveDy / origDy, keep,
             _groupMinScaleX, _groupMinScaleY);
-        Point Scale(Point p) => new(anchor.X + (p.X - anchor.X) * sx, anchor.Y + (p.Y - anchor.Y) * sy);
+        Point worldAnchor = tilted ? AnnotationRotation.RotatePoint(anchor, framePivot, _groupFrameAngle) : anchor;
+        Point Scale(Point p)
+        {
+            if (!tilted)
+                return new Point(anchor.X + (p.X - anchor.X) * sx, anchor.Y + (p.Y - anchor.Y) * sy);
+            Point localP = AnnotationRotation.RotatePoint(p, framePivot, -_groupFrameAngle);
+            Point scaledLocal = new(anchor.X + (localP.X - anchor.X) * sx, anchor.Y + (localP.Y - anchor.Y) * sy);
+            Vector fromAnchor = scaledLocal - anchor;
+            Point rotatedOffset = AnnotationRotation.RotatePoint(new Point(fromAnchor.X, fromAnchor.Y), new Point(0, 0), _groupFrameAngle);
+            return new Point(worldAnchor.X + rotatedOffset.X, worldAnchor.Y + rotatedOffset.Y);
+        }
+
+        if (tilted && _groupResizeBaseBoxStart is Rect startBase)
+        {
+            Point c0 = new(startBase.Left + startBase.Width / 2, startBase.Top + startBase.Height / 2);
+            Point scaledCenterLocal = new(anchor.X + (c0.X - anchor.X) * sx, anchor.Y + (c0.Y - anchor.Y) * sy);
+            Vector dCenter = scaledCenterLocal - anchor;
+            Point rotatedCenter = AnnotationRotation.RotatePoint(new Point(dCenter.X, dCenter.Y), new Point(0, 0), _groupFrameAngle);
+            Point newWorldCenter = new(worldAnchor.X + rotatedCenter.X, worldAnchor.Y + rotatedCenter.Y);
+            double newW = Math.Max(1, startBase.Width * sx);
+            double newH = Math.Max(1, startBase.Height * sy);
+            _groupBaseBox = new Rect(newWorldCenter.X - newW / 2, newWorldCenter.Y - newH / 2, newW, newH);
+            _groupFramePivot = newWorldCenter;
+        }
 
         int savedHandle = _activeHandle;
         var savedBefore = _resizeBefore;
@@ -393,7 +466,7 @@ public partial class EditorWindow
         {
             // Survey: a counter's centre moves with the frame and its radius takes the
             // average of the two scales, so the bubble stays round; the nub keeps its bearing.
-            double r0 = (double.IsNaN(fe.Width) || fe.Width <= 0 ? box.Width : fe.Width) / 3;
+            double r0 = m.Before.Bounds.Width / (2 * CounterGeometry.TipDistance(1));
             double r = r0 * Math.Max(0.05, (sx + sy) / 2);
             _resizeBefore = m.Before;
             _resizeAngle = 0;
@@ -511,18 +584,30 @@ public partial class EditorWindow
             UpdateSelectionVisual();
             return;
         }
+        double beforeAngle = _groupResizeAngleStart;
+        Rect? beforeBaseBox = _groupResizeBaseBoxStart;
+        Point? beforePivot = _groupResizePivotStart;
+        double afterAngle = _groupFrameAngle;
+        Rect? afterBaseBox = _groupBaseBox;
+        Point? afterPivot = _groupFramePivot;
         _justDraggedAt = Environment.TickCount64;
         Push(new EditorAction(
             undo: () =>
             {
                 foreach (var c in changes) ApplyResizeSnapshot(c.El, c.Before);
                 foreach (var w in widths) ApplyGroupWidth(w.El, w.Before);
+                _groupFrameAngle = beforeAngle;
+                _groupBaseBox = beforeBaseBox;
+                _groupFramePivot = beforePivot;
                 UpdateSelectionVisual();
             },
             redo: () =>
             {
                 foreach (var c in changes) ApplyResizeSnapshot(c.El, c.After);
                 foreach (var w in widths) ApplyGroupWidth(w.El, w.After);
+                _groupFrameAngle = afterAngle;
+                _groupBaseBox = afterBaseBox;
+                _groupFramePivot = afterPivot;
                 UpdateSelectionVisual();
             }),
             apply: false);
@@ -538,6 +623,9 @@ public partial class EditorWindow
         _snapOthers = null;
         HideSnapGuides();
         _groupLineKey = false;
+        _groupFrameAngle = _groupResizeAngleStart;
+        _groupBaseBox = _groupResizeBaseBoxStart;
+        _groupFramePivot = _groupResizePivotStart;
         if (members is null) return;
         foreach (var m in members)
         {

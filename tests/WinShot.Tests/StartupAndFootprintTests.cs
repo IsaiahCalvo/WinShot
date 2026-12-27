@@ -160,9 +160,12 @@ public class StartupAndFootprintTests(ITestOutputHelper output)
     {
         string id = $"WinShot.Tests.{Guid.NewGuid():N}";
         using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id);
-        using var worker = new CommandServer(id);
         var received = System.Threading.Channels.Channel.CreateUnbounded<string>();
-        worker.CommandReceived += line => received.Writer.TryWrite(line);
+        using var worker = new CommandServer(id, (line, acknowledge) =>
+        {
+            acknowledge?.Invoke();
+            return received.Writer.TryWrite(line);
+        });
         worker.Start();
         Process Launch(string binary, params string[] args)
         {

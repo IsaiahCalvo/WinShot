@@ -36,10 +36,12 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     private readonly SettingsService _settings;
     // Media-file mode: the card fronts a finished recording (mp4/gif) instead of a
     // fresh bitmap. _image is just the poster frame; copy/save/drag act on the file.
-    private readonly string? _mediaFilePath;
+    private string? _mediaFilePath;
     private readonly bool _mediaCanEdit;
-    private readonly TimeSpan? _mediaDuration;
-    private readonly long _mediaSizeBytes;
+    private TimeSpan? _mediaDuration;
+    private long _mediaSizeBytes;
+    private int _mediaRevision;
+    internal string? MediaFilePath => _mediaFilePath;
     [ThreadStatic] private static FastQuickActionsWindow? _spare;
     private bool _standby;
     private SD.Point? _firstSlot;
@@ -480,6 +482,39 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     /// <summary>The card's own rounded rectangle in screen pixels — where a pin grows from.</summary>
     internal SD.Rectangle CardScreenBounds =>
         IsHandleCreated && !IsDisposed ? RectangleToScreen(_cardRect) : Bounds;
+
+    /// <summary>
+    /// Computes the screen rectangle this card will occupy when it returns to the Quick Access
+    /// stack, without moving or showing the window yet.
+    /// </summary>
+    internal SD.Rectangle PredictReturnSlotBounds()
+    {
+        SD.Rectangle area = PlacedOrBirthWorkingArea();
+        int offset = OpenWindows.ToArray()
+            .Where(w => !ReferenceEquals(w, this) && w.Visible && !w._exitMotionStarted && !w._offScreen && area.IntersectsWith(w.Bounds))
+            .Sum(w => w.Height + QuickAccessOverlayLayout.StackGutter(w._dpi));
+        SD.Point slot = QuickAccessOverlayLayout.Place(
+            area, Size, _settings.Current.OverlayPosition, offset, _dpi);
+        return new SD.Rectangle(slot, Size);
+    }
+
+    /// <summary>
+    /// Predicts the next Quick Access stack slot on <paramref name="workingArea"/> for a
+    /// standalone editor (History, Pin, File Open) flying down into a newly created card.
+    /// </summary>
+    internal static SD.Rectangle PredictSlotBounds(SD.Rectangle workingArea, SettingsService settings)
+    {
+        double scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(workingArea);
+        int dpi = Math.Max(96, (int)Math.Round(96 * scale));
+        SD.Size size = QuickAccessOverlayLayout.Calculate(
+            new SD.Size(160, 100), settings.Current.OverlaySizePercent, dpi).ClientSize;
+        int offset = OpenWindows.ToArray()
+            .Where(w => w.Visible && !w._exitMotionStarted && !w._offScreen && workingArea.IntersectsWith(w.Bounds))
+            .Sum(w => w.Height + QuickAccessOverlayLayout.StackGutter(w._dpi));
+        SD.Point slot = QuickAccessOverlayLayout.Place(
+            workingArea, size, settings.Current.OverlayPosition, offset, dpi);
+        return new SD.Rectangle(slot, size);
+    }
 
     /// <summary>
     /// Closes without the exit flight. For a handoff where something else takes the card's
@@ -2427,6 +2462,32 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
     /// </summary>
     internal void ReplaceImageFromEditor(SD.Bitmap replacement)
         => _ = ReplaceImageWhenIdleAsync(replacement);
+
+    /// <summary>Points file actions at the saved clip immediately, while its preview is decoded.</summary>
+    internal int? BeginMediaFileUpdate(string newPath)
+    {
+        if (_closed || IsDisposed) return null;
+
+        _mediaFilePath = newPath;
+        _mediaSizeBytes = MediaFileLength(newPath);
+        _mediaDuration = null;
+        AccessibleDescription = RecordingDescription(_mediaDuration, _mediaSizeBytes, _mediaCanEdit);
+        Invalidate();
+        return ++_mediaRevision;
+    }
+
+    internal async Task CompleteMediaFileUpdateAsync(int revision, SD.Bitmap thumbnail, TimeSpan? duration)
+    {
+        if (revision != _mediaRevision || !await WaitForRenderIdleAsync() || revision != _mediaRevision)
+        {
+            thumbnail.Dispose();
+            return;
+        }
+
+        _mediaDuration = duration;
+        AccessibleDescription = RecordingDescription(_mediaDuration, _mediaSizeBytes, _mediaCanEdit);
+        ReplaceImage(thumbnail);
+    }
 
     private async Task ReplaceImageWhenIdleAsync(SD.Bitmap replacement)
     {

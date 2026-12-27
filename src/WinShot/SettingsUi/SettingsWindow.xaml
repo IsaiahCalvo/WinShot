@@ -383,15 +383,26 @@
         <!-- =============================== TOP TAB BAR =============================== -->
         <Border DockPanel.Dock="Top" Background="{StaticResource WindowBgBrush}"
                 BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
-            <ListBox x:Name="SectionList" Background="Transparent" BorderThickness="0"
-                     Padding="2,8" HorizontalAlignment="Center"
-                     KeyboardNavigation.TabNavigation="Once"
-                     AutomationProperties.Name="Settings categories"
-                     AutomationProperties.HelpText="Use the arrow keys to choose a settings category."
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                     ItemContainerStyle="{StaticResource NavTab}"
-                     SelectedIndex="0" SelectionChanged="OnSectionChanged">
+            <Grid x:Name="NavTabBarHost" HorizontalAlignment="Center">
+                <!-- Sliding 140 ms animated nav tab pill behind the active category tab. -->
+                <Border x:Name="NavTabPill" HorizontalAlignment="Left" VerticalAlignment="Top"
+                        Height="48" Width="74" Margin="0,8,0,0" CornerRadius="8"
+                        Background="{StaticResource AccentWashBrush}"
+                        BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                        IsHitTestVisible="False" Opacity="0">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="NavTabPillTransform" X="0" Y="0"/>
+                    </Border.RenderTransform>
+                </Border>
+                <ListBox x:Name="SectionList" Background="Transparent" BorderThickness="0"
+                         Padding="2,8" HorizontalAlignment="Center"
+                         KeyboardNavigation.TabNavigation="Once"
+                         AutomationProperties.Name="Settings categories"
+                         AutomationProperties.HelpText="Use the arrow keys to choose a settings category."
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                         ItemContainerStyle="{StaticResource NavTab}"
+                         SelectedIndex="0" SelectionChanged="OnSectionChanged">
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
                         <StackPanel Orientation="Horizontal"/>
@@ -446,7 +457,8 @@
                         <TextBlock Style="{StaticResource NavTabLabel}" Text="About"/>
                     </StackPanel>
                 </ListBoxItem>
-            </ListBox>
+                </ListBox>
+            </Grid>
         </Border>
 
         <!-- =============================== CONTENT PANE =============================== -->
@@ -633,15 +645,47 @@
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
                                     <TextBlock Style="{StaticResource RowLabel}" Text="Position on screen"/>
-                                    <ComboBox x:Name="OverlayPositionCombo">
+                                    <ComboBox x:Name="OverlayPositionCombo" SelectionChanged="OnOverlayPositionChanged">
                                         <ComboBoxItem Content="Left" Tag="left"/>
                                         <ComboBoxItem Content="Right" Tag="right"/>
                                         <ComboBoxItem Content="Top" Tag="top"/>
                                         <ComboBoxItem Content="Bottom" Tag="bottom"/>
+                                        <ComboBoxItem Content="Top left" Tag="top-left"/>
+                                        <ComboBoxItem Content="Top right" Tag="top-right"/>
                                         <ComboBoxItem Content="Bottom left" Tag="bottom-left"/>
                                         <ComboBoxItem Content="Bottom right" Tag="bottom-right"/>
                                     </ComboBox>
                                 </DockPanel>
+                                <!-- Interactive visual 4-corner mini-monitor placement widget synced with Quick Access placement. -->
+                                <StackPanel Margin="0,4,0,6" HorizontalAlignment="Right">
+                                    <Border x:Name="OverlayCornerMonitor" Width="144" Height="86" CornerRadius="8"
+                                            Background="{StaticResource WindowBgBrush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                                            BorderThickness="1.5" Padding="6"
+                                            AutomationProperties.Name="Quick Access screen corner preview">
+                                        <Grid>
+                                            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Button x:Name="OverlayCornerTL" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                    Width="40" Height="22" Tag="top-left" Click="OnOverlayCornerClick"
+                                                    Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="TL"
+                                                    ToolTip="Place Quick Access at top left" AutomationProperties.Name="Quick Access top left"/>
+                                            <Button x:Name="OverlayCornerTR" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                    Width="40" Height="22" Tag="top-right" Click="OnOverlayCornerClick"
+                                                    Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="TR"
+                                                    ToolTip="Place Quick Access at top right" AutomationProperties.Name="Quick Access top right"/>
+                                            <Button x:Name="OverlayCornerBL" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                    Width="40" Height="22" Tag="bottom-left" Click="OnOverlayCornerClick"
+                                                    Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="BL"
+                                                    ToolTip="Place Quick Access at bottom left" AutomationProperties.Name="Quick Access bottom left"/>
+                                            <Button x:Name="OverlayCornerBR" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                    Width="40" Height="22" Tag="bottom-right" Click="OnOverlayCornerClick"
+                                                    Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="BR"
+                                                    ToolTip="Place Quick Access at bottom right" AutomationProperties.Name="Quick Access bottom right"/>
+                                        </Grid>
+                                    </Border>
+                                    <Border Width="42" Height="4" CornerRadius="2" Margin="0,3,0,0" HorizontalAlignment="Center"
+                                            Background="{StaticResource BorderStrongBrush}"/>
+                                </StackPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
                                     <CheckBox x:Name="OverlayMoveToActiveScreenCheck" Content="Move Quick Access to the active screen"/>
@@ -823,7 +867,7 @@
                                 <StackPanel>
                                     <DockPanel Style="{StaticResource Row}">
                                         <TextBlock Style="{StaticResource RowLabel}" Text="Position"/>
-                                        <ComboBox x:Name="WebcamCombo">
+                                        <ComboBox x:Name="WebcamCombo" SelectionChanged="OnWebcamPositionChanged">
                                             <ComboBoxItem Content="Off" Tag="off"/>
                                             <ComboBoxItem Content="Top left" Tag="top-left"/>
                                             <ComboBoxItem Content="Top right" Tag="top-right"/>
@@ -832,6 +876,36 @@
                                             <ComboBoxItem Content="Fullscreen" Tag="fullscreen"/>
                                         </ComboBox>
                                     </DockPanel>
+                                    <!-- Interactive visual 4-corner mini-monitor widget synced with Webcam corner. -->
+                                    <StackPanel Margin="0,4,0,6" HorizontalAlignment="Right">
+                                        <Border x:Name="WebcamCornerMonitor" Width="144" Height="86" CornerRadius="8"
+                                                Background="{StaticResource WindowBgBrush}" BorderBrush="{StaticResource BorderStrongBrush}"
+                                                BorderThickness="1.5" Padding="6"
+                                                AutomationProperties.Name="Webcam screen corner preview">
+                                            <Grid>
+                                                <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Button x:Name="WebcamCornerTL" Grid.Row="0" Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                        Width="40" Height="22" Tag="top-left" Click="OnWebcamCornerClick"
+                                                        Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="TL"
+                                                        ToolTip="Place webcam at top left" AutomationProperties.Name="Webcam top left"/>
+                                                <Button x:Name="WebcamCornerTR" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                        Width="40" Height="22" Tag="top-right" Click="OnWebcamCornerClick"
+                                                        Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="TR"
+                                                        ToolTip="Place webcam at top right" AutomationProperties.Name="Webcam top right"/>
+                                                <Button x:Name="WebcamCornerBL" Grid.Row="1" Grid.Column="0" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                        Width="40" Height="22" Tag="bottom-left" Click="OnWebcamCornerClick"
+                                                        Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="BL"
+                                                        ToolTip="Place webcam at bottom left" AutomationProperties.Name="Webcam bottom left"/>
+                                                <Button x:Name="WebcamCornerBR" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                        Width="40" Height="22" Tag="bottom-right" Click="OnWebcamCornerClick"
+                                                        Style="{StaticResource PillButtonSecondary}" Padding="0" FontSize="10" Content="BR"
+                                                        ToolTip="Place webcam at bottom right" AutomationProperties.Name="Webcam bottom right"/>
+                                            </Grid>
+                                        </Border>
+                                        <Border Width="42" Height="4" CornerRadius="2" Margin="0,3,0,0" HorizontalAlignment="Center"
+                                                Background="{StaticResource BorderStrongBrush}"/>
+                                    </StackPanel>
                                     <Rectangle Style="{StaticResource GroupSep}"/>
                                     <DockPanel Style="{StaticResource Row}">
                                         <TextBlock Style="{StaticResource RowLabel}" Text="Webcam size"/>

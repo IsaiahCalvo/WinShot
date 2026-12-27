@@ -7,7 +7,10 @@
         UseLayoutRounding="True" SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display" KeyDown="OnWindowKeyDown">
 
-    <Grid Margin="12">
+    <Grid x:Name="ShellRoot" Margin="12" RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
+            <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1"/>
+        </Grid.RenderTransform>
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -171,6 +174,20 @@
         <Border Grid.Row="3" Background="{x:Static local:StudioPalette.Controls}" Margin="0,8,0,0" CornerRadius="8"/>
         <WrapPanel Grid.Row="3" Margin="10,10,6,2" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" Margin="0,4,12,4">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Crop"/>
+                <ComboBox x:Name="CropCombo" Width="94" Margin="6,0,0,0"
+                          Style="{StaticResource DarkComboBox}" SelectedIndex="0"
+                          ToolTip="Crop around the center"
+                          AutomationProperties.Name="Export aspect ratio crop"
+                          SelectionChanged="OnOutputSettingsChanged">
+                    <ComboBoxItem Content="Original"/>
+                    <ComboBoxItem Content="1:1"/>
+                    <ComboBoxItem Content="16:9"/>
+                    <ComboBoxItem Content="4:3"/>
+                    <ComboBoxItem Content="9:16"/>
+                </ComboBox>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,4,12,4">
                 <TextBlock Style="{StaticResource FieldLabel}" Text="Resolution"/>
                 <!-- Filled in code once the source dimensions are known, so every preset is
                      labelled with the pixels it actually produces for THIS project. -->
@@ -234,6 +251,7 @@
                     <ComboBoxItem Content="Beside the original"/>
                     <ComboBoxItem Content="Save folder"/>
                     <ComboBoxItem Content="Choose folder…"/>
+                    <ComboBoxItem Content="Save as…"/>
                 </ComboBox>
             </StackPanel>
         </WrapPanel>

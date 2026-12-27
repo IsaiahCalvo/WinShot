@@ -50,6 +50,8 @@ public partial class EditorWindow : Window
     private readonly EditorSourceOperationLifetime _sourceLifetime = new();
     private bool _initialLoadStarted;
     private bool _closed;
+    private bool _dismissing;
+    private bool _allowDismissClose;
     private double _sourceWidth;
     private double _sourceHeight;
     internal Func<SD.Bitmap, int, Task<IReadOnlyList<BitmapSource>>>? SourceTileConverterForTest { get; set; }
@@ -378,6 +380,7 @@ public partial class EditorWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            WindowMotion.CancelWindowMotion(this);
             if (ReferenceEquals(this, s_standby)) s_standby = null;
             if (!_prewarm && _source != null)
             {
@@ -434,9 +437,18 @@ public partial class EditorWindow : Window
         UpdateCursor();
         DarkTitleBar.Apply(this);
         // Use the originating monitor, or the pointer monitor for History and the CLI.
+        ContentRendered += (_, _) =>
+        {
+            if (!_prewarm && !_dismissing) AnimateEntry();
+        };
         SourceInitialized += (_, _) =>
         {
-            if (!_prewarm) BeginGrowFromOrigin();
+            if (!_prewarm)
+            {
+                WindowMotion.PrepareWholeWindowEntrance(this, ShellRoot, ShellScale);
+                WindowMotion.AttachSystemCloseExit(this, () => !_dismissing && !_closed, Dismiss);
+                BeginGrowFromOrigin();
+            }
             if (_openingBitmap is not { } pending) return;
             _openingBitmap = null;
             // Overlap pixel conversion with window creation and monitor placement.
@@ -1628,7 +1640,9 @@ public partial class EditorWindow : Window
         // arrive with their series ids already stamped, without a load-path hook of its own.
         if (StepModePanel.Visibility == Visibility.Visible) RefreshCounterSeriesChrome();
         LineStylePanel.Visibility = Show(Has(EditorContextControls.LineStyle));
-        FillStrokeTabPanel.Visibility = Show(Has(EditorContextControls.FillStrokeTabs));
+        bool showFillStrokeTabs = Has(EditorContextControls.FillStrokeTabs);
+        FillStrokeTabPanel.Visibility = Show(showFillStrokeTabs);
+        SyncColorPickerCardHeight(showFillStrokeTabs);
         ColorWellLabel.Visibility = Visibility.Collapsed;
         // Survey offers Cloud on rect / ellipse / polygon / polyline — every shape a revision
         // cloud can mark. All four are live: CloudPath.For takes an arbitrary ring for the two
@@ -2184,7 +2198,11 @@ public partial class EditorWindow : Window
         }
     }
 
-    private static readonly ControlTemplate SizeChipTemplate = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
+    // A WPF template belongs to the dispatcher that created it.
+    [ThreadStatic]
+    private static ControlTemplate? s_sizeChipTemplate;
+
+    private static ControlTemplate SizeChipTemplate => s_sizeChipTemplate ??= (ControlTemplate)System.Windows.Markup.XamlReader.Parse(
         "<ControlTemplate TargetType='Button' xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>" +
         "<Border x:Name='Bg' Background='Transparent' CornerRadius='6' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>" +
         "<ContentPresenter/></Border>" +
@@ -3009,23 +3027,33 @@ public partial class EditorWindow : Window
         SD.Rectangle to = EditorGrowLayout.Target(work, DesiredWindowDip(), scale, new Size(MinWidth, MinHeight));
         ClampMinimumsTo(to.Width / scale, to.Height / scale);
         PlaceWindow(hwnd, to);
-
-        AnimateEntry();
     }
 
-    private void AnimateEntry()
+    private void AnimateEntry() =>
+        WindowMotion.PlayWholeWindowEntrance(this, ShellRoot, ShellScale, startScale: 0.92);
+
+    /// <summary>
+    /// Smooth 220 ms scale + whole-window fade-out (easeInCubic) before closing, so the
+    /// Quick Access card waits to ComeBack() until the editor has faded cleanly away.
+    /// </summary>
+    internal void Dismiss()
     {
-        if (!Motion.AnimationsEnabled() || Content is not FrameworkElement root) return;
-        var zoom = new ScaleTransform();
-        root.RenderTransformOrigin = new Point(0.5, 0.5);
-        root.RenderTransform = zoom;
-        var enter = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(100))
+        if (_dismissing || _closed) return;
+        _dismissing = true;
+        CloseToolbarPopups();
+        WindowMotion.PlayWholeWindowExit(this, ShellRoot, ShellScale, CompleteDismiss);
+    }
+
+    private void CompleteDismiss()
+    {
+        if (_closed) return;
+        _allowDismissClose = true;
+        try { Close(); }
+        finally
         {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            FillBehavior = FillBehavior.Stop,
-        };
-        zoom.BeginAnimation(ScaleTransform.ScaleXProperty, enter);
-        zoom.BeginAnimation(ScaleTransform.ScaleYProperty, enter);
+            _allowDismissClose = false;
+            if (!_closed) _dismissing = false;
+        }
     }
 
     /// <summary>

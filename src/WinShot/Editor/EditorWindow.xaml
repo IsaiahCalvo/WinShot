@@ -28,7 +28,10 @@
          holding the window apart. WindowBg's own declaration in Theme.xaml has said
          "deepest: window/canvas backdrop" since the file was written; this is that token
          finally being used for the thing it is named after. -->
-    <Grid Background="{StaticResource WindowBgBrush}">
+    <Grid x:Name="ShellRoot" Background="{StaticResource WindowBgBrush}" RenderTransformOrigin="0.5,0.5">
+        <Grid.RenderTransform>
+            <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1"/>
+        </Grid.RenderTransform>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -567,6 +570,7 @@
                                  Foreground="{StaticResource ChromeTextBrush}" CaretBrush="{StaticResource ChromeTextBrush}"
                                  FontSize="{StaticResource TextBodyLg}" FontWeight="Medium" TextAlignment="Center" Padding="0" VerticalContentAlignment="Center"
                                  PreviewTextInput="OnRotationInputText" PreviewKeyDown="OnRotationInputKey"
+                                 TextChanged="OnRotationInputChanged"
                                  GotKeyboardFocus="OnRotationInputFocus" LostKeyboardFocus="OnRotationInputBlur"
                                  AutomationProperties.Name="Rotation degrees"/>
                         <TextBlock Text="°" Foreground="{StaticResource ChromeTextMutedBrush}" FontSize="{StaticResource TextBody}" Margin="4,0,0,0" VerticalAlignment="Center"/>
@@ -658,23 +662,32 @@
                                                         </RadioButton>
                                                         <Popup x:Name="ColorPickerPopup" PlacementTarget="{Binding ElementName=ColorWellBtn}"
                                                                Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-                                                            <Border Style="{StaticResource PopoverCard}" Padding="12">
+                                                            <Border x:Name="ColorPickerCard" Style="{StaticResource PopoverCard}" Padding="12" Width="284" Height="355">
                                                                 <StackPanel Width="260">
                                                                     <StackPanel.Resources>
                                                                         <!-- Survey's segmented grid/spectrum toggle (CompactColorPicker.jsx:322-365):
-                                                                             a #2a3140 pill whose active half fills #5a6473. -->
+                                                                             a #2a3140 pill whose active half fills #5a6473, animated smoothly over 140 ms. -->
                                                                         <Style x:Key="PickerModeToggle" TargetType="RadioButton">
                                                                             <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
                                                                             <Setter Property="Cursor" Value="Hand"/>
                                                                             <Setter Property="Template">
                                                                                 <Setter.Value>
                                                                                     <ControlTemplate TargetType="RadioButton">
-                                                                                        <Border x:Name="Chip" Background="Transparent" CornerRadius="2" Padding="4">
-                                                                                            <ContentPresenter/>
-                                                                                        </Border>
+                                                                                        <Grid>
+                                                                                            <Border x:Name="Hover" Background="{StaticResource HoverFillBrush}" CornerRadius="3" Opacity="0" IsHitTestVisible="False"/>
+                                                                                            <Border x:Name="Check" Background="{StaticResource ChromeControlBrush}" CornerRadius="3" Opacity="0" IsHitTestVisible="False"/>
+                                                                                            <Border Background="Transparent" CornerRadius="3" Padding="4">
+                                                                                                <ContentPresenter/>
+                                                                                            </Border>
+                                                                                        </Grid>
                                                                                         <ControlTemplate.Triggers>
+                                                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                                                <Trigger.EnterActions><BeginStoryboard Storyboard="{StaticResource HoverIn}"/></Trigger.EnterActions>
+                                                                                                <Trigger.ExitActions><BeginStoryboard Storyboard="{StaticResource HoverOut}"/></Trigger.ExitActions>
+                                                                                            </Trigger>
                                                                                             <Trigger Property="IsChecked" Value="True">
-                                                                                                <Setter TargetName="Chip" Property="Background" Value="{StaticResource ChromeControlBrush}"/>
+                                                                                                <Trigger.EnterActions><BeginStoryboard Storyboard="{StaticResource CheckIn}"/></Trigger.EnterActions>
+                                                                                                <Trigger.ExitActions><BeginStoryboard Storyboard="{StaticResource CheckOut}"/></Trigger.ExitActions>
                                                                                             </Trigger>
                                                                                         </ControlTemplate.Triggers>
                                                                                     </ControlTemplate>
@@ -685,7 +698,7 @@
                                                                     <!-- Survey's header row (CompactColorPicker.jsx:318-366): the word "Color"
                                                                          and the two-button mode pill. The picker is MODAL between presets and
                                                                          spectrum, never both at once (:367, :430). -->
-                                                                    <DockPanel Margin="0,0,0,12">
+                                                                    <DockPanel Height="24" Margin="0,0,0,10">
                                                                         <TextBlock Text="Color" FontSize="{StaticResource TextBodyLg}" FontWeight="SemiBold" Foreground="{StaticResource ChromeTextBrush}"
                                                                                    VerticalAlignment="Center" DockPanel.Dock="Left"/>
                                                                         <Border DockPanel.Dock="Right" HorizontalAlignment="Right" Background="{StaticResource ChromeHairlineBrush}"
@@ -714,7 +727,7 @@
                                                                          (Fill at x=724, Border at x=853, 129x30 each). Border stays the
                                                                          one CHECKED on open, because a WinShot shape starts with no fill
                                                                          and the first thing anyone edits on an outline is its outline. -->
-                                                                    <StackPanel x:Name="FillStrokeTabPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,0,8">
+                                                                    <StackPanel x:Name="FillStrokeTabPanel" Height="28" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,0,8">
                                                                         <RadioButton x:Name="FillWellBtn" Style="{StaticResource StripTab}" GroupName="ColorWell" Tag="Fill" Padding="8,1,8,0"
                                                                                          Content="Fill"
                                                                                          Checked="OnColorWellChecked" AutomationProperties.Name="Fill color"
@@ -724,108 +737,100 @@
                                                                                          Checked="OnColorWellChecked" AutomationProperties.Name="Border color"
                                                                                          AutomationProperties.HelpText="Edit the stroke or border color and opacity."/>
                                                                     </StackPanel>
-                                                                    <!-- Survey keeps the eyedropper with the colour it samples for.
-
-                                                                         StripToolButton is an ICON CHIP: its template wraps the content in a
-                                                                         fixed 20x20 Viewbox, which is right for a 20px glyph and catastrophic
-                                                                         for a glyph plus four words. Width="Auto" widened the BUTTON and left
-                                                                         the Viewbox at 20, so the whole row was scaled down to fit inside it
-                                                                         and "Pick from image" rendered about three pixels tall — a grey smudge
-                                                                         at the top of the colour picker. It is a labelled row, so it uses the
-                                                                         app's labelled row. -->
                                                                     <RadioButton x:Name="EyedropperToolBtn" Style="{StaticResource StripToolRow}" GroupName="Tool"
                                                                                  Tag="Eyedropper" Checked="OnToolChecked" Click="OnPickerEyedropper" ToolTip="Eyedropper"
                                                                                  HorizontalAlignment="Left" Margin="0,0,0,8"
                                                                                  AutomationProperties.Name="Eyedropper"
                                                                                  AutomationProperties.HelpText="Sample a source pixel and make it the current annotation color.">
                                                                         <StackPanel Orientation="Horizontal">
-                                                                            <!-- ContentControl, not ContentPresenter: every glyph in the family strokes
-                                                                                 itself from {RelativeSource AncestorType=Control} Foreground, and a bare
-                                                                                 ContentPresenter puts no Control in the content's parent chain. The
-                                                                                 binding then resolved to nothing, the stroke came out null, and this was
-                                                                                 the one icon in the app that drew nothing at all. The other eleven
-                                                                                 glyphs written out in markup all use ContentControl. -->
                                                                             <ContentControl Content="{StaticResource SurveyIcon.Eyedropper}" VerticalAlignment="Center"/>
                                                                             <TextBlock Text="Pick from image" FontSize="{StaticResource TextBody}" Margin="8,0,4,0" VerticalAlignment="Center"/>
                                                                         </StackPanel>
                                                                     </RadioButton>
-                                                                    <UniformGrid x:Name="ColorPickerGrid" Columns="8"/>
-
-                                                                    <!-- Save stays docked right so saving the FIRST colour cannot move the
-                                                                         button out from under the pointer; the row it creates eases in. -->
-                                                                    <DockPanel Margin="0,12,0,0" LastChildFill="True">
-                                                                        <Button x:Name="SaveColorBtn" DockPanel.Dock="Right" VerticalAlignment="Bottom"
-                                                                                Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.Plus}" Click="OnSaveColor"
-                                                                                ToolTip="Save this color" AutomationProperties.Name="Save color"
-                                                                                AutomationProperties.HelpText="Keep the current color in My colors."/>
-                                                                        <StackPanel x:Name="SavedColorsSection" Visibility="Collapsed">
-                                                                            <StackPanel.RenderTransform><TranslateTransform/></StackPanel.RenderTransform>
-                                                                            <TextBlock x:Name="SavedColorsHeading" Text="My colors" Style="{StaticResource FieldLabel}" Margin="2,0,2,4"/>
-                                                                            <UniformGrid x:Name="SavedColorsGrid" Columns="8" Width="216" HorizontalAlignment="Left"/>
-                                                                        </StackPanel>
-                                                                    </DockPanel>
-                                                                    <!-- Survey's spectrum branch (CompactColorPicker.jsx:430-527): a full-width
-                                                                         150px SV box over a labelled hue row. It replaces the preset grid; the two
-                                                                         are never on screen together. -->
-                                                                    <StackPanel x:Name="ColorPickerSpectrum" Visibility="Collapsed">
-                                                                        <Canvas x:Name="ColorPickerSv" Width="236" Height="150" Cursor="Cross"
-                                                                                Background="Transparent"
-                                                                                Focusable="True" KeyDown="OnPickerKeyDown"
-                                                                                MouseDown="OnColorPickerSvDown" MouseMove="OnColorPickerSvMove" MouseUp="OnColorPickerSvUp"
-                                                                                AutomationProperties.Name="Color spectrum"
-                                                                                AutomationProperties.HelpText="Drag or use the arrow keys to pick saturation and brightness.">
-                                                                            <Rectangle x:Name="SvHueRect" Width="236" Height="150" RadiusX="4" RadiusY="4"
-                                                                                       Fill="#FFFF0000" IsHitTestVisible="False"/>
-                                                                            <Rectangle Width="236" Height="150" RadiusX="4" RadiusY="4" IsHitTestVisible="False">
-                                                                                <Rectangle.Fill>
-                                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                                                        <GradientStop Color="#FFFFFFFF" Offset="0"/>
-                                                                                        <GradientStop Color="#00FFFFFF" Offset="1"/>
-                                                                                    </LinearGradientBrush>
-                                                                                </Rectangle.Fill>
-                                                                            </Rectangle>
-                                                                            <Rectangle Width="236" Height="150" RadiusX="4" RadiusY="4" IsHitTestVisible="False">
-                                                                                <Rectangle.Fill>
-                                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                                                        <GradientStop Color="#00000000" Offset="0"/>
-                                                                                        <GradientStop Color="#FF000000" Offset="1"/>
-                                                                                    </LinearGradientBrush>
-                                                                                </Rectangle.Fill>
-                                                                            </Rectangle>
-                                                                            <Ellipse x:Name="SvCursor" Width="10" Height="10" Stroke="White" StrokeThickness="2"
-                                                                                     IsHitTestVisible="False"/>
-                                                                        </Canvas>
-                                                                        <!-- HUE caption, 12px bar and the degree readout Survey shows on the right (:482-527). -->
-                                                                        <DockPanel Margin="0,12,0,0">
-                                                                            <TextBlock Text="HUE" FontSize="{StaticResource TextMicro}" Foreground="{StaticResource ChromeTextMutedBrush}" Width="20"
-                                                                                       VerticalAlignment="Center" DockPanel.Dock="Left"/>
-                                                                            <TextBlock x:Name="PickerHueValue" FontSize="{StaticResource TextCaption}" Foreground="{StaticResource ChromeTextBrush}" Width="24"
-                                                                                       TextAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right"/>
-                                                                            <Canvas x:Name="ColorPickerHue" Width="176" Height="12" Margin="8,0" Cursor="Hand"
+                                                                    <!-- Fixed-height mode host (260x172): switching Preset <-> Spectrum
+                                                                         never changes popover width or height. -->
+                                                                    <Grid x:Name="ColorPickerModeHost" Width="260" Height="172">
+                                                                        <DockPanel x:Name="ColorPickerPresetsPane" LastChildFill="False">
+                                                                            <UniformGrid x:Name="ColorPickerGrid" DockPanel.Dock="Top" Columns="8"/>
+                                                                            <!-- Save stays docked right so saving the FIRST colour cannot move the
+                                                                                 button out from under the pointer; the row it creates eases in. -->
+                                                                            <DockPanel DockPanel.Dock="Top" Margin="0,12,0,0" LastChildFill="True">
+                                                                                <Button x:Name="SaveColorBtn" DockPanel.Dock="Right" VerticalAlignment="Bottom"
+                                                                                        Style="{StaticResource CompactToolIconButton}" Content="{StaticResource SurveyIcon.Plus}" Click="OnSaveColor"
+                                                                                        ToolTip="Save this color" AutomationProperties.Name="Save color"
+                                                                                        AutomationProperties.HelpText="Keep the current color in My colors."/>
+                                                                                <StackPanel x:Name="SavedColorsSection" Visibility="Collapsed">
+                                                                                    <StackPanel.RenderTransform><TranslateTransform/></StackPanel.RenderTransform>
+                                                                                    <TextBlock x:Name="SavedColorsHeading" Text="My colors" Style="{StaticResource FieldLabel}" Margin="2,0,2,4"/>
+                                                                                    <UniformGrid x:Name="SavedColorsGrid" Columns="8" Width="216" HorizontalAlignment="Left"/>
+                                                                                </StackPanel>
+                                                                            </DockPanel>
+                                                                        </DockPanel>
+                                                                        <!-- Survey's spectrum branch (CompactColorPicker.jsx:430-527): a full-width
+                                                                             SV box over a labelled hue row inside the exact 260x172 host. -->
+                                                                        <StackPanel x:Name="ColorPickerSpectrum" Visibility="Collapsed">
+                                                                            <Canvas x:Name="ColorPickerSv" Width="260" Height="142" Cursor="Cross"
                                                                                     Background="Transparent"
                                                                                     Focusable="True" KeyDown="OnPickerKeyDown"
-                                                                                    MouseDown="OnColorPickerHueDown" MouseMove="OnColorPickerHueMove" MouseUp="OnColorPickerHueUp"
-                                                                                    AutomationProperties.Name="Hue"
-                                                                                    AutomationProperties.HelpText="Drag or use the arrow keys to pick hue.">
-                                                                                <Rectangle Width="176" Height="12" RadiusX="6" RadiusY="6">
+                                                                                    MouseDown="OnColorPickerSvDown" MouseMove="OnColorPickerSvMove" MouseUp="OnColorPickerSvUp"
+                                                                                    AutomationProperties.Name="Color spectrum"
+                                                                                    AutomationProperties.HelpText="Drag or use the arrow keys to pick saturation and brightness.">
+                                                                                <Rectangle x:Name="SvHueRect" Width="260" Height="142" RadiusX="4" RadiusY="4"
+                                                                                           Fill="#FFFF0000" IsHitTestVisible="False"/>
+                                                                                <Rectangle Width="260" Height="142" RadiusX="4" RadiusY="4" IsHitTestVisible="False">
                                                                                     <Rectangle.Fill>
                                                                                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                                                                            <GradientStop Color="#FFFF0000" Offset="0"/>
-                                                                                            <GradientStop Color="#FFFFFF00" Offset="0.17"/>
-                                                                                            <GradientStop Color="#FF00FF00" Offset="0.33"/>
-                                                                                            <GradientStop Color="#FF00FFFF" Offset="0.50"/>
-                                                                                            <GradientStop Color="#FF0000FF" Offset="0.67"/>
-                                                                                            <GradientStop Color="#FFFF00FF" Offset="0.83"/>
-                                                                                            <GradientStop Color="#FFFF0000" Offset="1"/>
+                                                                                            <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                                                                                            <GradientStop Color="#00FFFFFF" Offset="1"/>
                                                                                         </LinearGradientBrush>
                                                                                     </Rectangle.Fill>
                                                                                 </Rectangle>
-                                                                                <Ellipse x:Name="HueCursor" Width="12" Height="12" Fill="White"
-                                                                                         IsHitTestVisible="False" Canvas.Top="0"/>
+                                                                                <Rectangle Width="260" Height="142" RadiusX="4" RadiusY="4" IsHitTestVisible="False">
+                                                                                    <Rectangle.Fill>
+                                                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                                                            <GradientStop Color="#00000000" Offset="0"/>
+                                                                                            <GradientStop Color="#FF000000" Offset="1"/>
+                                                                                        </LinearGradientBrush>
+                                                                                    </Rectangle.Fill>
+                                                                                </Rectangle>
+                                                                                <!-- Dual-stroke SV cursor (outer dark 35% ring + inner white ring) so it stays crisp on white and yellow. -->
+                                                                                <Grid x:Name="SvCursor" Width="12" Height="12" IsHitTestVisible="False">
+                                                                                    <Ellipse Width="12" Height="12" Stroke="#59000000" StrokeThickness="1.5"/>
+                                                                                    <Ellipse Width="9" Height="9" Stroke="White" StrokeThickness="2"/>
+                                                                                </Grid>
                                                                             </Canvas>
-                                                                        </DockPanel>
-                                                                    </StackPanel>
-                                                                    <DockPanel Margin="0,12,0,0">
+                                                                            <!-- HUE caption, 12px bar and the degree readout Survey shows on the right (:482-527). -->
+                                                                            <DockPanel Margin="0,12,0,0">
+                                                                                <TextBlock Text="HUE" FontSize="{StaticResource TextMicro}" Foreground="{StaticResource ChromeTextMutedBrush}" Width="24"
+                                                                                           VerticalAlignment="Center" DockPanel.Dock="Left"/>
+                                                                                <TextBlock x:Name="PickerHueValue" FontSize="{StaticResource TextCaption}" Foreground="{StaticResource ChromeTextBrush}" Width="28"
+                                                                                           TextAlignment="Right" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                                                                                <Canvas x:Name="ColorPickerHue" Width="192" Height="12" Margin="8,0" Cursor="Hand"
+                                                                                        Background="Transparent"
+                                                                                        Focusable="True" KeyDown="OnPickerKeyDown"
+                                                                                        MouseDown="OnColorPickerHueDown" MouseMove="OnColorPickerHueMove" MouseUp="OnColorPickerHueUp"
+                                                                                        AutomationProperties.Name="Hue"
+                                                                                        AutomationProperties.HelpText="Drag or use the arrow keys to pick hue.">
+                                                                                    <Rectangle Width="192" Height="12" RadiusX="6" RadiusY="6">
+                                                                                        <Rectangle.Fill>
+                                                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                                                                <GradientStop Color="#FFFF0000" Offset="0"/>
+                                                                                                <GradientStop Color="#FFFFFF00" Offset="0.17"/>
+                                                                                                <GradientStop Color="#FF00FF00" Offset="0.33"/>
+                                                                                                <GradientStop Color="#FF00FFFF" Offset="0.50"/>
+                                                                                                <GradientStop Color="#FF0000FF" Offset="0.67"/>
+                                                                                                <GradientStop Color="#FFFF00FF" Offset="0.83"/>
+                                                                                                <GradientStop Color="#FFFF0000" Offset="1"/>
+                                                                                            </LinearGradientBrush>
+                                                                                        </Rectangle.Fill>
+                                                                                    </Rectangle>
+                                                                                    <Ellipse x:Name="HueCursor" Width="12" Height="12" Fill="White" Stroke="#40000000" StrokeThickness="1"
+                                                                                             IsHitTestVisible="False" Canvas.Top="0"/>
+                                                                                </Canvas>
+                                                                            </DockPanel>
+                                                                        </StackPanel>
+                                                                    </Grid>
+                                                                    <DockPanel Margin="0,8,0,0">
                                                                         <TextBlock Text="Opacity" Style="{StaticResource FieldLabel}" DockPanel.Dock="Left" Margin="0,-1,8,1"/>
                                                                         <TextBlock x:Name="PickerOpacityValue" Text="100%" Style="{StaticResource ValueLabel}"
                                                                                    DockPanel.Dock="Right" MinWidth="38" TextAlignment="Right"/>
@@ -834,13 +839,39 @@
                                                                                 ValueChanged="OnPickerOpacityChanged"
                                                                                 AutomationProperties.Name="Picker opacity"/>
                                                                     </DockPanel>
-                                                                    <Border Height="1" Background="{StaticResource ChromeHairlineBrush}" Margin="0,12,0,0"/>
-                                                                    <!-- Survey's footer is a live 32px swatch plus the hex field and nothing else: every
-                                                                         control commits on change, so there is no Apply button (:565-620). -->
+                                                                    <Border Height="1" Background="{StaticResource ChromeHairlineBrush}" Margin="0,8,0,0"/>
+                                                                    <!-- Survey's footer is a live 32px swatch over a checkerboard plus the hex field. -->
                                                                     <Grid Margin="0,8,0,0">
                                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                                        <Rectangle x:Name="ColorPickerPreview" Grid.Column="0" Width="32" Height="32" RadiusX="4" RadiusY="4"
-                                                                                   Stroke="{StaticResource BorderStrongBrush}" StrokeThickness="1"/>
+                                                                        <Border x:Name="ColorPickerPreviewHost" Grid.Column="0" Width="32" Height="32" CornerRadius="4"
+                                                                                BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" ClipToBounds="True">
+                                                                            <Grid>
+                                                                                <Rectangle x:Name="ColorPickerPreviewChecker" RadiusX="3" RadiusY="3" IsHitTestVisible="False">
+                                                                                    <Rectangle.Fill>
+                                                                                        <DrawingBrush TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute">
+                                                                                            <DrawingBrush.Drawing>
+                                                                                                <DrawingGroup>
+                                                                                                    <GeometryDrawing Brush="#FFFFFFFF">
+                                                                                                        <GeometryDrawing.Geometry>
+                                                                                                            <RectangleGeometry Rect="0,0,8,8"/>
+                                                                                                        </GeometryDrawing.Geometry>
+                                                                                                    </GeometryDrawing>
+                                                                                                    <GeometryDrawing Brush="#FFCFCFCF">
+                                                                                                        <GeometryDrawing.Geometry>
+                                                                                                            <GeometryGroup>
+                                                                                                                <RectangleGeometry Rect="0,0,4,4"/>
+                                                                                                                <RectangleGeometry Rect="4,4,4,4"/>
+                                                                                                            </GeometryGroup>
+                                                                                                        </GeometryDrawing.Geometry>
+                                                                                                    </GeometryDrawing>
+                                                                                                </DrawingGroup>
+                                                                                            </DrawingBrush.Drawing>
+                                                                                        </DrawingBrush>
+                                                                                    </Rectangle.Fill>
+                                                                                </Rectangle>
+                                                                                <Rectangle x:Name="ColorPickerPreview" RadiusX="3" RadiusY="3"/>
+                                                                            </Grid>
+                                                                        </Border>
                                                                         <TextBox x:Name="ColorPickerHex" Grid.Column="1" Style="{StaticResource DarkTextBox}" Margin="8,0,0,0"
                                                                                  Text="#FF3B30" KeyDown="OnColorPickerHexKeyDown" TextChanged="OnColorPickerHexChanged"
                                                                                  ToolTip="Type a hex color" AutomationProperties.Name="Hex color"/>
@@ -1244,7 +1275,7 @@
                                                                 ToolTip="Redaction strength" AutomationProperties.Name="Redaction strength"
                                                                 AutomationProperties.HelpText="How coarse the mosaic or how wide the blur is."/>
                                                         <TextBlock x:Name="RedactStrengthValue" Text="12 px" Style="{StaticResource ValueLabel}" MinWidth="38"
-                                                                   TextAlignment="Right" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                                                   TextAlignment="Right" Margin="6,-4,0,0" VerticalAlignment="Center"/>
                                                     </StackPanel>
 
                                                     <StackPanel x:Name="MagnifyPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,8,0">

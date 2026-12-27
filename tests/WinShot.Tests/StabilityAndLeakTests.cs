@@ -153,7 +153,10 @@ public sealed class StabilityAndLeakTests(ITestOutputHelper output)
     });
 
     [Fact]
-    public async Task CommandBurstAndRestart()
+    public Task CommandBurstAndRestart() =>
+        IsolatedWpfTest.RunAsync<StabilityAndLeakTests>(CheckCommandBurstAndRestartAsync);
+
+    private async Task CheckCommandBurstAndRestartAsync()
     {
         string name = "WinShot.Test." + Guid.NewGuid().ToString("N");
         using var server = new CommandServer(name);
@@ -164,8 +167,16 @@ public sealed class StabilityAndLeakTests(ITestOutputHelper output)
             await server.Completion.WaitAsync(TimeSpan.FromSeconds(3));
         }
         var before = Counts();
+        const int expectedCommands = 9;
         var received = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        server.CommandReceived += received.Enqueue;
+        var burstDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int delivered = 0;
+        server.CommandReceived += command =>
+        {
+            received.Enqueue(command);
+            if (Interlocked.Increment(ref delivered) == expectedCommands)
+                burstDelivered.TrySetResult();
+        };
         server.Start();
         using var idle = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.Asynchronous);
         await idle.ConnectAsync(3000);
@@ -173,7 +184,11 @@ public sealed class StabilityAndLeakTests(ITestOutputHelper output)
         {
             using var client = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.Asynchronous);
             await client.ConnectAsync(5000);
-            if (message.Length > 0) await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes(message));
+            if (message.Length == 0)
+                return;
+            await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes(message));
+            if (message is "history\n" or "settings\n")
+                client.WaitForPipeDrain();
         }
         // ConnectAsync blocks a thread pool thread on Windows. Keep the fan-out
         // bounded so the in-process listener can still schedule its own continuation.
@@ -181,12 +196,12 @@ public sealed class StabilityAndLeakTests(ITestOutputHelper output)
             await Task.WhenAll(Send(""), Send("bad\0data\n"), Send("history\n"));
         await Send("record"); // disconnect before the line terminator
         await Send("settings\n");
-        Assert.True(SpinWait.SpinUntil(() => received.Count >= 9, 3000));
+        await burstDelivered.Task.WaitAsync(TimeSpan.FromSeconds(3));
         server.Dispose();
         await server.Completion.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.Equal(8, received.Count(s => s == "history"));
         Assert.Single(received, s => s == "settings");
-        Assert.Equal(9, received.Count);
+        Assert.Equal(expectedCommands, received.Count);
         var after = Counts();
         output.WriteLine($"Command burst GDI/USER {before} -> {after}, delta ({after.Gdi - before.Gdi}, {after.User - before.User})");
     }

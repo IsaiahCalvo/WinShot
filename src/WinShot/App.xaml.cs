@@ -69,6 +69,9 @@ public partial class App : Application
     internal SettingsService SettingsForTest => _settings;
 
     private bool _tooltipsInstalled;
+    private WF.ToolStripMenuItem? _recentColorsMenuItem;
+    private WF.ToolStripMenuItem? _recordingStatusMenuItem;
+    private WF.ToolStripMenuItem? _stopRecordingMenuItem;
     private WF.ToolStripMenuItem? _updateMenuItem;
     private UpdateCheckResult? _pendingUpdate;
     private bool _updateInProgress;
@@ -438,11 +441,11 @@ public partial class App : Application
             string latest = result.RecoveredPaths[^1];
             try
             {
-                Action? onEdit = Path.GetExtension(latest).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
-                    ? () =>
+                Action<string>? onEdit = Path.GetExtension(latest).Equals(".mp4", StringComparison.OrdinalIgnoreCase)
+                    ? path =>
                     {
                         ThemeResources.EnsureLoaded();
-                        var editor = new VideoEditorWindow(latest, _settings, history);
+                        var editor = new VideoEditorWindow(path, _settings, history);
                         TrackFirstRender(editor, "video editor window");
                         editor.Show();
                     }
@@ -609,6 +612,7 @@ public partial class App : Application
             TrayMenuParts parts = PopulateTrayMenu(menu, _settings.Current, TrayAction);
             _desktopIconsMenuItem = parts.DesktopIcons;
             _recentsMenuItem = parts.Recents;
+            _recentColorsMenuItem = parts.RecentColors;
             _updateMenuItem = parts.Update;
             if (_pendingUpdate is not null) ShowUpdateMenuItem(_pendingUpdate);
             args.Cancel = false; // WinForms pre-cancels opening an empty strip.
@@ -616,6 +620,8 @@ public partial class App : Application
         // Filled when the tray menu opens, not when the submenu does: a row with no items has
         // no arrow and never opens, so waiting for DropDownOpening left it empty for good.
         menu.Opening += (_, _) => PopulateRecentCaptures();
+        menu.Opening += (_, _) => PopulateRecentColors();
+        menu.Opening += (_, _) => RefreshTrayRecordingRows(menu);
         // The desktop-icon row's checked state is only true while WinShot is holding them
         // hidden, and a capture guard can change that behind the menu's back.
         menu.Opening += (_, _) => RefreshDesktopIconsMenuItem();
@@ -952,7 +958,8 @@ public partial class App : Application
         WF.ContextMenuStrip Menu,
         WF.ToolStripMenuItem DesktopIcons,
         WF.ToolStripMenuItem Recents,
-        WF.ToolStripMenuItem Update);
+        WF.ToolStripMenuItem Update,
+        WF.ToolStripMenuItem RecentColors);
 
     /// <summary>
     /// The tray menu, laid out the way CleanShot X lays out its menu-bar menu: the everyday
@@ -1010,6 +1017,8 @@ public partial class App : Application
         menu.Items.Add(pins);
         var recents = new WF.ToolStripMenuItem("Recent captures") { Tag = "\uE81C" };
         menu.Items.Add(recents);
+        var recentColors = new WF.ToolStripMenuItem("Recent colors") { Tag = "\uEF3C" };
+        menu.Items.Add(recentColors);
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add(Row("History…", s.HotkeyHistory, "history"));
         menu.Items.Add(Row("Settings…", null, "settings"));
@@ -1021,7 +1030,110 @@ public partial class App : Application
         menu.Items.Add(Row("Check for updates…", null, "check-updates"));
         menu.Items.Add(Row("About WinShot…", null, "about"));
         menu.Items.Add(Row("Exit", null, "exit"));
-        return new TrayMenuParts(menu, desktopIcons, recents, update);
+        return new TrayMenuParts(menu, desktopIcons, recents, update, recentColors);
+    }
+
+    private void PopulateRecentColors()
+    {
+        if (_recentColorsMenuItem is null) return;
+        PopulateRecentColors(_recentColorsMenuItem, _screenColorHistory.Recent, OpenScreenColorResults,
+            _tray?.ContextMenuStrip?.DeviceDpi ?? 96);
+    }
+
+    internal static void PopulateRecentColors(WF.ToolStripMenuItem menuItem, IEnumerable<SD.Color> colors,
+        Action<SD.Color> openResults, int dpi)
+    {
+        foreach (var old in menuItem.DropDownItems.Cast<WF.ToolStripItem>().ToArray())
+        {
+            old.Image?.Dispose();
+            old.Dispose();
+        }
+        var recent = colors.Take(8).ToList();
+        if (recent.Count == 0)
+        {
+            menuItem.DropDownItems.Add(new WF.ToolStripMenuItem("No recent colors") { Enabled = false });
+            return;
+        }
+
+        int swatchPx = MenuGlyphPixels(dpi > 0 ? dpi : 96);
+        foreach (SD.Color color in recent)
+        {
+            SD.Color picked = color;
+            string hex = ScreenColorFormats.Hex(picked);
+            var item = new WF.ToolStripMenuItem(hex)
+            {
+                Image = CreateColorSwatchBitmap(picked, swatchPx),
+                ImageScaling = WF.ToolStripItemImageScaling.None,
+            };
+            item.Click += (_, _) => openResults(picked);
+            menuItem.DropDownItems.Add(item);
+        }
+    }
+
+    private void OpenScreenColorResults(SD.Color color)
+    {
+        var target = MonitorPlacement.Active();
+        var results = ColorResultsWindow(target);
+        results.Display(color, _screenColorHistory.Recent);
+        results.PresentOn(target.WorkingArea);
+    }
+
+    private static SD.Bitmap CreateColorSwatchBitmap(SD.Color color, int size)
+    {
+        var bmp = new SD.Bitmap(size, size, SD.Imaging.PixelFormat.Format32bppArgb);
+        using var g = SD.Graphics.FromImage(bmp);
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.Clear(SD.Color.Transparent);
+        float pad = Math.Max(1.5f, size * 0.14f);
+        float d = Math.Max(4f, size - (pad * 2f));
+        using var fill = new SD.SolidBrush(color);
+        g.FillEllipse(fill, pad, pad, d, d);
+        using var pen = new SD.Pen(SD.Color.FromArgb(90, 255, 255, 255), 1f);
+        g.DrawEllipse(pen, pad, pad, d, d);
+        return bmp;
+    }
+
+    private TimeSpan? _recordingElapsed;
+
+    private void RefreshTrayRecordingRows(WF.ContextMenuStrip menu)
+    {
+        bool recording = _recording is { IsRecording: true };
+        if (!recording)
+        {
+            if (_recordingStatusMenuItem is not null)
+            {
+                menu.Items.Remove(_recordingStatusMenuItem);
+                _recordingStatusMenuItem.Dispose();
+                _recordingStatusMenuItem = null;
+            }
+            if (_stopRecordingMenuItem is not null)
+            {
+                menu.Items.Remove(_stopRecordingMenuItem);
+                _stopRecordingMenuItem.Dispose();
+                _stopRecordingMenuItem = null;
+            }
+            return;
+        }
+
+        string statusText = _recordingElapsed is TimeSpan t
+            ? $"Status: Recording {(int)t.TotalMinutes:00}:{t.Seconds:00}"
+            : "Status: Recording";
+
+        if (_recordingStatusMenuItem is null)
+        {
+            _recordingStatusMenuItem = new WF.ToolStripMenuItem(statusText) { Enabled = false };
+            menu.Items.Insert(1, _recordingStatusMenuItem);
+        }
+        else
+        {
+            _recordingStatusMenuItem.Text = statusText;
+        }
+
+        if (_stopRecordingMenuItem is null)
+        {
+            _stopRecordingMenuItem = MenuItem("Stop recording", _settings.Current.HotkeyRecord, RecordFlow, "\uE71A");
+            menu.Items.Insert(2, _stopRecordingMenuItem);
+        }
     }
 
     /// <summary>What each tray row does; any name not listed is a capture command.</summary>
@@ -1242,7 +1354,7 @@ public partial class App : Application
         switch (cmd)
         {
             case "record": RecordFlow(); break;
-            case "load-clipboard": LoadClipboardImageFlow(); break;
+            case "load-clipboard": LoadClipboardImageFlow(options.Then); break;
             case "record-display": RecordDisplayFlow(); break;
             case "history": OpenHistory(); break;
             case "settings": OpenSettings(); break;
@@ -1732,7 +1844,7 @@ public partial class App : Application
     /// pasted to you used to mean saving it to a file first — nothing in the app read an
     /// image out of the clipboard at all.
     /// </summary>
-    private void LoadClipboardImageFlow() => RunCaptureFlow(
+    private void LoadClipboardImageFlow(PostCaptureSet? thenOverride = null) => RunCaptureFlow(
         "Open clipboard image failed", "Could not open the clipboard image", async () =>
         {
             SD.Bitmap? image = await RunCaptureWorkAsync(ClipboardImage.TryRead);
@@ -1742,7 +1854,10 @@ public partial class App : Application
                     ToastSeverity.Info, holdLong: true);
                 return;
             }
-            await HandleCapture(image, PostCaptureAction.Edit);
+            if (thenOverride is { } overrideSet)
+                await HandleCapture(image, actionsOverride: overrideSet);
+            else
+                await HandleCapture(image, PostCaptureAction.Edit);
         });
 
     private void CaptureFullscreenFlow() => RunCaptureFlow(
@@ -2232,6 +2347,7 @@ public partial class App : Application
             // without this the editor opened centred on the PRIMARY, so a shot taken on a
             // second monitor left the display the user was looking at.
             if (originScreenRect is SD.Rectangle origin) win.GrowFrom(origin);
+            WireEditorCopyToQuickAccess(win, originatingOverlay: null);
             hooks?.ConfigureEditor?.Invoke(win);
             TrackFirstRender(win, "editor window");
             win.Show();
@@ -2334,21 +2450,29 @@ public partial class App : Application
         // A take releases the duplication device (the recorder needs the outputs); build it
         // again once the take is over, so the next screenshot still opens frozen.
         if (!recording)
+        {
+            _recordingElapsed = null;
             RewarmFreezeSourceSoon();
+        }
         if (_tray is null)
             return;
         _tray.Icon = recording ? TrayIconFactory.CreateRecording() : TrayIconFactory.Create();
         if (!recording)
             _tray.Text = "WinShot";
+        if (_tray.ContextMenuStrip is { } menu && !menu.IsDisposed)
+            RefreshTrayRecordingRows(menu);
     }
 
     private void OnRecordingElapsedChanged(TimeSpan? elapsed)
     {
+        _recordingElapsed = elapsed;
         if (_tray is null)
             return;
         _tray.Text = elapsed is null
             ? "WinShot"
             : $"WinShot — Recording {(int)elapsed.Value.TotalMinutes:00}:{elapsed.Value.Seconds:00}";
+        if (_recordingStatusMenuItem is not null && !_recordingStatusMenuItem.IsDisposed && elapsed is TimeSpan t)
+            _recordingStatusMenuItem.Text = $"Status: Recording {(int)t.TotalMinutes:00}:{t.Seconds:00}";
     }
 
     private Task QueueAutoClipboardCopy(SD.Bitmap bmp, bool takeOwnership = false)
@@ -2985,6 +3109,57 @@ public partial class App : Application
 
     private void OpenAbout() => SettingsWindow.Show(_settings).SelectAboutTab();
 
+    private void WireEditorCopyToQuickAccess(EditorWindow win, FastQuickActionsWindow? originatingOverlay)
+    {
+        SD.Bitmap? pendingStandaloneBitmap = null;
+        SD.Rectangle? pendingWorkingArea = null;
+
+        win.CopyToQuickAccessStage = bitmap =>
+        {
+            if (originatingOverlay is { IsDisposed: false } card)
+            {
+                card.ReplaceImageFromEditor(bitmap);
+                return card.PredictReturnSlotBounds();
+            }
+
+            pendingStandaloneBitmap?.Dispose();
+            pendingStandaloneBitmap = bitmap;
+            IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(win).Handle;
+            SD.Rectangle work = hwnd != IntPtr.Zero
+                ? WF.Screen.FromHandle(hwnd).WorkingArea
+                : WF.Screen.FromPoint(WF.Cursor.Position).WorkingArea;
+            pendingWorkingArea = work;
+            return FastQuickActionsWindow.PredictSlotBounds(work, _settings);
+        };
+
+        win.CopyToQuickAccessReveal = () =>
+        {
+            if (originatingOverlay is { IsDisposed: false } card)
+            {
+                card.ComeBack();
+                return;
+            }
+
+            if (pendingStandaloneBitmap is { } bmp)
+            {
+                pendingStandaloneBitmap = null;
+                var overlay = new FastQuickActionsWindow(bmp, _settings, historyPath: null, targetWorkingArea: pendingWorkingArea);
+                PerfLog.TrackFirstShown(overlay, "quick actions overlay");
+                WireOverlay(overlay);
+                overlay.Show();
+            }
+        };
+
+        win.Closed += (_, _) =>
+        {
+            if (pendingStandaloneBitmap is { } leftover)
+            {
+                pendingStandaloneBitmap = null;
+                leftover.Dispose();
+            }
+        };
+    }
+
     private void OpenEditorFromOverlay(FastQuickActionsWindow overlay)
     {
         var win = EditorWindow.CreateForCapture(overlay.CloneImage(), _settings, _history);
@@ -2996,6 +3171,7 @@ public partial class App : Application
         // Pin still consumes its card — the pin is the card, relocated.
         overlay.StepAside();
         win.ImageCommitted += overlay.ReplaceImageFromEditor;
+        WireEditorCopyToQuickAccess(win, originatingOverlay: overlay);
         win.Closed += (_, _) => overlay.ComeBack();
         try
         {
@@ -3118,6 +3294,7 @@ public partial class App : Application
         var win = EditorWindow.CreateForCapture(image, _settings, _history);
         // Use the pin's monitor and the same entrance as the overlay.
         if (pinBounds is SD.Rectangle where) win.GrowFrom(where);
+        WireEditorCopyToQuickAccess(win, originatingOverlay: null);
         TrackFirstRender(win, "editor window");
         win.Show();
     }
@@ -3141,10 +3318,53 @@ public partial class App : Application
 
     private void BackgroundFromOverlay(FastQuickActionsWindow overlay)
     {
-        var win = new BackgroundComposerWindow(overlay.CloneImage(), _settings, _history);
+        var win = new BackgroundComposerWindow(
+            overlay.CloneImage(),
+            _settings,
+            _history,
+            onApply: bmp => overlay.ReplaceImageFromEditor(bmp));
         TrackFirstRender(win, "background window");
-        win.Show();
-        overlay.Close();
+        overlay.StepAside();
+        win.Closed += (_, _) => overlay.ComeBack();
+        try
+        {
+            win.Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("The background composer could not be opened", ex);
+            overlay.ComeBack();
+            ShowBalloon("Couldn't open Background", FriendlyError.For(ex), ToastSeverity.Error);
+        }
+    }
+
+    internal VideoEditorWindow CreateVideoEditorForCard(
+        string filePath,
+        FastQuickActionsWindow card,
+        SD.Rectangle workingArea)
+    {
+        var editor = new VideoEditorWindow(filePath, _settings, _history, workingArea);
+        editor.ExportCompleted = exportedPath =>
+        {
+            _ = UpdateMediaCardAsync(card, exportedPath);
+        };
+        return editor;
+    }
+
+    private static async Task UpdateMediaCardAsync(FastQuickActionsWindow card, string exportedPath)
+    {
+        try
+        {
+            if (card.BeginMediaFileUpdate(exportedPath) is not int revision)
+                return;
+
+            (SD.Bitmap thumb, TimeSpan? duration) = await VideoThumbnail.CreateWithDurationAsync(exportedPath);
+            await card.CompleteMediaFileUpdateAsync(revision, thumb, duration);
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Could not refresh Quick Access card after exporting {exportedPath}", ex);
+        }
     }
 
     private void EditFromHistory(string path) => OpenEditorForFile(path);
@@ -3155,6 +3375,8 @@ public partial class App : Application
         {
             ThemeResources.EnsureLoaded();
             var editor = await TrackWorkerJob(CreateFileEditorAsync(path, _settings, _history));
+            if (editor is EditorWindow ew)
+                WireEditorCopyToQuickAccess(ew, originatingOverlay: null);
             TrackFirstRender(editor, "editor window");
             editor.Show();
             if (editor.WindowState == WindowState.Minimized) editor.WindowState = WindowState.Normal;

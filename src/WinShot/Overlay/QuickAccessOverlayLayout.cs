@@ -50,6 +50,8 @@ internal readonly record struct QuickAccessOverlayLayout(
         "right" => "right",
         "top" => "top",
         "bottom" => "bottom",
+        "top-left" => "top-left",
+        "top-right" => "top-right",
         "bottom-left" => "bottom-left",
         "bottom-right" => "bottom-right",
         _ => "bottom-right",
@@ -94,6 +96,14 @@ internal readonly record struct QuickAccessOverlayLayout(
             case "bottom":
                 x = workingArea.Left + (workingArea.Width - windowSize.Width) / 2;
                 y = workingArea.Bottom - windowSize.Height - edge - stackOffset;
+                break;
+            case "top-left":
+                x = workingArea.Left + edge;
+                y = workingArea.Top + edge + stackOffset;
+                break;
+            case "top-right":
+                x = workingArea.Right - windowSize.Width - edge;
+                y = workingArea.Top + edge + stackOffset;
                 break;
             case "bottom-left":
                 x = workingArea.Left + edge;

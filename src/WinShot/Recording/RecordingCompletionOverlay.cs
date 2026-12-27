@@ -12,7 +12,31 @@ namespace WinShot.Recording;
 /// </summary>
 public static class RecordingCompletionOverlay
 {
-    public static async void Show(string filePath, SettingsService settings, Action? onEdit,
+    internal static void WireEdit(FastQuickActionsWindow overlay, Action<string> onEdit, SD.Rectangle? targetWorkingArea)
+    {
+        overlay.EditRequested += card =>
+        {
+            if (card.MediaFilePath is not { } path)
+                return;
+
+            if (string.Equals(System.IO.Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase)
+                && App.Current is App app)
+            {
+                var area = targetWorkingArea ?? MonitorPlacement.Active().WorkingArea;
+                var editor = app.CreateVideoEditorForCard(path, card, area);
+                card.StepAside();
+                editor.Closed += (_, _) => card.ComeBack();
+                editor.Show();
+            }
+            else
+            {
+                onEdit(path);
+                card.Close();
+            }
+        };
+    }
+
+    public static async void Show(string filePath, SettingsService settings, Action<string>? onEdit,
         SD.Rectangle? targetWorkingArea = null)
     {
         try
@@ -26,13 +50,7 @@ public static class RecordingCompletionOverlay
                 duration: duration,
                 targetWorkingArea: targetWorkingArea);
             if (onEdit is not null)
-            {
-                overlay.EditRequested += o =>
-                {
-                    onEdit();
-                    o.Close();
-                };
-            }
+                WireEdit(overlay, onEdit, targetWorkingArea);
             overlay.PinRequested += o =>
             {
                 var pin = new FastPinWindow(o.CloneImage(), settings);

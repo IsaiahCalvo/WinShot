@@ -16,6 +16,7 @@ public sealed class FastDisplayPickerDialog : WF.Form
     // Point fonts render at the monitor's DPI, so the fixed-pixel layout scales with
     // the cursor monitor or labels truncate on 125%/150% displays.
     private readonly double _scale;
+    private bool _dismissing;
 
     private int S(int logical) => (int)Math.Round(logical * _scale);
 
@@ -91,7 +92,7 @@ public sealed class FastDisplayPickerDialog : WF.Form
         all.Click += (_, _) =>
         {
             SelectedDisplays = screens.Select(s => s.Bounds).ToArray();
-            DialogResult = WF.DialogResult.OK;
+            DismissWith(WF.DialogResult.OK);
         };
         panel.Controls.Add(all);
 
@@ -106,7 +107,7 @@ public sealed class FastDisplayPickerDialog : WF.Form
         };
 
         var cancel = Button("Cancel", 74, ButtonBack);
-        cancel.Click += (_, _) => DialogResult = WF.DialogResult.Cancel;
+        cancel.Click += (_, _) => DismissWith(WF.DialogResult.Cancel);
         // The action pair reads as buttons, not list rows: centered labels, a gap between.
         confirm.TextAlign = SD.ContentAlignment.MiddleCenter;
         confirm.Padding = WF.Padding.Empty;
@@ -118,7 +119,7 @@ public sealed class FastDisplayPickerDialog : WF.Form
             if (selected.Count == 0)
                 return;
             SelectedDisplays = selected.OrderBy(i => i).Select(i => screens[i].Bounds).ToArray();
-            DialogResult = WF.DialogResult.OK;
+            DismissWith(WF.DialogResult.OK);
         };
         bottom.Controls.Add(confirm);
         bottom.Controls.Add(cancel);
@@ -130,6 +131,9 @@ public sealed class FastDisplayPickerDialog : WF.Form
         panel.Location = new SD.Point(S(18), S(18));
         AcceptButton = confirm;
         CancelButton = cancel;
+        // Form assigns Cancel when a cancel button has no result. Let the click
+        // handler set the result after the fade for both mouse clicks and Esc.
+        cancel.DialogResult = WF.DialogResult.None;
 
         MouseDown += (_, e) =>
         {
@@ -143,8 +147,49 @@ public sealed class FastDisplayPickerDialog : WF.Form
         };
 
         Location = target.CenterPixels(PreferredSize);
-        Load += (_, _) => Location = target.CenterPixels(Size);
+        if (Motion.AnimationsEnabled())
+            Opacity = 0d;
+        Load += (_, _) =>
+        {
+            Location = target.CenterPixels(Size);
+        };
+        Shown += (_, _) =>
+        {
+            if (!_dismissing) WindowMotion.PlayFormEntrance(this);
+        };
         PopupChrome.AttachNativeCorners(this);
+    }
+
+    private void DismissWith(WF.DialogResult result)
+    {
+        if (_dismissing || IsDisposed)
+            return;
+        _dismissing = true;
+        if (!Modal)
+        {
+            // Non-modal callers (e.g., smoke tests) inspect DialogResult synchronously;
+            // still play the exit fade before closing.
+            DialogResult = result;
+            WindowMotion.PlayFormExit(this, () =>
+            {
+                if (!IsDisposed)
+                    Close();
+            });
+            return;
+        }
+        WindowMotion.PlayFormExit(this, () =>
+        {
+            if (IsDisposed)
+                return;
+            DialogResult = result;
+        });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            WindowMotion.CancelFormMotion(this);
+        base.Dispose(disposing);
     }
 
     public SD.Rectangle[]? SelectedDisplays { get; private set; }
@@ -159,18 +204,6 @@ public sealed class FastDisplayPickerDialog : WF.Form
         using var dialog = new FastDisplayPickerDialog(forRecording);
         PerfLog.TrackFirstShown(dialog, "display picker");
         return dialog.ShowDialog() == WF.DialogResult.OK ? dialog.SelectedDisplays : null;
-    }
-
-    protected override void OnKeyDown(WF.KeyEventArgs e)
-    {
-        if (e.KeyCode == WF.Keys.Escape)
-        {
-            DialogResult = WF.DialogResult.Cancel;
-            Close();
-            return;
-        }
-
-        base.OnKeyDown(e);
     }
 
     private DarkButton Button(string text, int width, SD.Color fillColor) =>

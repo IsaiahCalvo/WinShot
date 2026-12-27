@@ -538,7 +538,7 @@ public partial class GifEditorWindow : Window
             {
                 var area = MonitorPlacement.ForWindow(this).WorkingArea;
                 RecordingCompletionOverlay.Show(destination, _settings,
-                    onEdit: () => new GifEditorWindow(destination, _settings, _history, area).Show(),
+                    onEdit: path => new GifEditorWindow(path, _settings, _history, area).Show(),
                     targetWorkingArea: area);
             }
             catch (Exception ex) { Log.Error("Failed to show the GIF completion card", ex); }

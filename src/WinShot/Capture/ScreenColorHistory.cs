@@ -14,6 +14,8 @@ internal sealed class ScreenColorHistory(string? filePath = null)
     private List<SD.Color>? _colors;
     private bool _pendingSave;
 
+    internal IReadOnlyList<SD.Color> Recent => _colors ??= Load();
+
     internal IReadOnlyList<SD.Color> Remember(SD.Color color, bool save = true)
     {
         var colors = _colors ??= Load();

@@ -209,7 +209,7 @@ public class SmartExpandingCanvasTests(ITestOutputHelper output)
                 }
                 Pick("Transparent", SD.Color.Transparent);
                 Pick("White", SD.Color.White);
-                Pick("Dark", SD.Color.FromArgb(24, 26, 32));
+                Pick("Black", SD.Color.FromArgb(0, 0, 0));
                 Pick("Custom", SD.Color.FromArgb(0x36, 0x78, 0x9A));
                 Pick("Auto (Match edge)", edge);
                 var points = new List<Point> { new(-8, 25), new(30, 25) };
@@ -217,7 +217,7 @@ public class SmartExpandingCanvasTests(ITestOutputHelper output)
                 var ink = AnnotationFactory.CreateInk(points, yellow, 6, highlighter: true);
                 ink.Tag = AnnotationData.ForStroke(AnnotationData.TypeHighlighter, points, yellow, 6);
                 canvas.Children.Add(ink);
-                Pick("Dark", SD.Color.FromArgb(24, 26, 32));
+                Pick("Black", SD.Color.FromArgb(0, 0, 0));
                 Pick("Transparent", SD.Color.Transparent);
                 using (var highlighted = (SD.Bitmap)Invoke("Flatten")!)
                     Assert.InRange(highlighted.GetPixel(-(int)Canvas.GetLeft(padding) - 4,

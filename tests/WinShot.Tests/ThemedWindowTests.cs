@@ -92,21 +92,31 @@ public class ThemedWindowTests
                 ShowAndClose(new ScrollControlsBar(new SD.Rectangle(20, 20, 160, 120)));
                 ShowAndClose(new ScrollPreviewPanel(new SD.Rectangle(20, 20, 160, 120)));
 
-                var editor = new EditorWindow(NewBitmap(), settings, history);
-                editor.Show();
-                EditorShellContractSmoke(editor);
-                RedactionObjectSmoke(editor);
-                MagnifierZoomUndoSmoke(editor);
-                EyedropperPickerLatchSmoke(editor);
-                AnnotationClipboardSmoke(editor);
-                TextAndCounterSmoke(editor);
-                ToolRowStabilitySmoke(editor);
-                RotationGripSmoke(editor);
-                ZOrderReorderSmoke(editor);
-                SaveProjectSmoke(editor, settings, history);
-                PinSmoke(editor);
-                BackgroundFromEditorSmoke(editor);
-                editor.Close();
+                var prevEditorAnim = Motion.AnimationsEnabled;
+                Motion.AnimationsEnabled = () => false;
+                EditorWindow editor;
+                try
+                {
+                    editor = new EditorWindow(NewBitmap(), settings, history);
+                    editor.Show();
+                    EditorShellContractSmoke(editor);
+                    RedactionObjectSmoke(editor);
+                    MagnifierZoomUndoSmoke(editor);
+                    EyedropperPickerLatchSmoke(editor);
+                    AnnotationClipboardSmoke(editor);
+                    TextAndCounterSmoke(editor);
+                    ToolRowStabilitySmoke(editor);
+                    RotationGripSmoke(editor);
+                    ZOrderReorderSmoke(editor);
+                    SaveProjectSmoke(editor, settings, history);
+                    PinSmoke(editor);
+                    BackgroundFromEditorSmoke(editor);
+                    editor.Close();
+                }
+                finally
+                {
+                    Motion.AnimationsEnabled = prevEditorAnim;
+                }
 
                 // App launch warms the editor off screen: it must leave no window behind.
                 int windowsBefore = app.Windows.Count;

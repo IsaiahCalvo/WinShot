@@ -34,6 +34,7 @@ public partial class BackgroundComposerWindow : Window
     private readonly SD.Bitmap _source;
     private readonly SettingsService _settings;
     private readonly HistoryService _history;
+    private readonly Action<SD.Bitmap, SD.Point>? _onApply;
     private readonly int _srcW;
     private readonly int _srcH;
     private readonly System.Diagnostics.Stopwatch _startup = System.Diagnostics.Stopwatch.StartNew();
@@ -44,6 +45,7 @@ public partial class BackgroundComposerWindow : Window
     private int _canvasH;
     private bool _ready;
     private bool _closed;
+    private bool _dismissing;
     private bool _suppressBg;
     private bool _allowPreviewShadow;
     private bool _compositionInitialized;
@@ -62,17 +64,36 @@ public partial class BackgroundComposerWindow : Window
     /// Measured once — it cannot change while the composer is open.</summary>
     private SD.Rectangle? _contentBounds;
 
-    public BackgroundComposerWindow(SD.Bitmap source, SettingsService settings, HistoryService history)
+    public BackgroundComposerWindow(
+        SD.Bitmap source,
+        SettingsService settings,
+        HistoryService history,
+        Action<SD.Bitmap>? onApply = null)
+        : this(source, settings, history, onApply is null ? null : (bmp, _) => onApply(bmp))
+    {
+    }
+
+    internal BackgroundComposerWindow(
+        SD.Bitmap source,
+        SettingsService settings,
+        HistoryService history,
+        Action<SD.Bitmap, SD.Point>? onApplyWithOffset)
     {
         ThemeResources.EnsureLoaded();
         InitializeComponent();
         _source = source;
         _settings = settings;
         _history = history;
+        _onApply = onApplyWithOffset;
         _srcW = source.Width;
         _srcH = source.Height;
         BtnCopy.Content = "Copy";
         BtnSave.Content = "Save as...";
+        if (_onApply is not null)
+        {
+            BtnApply.Visibility = Visibility.Visible;
+            BtnSave.Style = (Style)FindResource("PillButtonSecondary");
+        }
         BuildAlignmentGlyphs();
 
         Closed += (_, _) =>
@@ -81,6 +102,7 @@ public partial class BackgroundComposerWindow : Window
             // composition the user chose, and a live tween holds the timer clock.
             _closed = true;
             _ready = false;
+            WindowMotion.CancelWindowMotion(this);
             _stateTween?.Dispose();
             _stateTween = null;
             try { RememberLastUsed(); }
@@ -91,8 +113,20 @@ public partial class BackgroundComposerWindow : Window
             CaptureService.DisposeAfterPendingConversions(_source);
             MemoryCleanup.Request();
         };
-        SourceInitialized += (_, _) => Log.Info($"Perf background composer source initialized: {_startup.ElapsedMilliseconds} ms");
-        Loaded += (_, _) => Log.Info($"Perf background composer loaded: {_startup.ElapsedMilliseconds} ms");
+        ContentRendered += (_, _) =>
+        {
+            if (!_dismissing) WindowMotion.PlayWholeWindowEntrance(this, ShellRoot, ShellScale);
+        };
+        SourceInitialized += (_, _) =>
+        {
+            WindowMotion.PrepareWholeWindowEntrance(this, ShellRoot, ShellScale);
+            WindowMotion.AttachSystemCloseExit(this, () => !_dismissing && !_closed, Dismiss);
+            Log.Info($"Perf background composer source initialized: {_startup.ElapsedMilliseconds} ms");
+        };
+        Loaded += (_, _) =>
+        {
+            Log.Info($"Perf background composer loaded: {_startup.ElapsedMilliseconds} ms");
+        };
 
         _ready = true;
         ContentRendered += (_, _) =>
@@ -1290,6 +1324,53 @@ public partial class BackgroundComposerWindow : Window
         }
     }
 
+    internal void OnApply(object sender, RoutedEventArgs e)
+    {
+        if (_onApply is null || _closed || _dismissing)
+            return;
+        try
+        {
+            SD.Bitmap flat = Flatten();
+            SD.Point shotOffset = ComputeShotOffset();
+            _onApply(flat, shotOffset);
+            Dismiss();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Background composer apply failed", ex);
+            if (IsVisible && !_closed)
+            {
+                try { ThemedMessageDialog.Show(this, "Apply failed", FriendlyError.For(ex)); }
+                catch (Exception error) { Log.Error("Composer feedback failed", error); }
+            }
+        }
+    }
+
+    private SD.Point ComputeShotOffset()
+    {
+        try
+        {
+            ComposeRoot.UpdateLayout();
+            Point origin = ShotSurface.TransformToAncestor(ComposeRoot).Transform(new Point(0, 0));
+            return new SD.Point((int)Math.Round(origin.X), (int)Math.Round(origin.Y));
+        }
+        catch
+        {
+            return new SD.Point(Math.Max(0, (_canvasW - _srcW) / 2), Math.Max(0, (_canvasH - _srcH) / 2));
+        }
+    }
+
+    private void Dismiss()
+    {
+        if (_dismissing || _closed)
+            return;
+        _dismissing = true;
+        WindowMotion.PlayWholeWindowExit(this, ShellRoot, ShellScale, () =>
+        {
+            if (!_closed) Close();
+        });
+    }
+
     private static void FlashButton(Button button, string flash, string normal) =>
         ButtonFlash.Show(button, flash, normal);
 
@@ -1300,7 +1381,7 @@ public partial class BackgroundComposerWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            Close();
+            Dismiss();
             e.Handled = true;
         }
         else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control

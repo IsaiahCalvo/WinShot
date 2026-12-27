@@ -297,6 +297,7 @@ public partial class EditorWindow : Window
                     // them. Rate-limited inside RefreshRedaction; a skipped frame is queued.
                     RefreshRedaction(el);
                 }
+                OffsetGroupFrame(d.X, d.Y);
                 _moveTotal += d;
                 UpdateSelectionVisual();
             }
@@ -1661,6 +1662,7 @@ public partial class EditorWindow : Window
             if (Math.Abs(_moveTotal.X) <= 2 && Math.Abs(_moveTotal.Y) <= 2)
             {
                 foreach (UIElement el in moved) MoveElement(el, -_moveTotal.X, -_moveTotal.Y);
+                OffsetGroupFrame(-_moveTotal.X, -_moveTotal.Y);
                 UpdateSelectionVisual();
             }
             else
@@ -1674,8 +1676,8 @@ public partial class EditorWindow : Window
                 double dx = _moveTotal.X, dy = _moveTotal.Y;
                 // The move was applied live during the drag, so record it without re-applying.
                 Push(new EditorAction(
-                    undo: () => { foreach (UIElement el in moved) MoveElement(el, -dx, -dy); },
-                    redo: () => { foreach (UIElement el in moved) MoveElement(el, dx, dy); }), apply: false);
+                    undo: () => { foreach (UIElement el in moved) MoveElement(el, -dx, -dy); OffsetGroupFrame(-dx, -dy); },
+                    redo: () => { foreach (UIElement el in moved) MoveElement(el, dx, dy); OffsetGroupFrame(dx, dy); }), apply: false);
             }
         }
         _moveTotal = new Vector();
@@ -1850,7 +1852,11 @@ public partial class EditorWindow : Window
 
     private void Select(UIElement? element)
     {
-        if (!ReferenceEquals(_selected, element)) _focusedPolyVertex = -1;
+        if (!ReferenceEquals(_selected, element))
+        {
+            FinishRotationInputForSelection();
+            _focusedPolyVertex = -1;
+        }
         // Selecting a different element (or deselecting) ends any in-progress opacity drag,
         // committing it as one undo entry before the selection moves on.
         if (_opacityElement is not null && !ReferenceEquals(_opacityElement, element))
@@ -1859,6 +1865,7 @@ public partial class EditorWindow : Window
         if (_stepRetypeElement is not null && !ReferenceEquals(_stepRetypeElement, element))
             CommitStepRetype();
         LeaveBboxEditMode(element);
+        ResetGroupFrame();
         _selection.Clear();
         _selected = element;
         if (element is not null)
@@ -1884,10 +1891,12 @@ public partial class EditorWindow : Window
 
     private void SelectMany(IReadOnlyList<UIElement> elements)
     {
+        FinishRotationInputForSelection();
         _focusedPolyVertex = -1;
         if (_opacityElement is not null)
             CommitOpacityGesture();
         LeaveBboxEditMode(null);
+        ResetGroupFrame();
         _selection.Clear();
         foreach (UIElement el in elements)
             if (!_selection.Contains(el))
@@ -1903,9 +1912,11 @@ public partial class EditorWindow : Window
 
     private void ToggleSelection(UIElement element)
     {
+        FinishRotationInputForSelection();
         _focusedPolyVertex = -1;
         if (_opacityElement is not null && !ReferenceEquals(_opacityElement, element))
             CommitOpacityGesture();
+        ResetGroupFrame();
         if (_selection.Contains(element))
         {
             _selection.Remove(element);
@@ -1969,15 +1980,14 @@ public partial class EditorWindow : Window
                 return;
             }
             // Survey's overlay padding is 2 page units, so it scales with zoom like the mark.
-            // While the group turns, its frame turns rigidly with it (Survey groupRotate).
-            Rect frame = _groupRotating ? _groupRotateBox : union;
+            var (frame, angle, pivot) = GroupFrameFor(union);
             frame.Inflate(GroupFramePadding, GroupFramePadding);
             Canvas.SetLeft(SelectionRect, frame.X);
             Canvas.SetTop(SelectionRect, frame.Y);
             SelectionRect.Width = frame.Width;
             SelectionRect.Height = frame.Height;
-            SelectionRect.RenderTransform = _groupRotating && _groupDelta != 0
-                ? new RotateTransform(_groupDelta, frame.Width / 2, frame.Height / 2)
+            SelectionRect.RenderTransform = angle != 0
+                ? new RotateTransform(angle, pivot.X - frame.X, pivot.Y - frame.Y)
                 : Transform.Identity;
             SelectionRect.Visibility = Visibility.Visible;
             // Survey (2026-10-22): the group frame carries its eight resize grabbers when

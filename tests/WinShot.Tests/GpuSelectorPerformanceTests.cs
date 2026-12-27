@@ -506,9 +506,17 @@ public class GpuSelectorPerformanceTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void HiddenWarmOpenAndResources()
+    public Task HiddenWarmOpenAndResources() =>
+        IsolatedWpfTest.RunAsync<GpuSelectorPerformanceTests>(() =>
+        {
+            CheckHiddenWarmOpenAndResources();
+            return Task.CompletedTask;
+        });
+
+    private void CheckHiddenWarmOpenAndResources()
     {
-        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        // The counters below cover the entire process. Sample in a fresh host so GUI
+        // activity left by other tests cannot change the selector's measured counts.
         var oldGrab = SelectorFreeze.GpuGrab;
         var oldWarm = SelectorFreeze.WarmGrab;
         var oldCursor = FastRegionSelectorDialog.CursorProvider;
@@ -572,6 +580,17 @@ public class GpuSelectorPerformanceTests(ITestOutputHelper output)
 
         (uint, uint) Counts()
         {
+            var wait = Stopwatch.StartNew();
+            do
+            {
+                WF.Application.DoEvents();
+                if (Motion.Holders == 0)
+                    break;
+                Thread.Sleep(10);
+            }
+            while (wait.Elapsed < TimeSpan.FromSeconds(2));
+
+            Assert.Equal(0, Motion.Holders);
             GC.Collect();
             GC.WaitForPendingFinalizers();
             WF.Application.DoEvents();

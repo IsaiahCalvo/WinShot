@@ -426,8 +426,17 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         for (int i = 0; i < 7; i++) Key(0x09);
         Key(0x0d);
         string log = Path.Combine(Folder, "Logs", "winshot.log");
-        Assert.True(SpinWait.SpinUntil(() => File.Exists(log) && File.ReadAllText(log)
-            .Contains("Recording started (GIF)", StringComparison.Ordinal), 8000), "The GIF recorder did not start");
+        bool RecordingStarted()
+        {
+            try
+            {
+                using var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd().Contains("Recording started (GIF)", StringComparison.Ordinal);
+            }
+            catch (IOException) { return false; } // The worker may still be creating the log.
+        }
+        Assert.True(SpinWait.SpinUntil(RecordingStarted, 8000), "The GIF recorder did not start");
         Assert.False(worker.WaitForExit(2300), "An active recording without controls did not hold the worker");
         Assert.True(CommandServer.TrySendToRunningInstance("--quit", id));
         CleanExit(worker);

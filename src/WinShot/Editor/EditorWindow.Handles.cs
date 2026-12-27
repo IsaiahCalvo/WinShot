@@ -964,6 +964,9 @@ public partial class EditorWindow : Window
     private bool _rotateTravelled;
     /// <summary>Degrees between the pointer's bearing and the mark's angle at the press (rule 1b).</summary>
     private double _rotateGrabOffset;
+    /// <summary>Press-time vector from the click point to the exact handle center in local unrotated
+    /// coordinates so off-center clicks inside expanded hit zones never jump on first move.</summary>
+    private Vector _handleGrabOffset;
     private const double RotateDragThresholdPx = 6;
 
     private void BeginResize(int handle, Point pos)
@@ -1016,6 +1019,38 @@ public partial class EditorWindow : Window
             _calloutDragStart = null;
             _calloutDragInvalid = false;
             _snapOthers = null;
+            _handleGrabOffset = default;
+            if (handle != RotateHandleIndex)
+            {
+                Rect oldBounds = _resizeFrame ?? _resizeBefore.Bounds;
+                Point frozenCentre = _resizePivot
+                    ?? new Point(oldBounds.Left + oldBounds.Width / 2, oldBounds.Top + oldBounds.Height / 2);
+                Point pressLocal = _resizeAngle == 0
+                    ? pos
+                    : AnnotationRotation.RotatePoint(pos, frozenCentre, -_resizeAngle);
+                if (_handleKind == HandleKind.Box && handle is >= 0 and < 8)
+                {
+                    Point gripLocal = BoxHandlePoints(oldBounds)[handle];
+                    _handleGrabOffset = gripLocal - pressLocal;
+                }
+                else if (_handleKind == HandleKind.Endpoints && meta.Points is { Length: >= 2 } pts)
+                {
+                    Vector off = ElementOffset(fe);
+                    Point from = new Point(pts[0][0], pts[0][1]) + off;
+                    Point to = (meta.Type == AnnotationData.TypeCurvedArrow && pts.Length >= 3
+                        ? new Point(pts[2][0], pts[2][1])
+                        : new Point(pts[^1][0], pts[^1][1])) + off;
+                    Point? gripLocal = handle switch
+                    {
+                        0 => from,
+                        1 => to,
+                        2 => LineCurve.ParseMid(meta.Mid) is Point stored ? stored + off : LineCurve.Midpoint(from, to),
+                        _ => null,
+                    };
+                    if (gripLocal is Point g)
+                        _handleGrabOffset = g - pressLocal;
+                }
+            }
             if (_handleKind != HandleKind.Vertex && _resizeAngle == 0 && meta.Type is not (AnnotationData.TypeStep
                     or AnnotationData.TypeFreehand or AnnotationData.TypeHighlighter))
                 CollectResizeSnapTargets(fe);
@@ -1086,6 +1121,7 @@ public partial class EditorWindow : Window
 
         if (_handleKind == HandleKind.Endpoints)
         {
+            local += _handleGrabOffset;
             // Survey's endpoint drag consults no modifier at all (useSVGInteraction.js:1874-1960)
             // and it never touches obj.angle — the tilt survives the drag (:3413).
             ApplyEndpointResize(fe, meta, local);
@@ -1107,6 +1143,7 @@ public partial class EditorWindow : Window
             ApplyCalloutResize(fe, meta, pos);   // callouts never rotate
         else
         {
+            local += _handleGrabOffset;
             // Survey's supportsFlip set is rect / circle / ellipse / exact ink path ONLY
             // (:2189-2197). Those take the signed 0.01 magnitude floor (ink: none at all, so
             // microscopic geometry survives); every other type — image, text, line, arrow —
@@ -2455,19 +2492,24 @@ public partial class EditorWindow : Window
         dx = step.X;
         dy = step.Y;
         if (dx != 0 || dy != 0)
+        {
             foreach (UIElement el in moved)
                 MoveElement(el, dx, dy);
+            OffsetGroupFrame(dx, dy);
+        }
         if (dx == 0 && dy == 0) { UpdateSelectionVisual(); return; }
         UpdateSelectionVisual();
         Push(new EditorAction(
             undo: () =>
             {
                 foreach (UIElement el in moved) MoveElement(el, -dx, -dy);
+                OffsetGroupFrame(-dx, -dy);
                 UpdateSelectionVisual();
             },
             redo: () =>
             {
                 foreach (UIElement el in moved) MoveElement(el, dx, dy);
+                OffsetGroupFrame(dx, dy);
                 UpdateSelectionVisual();
             }),
             apply: false);
@@ -2509,26 +2551,42 @@ public partial class EditorWindow : Window
 
     // ---- Survey's RotationInputField: a 60x28 pill 16px radially past the grip. ----
     // Shows while the grip is hovered or dragged, hides 500ms after the cursor leaves
-    // unless it has keyboard focus. Enter commits, Esc reverts, Up/Down step 1 (Shift 15).
+    // unless it has keyboard focus. Typing any valid finite number live-previews around the
+    // frozen pivot; Enter/blur commits ONE undo step; Esc reverts to startAngle with zero
+    // undo step; invalid drafts keep the last valid preview and revert if committed.
     private Point _gripContent, _gripAnchorContent;
     private DispatcherTimer? _pillHideTimer;
     private DispatcherTimer? _pillShowTimer;
-    private double _pillStartAngle;
+    private sealed record RotationPillEdit(FrameworkElement Target, ResizeSnapshot Before, Point Pivot);
+    private RotationPillEdit? _rotationPillEdit;
+    private bool _suppressRotationInputChanged;
 
     /// <summary>Survey/Fabric show angles as 0–359, never negative.</summary>
     private static double DisplayAngle(double deg) => Math.Round(((deg % 360) + 360) % 360) % 360;
 
-    private double SelectedRotationAngle()
+    internal static bool TryParseRotationDraft(string? draft, out double angle)
     {
-        if (_selected is not FrameworkElement fe || fe.Tag is not AnnotationData meta) return 0;
-        return meta.Type == AnnotationData.TypeStep
-            ? meta.PointerAngle ?? CounterGeometry.DefaultPointerAngle
-            : AnnotationTransform.AngleOf(fe);
+        angle = 0;
+        if (string.IsNullOrWhiteSpace(draft)) return false;
+        string trimmed = draft.Trim();
+        if (trimmed.EndsWith('°')) trimmed = trimmed[..^1].Trim();
+        if (!double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+            return false;
+        if (!double.IsFinite(parsed))
+            return false;
+        angle = AnnotationRotation.Normalize(parsed);
+        return true;
     }
 
-    private void SetSelectedRotationAngle(double deg)
+    private double SelectedRotationAngle() => _selected is FrameworkElement fe ? RotationAngle(fe) : 0;
+
+    private static double RotationAngle(FrameworkElement fe) =>
+        fe.Tag is AnnotationData { Type: AnnotationData.TypeStep } meta
+            ? meta.PointerAngle ?? CounterGeometry.DefaultPointerAngle
+            : AnnotationTransform.AngleOf(fe);
+
+    private static void SetRotationAngle(FrameworkElement fe, AnnotationData meta, double deg, Point pivot)
     {
-        if (_selected is not FrameworkElement fe || fe.Tag is not AnnotationData meta) return;
         deg = AnnotationRotation.Normalize(deg);
         if (fe is Grid badge && meta.Type == AnnotationData.TypeStep)
         {
@@ -2537,7 +2595,8 @@ public partial class EditorWindow : Window
         }
         else
         {
-            AnnotationTransform.SetAngle(fe, deg);
+            AnnotationTransform.Apply(fe, AnnotationTransform.OffsetOf(fe), deg,
+                pivot);
             meta.Angle = deg;
         }
     }
@@ -2568,8 +2627,8 @@ public partial class EditorWindow : Window
         double maxTop = Math.Max(edgeMargin, Viewport.ActualHeight - RotationPill.Height - edgeMargin);
         Canvas.SetLeft(RotationPill, Math.Clamp(left, edgeMargin, maxLeft));
         Canvas.SetTop(RotationPill, Math.Clamp(top, edgeMargin, maxTop));
-        if (!RotationInput.IsKeyboardFocused)
-            RotationInput.Text = DisplayAngle(SelectedRotationAngle()).ToString();
+        if (!RotationInput.IsKeyboardFocused && _rotationPillEdit is null)
+            SetRotationInputTextSilent(DisplayAngle(SelectedRotationAngle()).ToString(CultureInfo.InvariantCulture));
         _pillHideTimer?.Stop();
         _pillShowTimer?.Stop();
         RotationPill.Visibility = Visibility.Visible;
@@ -2645,16 +2704,40 @@ public partial class EditorWindow : Window
     private bool IsRotationPillSource(object? source) =>
         RotationPill is not null && source is DependencyObject d && RotationPill.IsAncestorOf(d);
 
-    // Survey blocks every printable character that is not 0-9 — no letters, no spaces, no
-    // periods or minus signs (RotationInputField.jsx:370).
+    private void SetRotationInputTextSilent(string text)
+    {
+        _suppressRotationInputChanged = true;
+        try { RotationInput.Text = text; }
+        finally { _suppressRotationInputChanged = false; }
+    }
+
+    // Allow digits, optional minus sign, and decimal point so negative or fractional angles
+    // can be typed and live-previewed.
     private void OnRotationInputText(object sender, TextCompositionEventArgs e) =>
-        e.Handled = !e.Text.All(char.IsDigit);
+        e.Handled = !e.Text.All(c => char.IsDigit(c) || c is '-' or '.');
 
     private void OnRotationInputFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        _pillStartAngle = SelectedRotationAngle();
+        if (_selected is not FrameworkElement { Tag: AnnotationData meta } target || meta.Locked == true)
+            return;
+
+        _rotationPillEdit = new RotationPillEdit(target, CaptureResizeSnapshot(target, meta),
+            AnnotationTransform.PivotOf(target));
         _pillHideTimer?.Stop();
         PostEditorUpdate(RotationInput.SelectAll, DispatcherPriority.Input);
+    }
+
+    private void OnRotationInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressRotationInputChanged || _rotationPillEdit is not { Target: { Tag: AnnotationData meta } target } edit)
+            return;
+
+        if (TryParseRotationDraft(RotationInput.Text, out double parsed))
+        {
+            SetRotationAngle(target, meta, parsed, edit.Pivot);
+            UpdateSelectionVisual();
+        }
+        // Partial drafts keep the last valid preview until they are committed or canceled.
     }
 
     private void OnRotationInputKey(object sender, KeyEventArgs e)
@@ -2666,19 +2749,20 @@ public partial class EditorWindow : Window
                 Viewport.Focus();
                 break;
             case Key.Escape:
-                // Survey reverts to the pre-edit angle and blurs, but leaves the pill's
-                // visibility to the 500 ms grace timer (RotationInputField.jsx:341-352).
-                SetSelectedRotationAngle(_pillStartAngle);
-                UpdateSelectionVisual();
-                RotationInput.Text = DisplayAngle(SelectedRotationAngle()).ToString();
+                CommitRotationInput(cancel: true);
                 Viewport.Focus();
                 ScheduleHideRotationPill();
                 break;
             case Key.Up or Key.Down:
-                double step = ShapeConstraint.ShiftHeld ? AnnotationRotation.SnapIncrementDegrees : 1;
+                double step = ShapeConstraint.ShiftHeld
+                    ? AnnotationRotation.ShiftStepDegrees(isGroup: _selection.Count > 1)
+                    : 1;
                 if (e.Key == Key.Down) step = -step;
-                SetSelectedRotationAngle(SelectedRotationAngle() + step);
-                RotationInput.Text = DisplayAngle(SelectedRotationAngle()).ToString();
+                if (_rotationPillEdit is not { Target: { Tag: AnnotationData meta } target } edit)
+                    return;
+                double next = AnnotationRotation.Normalize(RotationAngle(target) + step);
+                SetRotationAngle(target, meta, next, edit.Pivot);
+                SetRotationInputTextSilent(DisplayAngle(next).ToString(CultureInfo.InvariantCulture));
                 RotationInput.CaretIndex = RotationInput.Text.Length;
                 UpdateSelectionVisual();
                 break;
@@ -2688,30 +2772,51 @@ public partial class EditorWindow : Window
         e.Handled = true;
     }
 
+    private void FinishRotationInputForSelection()
+    {
+        if (_rotationPillEdit is null) return;
+        CommitRotationInput();
+        HideRotationPill();
+    }
+
     private void OnRotationInputBlur(object sender, KeyboardFocusChangedEventArgs e)
     {
         CommitRotationInput();
         ScheduleHideRotationPill();
     }
 
-    /// <summary>Applies the typed angle as one undoable step from the angle at focus time.</summary>
-    private void CommitRotationInput()
+    /// <summary>
+    /// Applies the typed angle as ONE undoable step from the angle at focus time.
+    /// Invalid drafts and Escape restore the captured mark with no undo step.
+    /// </summary>
+    private void CommitRotationInput(bool cancel = false)
     {
-        if (_selected is not FrameworkElement fe || fe.Tag is not AnnotationData meta) return;
-        double target = double.TryParse(RotationInput.Text, out double typed) ? typed : SelectedRotationAngle();
-        SetSelectedRotationAngle(_pillStartAngle);
-        var before = CaptureResizeSnapshot(fe, meta);
-        SetSelectedRotationAngle(target);
-        var after = CaptureResizeSnapshot(fe, meta);
-        _pillStartAngle = SelectedRotationAngle();
-        if (!after.NearlyEquals(before))
+        if (_rotationPillEdit is not { } edit) return;
+        _rotationPillEdit = null;
+
+        var (target, before, pivot) = edit;
+        if (target.Tag is not AnnotationData meta || !AnnotationCanvas.Children.Contains(target))
+            return;
+
+        if (cancel || !TryParseRotationDraft(RotationInput.Text, out double angle))
         {
-            UIElement el = fe;
-            Push(new EditorAction(
-                undo: () => { ApplyResizeSnapshot(el, before); if (ReferenceEquals(_selected, el)) UpdateSelectionVisual(); },
-                redo: () => { ApplyResizeSnapshot(el, after); if (ReferenceEquals(_selected, el)) UpdateSelectionVisual(); }),
-                apply: false);
+            ApplyResizeSnapshot(target, before);
         }
+        else
+        {
+            SetRotationAngle(target, meta, angle, pivot);
+            var after = CaptureResizeSnapshot(target, meta);
+            if (!after.NearlyEquals(before))
+            {
+                Push(new EditorAction(
+                    undo: () => { ApplyResizeSnapshot(target, before); if (ReferenceEquals(_selected, target)) UpdateSelectionVisual(); },
+                    redo: () => { ApplyResizeSnapshot(target, after); if (ReferenceEquals(_selected, target)) UpdateSelectionVisual(); }),
+                    apply: false);
+            }
+        }
+
+        if (!ReferenceEquals(_selected, target)) return;
+        SetRotationInputTextSilent(DisplayAngle(RotationAngle(target)).ToString(CultureInfo.InvariantCulture));
         UpdateSelectionVisual();
     }
 

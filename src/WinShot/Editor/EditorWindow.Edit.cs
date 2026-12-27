@@ -560,19 +560,74 @@ public partial class EditorWindow : Window
         await InsertImageFilesAsync(dialog.FileNames, ViewportCenterInContent());
     }
 
-    /// <summary>Opens the existing local background composer with a source-resolution flattened clone.</summary>
+    /// <summary>Opens the local background composer with a raw source clone and non-destructive Apply.</summary>
     private void OnAddBackground(object sender, RoutedEventArgs e)
     {
         if (_sourceOperationActive) return;
         try
         {
-            var composer = new BackgroundComposerWindow(Flatten(), _settings, _history);
+            var composer = new BackgroundComposerWindow(
+                (SD.Bitmap)_source.Clone(),
+                _settings,
+                _history,
+                onApplyWithOffset: (composed, offset) => RunEditorAction(() => ApplyBackdropNonDestructiveAsync(composed, offset)));
             composer.Show();
         }
         catch (Exception ex)
         {
             Log.Error("Editor background composer failed", ex);
         }
+    }
+
+    /// <summary>
+    /// Applies a backdrop-framed source bitmap without flattening live annotations: every
+    /// annotation shifts by the screenshot's new inset/padding origin so marks remain aligned
+    /// and editable, and Undo restores both the original source and original positions in one step.
+    /// </summary>
+    internal async Task ApplyBackdropNonDestructiveAsync(SD.Bitmap composed, SD.Point shotOffset)
+    {
+        if (_closed || _sourceOperationActive)
+        {
+            composed.Dispose();
+            return;
+        }
+        using IDisposable sourceOperation = _sourceLifetime.Acquire();
+        CommitText();
+        CommitPendingCurve();
+        ClearCropPreview();
+
+        SD.Bitmap before = _source;
+        _owned.Add(composed);
+        double dx = shotOffset.X, dy = shotOffset.Y;
+        var liveMarks = AnnotationCanvas.Children.Cast<UIElement>().ToList();
+
+        void ShiftMarks(double ox, double oy)
+        {
+            if (ox == 0 && oy == 0) return;
+            foreach (UIElement el in liveMarks)
+                if (AnnotationCanvas.Children.Contains(el))
+                    MoveElement(el, ox, oy);
+            OffsetGroupFrame(ox, oy);
+        }
+
+        ShiftMarks(dx, dy);
+        _source = composed;
+        await OnSourceReplacedAsync();
+        if (_closed) return;
+
+        Push(new EditorAction(
+            undo: async () =>
+            {
+                ShiftMarks(-dx, -dy);
+                _source = before;
+                await OnSourceReplacedAsync();
+            },
+            redo: async () =>
+            {
+                ShiftMarks(dx, dy);
+                _source = composed;
+                await OnSourceReplacedAsync();
+            }), apply: false);
     }
 
     private void OnEditorDragOver(object sender, DragEventArgs e)
@@ -876,28 +931,148 @@ public partial class EditorWindow : Window
     }
 
     private DispatcherTimer? _copyFeedback;
+    private bool _copyHandoffInProgress;
+    private bool _handoffCompleted;
+
+    /// <summary>
+    /// Stages a copy-flattened bitmap into Quick Access (updating the originating card or
+    /// preparing a new card on the editor's display) and returns the target card's screen
+    /// rectangle so the editor can shrink and fly directly into that slot. Takes ownership
+    /// of the bitmap.
+    /// </summary>
+    internal Func<SD.Bitmap, SD.Rectangle>? CopyToQuickAccessStage { get; set; }
+
+    /// <summary>Reveals the staged Quick Access card once the editor finishes flying down.</summary>
+    internal Action? CopyToQuickAccessReveal { get; set; }
+
+    /// <summary>Test seam replacing the system clipboard write during Copy handoff.</summary>
+    internal Func<SD.Bitmap, Task>? CopyClipboardActionForTest { get; set; }
+
+    /// <summary>Checkmark dwell before the editor minimizes back into Quick Access (ms).</summary>
+    internal int CopyCheckmarkDwellMs { get; set; } = 360;
+
+    private SD.Rectangle CurrentMonitorWorkingArea()
+    {
+        IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            return System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea;
+        return System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+    }
 
     private void OnCopy(object sender, RoutedEventArgs e) => RunEditorAction(OnCopyAsync);
 
     private async Task OnCopyAsync()
     {
-        if (_sourceOperationActive) return;
+        if (_sourceOperationActive || _copyHandoffInProgress || _dismissing || _closed)
+            return;
+
+        _copyHandoffInProgress = true;
+        SD.Bitmap? flat = null;
         try
         {
-            var flat = Flatten();
-            await CaptureService.CopyToClipboardAsync(flat, takeOwnership: true);
-            if (!IsVisible) return;
-            // BtnCopy is a round glyph button — flash a checkmark, then restore the copy glyph.
-            BtnCopy.Content = "";
+            // 1. Commit in-flight text / curves / redactions and flatten ONCE.
+            CommitText();
+            CommitPendingCurve();
+            FlushRedactionRefresh();
+            flat = Flatten();
+
+            // 2. Write to clipboard and verify success; keep editor open on failure.
+            var clipBitmap = (SD.Bitmap)flat.Clone();
+            if (CopyClipboardActionForTest is { } testCopy)
+            {
+                try { await testCopy(clipBitmap); }
+                finally { clipBitmap.Dispose(); }
+            }
+            else
+            {
+                await CaptureService.CopyToClipboardAsync(clipBitmap, takeOwnership: true);
+            }
+
+            if (_closed)
+            {
+                flat.Dispose();
+                flat = null;
+                return;
+            }
+
+            // 3. Turn the Copy button into a checkmark for 360 ms.
             _copyFeedback?.Stop();
-            _copyFeedback = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
-            _copyFeedback.Tick += (_, _) => { _copyFeedback?.Stop(); if (!_closed) BtnCopy.Content = ""; };
-            _copyFeedback.Start();
+            BtnCopy.Content = "\uE73E";
+            if (Motion.AnimationsEnabled() && CopyCheckmarkDwellMs > 0)
+                await Task.Delay(CopyCheckmarkDwellMs);
+
+            if (_closed)
+            {
+                flat.Dispose();
+                flat = null;
+                return;
+            }
+
+            // 4. Stage the updated flattened bitmap into Quick Access (originating card or new card).
+            SD.Rectangle targetSlot;
+            if (CopyToQuickAccessStage is { } stage)
+            {
+                SD.Bitmap staged = flat;
+                flat = null;
+                targetSlot = stage(staged);
+                ImageCommitted = null;
+                _handoffCompleted = true;
+            }
+            else if (ImageCommitted is { } committed)
+            {
+                SD.Bitmap staged = flat;
+                flat = null;
+                ImageCommitted = null;
+                _handoffCompleted = true;
+                committed(staged);
+                targetSlot = WinShot.Overlay.FastQuickActionsWindow.PredictSlotBounds(
+                    CurrentMonitorWorkingArea(), _settings);
+            }
+            else
+            {
+                flat.Dispose();
+                flat = null;
+                targetSlot = WinShot.Overlay.FastQuickActionsWindow.PredictSlotBounds(
+                    CurrentMonitorWorkingArea(), _settings);
+            }
+
+            bool revealed = false;
+            void RevealAndClose()
+            {
+                try
+                {
+                    if (!revealed)
+                    {
+                        revealed = true;
+                        CopyToQuickAccessReveal?.Invoke();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Could not reveal the copied image in Quick Access", ex);
+                }
+                finally { CompleteDismiss(); }
+            }
+
+            // 5. Smoothly shrink & fly into the Quick Access slot over 220 ms (easeInCubic),
+            //    or complete immediately when reduced motion is enabled.
+            _dismissing = true;
+            CloseToolbarPopups();
+            if (!Motion.AnimationsEnabled())
+            {
+                RevealAndClose();
+                return;
+            }
+
+            WindowMotion.PlayFlyToTargetExit(this, ShellRoot, ShellScale, targetSlot, RevealAndClose);
         }
         catch (Exception ex)
         {
+            flat?.Dispose();
+            _copyHandoffInProgress = false;
+            _dismissing = false;
             Log.Error("Editor copy failed", ex);
-            if (!_closed) ThemedMessageDialog.Show(this, "Couldn't copy",
+            if (!_closed && IsVisible) ThemedMessageDialog.Show(this, "Couldn't copy",
                 "WinShot could not copy the edited image. Try again or use Save as…");
         }
     }
@@ -1020,7 +1195,11 @@ public partial class EditorWindow : Window
         CommitPendingCurve();
         FlushRedactionRefresh();
 
-        var doc = new ProjectDocument();
+        var doc = new ProjectDocument
+        {
+            CanvasFillMode = _canvasFillMode.ToString(),
+            CanvasFillCustomColor = AnnotationStyle.ToRgbHex(_customCanvasFill),
+        };
         var images = new List<BitmapSource>();
         int z = 0;
         foreach (UIElement el in AnnotationCanvas.Children)
@@ -1106,6 +1285,9 @@ public partial class EditorWindow : Window
                     win._nextStep = n + 1;
             }
             win.RefreshAllRedactions();
+            var (fillMode, customFill) = ParseCanvasFill(doc.CanvasFillMode, doc.CanvasFillCustomColor, win._customCanvasFill);
+            win.ApplyCanvasFillState(fillMode, customFill);
+            win.RefreshCanvasBounds();
             win._projectPath = path;
             win.Title = $"WinShot Editor — {System.IO.Path.GetFileName(path)}";
             return win;
@@ -1118,7 +1300,7 @@ public partial class EditorWindow : Window
         }
     }
 
-    private void OnClose(object sender, RoutedEventArgs e) => Close();
+    private void OnClose(object sender, RoutedEventArgs e) => Dismiss();
 
     /// <summary>Copy the flattened image, then close — screenshot-editor Done.</summary>
     private void OnDone(object sender, RoutedEventArgs e) => RunEditorAction(OnDoneAsync);
@@ -1143,7 +1325,7 @@ public partial class EditorWindow : Window
                 "WinShot could not copy the edited image. The editor will stay open so you can save or try again.");
             return;
         }
-        if (!_closed) Close();
+        if (!_closed) Dismiss();
     }
 
     /// <summary>
@@ -1163,7 +1345,8 @@ public partial class EditorWindow : Window
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (e.Cancel || _closed || ImageCommitted is not { } committed)
+        if (_dismissing && !_allowDismissClose) e.Cancel = true;
+        if (e.Cancel || _closed || _handoffCompleted || ImageCommitted is not { } committed)
             return;
         // Nothing was drawn, so nothing to hand back. Flatten() is a full-size WPF render
         // and the card answers it by re-encoding the on-disk history file — opening the

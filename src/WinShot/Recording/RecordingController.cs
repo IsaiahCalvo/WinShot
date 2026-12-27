@@ -287,14 +287,21 @@ public sealed class RecordingController
     {
         SD.Rectangle[]? displays = FastDisplayPickerDialog.ChooseDisplays(forRecording: true);
         if (displays is null || displays.Length == 0 || _shutdown) return;
+        SD.Rectangle displayBounds = RecordingRegionSelection.FromDisplays(displays).ScreenRect;
         var dialog = FastRecordingOptionsDialog.Create(s);
-        dialog.SetDisplayBounds(RecordingRegionSelection.FromDisplays(displays).ScreenRect);
+        dialog.SetDisplayBounds(displayBounds);
+        using var setupOverlay = new RecordingSetupOverlay(displayBounds, dialog.Selection.ScreenRect);
+        Action<SD.Rectangle, double?> syncToOverlay = (rect, ratio) => setupOverlay.UpdateFromDialog(rect, ratio);
+        dialog.PreviewRegionChanged += syncToOverlay;
+        setupOverlay.EditedRegionChanged += dialog.SetEditedRegion;
+        setupOverlay.StartRecordingRequested += dialog.ConfirmStartRecording;
         RecordingRegionSelection selection;
         PerfLog.TrackFirstShown(dialog, "record options");
         bool isGif;
         RecordingHudToggles toggles;
         try
         {
+            setupOverlay.Show();
             if (await dialog.ShowAsync() != WF.DialogResult.OK || _shutdown)
                 return;
 
@@ -325,6 +332,10 @@ public sealed class RecordingController
         }
         finally
         {
+            dialog.PreviewRegionChanged -= syncToOverlay;
+            setupOverlay.EditedRegionChanged -= dialog.SetEditedRegion;
+            setupOverlay.StartRecordingRequested -= dialog.ConfirmStartRecording;
+            setupOverlay.Dispose();
             FastRecordingOptionsDialog.Return(dialog);
         }
 
@@ -905,9 +916,9 @@ public sealed class RecordingController
             bool isGif = extension.Equals("gif", StringComparison.OrdinalIgnoreCase);
             RecordingAfterActions actions = RecordingAfterActions.FromSettings(_settings.Current, isGif);
             var area = MonitorPlacement.ForRegion(screenRect).WorkingArea;
-            Action onEdit = isGif
-                ? () => OpenGifEditor(savedPath, area)
-                : () => OpenVideoEditor(savedPath, area);
+            Action<string> onEdit = isGif
+                ? path => OpenGifEditor(path, area)
+                : path => OpenVideoEditor(path, area);
 
             if (actions.CopyFile)
             {
@@ -927,7 +938,7 @@ public sealed class RecordingController
 
             if (actions.OpenEditor)
             {
-                try { onEdit(); }
+                try { onEdit(savedPath); }
                 catch (Exception ex) { Log.Error("Failed to open the editor after recording", ex); }
             }
 

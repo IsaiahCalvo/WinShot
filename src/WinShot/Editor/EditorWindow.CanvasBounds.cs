@@ -18,20 +18,78 @@ public partial class EditorWindow
     private const double AnnotationMargin = 16;
     private Rect _canvasBounds;
     private DispatcherOperation? _canvasBoundsRefresh;
-    private enum CanvasFillMode { Auto, Transparent, White, Dark, Custom }
+    internal enum CanvasFillMode { Auto, Transparent, White, Black, Custom }
     private CanvasFillMode _canvasFillMode;
     private Color? _autoCanvasFill;
     private Color _customCanvasFill = Color.FromRgb(0x60, 0x86, 0xBC);
     private Popup? _canvasFillPopup;
 
+    internal static readonly Color LegacyDarkCanvasFill = Color.FromRgb(0x18, 0x1A, 0x20);
+
+    internal static (CanvasFillMode Mode, Color CustomColor) ParseCanvasFill(
+        string? modeName, string? customHex, Color fallbackCustom)
+    {
+        Color custom = fallbackCustom;
+        if (!string.IsNullOrWhiteSpace(customHex) && TryParseRgbHex(customHex, out Color parsedCustom))
+            custom = parsedCustom;
+
+        if (string.IsNullOrWhiteSpace(modeName))
+            return (CanvasFillMode.Auto, custom);
+
+        string trimmed = modeName.Trim();
+        if (trimmed.Equals("Dark", StringComparison.OrdinalIgnoreCase))
+            return (CanvasFillMode.Custom, LegacyDarkCanvasFill);
+
+        if (Enum.TryParse<CanvasFillMode>(trimmed, ignoreCase: true, out var mode))
+            return (mode, custom);
+
+        return (CanvasFillMode.Auto, custom);
+    }
+
+    private static bool TryParseRgbHex(string text, out Color color)
+    {
+        color = default;
+        string value = text.Trim().TrimStart('#');
+        if (value.Length != 6 || !value.All(Uri.IsHexDigit))
+            return false;
+        color = (Color)ColorConverter.ConvertFromString("#" + value);
+        return true;
+    }
+
     private Color CanvasFillColor(CanvasFillMode mode) => mode switch
     {
         CanvasFillMode.Transparent => Colors.Transparent,
         CanvasFillMode.White => Colors.White,
-        CanvasFillMode.Dark => Color.FromRgb(0x18, 0x1A, 0x20),
+        CanvasFillMode.Black => Colors.Black,
         CanvasFillMode.Custom => _customCanvasFill,
         _ => _autoCanvasFill ??= DetectCanvasFill(_source),
     };
+
+    private void ApplyCanvasFillState(CanvasFillMode mode, Color customColor)
+    {
+        _canvasFillMode = mode;
+        _customCanvasFill = customColor;
+        UpdateCanvasFill();
+        RefreshHighlighters();
+    }
+
+    internal void SetCanvasFill(CanvasFillMode mode, Color? customColor = null, bool recordUndo = true)
+    {
+        CanvasFillMode prevMode = _canvasFillMode;
+        Color prevCustom = _customCanvasFill;
+        Color nextCustom = customColor ?? _customCanvasFill;
+        if (prevMode == mode && prevCustom == nextCustom)
+            return;
+
+        ApplyCanvasFillState(mode, nextCustom);
+        if (!recordUndo)
+            return;
+
+        Push(new EditorAction(
+            undo: () => ApplyCanvasFillState(prevMode, prevCustom),
+            redo: () => ApplyCanvasFillState(mode, nextCustom)),
+            apply: false);
+    }
 
     private struct EdgeBin
     {
@@ -257,21 +315,18 @@ public partial class EditorWindow
         System.Windows.Automation.AutomationProperties.SetName(hex, "Custom canvas hex color");
         void Choose(CanvasFillMode mode)
         {
+            Color nextCustom = _customCanvasFill;
             if (mode == CanvasFillMode.Custom)
             {
-                string value = hex.Text.Trim().TrimStart('#');
-                if (value.Length != 6 || !value.All(Uri.IsHexDigit))
+                if (!TryParseRgbHex(hex.Text, out nextCustom))
                 {
                     hex.Focus();
                     hex.SelectAll();
                     return;
                 }
-                _customCanvasFill = (Color)ColorConverter.ConvertFromString("#" + value);
             }
-            _canvasFillMode = mode;
             popup.IsOpen = false;
-            UpdateCanvasFill();
-            RefreshHighlighters();
+            SetCanvasFill(mode, nextCustom, recordUndo: true);
             CanvasFillChip.Focus();
         }
         hex.KeyDown += (_, args) =>

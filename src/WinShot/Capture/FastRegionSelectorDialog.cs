@@ -3188,9 +3188,57 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _loupeBounds = next;
     }
 
-    private void PaintCpuSelection(SD.Graphics g, SD.Rectangle monitorBounds, SD.Rectangle local, double highlight)
+    /// <summary>
+    /// Computes the corner radius (in physical pixels) for a Window-mode hover highlight so it
+    /// hugs Windows 11 rounded window corners (8 * scale, clamped to min(w,h)/2; 0 when maximized,
+    /// full-monitor, clipped across a monitor seam, or not a real top-level window).
+    /// </summary>
+    internal static float WindowHighlightCornerRadius(SD.Rectangle screenBounds, SD.Rectangle monitorWorkArea, double scale)
     {
-        BrightenRegion(g, monitorBounds, local);
+        if (screenBounds.Width <= 1 || screenBounds.Height <= 1)
+            return 0f;
+        bool maximized = screenBounds.Left <= monitorWorkArea.Left
+            && screenBounds.Top <= monitorWorkArea.Top
+            && screenBounds.Right >= monitorWorkArea.Right
+            && screenBounds.Bottom >= monitorWorkArea.Bottom;
+        if (maximized)
+            return 0f;
+        float maxRadius = Math.Min(screenBounds.Width, screenBounds.Height) / 2f;
+        return Math.Min((float)(8.0 * Math.Max(1.0, scale)), maxRadius);
+    }
+
+    private float HighlightCornerRadiusFor(SD.Rectangle bright, SD.Rectangle monitorBounds, double scale)
+    {
+        if (HighlightWindow is not { } win || win.Handle == IntPtr.Zero)
+            return 0f;
+        if (!monitorBounds.Contains(bright))
+            return 0f;
+        if (bright.Left <= monitorBounds.Left && bright.Top <= monitorBounds.Top
+            && bright.Right >= monitorBounds.Right && bright.Bottom >= monitorBounds.Bottom)
+            return 0f;
+        SD.Rectangle workArea = WF.Screen.FromRectangle(monitorBounds).WorkingArea;
+        return WindowHighlightCornerRadius(bright, workArea, scale);
+    }
+
+    private void PaintCpuSelection(SD.Graphics g, SD.Rectangle monitorBounds, SD.Rectangle local, double highlight,
+        float cornerRadius = 0f)
+    {
+        if (cornerRadius > 0.5f)
+        {
+            var prevState = g.Save();
+            try
+            {
+                using var clipPath = GdiPaths.RoundedRect(local, (int)Math.Round(cornerRadius));
+                g.SetClip(clipPath, SD.Drawing2D.CombineMode.Intersect);
+                BrightenRegion(g, monitorBounds, local);
+            }
+            finally { g.Restore(prevState); }
+        }
+        else
+        {
+            BrightenRegion(g, monitorBounds, local);
+        }
+
         // DrawRectangle includes both endpoints, while capture bounds exclude
         // Right and Bottom. Keep the original frame across panes so a spanning
         // selection gets no extra vertical or horizontal line at the seam.
@@ -3199,6 +3247,17 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         {
             using var strip = new SD.SolidBrush(border);
             g.FillRectangle(strip, local);
+        }
+        else if (cornerRadius > 0.5f)
+        {
+            var prevSmooth = g.SmoothingMode;
+            g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+            using var strokePath = GdiPaths.RoundedRect(
+                new SD.Rectangle(local.X, local.Y, local.Width - 1, local.Height - 1),
+                (int)Math.Round(cornerRadius));
+            using var pen = new SD.Pen(border, SelectorChrome.SelectionBorderWidth);
+            g.DrawPath(pen, strokePath);
+            g.SmoothingMode = prevSmooth;
         }
         else
         {
@@ -3235,7 +3294,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         if (brightScreen is { Width: > 0, Height: > 0 } bright && bright.IntersectsWith(monitorBounds))
         {
             var local = ToLocal(bright, monitorBounds);
-            if (!UsesGpu) PaintCpuSelection(g, monitorBounds, local, highlight);
+            bool windowHover = _mode == SelectorMode.Window && HighlightWindow is not null && _pendingScreen is null && !_dragging;
+            float windowRadius = windowHover
+                ? HighlightCornerRadiusFor(bright, monitorBounds, s)
+                : 0f;
+            if (!UsesGpu) PaintCpuSelection(g, monitorBounds, local, highlight, windowRadius);
             // The edge under the pointer thickens: the only thing on the selection that says
             // "clicking here moves this one edge onto the nearest boundary".
             if (showHandles && _hoverEdge != MarqueeSide.None && _edgeGlow > 0.01d)
@@ -3253,7 +3316,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 g.FillRectangle(brush, edge);
             }
 
-            if (_mode == SelectorMode.Window && HighlightWindow is not null && _pendingScreen is null && !_dragging)
+            if (windowHover)
             {
                 // A hand-drawn marquee and a whole window looked identical — both a plain
                 // accent border over undimmed pixels. The wash says "this is one object,
@@ -3262,7 +3325,18 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 if (!UsesGpu && washAlpha > 0)
                 {
                     using var wash = new SD.SolidBrush(SD.Color.FromArgb(washAlpha, Accent));
-                    g.FillRectangle(wash, local);
+                    if (windowRadius > 0.5f)
+                    {
+                        var prevSmooth = g.SmoothingMode;
+                        g.SmoothingMode = SD.Drawing2D.SmoothingMode.AntiAlias;
+                        using var washPath = GdiPaths.RoundedRect(local, (int)Math.Round(windowRadius));
+                        g.FillPath(wash, washPath);
+                        g.SmoothingMode = prevSmooth;
+                    }
+                    else
+                    {
+                        g.FillRectangle(wash, local);
+                    }
                 }
                 // One pill per window, not one per monitor the window overlaps: this block
                 // runs on every surface, so a window spanning two displays used to draw its

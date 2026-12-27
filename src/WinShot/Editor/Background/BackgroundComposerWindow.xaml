@@ -6,7 +6,10 @@
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
         AllowDrop="True" DragOver="OnComposerDragOver" Drop="OnComposerDrop">
 
-    <DockPanel>
+    <DockPanel x:Name="ShellRoot" RenderTransformOrigin="0.5,0.5">
+        <DockPanel.RenderTransform>
+            <ScaleTransform x:Name="ShellScale" ScaleX="1" ScaleY="1"/>
+        </DockPanel.RenderTransform>
         <!-- Left control panel -->
         <Border DockPanel.Dock="Left" Width="280" Style="{StaticResource PanelSurface}"
                 BorderThickness="0,0,1,0">
@@ -20,6 +23,11 @@
                                     Content="Copy" Click="OnCopy"/>
                             <Button x:Name="BtnSave" Style="{StaticResource PillButtonPrimary}"
                                     Content="Save as..." Click="OnSave"/>
+                            <Button x:Name="BtnApply" Style="{StaticResource PillButtonPrimary}"
+                                    Content="Apply" Click="OnApply" Visibility="Collapsed"
+                                    Margin="6,0,0,0"
+                                    ToolTip="Apply this backdrop back to the source without losing editability"
+                                    AutomationProperties.Name="Apply backdrop"/>
                         </StackPanel>
                         <TextBlock x:Name="SizeLabel" Style="{StaticResource ValueLabel}"
                                    ToolTip="Output size in pixels"/>

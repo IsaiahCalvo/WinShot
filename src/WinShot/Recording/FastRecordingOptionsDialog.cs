@@ -34,6 +34,9 @@ public sealed class FastRecordingOptionsDialog : WF.Form
     private readonly WF.Label _pixels;
     private Settings _settings;
     private SD.Rectangle _bounds;
+    private SD.Rectangle? _editedRegion;
+
+    internal event Action<SD.Rectangle, double?>? PreviewRegionChanged;
 
     internal static IReadOnlyList<RecordingAspectPreset> Presets => RecordingAspectPresets.All;
 
@@ -45,18 +48,31 @@ public sealed class FastRecordingOptionsDialog : WF.Form
         return RecordingRegionSelection.FromScreenSelection(rect);
     }
 
-    internal RecordingRegionSelection Selection => Fit(_bounds, _bounds, Presets[Math.Max(0, _aspect.SelectedIndex)]);
+    internal RecordingRegionSelection Selection =>
+        Fit(_editedRegion ?? _bounds, _bounds, Presets[Math.Max(0, _aspect.SelectedIndex)]);
 
     internal void SetDisplayBounds(SD.Rectangle bounds)
     {
         _bounds = bounds;
+        _editedRegion = null;
         UpdatePixels();
     }
 
-    private void UpdatePixels()
+    internal void SetEditedRegion(SD.Rectangle screenRect)
     {
+        _editedRegion = SD.Rectangle.Intersect(screenRect, _bounds);
+        UpdatePixels(notifyPreview: false);
+    }
+
+    internal void ConfirmStartRecording() => Complete(WF.DialogResult.OK);
+
+    private void UpdatePixels(bool notifyPreview = true)
+    {
+        var preset = Presets[Math.Max(0, _aspect.SelectedIndex)];
         var rect = Selection.ScreenRect;
         _pixels.Text = RecordingHudLayout.OutputLabel(rect, _settings, IsGif);
+        if (notifyPreview)
+            PreviewRegionChanged?.Invoke(rect, preset.Ratio);
     }
     private readonly WF.CheckBox _audioCheck;
     private readonly WF.Label _micDeviceLabel;

@@ -32,12 +32,52 @@ public static class VideoExportLabels
         : "Re-encodes the video at the chosen size and quality.";
 }
 
+/// <summary>Centered even-aligned aspect-ratio crop calculation for MP4 export (matches GifEditorWindow).</summary>
+public readonly record struct VideoCropRect(int X, int Y, uint Width, uint Height, bool IsCropped)
+{
+    public static VideoCropRect Calculate(uint sourceWidth, uint sourceHeight, double? targetAspect)
+    {
+        uint srcW = Math.Max(2u, sourceWidth & ~1u);
+        uint srcH = Math.Max(2u, sourceHeight & ~1u);
+        if (targetAspect is not double aspect || !double.IsFinite(aspect) || aspect <= 0)
+            return new VideoCropRect(0, 0, srcW, srcH, IsCropped: false);
+
+        double current = srcW / (double)srcH;
+        if (Math.Abs(current - aspect) < 0.005)
+            return new VideoCropRect(0, 0, srcW, srcH, IsCropped: false);
+
+        uint cropW = srcW;
+        uint cropH = srcH;
+        if (current > aspect)
+            cropW = (uint)Math.Max(2, ((int)Math.Round(srcH * aspect)) & ~1);
+        else
+            cropH = (uint)Math.Max(2, ((int)Math.Round(srcW / aspect)) & ~1);
+
+        cropW = Math.Min(srcW, Math.Max(2u, cropW));
+        cropH = Math.Min(srcH, Math.Max(2u, cropH));
+        int x = (int)((srcW - cropW) / 2);
+        int y = (int)((srcH - cropH) / 2);
+        bool cropped = cropW < srcW || cropH < srcH;
+        return new VideoCropRect(x, y, cropW, cropH, IsCropped: cropped);
+    }
+
+    public static double? ParsePresetIndex(int index) => index switch
+    {
+        1 => 1.0,
+        2 => 16.0 / 9.0,
+        3 => 4.0 / 3.0,
+        4 => 9.0 / 16.0,
+        _ => null,
+    };
+}
+
 /// <summary>Where an export lands.</summary>
 public static class VideoExportDestination
 {
     public const int BesideOriginal = 0;
     public const int SaveFolder = 1;
     public const int ChooseFolder = 2;
+    public const int SaveAs = 3;
 
     /// <summary>
     /// The folder an export should be written to. Anything missing falls back to the source's

@@ -26,12 +26,16 @@ public abstract class AlphaOverlayWindow : WF.Form
 
     protected override bool ShowWithoutActivation => true;
 
+    protected virtual bool AcceptsPointerInput => false;
+
     protected override WF.CreateParams CreateParams
     {
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= WsExLayered | WsExNoActivate | WsExToolWindow | WsExTransparent;
+            cp.ExStyle |= WsExLayered | WsExNoActivate | WsExToolWindow;
+            if (!AcceptsPointerInput)
+                cp.ExStyle |= WsExTransparent;
             return cp;
         }
     }

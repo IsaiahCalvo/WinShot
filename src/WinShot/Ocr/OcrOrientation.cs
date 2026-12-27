@@ -13,6 +13,18 @@ public static partial class OcrService
     private sealed record Reading(string Text, List<OcrTextWord> Words);
     private sealed record Pass(List<Reading> Lines, double Score, double Tilt = 0);
 
+    private static SD.Rectangle ReadingBounds(Reading line)
+    {
+        if (line.Words.Count == 0) return SD.Rectangle.Empty;
+        SD.Rectangle union = line.Words[0].Box;
+        for (int i = 1; i < line.Words.Count; i++)
+            union = SD.Rectangle.Union(union, line.Words[i].Box);
+        return union;
+    }
+
+    private static List<Reading> FilterLinesInsideQr(List<Reading> lines, IReadOnlyList<SD.Rectangle> qrBoxes) =>
+        FilterLinesInsideQrBoxes(lines, ReadingBounds, qrBoxes);
+
     // Mask the symbol only. Leave labels in its quiet zone intact.
     internal static BgraSnapshot WithoutQr(BgraSnapshot snapshot, QrDetection qr)
     {

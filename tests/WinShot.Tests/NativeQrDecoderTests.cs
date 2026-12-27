@@ -239,6 +239,20 @@ public sealed class NativeQrDecoderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void DeepQrScanSuppliesBoundsForGarbageOcrLines()
+    {
+        var image = Render(Symbol(Url, 5, "M"), 460, gradient: true, noise: 4);
+        Assert.Null(NativeQrDecoder.DecodeFast(image));
+        var qr = Assert.IsType<QrDetection>(OcrService.DetectQr(image, out _));
+        Assert.Equal(Url, qr.Text);
+
+        var outside = new OcrTextWord("Keep this", new Rectangle(0, 0, 20, 15), 0);
+        var inside = new OcrTextWord("bll 1l", new Rectangle(qr.Bounds.X + 10, qr.Bounds.Y + 10, 30, 10), 1);
+        var lines = OcrService.FilterLinesInsideQrBoxes(new[] { outside, inside }, line => line.Box, [qr.Bounds]);
+        Assert.Equal(outside, Assert.Single(lines));
+    }
+
+    [Fact]
     public void MasksOnlySymbolAndPreservesSource()
     {
         var image = Page(true);

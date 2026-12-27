@@ -452,6 +452,10 @@ internal sealed class ProjectDocument
 {
     public int Version { get; set; } = 1;
     public List<AnnotationData> Annotations { get; set; } = new();
+    /// <summary>Expanded-canvas fill mode: Auto | Transparent | White | Black | Custom (legacy Dark maps to Custom #181A20).</summary>
+    public string? CanvasFillMode { get; set; }
+    /// <summary>Remembered custom expanded-canvas fill hex ("#RRGGBB").</summary>
+    public string? CanvasFillCustomColor { get; set; }
 }
 
 /// <summary>
@@ -516,6 +520,8 @@ internal static class ProjectSerializer
             {
                 Version = doc.Version,
                 Annotations = doc.Annotations.Select(NormalizeConceal).ToList(),
+                CanvasFillMode = doc.CanvasFillMode,
+                CanvasFillCustomColor = doc.CanvasFillCustomColor,
             }, JsonOptions);
             es.Write(json, 0, json.Length);
         }
