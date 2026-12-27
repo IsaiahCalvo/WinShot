@@ -2,20 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>WinShot — History</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>WinShot X — History</title>
   <link rel="stylesheet" href="history.css">
 </head>
 <body>
   <header>
-    <input type="checkbox" id="select-all" title="Select all shown">
-    <button id="delete-selected" disabled>Delete selected [0]</button>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <strong>WinShot X</strong>
+    </div>
+    <label class="select-all-label">
+      <input type="checkbox" id="select-all" disabled>
+      <span>Select all shown</span>
+    </label>
+    <button id="delete-selected" class="btn-destructive" disabled>Delete selected [0]</button>
     <input type="search" id="filter" placeholder="Filter by title or URL…">
+    <a class="header-link" href="options.html">Settings</a>
   </header>
   <main id="list" aria-live="polite"></main>
   <footer>
     <button id="load-more" hidden>Load more</button>
-    <p id="empty" hidden>No captures yet. Use the WinShot toolbar button or Alt+Shift+1.</p>
+    <p id="empty" hidden>No captures yet. Use the WinShot X toolbar button to start a capture.</p>
   </footer>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="history.js"></script>
 </body>
 </html>

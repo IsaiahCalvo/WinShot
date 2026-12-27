@@ -1,9 +1,10 @@
-# WinShot Capture browser extension
+# WinShot X Capture browser extension (v2.0.0)
 
-WinShot Capture is a local-first Manifest V3 extension. It captures real browser pixels,
-stores large captures as tiles, validates coverage and overlap confidence, and exports
-PNG, JPEG, WebP, or PDF without a cloud service. WinShot desktop integration is optional;
-the standalone editor/export page works without the Windows app.
+WinShot X Capture is a local-first Manifest V3 extension unified with **WinShot X 2.0.0**
+for Windows and macOS. It captures real browser pixels at full HiDPI/DPR scale, stores
+large captures as tiles, validates coverage and overlap confidence, provides a standalone
+Survey-styled annotation editor and color picker, and exports PNG, JPEG, WebP, or
+searchable PDF locally without a cloud service.
 
 ## Build and test
 
@@ -13,45 +14,68 @@ npm run build:extension
 npm run test:extension
 ```
 
-The unpacked package is generated at `browser-extension/dist/winshot-capture`. Automated
-extension tests use Puppeteer's supported Chrome-for-Testing extension API and a fresh
-temporary profile. Branded Chrome and Edge are used only for isolated fixture/package
-smoke tests because current releases block command-line unpacked-extension sideloading.
+The unpacked package is generated at `browser-extension/dist/winshot-capture` (shipping
+`manifest.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `src/`, and `icons/` — without
+development `docs/` or `README.md`). Automated extension tests use Puppeteer's supported
+Chrome-for-Testing extension API and a fresh temporary profile. Branded Chrome and Edge
+run isolated fixture smoke tests.
 
 ## Permissions
 
-The package requires site access plus `activeTab`, `scripting`, `downloads`, `storage`, and
-`webNavigation`. Site access is needed for reliable all-tab batches and permitted cross-origin
-frame capture; WinShot does not use debugger access or send page data to a service. `tabs` and
-`nativeMessaging` remain optional.
+Declared in `manifest.json`:
 
-## Merged product surface (2026-08-07)
+- **Required permissions:** `activeTab`, `alarms`, `contextMenus`, `downloads`,
+  `scripting`, `storage`, `tabs`, `webNavigation`
+- **Host permissions:** `<all_urls>` (for all-tab batches and permitted cross-origin
+  frame capture)
+- **Optional permissions:** `nativeMessaging` (enables direct `com.kalvoe.winshotx`
+  desktop bridge with ACK/error status; not required for zero-setup `winshot://` handoff)
 
-The Claude-built v0.1 extension was audited (cross-audit in `.claudehelper/codex-cross-audit.md`),
-its engine retired, and its product surface reimplemented here: capture History page with
-thumbnails/retention (`src/history.html`), Copy-to-clipboard and Print in the editor, right-click
-"repeat last capture" context menu (morphs to Stop), FireShot-style default hotkeys
-(Alt+Shift+1/3/4, Ctrl+Shift+S = repeat-or-stop; unset automatically if another extension such as
-FireShot already claims them), FireShot-compatible filename tokens with an atomic %n counter, and
-toolbar icons. Stitching upgrades from OSS research (ShareX/Snapzy/pic/OpenScreenShot, see
-THIRD_PARTY_NOTICES.md): sticky elements are demoted to static instead of hidden (no blank holes,
-no duplicated headers), tolerant seam scoring, all-neighbor seam minimums, and reachable-bottom
-extent clamping. Restoration is now verified by read-back, captures are window-locked, and every
-screenshot re-verifies the active tab.
+WinShot X does not use debugger access or transmit captured pixels to any external service.
 
-## Current support boundary
+## Desktop integration (Windows & macOS)
 
-The capture engine supports visible viewport, full page, dragged selection with edge auto-scroll,
-Ctrl-square and Alt-full-width selection, exact element selection, self-scrolling/nested panels,
-horizontal and vertical tiling, fixed/sticky handling, delayed capture, configurable safety limits,
-dynamic extent growth, virtualized content, exact deep-frame selection, visible/full all-tab and
-URL-list batches, one-click all-tabs PDF, tile-backed captures beyond 32K, cancellation, watchdog
-restoration, and local export. WinShot desktop already supplies browser-window capture. The extension
-can request that selector through `winshot://`, but this custom-protocol convenience path does not yet
-provide the reliable success/failure acknowledgement that a Native Messaging bridge would provide.
+- **Native Messaging (`com.kalvoe.winshotx`):** Optional host manifests and registration
+  docs live in `browser-extension/native-host/`. When installed and permitted, the
+  extension sends captures and browser-window capture commands directly with explicit
+  ACK/error feedback.
+- **Zero-setup fallback:** When Native Messaging is not installed or permitted, **Open in
+  WinShot X** and **Pin in WinShot X** copy the composited PNG to the clipboard and invoke
+  `winshot://load-clipboard?then=edit` (or `then=pin` / `then=overlay`). **Browser window**
+  falls back cleanly to `winshot://capture-window`.
+- **Auto-open desktop:** Enable **Auto-open captures in WinShot X desktop** in Settings
+  (`src/options.html`) or popup quick settings.
 
-PDF export includes single/multipage layout, standard or custom page sizes, searchable Unicode text,
-working website links, and optional headers, footers, and watermarks. DRM video can be blank by
-browser policy. Canvas/WebGL/video are captured as rendered pixels and explicitly warned when their
-motion can lower seam confidence. See `docs/fireshot-capture-matrix.md` for the FireShot comparison
-and `docs/capture-parity.md` for the support boundary.
+## Keyboard shortcuts (Windows & macOS)
+
+Shortcuts in the popup are populated dynamically from `chrome.commands.getAll()` and
+formatted for the current OS via `chrome.runtime.getPlatformInfo()`:
+
+| Action | Windows / Linux default | macOS default |
+| --- | --- | --- |
+| Entire page | `Alt+Shift+1` | `⌃⇧1` (`MacCtrl+Shift+1`) |
+| Visible viewport | `Alt+Shift+3` | `⌃⇧3` (`MacCtrl+Shift+3`) |
+| Drag a selection | `Alt+Shift+4` | `⌃⇧4` (`MacCtrl+Shift+4`) |
+| Repeat last / Stop | `Ctrl+Shift+S` | `⌃⇧S` (`MacCtrl+Shift+S`, avoids `⌘⇧S` Save As) |
+
+In element and region pickers, both `Ctrl` and `⌘` (`metaKey`) work for exact-node
+selection, hover highlight, and square-aspect lock so macOS users never trigger context
+menus.
+
+## Standalone Editor, Color Picker, History & Settings
+
+- **Editor (`src/editor.html`):** Survey-styled quick annotation layer (Select, Arrow,
+  Line, Rectangle, Ellipse, Text, Counter, Redact with Blur/Pixelate/Blackout, Crop),
+  8-handle white corner circles + 28×8 edge pill grips, 20 px white/blue rotate handle with
+  stem, live editable 60×28 degree pill, zero-jump Preset↔Spectrum color picker, Undo/Redo,
+  Canvas Fill (`Auto`, `Transparent`, `White`, `Black`, `Custom`), Zoom Rail & live pixel
+  readout, inline Copy checkmark feedback (`Ctrl/Cmd+C`), Copy text / QR scan, and desktop
+  handoff.
+- **Color Picker (`src/color.html`):** Eyedropper with one-click copy rows for HEX, RGB,
+  HSL, and CMYK, live WCAG 2.1 + APCA contrast against white, black, and custom background
+  (with Set Background & Swap), and persisted recent swatches.
+- **History (`src/history.html`):** Thumbnail cards with inline Copy, Open in WinShot X,
+  Save PNG, and Delete actions plus filtering, pagination, and retention pruning.
+- **Options (`src/options.html`):** WinShot X-styled settings page for desktop handoff,
+  capture safety limits, scroll settle timeout, filename templates, JPEG/WebP quality,
+  default Canvas Fill, and PDF export defaults.

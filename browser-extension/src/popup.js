@@ -1,4 +1,5 @@
 import { loadSettings, normalizeSettings, saveSettings } from "./settings.js";
+import { captureBrowserWindow, desktopWindowHotkeyLabel, getCommandShortcuts, modifierHintLabels } from "./desktopBridge.js";
 
 const status = document.querySelector("#status");
 let settings = await loadSettings().catch(() => {
@@ -9,6 +10,7 @@ let settings = await loadSettings().catch(() => {
 
 const delayNode = document.querySelector("#capture-delay");
 const infiniteNode = document.querySelector("#capture-infinite");
+const autoDesktopNode = document.querySelector("#auto-open-desktop");
 const timeoutNode = document.querySelector("#capture-timeout");
 const heightNode = document.querySelector("#capture-height");
 const tilesNode = document.querySelector("#capture-tiles");
@@ -20,6 +22,7 @@ const contextMenuNode = document.querySelector("#context-menu");
 function showSettings() {
   delayNode.value = String(settings.delayMs);
   infiniteNode.checked = settings.captureInfiniteGrowth;
+  if (autoDesktopNode) autoDesktopNode.checked = settings.autoOpenDesktop;
   timeoutNode.value = String(settings.maxDurationMs / 60_000);
   heightNode.value = String(settings.maxHeightCss);
   tilesNode.value = String(settings.maxTiles);
@@ -34,6 +37,7 @@ async function persistSettings() {
     ...settings,
     delayMs: Number(delayNode.value),
     captureInfiniteGrowth: infiniteNode.checked,
+    autoOpenDesktop: autoDesktopNode ? autoDesktopNode.checked : settings.autoOpenDesktop,
     maxDurationMs: Number(timeoutNode.value) * 60_000,
     maxHeightCss: Number(heightNode.value),
     maxTiles: Number(tilesNode.value),
@@ -46,8 +50,26 @@ async function persistSettings() {
   return saved;
 }
 
+async function populatePlatformShortcuts() {
+  const { os, shortcuts } = await getCommandShortcuts();
+  const hints = modifierHintLabels(os);
+  for (const node of document.querySelectorAll("kbd[data-command]")) {
+    const label = shortcuts[node.dataset.command] || "";
+    node.textContent = label;
+    node.hidden = !label;
+  }
+  const windowKbd = document.querySelector("kbd[data-desktop-hotkey='window']");
+  if (windowKbd) windowKbd.textContent = desktopWindowHotkeyLabel(os);
+  const elementHint = document.querySelector("#element-hint");
+  if (elementHint) elementHint.textContent = `${hints.primary}-hover for exact DOM node`;
+  const delayHint = document.querySelector("#delay-modifier-hint");
+  if (delayHint) delayHint.textContent = `Hold ${hints.secondary} while starting any capture for a one-off delayed capture.`;
+}
+
 showSettings();
-for (const node of [delayNode, infiniteNode, timeoutNode, heightNode, tilesNode, templateNode, batchModeNode, retentionNode, contextMenuNode]) {
+populatePlatformShortcuts().catch(() => {});
+
+for (const node of [delayNode, infiniteNode, autoDesktopNode, timeoutNode, heightNode, tilesNode, templateNode, batchModeNode, retentionNode, contextMenuNode].filter(Boolean)) {
   node.addEventListener("change", () => persistSettings().catch((error) => {
     status.className = "error";
     status.textContent = error.message;
@@ -63,7 +85,7 @@ async function request(message) {
   return response;
 }
 
-// Hold Alt while clicking any capture button for a one-off delayed capture (FireShot parity).
+// Hold Alt/Option while clicking any capture button for a one-off delayed capture.
 function launchSettings(saved, event) {
   const delayMs = event?.altKey ? Math.max(saved.delayMs, 5000) : saved.delayMs;
   return { ...saved, delayMs };
@@ -73,7 +95,7 @@ async function startMode(mode, event) {
   try {
     const launch = launchSettings(await persistSettings(), event);
     status.textContent = launch.delayMs ? `Capture starts in ${launch.delayMs / 1000} seconds...` : "Capture running. Keep this tab active...";
-    const result = await request({ type: "WINSHOT_START_CAPTURE", mode, settings: launch });
+    const result = await request({ type: "WINSHOT_START_CAPTURE", mode, settings: launch, devicePixelRatio: window.devicePixelRatio });
     if (result?.error) throw new Error(result.error);
     status.textContent = result?.state === "complete" ? "Capture complete." : `Capture ${result?.state || "finished"}.`;
   } catch (error) {
@@ -118,22 +140,27 @@ document.querySelector("#repeat-last").addEventListener("click", (event) => {
 
 document.querySelector("#browser-window").addEventListener("click", async () => {
   try {
-    // Navigating the current tab to an external-protocol URL launches the handler
-    // without committing a navigation, so the page is untouched either way.
+    status.className = "";
+    status.textContent = "Contacting WinShot X desktop…";
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab?.id) throw new Error("No active browser tab was found.");
-    await chrome.tabs.update(tab.id, { url: "winshot://capture-window" });
-    status.textContent = "Asked WinShot desktop to capture this window. Nothing happening? Install WinShot desktop, or press Ctrl+Shift+8 in WinShot.";
-  } catch {
+    const response = await captureBrowserWindow({ tabId: tab.id });
+    if (!response?.ok) {
+      status.className = "error";
+      status.textContent = response?.message || response?.error || "WinShot X desktop could not capture this window.";
+      return;
+    }
+    status.textContent = response.message;
+  } catch (error) {
     status.className = "error";
-    status.textContent = "WinShot desktop is required for browser-window capture. You can also press Ctrl+Shift+8 in WinShot.";
+    status.textContent = error?.message || "WinShot X desktop is required for browser-window capture.";
   }
 });
 
 document.querySelector("#pick-color").addEventListener("click", async () => {
   try {
     await chrome.windows.create({
-      url: chrome.runtime.getURL("src/color.html"), type: "popup", width: 360, height: 280
+      url: chrome.runtime.getURL("src/color.html"), type: "popup", width: 400, height: 560
     });
     window.close();
   } catch (error) {
@@ -197,6 +224,19 @@ document.querySelector("#open-history").addEventListener("click", async (event) 
   await chrome.tabs.create({ url: chrome.runtime.getURL("src/history.html") });
   window.close();
 });
+
+async function openOptionsPage(event) {
+  event.preventDefault();
+  if (typeof chrome.runtime.openOptionsPage === "function") {
+    await chrome.runtime.openOptionsPage();
+  } else {
+    await chrome.tabs.create({ url: chrome.runtime.getURL("src/options.html") });
+  }
+  window.close();
+}
+
+document.querySelector("#open-options")?.addEventListener("click", openOptionsPage);
+document.querySelector("#open-options-link")?.addEventListener("click", openOptionsPage);
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type !== "WINSHOT_PROGRESS") return;

@@ -1,6 +1,6 @@
 # Third-party notices
 
-The shipped WinShot Capture extension includes code adapted from Snapzy. It has no external runtime packages.
+The shipped WinShot Capture extension includes code adapted from Snapzy. QR decoding uses bundled jsQR and runs locally.
 
 Development and automated verification use:
 
@@ -47,3 +47,9 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## jsQR
+
+jsQR 1.4.0 (https://github.com/cozmo/jsQR), by Cosmo Wolfe and contributors,
+is distributed under Apache License 2.0. Only the JavaScript module wrapper
+is changed. The full license is in `src/vendor/jsqr-LICENSE.txt`.

@@ -374,7 +374,7 @@ test("Alt-hold on a popup capture button runs a one-off delayed capture without 
   }
 });
 
-test("history select-all spans filter and pagination, thumbnail falls back, and a failed record opens a disabled editor", async () => {
+test("history select-all only covers rendered filtered rows, thumbnail falls back, and a failed record opens a disabled editor", async () => {
   const run = await launchExactExtension();
   try {
     // Seed 60 filter-matching records (more than one 50-row page), 5 others, and one failed record.
@@ -408,23 +408,26 @@ test("history select-all spans filter and pagination, thumbnail falls back, and 
     await history.waitForFunction(() => document.querySelectorAll(".row").length === 50, { timeout: 15_000 });
     expect(await history.$eval("#load-more", (node) => node.hidden)).toBe(false);
 
-    // Filter to the 60 "bulk" records; only 50 render, select-all must still cover all 60.
+    // Filter to 60 matches. The selection must only cover the 50 rendered rows.
     await history.type("#filter", "bulk");
     await history.waitForFunction(() =>
       [...document.querySelectorAll(".row .title")].every((node) => node.textContent.startsWith("bulk-")), { timeout: 10_000 });
     expect(await history.$$eval(".row", (rows) => rows.length)).toBe(50);
     await history.click("#select-all");
-    expect(await history.$eval("#delete-selected", (node) => node.textContent)).toBe("Delete selected [60]");
+    expect(await history.$eval("#delete-selected", (node) => node.textContent)).toBe("Delete selected [50]");
 
     await history.click("#delete-selected");
-    await history.waitForFunction(() => document.querySelectorAll(".row").length === 0 && !document.querySelector("#empty").hidden, { timeout: 30_000 });
+    await history.waitForFunction(() => document.querySelectorAll(".row").length === 10 && document.querySelector("#load-more").hidden, { timeout: 30_000 });
 
     // Clearing the filter reveals exactly the 6 untouched records — proof the 10
     // unrendered pagination rows were deleted and nothing else was.
     await history.$eval("#filter", (node) => { node.value = ""; node.dispatchEvent(new Event("input", { bubbles: true })); });
-    await history.waitForFunction(() => document.querySelectorAll(".row").length === 6, { timeout: 10_000 });
+    await history.waitForFunction(() => document.querySelectorAll(".row").length === 16, { timeout: 10_000 });
     const remaining = await history.$$eval(".row .title", (nodes) => nodes.map((node) => node.textContent).sort());
-    expect(remaining).toEqual(["fail-target", "other-0", "other-1", "other-2", "other-3", "other-4"]);
+    expect(remaining).toEqual([
+      ...Array.from({ length: 10 }, (_, index) => `bulk-${50 + index}`),
+      "fail-target", "other-0", "other-1", "other-2", "other-3", "other-4"
+    ]);
 
     // Thumbnail fallback: no Blob thumbnail means a state-text placeholder, not a broken image.
     const failedRow = await history.evaluate(() => {

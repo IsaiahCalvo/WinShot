@@ -3,28 +3,53 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>WinShot Capture</title>
+  <title>WinShot X Editor</title>
   <link rel="stylesheet" href="editor.css">
 </head>
 <body>
   <header>
-    <div class="brand"><span class="mark" aria-hidden="true"></span><strong>WinShot Capture</strong></div>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <strong>WinShot X</strong>
+    </div>
     <div class="actions">
-      <button id="save-png">Save PNG</button>
-      <button id="save-jpeg">Save JPEG</button>
-      <button id="save-webp">Save WebP</button>
-      <button id="save-pdf">Save PDF</button>
-      <button id="copy-clipboard">Copy</button>
-      <button id="print-capture">Print</button>
+      <button id="open-desktop" class="btn-primary" type="button">Edit in WinShot X</button>
+      <button id="pin-desktop" type="button">Pin in WinShot X</button>
+      <button id="quick-access" type="button">Send to Quick Access</button>
+      <button id="copy-clipboard" type="button">Copy</button>
+      <button id="copy-text" type="button">Copy text</button>
+      <button id="save-png" type="button">Save PNG</button>
+      <button id="save-jpeg" type="button">Save JPEG</button>
+      <button id="save-webp" type="button">Save WebP</button>
+      <button id="save-pdf" type="button">Save PDF</button>
+      <button id="print-capture" type="button">Print</button>
       <a id="open-history" href="history.html">History</a>
+      <a id="open-settings" href="options.html">Settings</a>
     </div>
   </header>
+
   <main>
     <aside>
       <h1 id="title">Loading capture…</h1>
       <div id="state" class="pill">Loading</div>
       <dl id="report"></dl>
       <section id="warnings" hidden><h2>Warnings</h2><ul></ul></section>
+
+      <section class="panel-box" id="canvas-fill-section">
+        <h2>Canvas Fill</h2>
+        <div class="chip-row" id="canvas-fill-modes" role="radiogroup" aria-label="Canvas fill mode">
+          <button type="button" class="chip" data-fill="auto" aria-pressed="true">Auto</button>
+          <button type="button" class="chip" data-fill="transparent" aria-pressed="false">Transparent</button>
+          <button type="button" class="chip" data-fill="white" aria-pressed="false">White</button>
+          <button type="button" class="chip" data-fill="black" aria-pressed="false">Black</button>
+          <button type="button" class="chip" data-fill="custom" aria-pressed="false">Custom</button>
+        </div>
+        <div class="custom-fill-row" id="custom-fill-row" hidden>
+          <input id="canvas-fill-color" type="color" value="#1C1C1E" aria-label="Custom fill color">
+          <input id="canvas-fill-hex" type="text" maxlength="7" value="#1C1C1E" aria-label="Custom fill hex">
+        </div>
+      </section>
+
       <details id="pdf-options">
         <summary>PDF capture options</summary>
         <label for="pdf-layout">Layout</label>
@@ -49,12 +74,116 @@
         <label for="pdf-watermark">Watermark</label><input id="pdf-watermark" maxlength="500">
         <small>Templates: {title}, {url}, {date}, {time}, {page}, {pages}</small>
       </details>
-      <p class="privacy">All rendering and exports happen locally in your browser.</p>
+      <p class="privacy">All rendering, annotations, and exports stay local on your device.</p>
     </aside>
-    <section class="stage" aria-label="Capture preview">
-      <div id="preview"></div>
+
+    <section class="workspace" aria-label="Editor workspace">
+      <div class="survey-toolbar" role="toolbar" aria-label="Annotation tools">
+        <div class="tool-group">
+          <button type="button" class="tool-btn active" data-tool="select" title="Select / Pan (V)">Select</button>
+          <button type="button" class="tool-btn" data-tool="arrow" title="Arrow (A)">Arrow</button>
+          <button type="button" class="tool-btn" data-tool="line" title="Line (L)">Line</button>
+          <button type="button" class="tool-btn" data-tool="rect" title="Rectangle (R)">Rect</button>
+          <button type="button" class="tool-btn" data-tool="ellipse" title="Ellipse (O)">Ellipse</button>
+          <button type="button" class="tool-btn" data-tool="text" title="Text (T)">Text</button>
+          <button type="button" class="tool-btn" data-tool="counter" title="Counter (N)">1·2·3</button>
+          <button type="button" class="tool-btn" data-tool="redact" title="Redact (B)">Redact</button>
+          <button type="button" class="tool-btn" data-tool="crop" title="Crop (C)">Crop</button>
+        </div>
+
+        <div class="tool-divider" aria-hidden="true"></div>
+
+        <div class="tool-group">
+          <div class="color-picker-wrap">
+            <button type="button" id="color-picker-trigger" class="tool-btn color-trigger" aria-expanded="false" aria-controls="color-popover" title="Annotation color">
+              <span id="active-color-dot" class="color-dot"></span>
+              <span>Color</span>
+            </button>
+            <div id="color-popover" class="color-popover" hidden>
+              <div class="popover-tabs" role="tablist">
+                <button type="button" role="tab" class="tab-btn active" id="tab-presets" data-color-tab="presets" aria-selected="true">Presets</button>
+                <button type="button" role="tab" class="tab-btn" id="tab-spectrum" data-color-tab="spectrum" aria-selected="false">Spectrum</button>
+              </div>
+              <div class="popover-body">
+                <div id="pane-presets" class="color-pane">
+                  <div id="preset-grid" class="preset-grid"></div>
+                </div>
+                <div id="pane-spectrum" class="color-pane" hidden>
+                  <canvas id="spectrum-canvas" width="224" height="122" aria-label="Color saturation and brightness"></canvas>
+                  <input id="spectrum-hue" type="range" min="0" max="359" value="0" aria-label="Hue">
+                </div>
+              </div>
+              <div class="popover-footer">
+                <span id="popover-preview" class="color-dot"></span>
+                <input id="popover-hex" type="text" maxlength="7" value="#FF453A" aria-label="Annotation hex color">
+              </div>
+            </div>
+          </div>
+
+          <label class="inline-control" title="Stroke width">
+            <span>Size</span>
+            <select id="stroke-width" aria-label="Stroke width">
+              <option value="2">2 px</option>
+              <option value="4" selected>4 px</option>
+              <option value="6">6 px</option>
+              <option value="10">10 px</option>
+            </select>
+          </label>
+
+          <label class="inline-control" id="redact-style-wrap" hidden>
+            <span>Redact</span>
+            <select id="redact-style" aria-label="Redaction style">
+              <option value="blur">Blur</option>
+              <option value="pixelate">Pixelate</option>
+              <option value="blackout">Blackout</option>
+            </select>
+          </label>
+
+          <div class="degree-pill-wrap" id="degree-pill-wrap" hidden>
+            <input id="rotate-degrees" class="degree-pill" type="number" min="-180" max="180" step="1" value="0" aria-label="Rotation angle in degrees" title="Rotation degrees">
+            <span class="degree-unit">°</span>
+          </div>
+
+          <button type="button" id="apply-crop" class="tool-btn btn-primary" hidden>Apply crop</button>
+          <button type="button" id="clear-crop" class="tool-btn" hidden>Reset crop</button>
+        </div>
+
+        <div class="tool-divider" aria-hidden="true"></div>
+
+        <div class="tool-group">
+          <button type="button" id="anno-undo" class="tool-btn" disabled title="Undo (Ctrl/Cmd+Z)">Undo</button>
+          <button type="button" id="anno-redo" class="tool-btn" disabled title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+          <button type="button" id="anno-delete" class="tool-btn" disabled title="Delete selected">Delete</button>
+          <button type="button" id="anno-clear" class="tool-btn" disabled title="Clear all annotations">Clear</button>
+        </div>
+      </div>
+
+      <section class="stage" id="stage" aria-label="Capture preview">
+        <div id="preview-frame">
+          <div id="preview">
+            <div id="tile-layer"></div>
+            <canvas id="annotation-layer"></canvas>
+            <input id="inline-text-editor" type="text" hidden aria-label="Edit annotation text">
+          </div>
+        </div>
+      </section>
+
+      <footer class="zoom-rail" aria-label="Zoom and dimensions">
+        <div class="zoom-controls">
+          <button type="button" id="zoom-out" title="Zoom out">−</button>
+          <span id="zoom-level">100%</span>
+          <button type="button" id="zoom-in" title="Zoom in">+</button>
+          <button type="button" id="zoom-fit" title="Fit to viewport">Fit</button>
+          <button type="button" id="zoom-100" title="Actual pixels (100%)">100%</button>
+        </div>
+        <div class="readout-group">
+          <span id="crop-badge" class="crop-badge" hidden>Cropped</span>
+          <span id="pixel-readout" class="pixel-readout">— × — px</span>
+        </div>
+      </footer>
     </section>
   </main>
+
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="editor.js"></script>
 </body>

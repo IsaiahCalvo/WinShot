@@ -1,18 +1,140 @@
+import { apcaContrast, formatColorValues, wcagContrast } from "./colorMath.js";
+import { loadSettings, normalizeHexColor, saveSettings } from "./settings.js";
+
 const openPicker = document.querySelector("#eyedropper");
 const result = document.querySelector("#color-result");
-const hex = document.querySelector("#hex");
+const hexInput = document.querySelector("#hex");
+const rgbInput = document.querySelector("#rgb");
+const hslInput = document.querySelector("#hsl");
+const cmykInput = document.querySelector("#cmyk");
 const swatch = document.querySelector("#swatch");
-const copyButton = document.querySelector("#copy-hex");
+const copyHexButton = document.querySelector("#copy-hex");
+const copyRgbButton = document.querySelector("#copy-rgb");
+const copyHslButton = document.querySelector("#copy-hsl");
+const copyCmykButton = document.querySelector("#copy-cmyk");
+const setBgButton = document.querySelector("#set-bg");
+const swapButton = document.querySelector("#swap-fg-bg");
+const recentSwatchesNode = document.querySelector("#recent-swatches");
+const recentCountNode = document.querySelector("#recent-count");
 const status = document.querySelector("#status");
 
-async function copyHex() {
+let currentHex = "";
+let backgroundHex = "#1C1C1E";
+let recentColors = [];
+
+function flashCheckmark(button, label) {
+  clearTimeout(button._checkTimer);
+  const original = button.dataset.label || button.textContent;
+  button.dataset.label = original;
+  button.classList.add("copied");
+  button.textContent = label || "✓ Copied";
+  button._checkTimer = setTimeout(() => {
+    button.classList.remove("copied");
+    button.textContent = original;
+  }, 1200);
+}
+
+async function copyField(input, button, fallbackHint) {
   try {
-    await navigator.clipboard.writeText(hex.value);
-    status.textContent = `Copied ${hex.value}`;
+    await navigator.clipboard.writeText(input.value);
+    flashCheckmark(button, "✓");
+    status.textContent = `Copied ${input.value}`;
   } catch {
-    hex.select();
-    status.textContent = "Use your keyboard shortcut to copy the selected hex value.";
+    input.select();
+    status.textContent = fallbackHint || "Use your keyboard shortcut to copy the selected value.";
   }
+}
+
+function updateContrastRow(rowSelector, fgHex, bgHex) {
+  const row = document.querySelector(rowSelector);
+  if (!row) return;
+  const chip = row.querySelector(".preview-chip");
+  const metrics = row.querySelector(".contrast-metrics");
+  chip.style.color = fgHex;
+  chip.style.backgroundColor = bgHex;
+  const wcag = wcagContrast(fgHex, bgHex);
+  const apca = apcaContrast(fgHex, bgHex);
+  if (!wcag || !apca) {
+    metrics.textContent = "—";
+    return;
+  }
+  const badgeClass = wcag.aaNormal ? "pass" : wcag.aaLarge ? "warn" : "fail";
+  metrics.innerHTML = "";
+  const ratioSpan = document.createElement("span");
+  ratioSpan.className = "metric-val";
+  ratioSpan.textContent = wcag.formatted;
+  const gradeSpan = document.createElement("span");
+  gradeSpan.className = `badge ${badgeClass}`;
+  gradeSpan.textContent = wcag.grade;
+  const apcaSpan = document.createElement("span");
+  apcaSpan.className = "metric-apca";
+  apcaSpan.textContent = apca.formatted;
+  metrics.append(ratioSpan, gradeSpan, apcaSpan);
+}
+
+function renderContrast() {
+  if (!currentHex) return;
+  updateContrastRow("#contrast-white", currentHex, "#FFFFFF");
+  updateContrastRow("#contrast-black", currentHex, "#000000");
+  const customLabel = document.querySelector("#custom-bg-label");
+  if (customLabel) customLabel.textContent = `vs ${backgroundHex}`;
+  updateContrastRow("#contrast-custom", currentHex, backgroundHex);
+}
+
+function renderRecentSwatches() {
+  recentSwatchesNode.innerHTML = "";
+  recentCountNode.textContent = `${recentColors.length} saved`;
+  if (!recentColors.length) {
+    const empty = document.createElement("span");
+    empty.className = "recent-empty";
+    empty.textContent = "Picked colors appear here.";
+    recentSwatchesNode.append(empty);
+    return;
+  }
+  for (const hex of recentColors) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "recent-swatch";
+    if (hex === currentHex) chip.classList.add("active");
+    chip.style.backgroundColor = hex;
+    chip.title = hex;
+    chip.setAttribute("aria-label", `Select ${hex}`);
+    chip.dataset.color = hex;
+    chip.addEventListener("click", () => {
+      applyColor(hex, { persist: false });
+      status.textContent = `Selected ${hex}`;
+    });
+    recentSwatchesNode.append(chip);
+  }
+}
+
+async function persistRecent(hex) {
+  const clean = normalizeHexColor(hex, "");
+  if (!clean) return;
+  recentColors = [clean, ...recentColors.filter((item) => item !== clean)].slice(0, 12);
+  renderRecentSwatches();
+  try {
+    const settings = await loadSettings();
+    await saveSettings({ ...settings, recentColors });
+  } catch {
+    // Storage may be unavailable in isolated test contexts.
+  }
+}
+
+function applyColor(hex, { persist = true } = {}) {
+  const formatted = formatColorValues(hex);
+  if (!formatted) return false;
+  currentHex = formatted.hex;
+  hexInput.value = formatted.hex;
+  rgbInput.value = formatted.rgb;
+  hslInput.value = formatted.hsl;
+  cmykInput.value = formatted.cmyk;
+  swatch.style.backgroundColor = formatted.hex;
+  result.hidden = false;
+  renderContrast();
+  if (persist) persistRecent(formatted.hex);
+  else renderRecentSwatches();
+  return true;
 }
 
 if (typeof EyeDropper !== "function") {
@@ -24,10 +146,8 @@ openPicker.addEventListener("click", async () => {
   openPicker.disabled = true;
   try {
     const selection = await new EyeDropper().open();
-    hex.value = selection.sRGBHex.toUpperCase();
-    swatch.style.backgroundColor = hex.value;
-    result.hidden = false;
-    await copyHex();
+    applyColor(selection.sRGBHex, { persist: true });
+    await copyField(hexInput, copyHexButton, "Use your keyboard shortcut to copy the selected hex value.");
   } catch (error) {
     status.textContent = error.name === "AbortError" ? "Color pick cancelled." : "Could not open the eyedropper.";
   } finally {
@@ -35,4 +155,29 @@ openPicker.addEventListener("click", async () => {
   }
 });
 
-copyButton.addEventListener("click", copyHex);
+copyHexButton.addEventListener("click", () =>
+  copyField(hexInput, copyHexButton, "Use your keyboard shortcut to copy the selected hex value."));
+copyRgbButton.addEventListener("click", () => copyField(rgbInput, copyRgbButton));
+copyHslButton.addEventListener("click", () => copyField(hslInput, copyHslButton));
+copyCmykButton.addEventListener("click", () => copyField(cmykInput, copyCmykButton));
+
+setBgButton.addEventListener("click", () => {
+  if (!currentHex) return;
+  backgroundHex = currentHex;
+  renderContrast();
+  status.textContent = `Comparison background set to ${backgroundHex}`;
+});
+
+swapButton.addEventListener("click", () => {
+  if (!currentHex) return;
+  const previousBg = backgroundHex;
+  backgroundHex = currentHex;
+  applyColor(previousBg, { persist: false });
+  status.textContent = `Swapped foreground (${currentHex}) and background (${backgroundHex})`;
+});
+
+// Load persisted recent colors without auto-opening #color-result before the user picks.
+loadSettings().then((settings) => {
+  recentColors = settings.recentColors || [];
+  renderRecentSwatches();
+}).catch(() => renderRecentSwatches());

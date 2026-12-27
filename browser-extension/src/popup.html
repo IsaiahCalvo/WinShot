@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>WinShot Capture</title>
+  <title>WinShot X Capture</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header>
     <span class="mark" aria-hidden="true"></span>
-    <div><strong>WinShot</strong><small>Browser capture</small></div>
+    <div class="brand-copy"><strong>WinShot X</strong><small>Browser capture</small></div>
+    <button id="open-options" class="icon-btn" type="button" title="WinShot X Settings" aria-label="Open settings">⚙</button>
   </header>
   <main inert>
-    <button id="repeat-last"><span>Repeat last capture</span><kbd>Ctrl Shift S</kbd><small id="repeat-label"></small></button>
-    <button data-mode="full-page"><span>Entire page</span><kbd>Alt Shift 1</kbd></button>
-    <button data-mode="visible"><span>Visible viewport</span><kbd>Alt Shift 3</kbd></button>
-    <button id="browser-window"><span>Browser window</span><small>Uses WinShot desktop window capture</small></button>
-    <button data-picker="region"><span>Drag a selection</span><kbd>Alt Shift 4</kbd><small>Auto-scrolls at page edges</small></button>
-    <button data-picker="element"><span>Select an element</span><small>Ctrl-hover for exact DOM node</small></button>
+    <button id="repeat-last"><span>Repeat last capture</span><kbd data-command="last-used-action"></kbd><small id="repeat-label"></small></button>
+    <button data-mode="full-page"><span>Entire page</span><kbd data-command="capture-full-page"></kbd></button>
+    <button data-mode="visible"><span>Visible viewport</span><kbd data-command="capture-visible"></kbd></button>
+    <button id="browser-window"><span>Browser window</span><kbd data-desktop-hotkey="window"></kbd><small>Uses WinShot X desktop window capture</small></button>
+    <button data-picker="region"><span>Drag a selection</span><kbd data-command="capture-region"></kbd><small>Auto-scrolls at page edges</small></button>
+    <button data-picker="element"><span>Select an element</span><small id="element-hint">Hold modifier for exact DOM node</small></button>
     <button data-picker="frame"><span>Capture a scrolling frame</span><small>Click inside an accessible frame or iframe</small></button>
-    <button id="pick-color"><span>Pick screen color</span><small>Copy a hex value</small></button>
+    <button id="pick-color"><span>Pick screen color</span><small>HEX, RGB, HSL, CMYK &amp; WCAG/APCA</small></button>
     <details>
       <summary>Capture settings</summary>
       <label for="capture-delay">Delay before capture</label>
@@ -31,8 +32,9 @@
         <option value="15000">15 seconds</option>
         <option value="30000">30 seconds</option>
       </select>
-      <small>Hold Alt while starting any capture for a one-off delayed capture.</small>
+      <small id="delay-modifier-hint">Hold Alt while starting any capture for a one-off delayed capture.</small>
       <label class="check"><input id="capture-infinite" type="checkbox"> Follow growing or infinite pages</label>
+      <label class="check"><input id="auto-open-desktop" type="checkbox"> Auto-open captures in WinShot X desktop</label>
       <label for="capture-timeout">Capture time limit (minutes)</label>
       <input id="capture-timeout" type="number" min="0.5" max="60" step="0.5">
       <label for="capture-height">Maximum page height (CSS pixels)</label>
@@ -51,7 +53,7 @@
         <option value="0">Forever</option>
       </select>
       <label class="check"><input id="context-menu" type="checkbox"> Right-click menu: repeat last capture</label>
-      <small>Safety limits prevent a runaway page from exhausting memory. Filename fields: {title}, {host}, {date}, {time}, {mode}, {counter} — or FireShot-style %t %e %n %y-%m-%d %H:%M:%S</small>
+      <small>Safety limits prevent a runaway page from exhausting memory. Filename fields: {title}, {host}, {date}, {time}, {mode}, {counter} — or %t %e %n %y-%m-%d %H:%M:%S</small>
     </details>
     <label for="batch-mode">Batch capture area</label>
     <select id="batch-mode">
@@ -63,8 +65,11 @@
     <label for="batch-urls">Capture a URL list</label>
     <textarea id="batch-urls" rows="3" placeholder="One website URL per line"></textarea>
     <button id="url-batch"><span>Capture URL list</span><small>Opens temporary tabs, then closes them</small></button>
-    <button id="cancel"><span>Cancel active capture</span><kbd>Ctrl Shift S</kbd><small>Restores the page and discards the result</small></button>
-    <a id="open-history" href="#">Capture history…</a>
+    <button id="cancel"><span>Cancel active capture</span><kbd data-command="last-used-action"></kbd><small>Restores the page and discards the result</small></button>
+    <div class="footer-links">
+      <a id="open-history" href="#">Capture history…</a>
+      <a id="open-options-link" href="#">All settings…</a>
+    </div>
   </main>
   <p id="status" role="status">Captures stay on this device.</p>
   <script type="module" src="popup.js"></script>

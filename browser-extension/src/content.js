@@ -6,6 +6,10 @@
   const PICKER_Z = "2147483647";
   const PICKER_ACCENT = "#0a84ff";
   const PICKER_FILL = "rgba(10,132,255,.12)";
+  const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+  const PRIMARY_MOD_LABEL = IS_MAC ? "⌘" : "Ctrl";
+  const SECONDARY_MOD_LABEL = IS_MAC ? "⌥" : "Alt";
+  const hasPrimaryModifier = (event) => Boolean(event.ctrlKey || event.metaKey);
   let session = null;
   let frameHostSession = null;
   let pickerCleanup = null;
@@ -164,17 +168,20 @@
     };
   }
 
-  function viewport() {
-    const visual = window.visualViewport;
+  function viewport(win = window) {
+    const visual = win.visualViewport;
+    const root = win.document.documentElement;
     return {
-      left: visual?.pageLeft ?? window.scrollX,
-      top: visual?.pageTop ?? window.scrollY,
+      left: visual?.pageLeft ?? win.scrollX,
+      top: visual?.pageTop ?? win.scrollY,
       offsetLeft: visual?.offsetLeft ?? 0,
       offsetTop: visual?.offsetTop ?? 0,
-      width: visual?.width ?? document.documentElement.clientWidth,
-      height: visual?.height ?? document.documentElement.clientHeight,
+      width: visual?.width ?? root.clientWidth,
+      height: visual?.height ?? root.clientHeight,
+      innerWidth: win.innerWidth,
+      innerHeight: win.innerHeight,
       scale: visual?.scale ?? 1,
-      devicePixelRatio: window.devicePixelRatio
+      devicePixelRatio: win.devicePixelRatio
     };
   }
 
@@ -192,20 +199,12 @@
         topOffset += rect.top + frame.clientTop;
         current = current.parent;
       }
-      const visual = current.visualViewport;
       return {
         isTop: false,
         accessible: true,
         left,
         top: topOffset,
-        topViewport: {
-          left: visual?.pageLeft ?? current.scrollX,
-          top: visual?.pageTop ?? current.scrollY,
-          offsetLeft: visual?.offsetLeft ?? 0,
-          offsetTop: visual?.offsetTop ?? 0,
-          width: visual?.width ?? current.document.documentElement.clientWidth,
-          height: visual?.height ?? current.document.documentElement.clientHeight
-        }
+        topViewport: viewport(current)
       };
     } catch {
       return { isTop: false, accessible: false, url: location.href };
@@ -452,6 +451,25 @@
       };
     };
 
+    // Each fragment of a wrapped node carries the full text or URL. Keep its
+    // complete footprint so another fragment cannot disclose a masked portion.
+    const sourceBounds = (rects) => {
+      let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const rect of rects) {
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        x = Math.min(x, rect.left);
+        y = Math.min(y, rect.top);
+        right = Math.max(right, rect.right);
+        bottom = Math.max(bottom, rect.bottom);
+      }
+      return {
+        x: metrics.destX + x - clip.left,
+        y: metrics.destY + y - clip.top,
+        width: right - x,
+        height: bottom - y
+      };
+    };
+
     const roots = [document];
     for (let index = 0; index < roots.length; index++) {
       for (const element of roots[index].querySelectorAll("*")) {
@@ -470,13 +488,15 @@
         if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
-        for (const rect of range.getClientRects()) {
+        const rects = range.getClientRects();
+        const footprint = sourceBounds(rects);
+        for (const rect of rects) {
           const mapped = intersect(rect);
           if (!mapped) continue;
           const key = `${value}|${mapped.x.toFixed(1)}|${mapped.y.toFixed(1)}`;
           if (seenText.has(key)) continue;
           seenText.add(key);
-          text.push({ ...mapped, text: value.slice(0, 1000), fontSize: Math.max(6, parseFloat(style.fontSize) || 12) });
+          text.push({ ...mapped, sourceBounds: footprint, text: value.slice(0, 1000), fontSize: Math.max(6, parseFloat(style.fontSize) || 12) });
           if (text.length >= limit) break;
         }
       }
@@ -485,7 +505,9 @@
         if (links.length >= 2000) break;
         const style = getComputedStyle(anchor);
         if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
-        for (const rect of anchor.getClientRects()) {
+        const rects = anchor.getClientRects();
+        const footprint = sourceBounds(rects);
+        for (const rect of rects) {
           const mapped = intersect(rect);
           if (!mapped) continue;
           const url = anchor.href;
@@ -493,7 +515,7 @@
           const key = `${url}|${mapped.x.toFixed(1)}|${mapped.y.toFixed(1)}`;
           if (seenLinks.has(key)) continue;
           seenLinks.add(key);
-          links.push({ ...mapped, url });
+          links.push({ ...mapped, sourceBounds: footprint, url });
         }
       }
     }
@@ -507,7 +529,10 @@
       destX: 0,
       destY: 0
     };
-    return { metrics: { width: view.width, height: view.height }, semantics: semanticSnapshot(metrics) };
+    return {
+      metrics: view,
+      semantics: semanticSnapshot(metrics)
+    };
   }
 
   function collectWarnings() {
@@ -809,7 +834,7 @@
 
   function startElementPicker(mode = "element", frameInfo = null) {
     const frameMode = mode === "frame";
-    const { outline, tip } = pickerChrome("Click an element · Hold Ctrl for the exact node · Yellow means hidden scrollable content · Esc cancels");
+    const { outline, tip } = pickerChrome(`Click an element · Hold ${PRIMARY_MOD_LABEL} for the exact node · Yellow means hidden scrollable content · Esc cancels`);
     if (frameMode) {
       const blocked = frameInfo?.inaccessible
         ? ` · ${frameInfo.inaccessible} frame(s) here can't be captured (cross-origin or restricted)`
@@ -826,7 +851,7 @@
       const path = event.composedPath?.() || [];
       let candidate = path.find((node) => node instanceof Element && node !== outline && node !== tip) || event.target;
       if (!(candidate instanceof Element)) return null;
-      if (!event.ctrlKey) {
+      if (!hasPrimaryModifier(event)) {
         let scrollCandidate = candidate;
         while (scrollCandidate && scrollCandidate !== document.body && !isScrollable(scrollCandidate).any) scrollCandidate = scrollCandidate.parentElement;
         if (scrollCandidate && scrollCandidate !== document.body) candidate = scrollCandidate;
@@ -899,7 +924,7 @@
   }
 
   function startRegionPicker() {
-    const { outline, tip } = pickerChrome("Drag to select · Ctrl+click captures an element · Alt selects full page width · Ctrl while dragging locks a square · Esc cancels");
+    const { outline, tip } = pickerChrome(`Drag to select · ${PRIMARY_MOD_LABEL}+click captures an element · ${SECONDARY_MOD_LABEL} selects full page width · ${PRIMARY_MOD_LABEL} while dragging locks a square · Esc cancels`);
     // FireShot-style chrome: dimmed page, dashed crosshair guides, Ctrl element highlight.
     const dim = document.createElement("div");
     dim.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:${PICKER_Z - 2};background:rgba(0,0,0,.3)`;
@@ -969,7 +994,7 @@
       dim.style.display = "none";
       start = documentPoint(event);
       currentClient = { x: event.clientX, y: event.clientY };
-      currentModifiers = { altKey: event.altKey, ctrlKey: event.ctrlKey };
+      currentModifiers = { altKey: event.altKey, ctrlKey: hasPrimaryModifier(event) };
       autoTimer = setInterval(() => {
         if (!dragging || !currentClient) return;
         const margin = 40;
@@ -983,7 +1008,7 @@
     };
     const move = (event) => {
       if (!dragging) {
-        if (event.ctrlKey) {
+        if (hasPrimaryModifier(event)) {
           const hoverTarget = elementUnderCursor(event);
           guideH.style.display = "none";
           guideV.style.display = "none";
@@ -999,7 +1024,7 @@
       }
       event.preventDefault(); event.stopPropagation();
       currentClient = { x: event.clientX, y: event.clientY };
-      currentModifiers = { altKey: event.altKey, ctrlKey: event.ctrlKey };
+      currentModifiers = { altKey: event.altKey, ctrlKey: hasPrimaryModifier(event) };
       update();
     };
     const up = (event) => {
@@ -1008,12 +1033,12 @@
       const end = documentPoint(event);
       const rect = selectionRect(end, {
         altKey: event.altKey || currentModifiers.altKey,
-        ctrlKey: event.ctrlKey || currentModifiers.ctrlKey
+        ctrlKey: hasPrimaryModifier(event) || currentModifiers.ctrlKey
       });
       if (rect.width < 4 || rect.height < 4) {
-        // FireShot parity: Ctrl+click (no drag) captures the hovered element;
+        // FireShot parity: Ctrl/Cmd+click (no drag) captures the hovered element;
         // the capture engine scrolls a scrollable one fully on its own.
-        const element = event.ctrlKey ? elementUnderCursor(event) : null;
+        const element = hasPrimaryModifier(event) ? elementUnderCursor(event) : null;
         cleanup();
         if (element) {
           const before = element.getAttribute("data-winshot-target");

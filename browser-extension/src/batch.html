@@ -3,14 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>WinShot Batch Capture</title>
+  <title>WinShot X Batch Capture</title>
   <link rel="stylesheet" href="batch.css">
 </head>
 <body>
   <main>
-    <h1>Batch capture results</h1>
+    <div class="batch-header">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>WinShot X Batch Results</h1>
+    </div>
     <p id="summary">Loading...</p>
-    <button id="save-batch-pdf" disabled>Save all completed captures as one PDF</button>
+    <button id="save-batch-pdf" class="btn-primary" disabled>Save all completed captures as one PDF</button>
     <p id="pdf-status" role="status"></p>
     <section id="results"></section>
     <section id="skipped"></section>

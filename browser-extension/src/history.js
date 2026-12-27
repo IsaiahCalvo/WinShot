@@ -1,4 +1,6 @@
-import { deleteCapture, listRecords } from "./store.js";
+import { deleteCapture, getTiles, listRecords } from "./store.js";
+import { exportPng } from "./exporters.js";
+import { HANDOFF_ACTIONS, handoffImageToDesktop } from "./desktopBridge.js";
 
 const PAGE_SIZE = 50;
 const list = document.querySelector("#list");
@@ -7,12 +9,33 @@ const selectAll = document.querySelector("#select-all");
 const deleteButton = document.querySelector("#delete-selected");
 const loadMore = document.querySelector("#load-more");
 const empty = document.querySelector("#empty");
+const toast = document.querySelector("#toast");
 
 let records = [];
 let shown = 0;
 let objectUrls = [];
 const rows = new Map(); // id -> { row, checkbox }
 const selected = new Set(); // record ids — spans records that are not rendered yet
+
+function showToast(message) {
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => toast.classList.remove("show"), 3000);
+}
+
+function flashButtonCheck(button, text = "✓") {
+  clearTimeout(button._checkTimer);
+  const original = button.dataset.label || button.textContent;
+  button.dataset.label = original;
+  button.classList.add("copied");
+  button.textContent = text;
+  button._checkTimer = setTimeout(() => {
+    button.classList.remove("copied");
+    button.textContent = original;
+  }, 1200);
+}
 
 function releaseObjectUrls() {
   for (const url of objectUrls) URL.revokeObjectURL(url);
@@ -30,13 +53,38 @@ function filtered() {
 }
 
 function updateDeleteButton() {
+  selectAll.checked = rows.size > 0 && selected.size === rows.size;
+  selectAll.indeterminate = selected.size > 0 && selected.size < rows.size;
+  selectAll.disabled = rows.size === 0;
   deleteButton.textContent = `Delete selected [${selected.size}]`;
   deleteButton.disabled = selected.size === 0;
+}
+
+async function exportRecordPng(record) {
+  const tiles = await getTiles(record.id);
+  if (!tiles.length || !record.report?.dimensionsPx) {
+    throw new Error("No verified pixels are stored for this capture.");
+  }
+  return await exportPng(record, tiles);
+}
+
+function makeInlineButton(label, className, disabled, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `row-btn ${className || ""}`.trim();
+  button.textContent = label;
+  button.disabled = Boolean(disabled);
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    onClick(button);
+  });
+  return button;
 }
 
 function renderRow(record) {
   const row = document.createElement("div");
   row.className = "row";
+  row.dataset.captureId = record.id;
 
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
@@ -69,21 +117,87 @@ function renderRow(record) {
   const url = document.createElement("div");
   url.className = "url";
   url.textContent = record.sourceUrl || "";
-  info.append(title, url);
 
-  const side = document.createElement("div");
-  side.className = "side";
+  const meta = document.createElement("div");
+  meta.className = "meta";
   const pill = document.createElement("span");
   pill.className = `pill ${record.state}`;
   pill.textContent = record.state;
-  const when = document.createElement("div");
-  when.textContent = new Date(record.finishedAt || record.startedAt).toLocaleString();
-  const size = document.createElement("div");
   const px = record.report?.dimensionsPx;
-  size.textContent = px ? `${px.width}×${px.height}px · ${record.report.tileCount} tile(s)` : record.mode;
-  side.append(pill, when, size);
+  const sizeText = document.createElement("span");
+  sizeText.textContent = px ? `${px.width}×${px.height}px · ${record.report.tileCount} tile(s)` : record.mode;
+  const when = document.createElement("span");
+  when.textContent = new Date(record.finishedAt || record.startedAt).toLocaleString();
+  meta.append(pill, sizeText, when);
 
-  row.append(checkbox, visual, info, side);
+  info.append(title, url, meta);
+
+  const hasPixels = Boolean(px && (record.report?.tileCount || 0) > 0);
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
+
+  const copyBtn = makeInlineButton("Copy", "action-copy", !hasPixels, async (btn) => {
+    btn.disabled = true;
+    try {
+      const item = new ClipboardItem({ "image/png": exportRecordPng(record) });
+      await navigator.clipboard.write([item]);
+      flashButtonCheck(btn, "✓ Copied");
+      showToast("Copied PNG to clipboard.");
+    } catch (error) {
+      showToast(`Copy failed: ${error.message}`);
+    } finally {
+      btn.disabled = !hasPixels;
+    }
+  });
+
+  const desktopBtn = makeInlineButton("Open in WinShot X", "action-desktop", !hasPixels, async (btn) => {
+    btn.disabled = true;
+    try {
+      const pngBlob = await exportRecordPng(record);
+      const outcome = await handoffImageToDesktop({
+        pngBlob,
+        action: HANDOFF_ACTIONS.EDIT,
+        title: record.sourceTitle || "",
+        sourceUrl: record.sourceUrl || "",
+        fileName: record.fileName || "winshot-capture"
+      });
+      showToast(outcome.message);
+    } catch (error) {
+      showToast(`Desktop handoff failed: ${error.message}`);
+    } finally {
+      btn.disabled = !hasPixels;
+    }
+  });
+
+  const saveBtn = makeInlineButton("Save PNG", "action-save", !hasPixels, async (btn) => {
+    btn.disabled = true;
+    try {
+      const pngBlob = await exportRecordPng(record);
+      const blobUrl = URL.createObjectURL(pngBlob);
+      const anchor = document.createElement("a");
+      anchor.href = blobUrl;
+      anchor.download = `${record.fileName || "winshot-capture"}.png`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+      showToast("PNG download started.");
+    } catch (error) {
+      showToast(`Save failed: ${error.message}`);
+    } finally {
+      btn.disabled = !hasPixels;
+    }
+  });
+
+  const deleteBtn = makeInlineButton("Delete", "action-delete", false, async (btn) => {
+    btn.disabled = true;
+    await deleteCapture(record.id);
+    selected.delete(record.id);
+    await reload();
+    showToast("Capture deleted.");
+  });
+
+  actions.append(copyBtn, desktopBtn, saveBtn, deleteBtn);
+
+  row.append(checkbox, visual, info, actions);
   row.addEventListener("click", () => { location.href = `editor.html?id=${encodeURIComponent(record.id)}`; });
   rows.set(record.id, { row, checkbox });
   return row;
@@ -113,16 +227,15 @@ async function reload() {
 }
 
 selectAll.addEventListener("change", () => {
-  // Select-all covers every filtered record, including pages not rendered yet.
   selected.clear();
-  if (selectAll.checked) for (const record of filtered()) selected.add(record.id);
+  if (selectAll.checked) for (const id of rows.keys()) selected.add(id);
   for (const [id, entry] of rows) entry.checkbox.checked = selected.has(id);
   updateDeleteButton();
 });
 
 deleteButton.addEventListener("click", async () => {
   deleteButton.disabled = true;
-  for (const id of selected) await deleteCapture(id);
+  for (const id of [...selected]) await deleteCapture(id);
   await reload();
 });
 

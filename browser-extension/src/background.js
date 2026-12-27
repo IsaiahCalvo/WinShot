@@ -9,6 +9,7 @@ import {
 } from "./contract.js";
 import { deleteCapture, getTiles, listRecords, pruneOlderThan, putRecord, putTile, updateRecord } from "./store.js";
 import { captureLimits, loadSettings, normalizeSettings, renderFileName, reserveFileNameCounter, saveSettings } from "./settings.js";
+import { captureBrowserWindow, checkDesktopBridge, computeViewportScale, computeVisibleScale, getCommandShortcuts } from "./desktopBridge.js";
 
 const activeCaptures = new Map();     // keyed by tabId
 const activeWindowLocks = new Set();  // captureVisibleTab is window-scoped — one capture per window
@@ -169,8 +170,7 @@ async function screenshot(windowId, minIntervalMs, signal, session = null) {
 async function cropScreenshot(blob, metrics) {
   const bitmap = await createImageBitmap(blob);
   try {
-    const scaleX = bitmap.width / metrics.viewport.width;
-    const scaleY = bitmap.height / metrics.viewport.height;
+    const { scaleX, scaleY } = computeViewportScale(bitmap.width, bitmap.height, metrics.viewport);
     if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0) {
       throw new Error("The browser returned an invalid screenshot scale.");
     }
@@ -251,7 +251,32 @@ function fileSafeTitle(value) {
   return (safe || "capture").slice(0, 100);
 }
 
-async function storeVisibleCapture(session, controller) {
+let displayScaleRequest;
+function readExtensionWindowDpr() {
+  if (!displayScaleRequest && chrome.offscreen) {
+    displayScaleRequest = (async () => {
+      const url = "src/displayMetrics.html";
+      const documentUrl = chrome.runtime.getURL(url);
+      const clients = await self.clients.matchAll();
+      const created = !clients.some((client) => client.url === documentUrl);
+      if (created) {
+        await chrome.offscreen.createDocument({
+          url,
+          reasons: ["MATCH_MEDIA"],
+          justification: "Read display scale when the captured tab blocks page scripting."
+        });
+      }
+      try {
+        return await chrome.runtime.sendMessage({ type: "WINSHOT_READ_DISPLAY_SCALE" });
+      } finally {
+        if (created) await chrome.offscreen.closeDocument().catch(() => {});
+      }
+    })().catch(() => null).finally(() => { displayScaleRequest = null; });
+  }
+  return displayScaleRequest;
+}
+
+async function storeVisibleCapture(session, controller, tab, devicePixelRatio) {
   session.state = SessionState.CAPTURING;
   progress(session, "Capturing visible viewport…");
   await assertStillActive(session);
@@ -260,13 +285,21 @@ async function storeVisibleCapture(session, controller) {
   const width = bitmap.width;
   const height = bitmap.height;
   bitmap.close();
+  let scaleInfo;
   try {
     await injectCaptureScript(session.tabId);
     const snapshot = await sendToTab(session.tabId, { type: "WINSHOT_VISIBLE_SEMANTICS" });
     session.semantics = snapshot.semantics;
-    session.report.dimensionsCss = { width: snapshot.metrics.width, height: snapshot.metrics.height };
+    scaleInfo = computeViewportScale(width, height, snapshot.metrics);
+    session.report.dimensionsCss = { width: scaleInfo.widthCss, height: scaleInfo.heightCss };
   } catch {
     session.semantics = { text: [], links: [] };
+    // The tab's reported width can exclude classic scrollbars even when
+    // captureVisibleTab includes them. Read DPR from an extension window.
+    const dpr = Number(devicePixelRatio) || await readExtensionWindowDpr();
+    scaleInfo = dpr > 0
+      ? computeVisibleScale(width, height, null, null, dpr)
+      : computeVisibleScale(width, height, tab.width, tab.height, null);
     session.report.warnings.push("Searchable text and links could not be read on this restricted page; the pixels were still captured.");
   }
   const tile = {
@@ -277,16 +310,16 @@ async function storeVisibleCapture(session, controller) {
     destY: 0,
     destXPx: 0,
     destYPx: 0,
-    widthCss: width,
-    heightCss: height,
+    widthCss: scaleInfo.widthCss,
+    heightCss: scaleInfo.heightCss,
     widthPx: width,
     heightPx: height,
-    scaleX: 1,
-    scaleY: 1,
+    scaleX: scaleInfo.scaleX,
+    scaleY: scaleInfo.scaleY,
     seamScore: null
   };
   await putTile(tile);
-  session.report.dimensionsCss ||= { width, height };
+  session.report.dimensionsCss ||= { width: scaleInfo.widthCss, height: scaleInfo.heightCss };
   session.report.dimensionsPx = { width, height };
   session.report.tileCount = 1;
   session.report.seamConfidence = { minimum: 1, average: 1, method: "single browser screenshot" };
@@ -568,14 +601,15 @@ async function runCapture(mode, target = null, tabOverride = null, options = {})
   activeWindowLocks.add(tab.windowId);
 
   let session;
+  let resolvedSettings;
   const controller = new AbortController();
   try {
-    const settings = normalizeSettings(options.settings || await loadSettings());
-    session = createSession({ id: captureId(), mode, tab, target, limits: options.limits || captureLimits(settings) });
+    resolvedSettings = normalizeSettings(options.settings || await loadSettings());
+    session = createSession({ id: captureId(), mode, tab, target, limits: options.limits || captureLimits(resolvedSettings) });
     session.frameId = target?.frameId || 0;
     session.frameUrl = target?.frameUrl || null;
     const reserved = await reserveFileNameCounter();
-    session.fileName = renderFileName(settings.fileNameTemplate, session, new Date(), reserved.counter, reserved.pad);
+    session.fileName = renderFileName(resolvedSettings.fileNameTemplate, session, new Date(), reserved.counter, reserved.pad);
   } catch (error) {
     activeWindowLocks.delete(tab.windowId);
     throw error;
@@ -587,10 +621,22 @@ async function runCapture(mode, target = null, tabOverride = null, options = {})
 
   try {
     await putRecord(session);
-    if (mode === CaptureMode.VISIBLE) await storeVisibleCapture(session, controller);
+    if (mode === CaptureMode.VISIBLE) await storeVisibleCapture(session, controller, tab, options.devicePixelRatio);
     else await storeScrollingCapture(session, controller);
     await attachThumbnail(session);
   } catch (error) {
+    if (!activeEntry.failureReason && /message (?:channel|port) closed before a response was received/i.test(String(error))) {
+      try {
+        const currentTab = await chrome.tabs.get(tab.id);
+        if (!currentTab?.id) {
+          activeEntry.failureReason = "The captured tab closed during capture. No complete image was claimed.";
+        } else {
+          activeEntry.failureReason = "The page navigated during capture. WinShot stopped without claiming a complete image.";
+        }
+      } catch {
+        activeEntry.failureReason = "The captured tab closed during capture. No complete image was claimed.";
+      }
+    }
     if (activeEntry.failureReason) {
       session.state = SessionState.FAILED;
       session.error = activeEntry.failureReason;
@@ -618,7 +664,8 @@ async function runCapture(mode, target = null, tabOverride = null, options = {})
   }
 
   if (options.openEditor !== false && session.state !== SessionState.CANCELLED) {
-    await chrome.tabs.create({ url: chrome.runtime.getURL(`src/editor.html?id=${encodeURIComponent(session.id)}`) });
+    const autoDesktop = resolvedSettings?.autoOpenDesktop && session.state === SessionState.COMPLETE ? "&autoDesktop=1" : "";
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`src/editor.html?id=${encodeURIComponent(session.id)}${autoDesktop}`) });
   }
   return { captureId: session.id, state: session.state, error: session.error };
 }
@@ -796,11 +843,11 @@ async function pruneHistory() {
   await pruneOlderThan(cutoff);
 }
 
-async function runConfiguredCapture(mode, target = null, tabOverride = null, suppliedSettings = null) {
+async function runConfiguredCapture(mode, target = null, tabOverride = null, suppliedSettings = null, devicePixelRatio = null) {
   const tab = tabOverride || await activeTab();
   const settings = normalizeSettings(suppliedSettings || await loadSettings());
   await waitCaptureDelay(tab, settings.delayMs);
-  return await runCapture(mode, target, tab, { settings, limits: captureLimits(settings) });
+  return await runCapture(mode, target, tab, { settings, limits: captureLimits(settings), devicePixelRatio });
 }
 
 async function startPicker(mode, tabOverride = null, suppliedSettings = null) {
@@ -864,7 +911,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handle = async () => {
     if (message.type === "WINSHOT_START_CAPTURE") {
       await rememberMode(message.mode);
-      return await runConfiguredCapture(message.mode, message.target || null, null, message.settings);
+      return await runConfiguredCapture(message.mode, message.target || null, null, message.settings, message.devicePixelRatio);
     }
     if (message.type === "WINSHOT_START_PICKER") {
       await rememberMode(message.mode === "region" ? CaptureMode.REGION : CaptureMode.ELEMENT);
@@ -873,6 +920,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "WINSHOT_START_BATCH") return await runBatch(message.kind, message.urls || [], { settings: message.settings, combinePdf: message.combinePdf });
     if (message.type === "WINSHOT_CANCEL_CAPTURE") {
       return await cancelActiveCapture();
+    }
+    if (message.type === "WINSHOT_CAPTURE_WINDOW") {
+      return await captureBrowserWindow({ tabId: message.tabId || null });
+    }
+    if (message.type === "WINSHOT_CHECK_DESKTOP") {
+      return await checkDesktopBridge();
+    }
+    if (message.type === "WINSHOT_GET_PLATFORM_COMMANDS") {
+      return await getCommandShortcuts();
     }
     if (message.type === "WINSHOT_PICK_RESULT") {
       const tab = sender.tab;
@@ -964,6 +1020,15 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 // Playwright evaluates inside the private service-worker context because current branded
 // Chrome/Edge builds no longer accept side-load flags. This hook is not visible to webpages.
-globalThis.__winshotTest = Object.freeze({ runCapture, runBatch, startPicker, cancelActiveCapture, handleCommand });
+globalThis.__winshotTest = Object.freeze({
+  runCapture,
+  runBatch,
+  startPicker,
+  cancelActiveCapture,
+  handleCommand,
+  captureBrowserWindow,
+  checkDesktopBridge,
+  getCommandShortcuts
+});
 
 recoverInterruptedRecords().catch(() => {});

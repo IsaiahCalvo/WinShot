@@ -2,15 +2,23 @@ import { CaptureMode, DEFAULT_LIMITS } from "./contract.js";
 
 export const SETTINGS_KEY = "winshot:capture-settings";
 
+export const CANVAS_FILL_MODES = Object.freeze(["auto", "transparent", "white", "black", "custom"]);
+
 export const DEFAULT_SETTINGS = Object.freeze({
   delayMs: 0,
   captureInfiniteGrowth: true,
   maxDurationMs: DEFAULT_LIMITS.maxDurationMs,
   maxTiles: DEFAULT_LIMITS.maxTiles,
   maxHeightCss: DEFAULT_LIMITS.maxHeightCss,
+  settleTimeoutMs: DEFAULT_LIMITS.settleTimeoutMs,
   batchMode: CaptureMode.FULL_PAGE,
   lastMode: CaptureMode.FULL_PAGE,
   contextMenu: true,
+  autoOpenDesktop: false,
+  imageQuality: 0.9,
+  canvasFill: "auto",
+  canvasFillColor: "#1C1C1E",
+  recentColors: Object.freeze([]),
   historyRetentionDays: 30, // 0 = keep forever
   fileNameCounter: 1,
   fileNameCounterPad: 3,
@@ -31,6 +39,29 @@ function finiteNumber(value, fallback, minimum, maximum) {
   return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
 }
 
+export function normalizeHexColor(value, fallback = "#1C1C1E") {
+  const cleaned = String(value || "").trim().toUpperCase();
+  if (/^#[0-9A-F]{6}$/.test(cleaned)) return cleaned;
+  if (/^#[0-9A-F]{3}$/.test(cleaned)) {
+    return `#${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}${cleaned[3]}${cleaned[3]}`;
+  }
+  return fallback;
+}
+
+function normalizeRecentColors(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    const hex = normalizeHexColor(item, "");
+    if (!hex || seen.has(hex)) continue;
+    seen.add(hex);
+    result.push(hex);
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
 export function normalizeSettings(value = {}) {
   const pdf = value.pdf || {};
   return {
@@ -39,10 +70,16 @@ export function normalizeSettings(value = {}) {
     maxDurationMs: finiteNumber(value.maxDurationMs, DEFAULT_SETTINGS.maxDurationMs, 30_000, 60 * 60 * 1000),
     maxTiles: Math.round(finiteNumber(value.maxTiles, DEFAULT_SETTINGS.maxTiles, 1, 2000)),
     maxHeightCss: Math.round(finiteNumber(value.maxHeightCss, DEFAULT_SETTINGS.maxHeightCss, 1000, 2_000_000)),
+    settleTimeoutMs: Math.round(finiteNumber(value.settleTimeoutMs, DEFAULT_SETTINGS.settleTimeoutMs, 200, 5000)),
     batchMode: value.batchMode === CaptureMode.VISIBLE ? CaptureMode.VISIBLE : CaptureMode.FULL_PAGE,
     lastMode: [CaptureMode.VISIBLE, CaptureMode.FULL_PAGE, CaptureMode.REGION, CaptureMode.ELEMENT].includes(value.lastMode)
       ? value.lastMode : DEFAULT_SETTINGS.lastMode,
     contextMenu: value.contextMenu !== false,
+    autoOpenDesktop: value.autoOpenDesktop === true,
+    imageQuality: Math.round(finiteNumber(value.imageQuality, DEFAULT_SETTINGS.imageQuality, 0.1, 1) * 100) / 100,
+    canvasFill: CANVAS_FILL_MODES.includes(value.canvasFill) ? value.canvasFill : DEFAULT_SETTINGS.canvasFill,
+    canvasFillColor: normalizeHexColor(value.canvasFillColor, DEFAULT_SETTINGS.canvasFillColor),
+    recentColors: normalizeRecentColors(value.recentColors),
     historyRetentionDays: Math.round(finiteNumber(value.historyRetentionDays, DEFAULT_SETTINGS.historyRetentionDays, 0, 3650)),
     fileNameCounter: Math.round(finiteNumber(value.fileNameCounter, DEFAULT_SETTINGS.fileNameCounter, 0, 1e9)),
     fileNameCounterPad: Math.round(finiteNumber(value.fileNameCounterPad, DEFAULT_SETTINGS.fileNameCounterPad, 0, 10)),
@@ -70,6 +107,16 @@ export async function saveSettings(value) {
   return settings;
 }
 
+let updateQueue = Promise.resolve();
+export function updateSettings(patch) {
+  const next = updateQueue.then(async () => {
+    const latest = await loadSettings();
+    return await saveSettings({ ...latest, ...patch, pdf: { ...latest.pdf, ...patch.pdf } });
+  });
+  updateQueue = next.catch(() => {});
+  return next;
+}
+
 function safePart(value, fallback) {
   const cleaned = String(value || fallback)
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
@@ -84,6 +131,7 @@ export function captureLimits(settings) {
     maxDurationMs: settings.maxDurationMs,
     maxTiles: settings.maxTiles,
     maxHeightCss: settings.maxHeightCss,
+    settleTimeoutMs: settings.settleTimeoutMs ?? DEFAULT_LIMITS.settleTimeoutMs,
     maxGrowthPasses: settings.captureInfiniteGrowth ? settings.maxTiles : 0
   };
 }

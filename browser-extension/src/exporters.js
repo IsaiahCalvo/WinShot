@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, normalizeSettings, renderPdfTemplate } from "./settings.js";
+import { clampCropRect, drawAnnotations, intersectsRedaction, isRedaction, redactionPadding, resolveCanvasFill } from "./annotations.js";
 
 const textEncoder = new TextEncoder();
 const MAX_CANVAS_EDGE = 16384;
@@ -46,44 +47,131 @@ function pngChunk(type, data = new Uint8Array()) {
   return output;
 }
 
-async function decodeIntersecting(tiles, left, top, width, height) {
-  const matching = tiles.filter((tile) =>
-    tile.destXPx < left + width && tile.destXPx + tile.widthPx > left &&
-    tile.destYPx < top + height && tile.destYPx + tile.heightPx > top);
-  return await Promise.all(matching.map(async (tile) => ({ tile, bitmap: await createImageBitmap(tile.blob) })));
+function clampQuality(quality) {
+  const q = Number(quality);
+  return Number.isFinite(q) ? Math.max(0.1, Math.min(1, q)) : 0.9;
 }
 
-async function renderBandPixels(width, top, height, tiles, background = "#ffffff") {
-  const output = new Uint8ClampedArray(width * height * 4);
-  const decoded = await decodeIntersecting(tiles, 0, top, width, height);
-  try {
-    for (let stripeLeft = 0; stripeLeft < width; stripeLeft += 8192) {
-      const stripeWidth = Math.min(8192, width - stripeLeft);
-      const canvas = new OffscreenCanvas(stripeWidth, height);
-      const context = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
-      context.fillStyle = background;
-      context.fillRect(0, 0, stripeWidth, height);
-      for (const { tile, bitmap } of decoded) {
-        context.drawImage(bitmap, tile.destXPx - stripeLeft, tile.destYPx - top, tile.widthPx, tile.heightPx);
-      }
-      const stripe = context.getImageData(0, 0, stripeWidth, height).data;
-      for (let y = 0; y < height; y++) {
-        output.set(stripe.subarray(y * stripeWidth * 4, (y + 1) * stripeWidth * 4), (y * width + stripeLeft) * 4);
-      }
+function resolvedViewport(record, exportOptions = {}) {
+  const full = record.report.dimensionsPx;
+  const crop = clampCropRect(exportOptions.crop, full.width, full.height);
+  if (!crop) return { offsetX: 0, offsetY: 0, width: full.width, height: full.height, cropped: false };
+  return { offsetX: crop.x, offsetY: crop.y, width: crop.width, height: crop.height, cropped: true };
+}
+
+function hasPrivacyEdits(view, options) {
+  return view.cropped || Boolean(options.annotations?.some(isRedaction));
+}
+
+function semanticsFilter(record, options, view) {
+  const { dimensionsCss, dimensionsPx } = record.report;
+  const scaleX = dimensionsPx.width / (dimensionsCss?.width || dimensionsPx.width);
+  const scaleY = dimensionsPx.height / (dimensionsCss?.height || dimensionsPx.height);
+  const masks = (options.annotations || []).filter(isRedaction);
+  const visible = (rect) => {
+    const { x, y, width, height } = rect;
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) return false;
+    const epsilon = 1e-7;
+    return x >= view.offsetX - epsilon && y >= view.offsetY - epsilon &&
+      x + width <= view.offsetX + view.width + epsilon &&
+      y + height <= view.offsetY + view.height + epsilon &&
+      !masks.some((mask) => intersectsRedaction(rect, mask));
+  };
+  return { scaleX, scaleY, visible };
+}
+
+export function isVisibleCaptureRect(record, rect, options = {}) {
+  return semanticsFilter(record, options, resolvedViewport(record, options)).visible(rect);
+}
+
+export function visibleCaptureSemantics(record, options = {}) {
+  const view = resolvedViewport(record, options);
+  const { scaleX, scaleY, visible } = semanticsFilter(record, options, view);
+  const inView = (bounds) => visible({
+    x: bounds.x * scaleX, y: bounds.y * scaleY,
+    width: bounds.width * scaleX, height: bounds.height * scaleY
+  });
+  const protectLegacyFragments = hasPrivacyEdits(view, options);
+  const filter = (key, entries = []) => {
+    // Older captures omit the footprint. Reject ambiguous repeats if any
+    // legacy fragment of the same text or URL is hidden by a privacy edit.
+    const hidden = new Set(protectLegacyFragments
+      ? entries.filter((entry) => !entry.sourceBounds && !inView(entry)).map((entry) => entry[key])
+      : []);
+    return entries.filter((entry) =>
+      !hidden.has(entry[key]) && inView(entry) &&
+      (!protectLegacyFragments || !entry.sourceBounds || inView(entry.sourceBounds))
+    ).map((entry) => ({
+      ...entry, x: entry.x - view.offsetX / scaleX, y: entry.y - view.offsetY / scaleY
+    }));
+  };
+  return {
+    text: filter("text", record.semantics?.text),
+    links: filter("url", record.semantics?.links),
+    width: view.width / scaleX,
+    height: view.height / scaleY
+  };
+}
+
+async function renderRegion(record, tiles, left, top, width, height, scale, options, supportsAlpha) {
+  const fill = resolveCanvasFill(options.canvasFill, options.canvasFillColor, { supportsAlpha });
+  const annotations = options.annotations || [];
+  const padding = redactionPadding(annotations, scale);
+  const dimensions = record.report.dimensionsPx;
+  const padLeft = Math.min(padding, Math.round(left * scale));
+  const padTop = Math.min(padding, Math.round(top * scale));
+  const padRight = Math.min(padding, Math.max(0, Math.round((dimensions.width - left) * scale) - width));
+  const padBottom = Math.min(padding, Math.max(0, Math.round((dimensions.height - top) * scale) - height));
+  const offsetX = left - padLeft / scale;
+  const offsetY = top - padTop / scale;
+  const canvas = new OffscreenCanvas(width + padLeft + padRight, height + padTop + padBottom);
+  const ctx = canvas.getContext("2d", { alpha: fill.transparent, willReadFrequently: Boolean(padding) });
+  if (!fill.transparent) {
+    ctx.fillStyle = fill.fillStyle;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const right = offsetX + canvas.width / scale;
+  const bottom = offsetY + canvas.height / scale;
+  for (const tile of tiles) {
+    if (tile.destXPx >= right || tile.destXPx + tile.widthPx <= offsetX ||
+        tile.destYPx >= bottom || tile.destYPx + tile.heightPx <= offsetY) continue;
+    const bitmap = await createImageBitmap(tile.blob);
+    try {
+      ctx.drawImage(bitmap, (tile.destXPx - offsetX) * scale, (tile.destYPx - offsetY) * scale,
+        tile.widthPx * scale, tile.heightPx * scale);
+    } finally {
+      bitmap.close();
     }
-  } finally {
-    for (const { bitmap } of decoded) bitmap.close();
+  }
+  drawAnnotations(ctx, annotations, { offsetX, offsetY, scale });
+  if (!padLeft && !padTop && !padRight && !padBottom) return canvas;
+  const result = new OffscreenCanvas(width, height);
+  result.getContext("2d", { alpha: fill.transparent }).drawImage(canvas, padLeft, padTop, width, height, 0, 0, width, height);
+  return result;
+}
+
+async function renderBandPixels(record, view, top, height, tiles, exportOptions) {
+  const output = new Uint8ClampedArray(view.width * height * 4);
+  for (let left = 0; left < view.width; left += 8192) {
+    const width = Math.min(8192, view.width - left);
+    const canvas = await renderRegion(record, tiles, view.offsetX + left, view.offsetY + top, width, height, 1, exportOptions, true);
+    const stripe = canvas.getContext("2d").getImageData(0, 0, width, height).data;
+    for (let y = 0; y < height; y++) {
+      output.set(stripe.subarray(y * width * 4, (y + 1) * width * 4), (y * view.width + left) * 4);
+    }
   }
   return output;
 }
 
-export async function exportPng(record, tiles, onProgress = () => {}) {
-  const { width, height } = record.report.dimensionsPx;
+export async function exportPng(record, tiles, onProgress = () => {}, exportOptions = {}) {
+  const view = resolvedViewport(record, exportOptions);
+  const { width, height } = view;
   if (width < 1 || height < 1 || width > 0x7fffffff || height > 0x7fffffff) throw new Error("Invalid PNG dimensions.");
   if (typeof CompressionStream !== "function") throw new Error("This browser does not support streamed PNG export. Use PDF instead.");
 
   const bandHeight = Math.max(1, Math.min(128, Math.floor(32_000_000 / (width * 4))));
   let nextTop = 0;
+  tiles = [...tiles].sort((a, b) => a.index - b.index);
   const raw = new ReadableStream({
     async pull(controller) {
       if (nextTop >= height) {
@@ -91,7 +179,7 @@ export async function exportPng(record, tiles, onProgress = () => {}) {
         return;
       }
       const count = Math.min(bandHeight, height - nextTop);
-      const pixels = await renderBandPixels(width, nextTop, count, tiles);
+      const pixels = await renderBandPixels(record, view, nextTop, count, tiles, exportOptions);
       const scanlines = new Uint8Array((width * 4 + 1) * count);
       for (let y = 0; y < count; y++) {
         const target = y * (width * 4 + 1);
@@ -105,9 +193,9 @@ export async function exportPng(record, tiles, onProgress = () => {}) {
   });
   const compressed = new Uint8Array(await new Response(raw.pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
   const header = new Uint8Array(13);
-  const view = new DataView(header.buffer);
-  view.setUint32(0, width);
-  view.setUint32(4, height);
+  const viewHeader = new DataView(header.buffer);
+  viewHeader.setUint32(0, width);
+  viewHeader.setUint32(4, height);
   header.set([8, 6, 0, 0, 0], 8);
   const chunks = [];
   for (let offset = 0; offset < compressed.length; offset += 8 * 1024 * 1024) {
@@ -121,62 +209,74 @@ export async function exportPng(record, tiles, onProgress = () => {}) {
   ], { type: "image/png" });
 }
 
-async function renderCanvas(record, tiles, type, quality = 0.9) {
-  const { width, height } = record.report.dimensionsPx;
+async function renderCanvas(record, tiles, type, exportOptions = {}) {
+  const view = resolvedViewport(record, exportOptions);
+  const { width, height } = view;
   if (width > MAX_CANVAS_EDGE || height > MAX_CANVAS_EDGE || width * height > MAX_CANVAS_PIXELS) {
     throw new Error("This format needs one browser canvas and is disabled for very large captures. Save PNG or PDF instead.");
   }
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext("2d", { alpha: false });
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, width, height);
-  for (const tile of tiles.sort((a, b) => a.index - b.index)) {
-    const bitmap = await createImageBitmap(tile.blob);
-    try {
-      context.drawImage(bitmap, tile.destXPx, tile.destYPx, tile.widthPx, tile.heightPx);
-    } finally {
-      bitmap.close();
+  const supportsAlpha = type !== "image/jpeg";
+  const canvas = await renderRegion(record, [...tiles].sort((a, b) => a.index - b.index),
+    view.offsetX, view.offsetY, width, height, 1, exportOptions, supportsAlpha);
+  return await canvas.convertToBlob({ type, quality: clampQuality(exportOptions.quality) });
+}
+
+export async function exportJpeg(record, tiles, onProgress = () => {}, exportOptions = {}) {
+  const blob = await renderCanvas(record, tiles, "image/jpeg", exportOptions);
+  onProgress(1);
+  return blob;
+}
+
+export async function exportWebp(record, tiles, onProgress = () => {}, exportOptions = {}) {
+  const blob = await renderCanvas(record, tiles, "image/webp", exportOptions);
+  onProgress(1);
+  return blob;
+}
+
+async function deflatePdfChannels(canvas, alphaOnly) {
+  const { width, height } = canvas;
+  const ctx = canvas.getContext("2d");
+  let top = 0;
+  const raw = new ReadableStream({
+    pull(controller) {
+      if (top >= height) {
+        controller.close();
+        return;
+      }
+      const rows = Math.min(32, height - top);
+      const rgba = ctx.getImageData(0, top, width, rows).data;
+      const channels = new Uint8Array(rows * width * (alphaOnly ? 1 : 3));
+      for (let i = 0, j = 0; i < rgba.length; i += 4) {
+        if (alphaOnly) {
+          channels[j++] = rgba[i + 3];
+        } else {
+          channels[j++] = rgba[i];
+          channels[j++] = rgba[i + 1];
+          channels[j++] = rgba[i + 2];
+        }
+      }
+      top += rows;
+      controller.enqueue(channels);
     }
+  });
+  return new Uint8Array(await new Response(raw.pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+}
+
+async function pdfPageImage(record, tiles, view, top, sliceHeight, outputWidth, options) {
+  const scale = outputWidth / view.width;
+  const height = Math.max(1, Math.round(sliceHeight * scale));
+  const transparent = options.canvasFill === "transparent";
+  const canvas = await renderRegion(record, tiles, view.offsetX, view.offsetY + top, outputWidth, height, scale, options, transparent);
+  const image = { width: outputWidth, height, sourceTop: top, sourceHeight: sliceHeight };
+  if (transparent) {
+    [image.bytes, image.alpha] = await Promise.all([
+      deflatePdfChannels(canvas, false), deflatePdfChannels(canvas, true)
+    ]);
+  } else {
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: clampQuality(options.quality) });
+    image.bytes = new Uint8Array(await blob.arrayBuffer());
   }
-  return await canvas.convertToBlob({ type, quality });
-}
-
-export async function exportJpeg(record, tiles) {
-  return await renderCanvas(record, tiles, "image/jpeg", 0.9);
-}
-
-export async function exportWebp(record, tiles) {
-  return await renderCanvas(record, tiles, "image/webp", 0.9);
-}
-
-async function pdfPageJpeg(record, tiles, top, sliceHeight, outputWidth) {
-  const sourceWidth = record.report.dimensionsPx.width;
-  const scale = outputWidth / sourceWidth;
-  const outputHeight = Math.max(1, Math.round(sliceHeight * scale));
-  const canvas = new OffscreenCanvas(outputWidth, outputHeight);
-  const context = canvas.getContext("2d", { alpha: false });
-  context.fillStyle = "white";
-  context.fillRect(0, 0, outputWidth, outputHeight);
-  const decoded = await decodeIntersecting(tiles, 0, top, sourceWidth, sliceHeight);
-  try {
-    for (const { tile, bitmap } of decoded) {
-      context.drawImage(bitmap,
-        tile.destXPx * scale,
-        (tile.destYPx - top) * scale,
-        tile.widthPx * scale,
-        tile.heightPx * scale);
-    }
-  } finally {
-    for (const { bitmap } of decoded) bitmap.close();
-  }
-  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 });
-  return {
-    bytes: new Uint8Array(await blob.arrayBuffer()),
-    width: outputWidth,
-    height: outputHeight,
-    sourceTop: top,
-    sourceHeight: sliceHeight
-  };
+  return image;
 }
 
 function pdfLiteral(value) {
@@ -197,10 +297,6 @@ function pdfHexUnicode(value, supplementary) {
     } else if (codePoint <= 0xffff) {
       result += codePoint.toString(16).padStart(4, "0");
     } else {
-      // A ToUnicode bfrange cannot map a CID to a surrogate pair, so
-      // supplementary-plane characters get a private CID (the otherwise-unused
-      // surrogate block) plus a surrogate-aware bfchar entry in the CMap.
-      // ponytail: 2048 distinct supplementary characters per PDF; overflow -> U+FFFD.
       let cid = supplementary.get(codePoint);
       if (cid === undefined && supplementary.size < 2048) {
         cid = 0xd800 + supplementary.size;
@@ -230,7 +326,7 @@ export function pdfPageSizePoints(options) {
 function pdfContext(record, page, pages) {
   const date = new Date(record.startedAt || Date.now());
   return {
-    title: record.sourceTitle || "WinShot Capture",
+    title: record.sourceTitle || "WinShot X Capture",
     url: record.sourceUrl || "",
     date: date.toISOString().slice(0, 10),
     time: date.toTimeString().slice(0, 8),
@@ -277,8 +373,8 @@ function imagePage(image, options, pageNumber, totalPages) {
   const drawHeight = image.height * scale;
   const drawX = furniture.left + (furniture.width - drawWidth) / 2;
   const drawY = furniture.bottom + furniture.height - drawHeight;
-  const cssWidth = Math.max(1, record.report.dimensionsCss?.width || record.report.dimensionsPx.width);
-  const sourceScale = record.report.dimensionsPx.width / cssWidth;
+  const cssWidth = image.semantics.width;
+  const sourceScale = image.sourceTotalHeight / image.semantics.height;
   const pageTopCss = image.sourceTop / sourceScale;
   const pageBottomCss = (image.sourceTop + image.sourceHeight) / sourceScale;
   return {
@@ -288,10 +384,10 @@ function imagePage(image, options, pageNumber, totalPages) {
     userUnit: 1,
     furniture,
     images: [{ image, name: "Im0", drawX, drawY, drawWidth, drawHeight }],
-    textEntries: (record.semantics?.text || []).filter((entry) => entry.y < pageBottomCss && entry.y + entry.height > pageTopCss),
-    linkEntries: (record.semantics?.links || []).filter((entry) => entry.y < pageBottomCss && entry.y + entry.height > pageTopCss),
+    textEntries: image.semantics.text.filter((entry) => entry.y < pageBottomCss && entry.y + entry.height > pageTopCss),
+    linkEntries: image.semantics.links.filter((entry) => entry.y < pageBottomCss && entry.y + entry.height > pageTopCss),
     sourceTopCss: pageTopCss,
-    sourceHeightCss: Math.max(1, pageBottomCss - pageTopCss),
+    sourceHeightCss: pageBottomCss - pageTopCss,
     drawX,
     drawY,
     drawWidth,
@@ -302,8 +398,8 @@ function imagePage(image, options, pageNumber, totalPages) {
 
 function singleImagePage(images, options, pageNumber, totalPages) {
   const record = images[0].record;
-  const sourceWidth = record.report.dimensionsPx.width;
-  const sourceHeight = record.report.dimensionsPx.height;
+  const sourceWidth = images[0].sourceTotalWidth || record.report.dimensionsPx.width;
+  const sourceHeight = images[0].sourceTotalHeight || record.report.dimensionsPx.height;
   const fixed = pdfPageSizePoints(options);
   const naturalWidth = sourceWidth * 0.75;
   const naturalHeight = sourceHeight * 0.75;
@@ -321,7 +417,8 @@ function singleImagePage(images, options, pageNumber, totalPages) {
   const drawHeight = sourceHeight * scale;
   const drawX = furniture.left + (furniture.width - drawWidth) / 2;
   const drawY = furniture.bottom + furniture.height - drawHeight;
-  const cssWidth = Math.max(1, record.report.dimensionsCss?.width || sourceWidth);
+  const semantics = images[0].semantics;
+  const cssWidth = semantics.width;
   return {
     record,
     pageWidth,
@@ -336,10 +433,10 @@ function singleImagePage(images, options, pageNumber, totalPages) {
       drawWidth,
       drawHeight: (image.sourceHeight / sourceHeight) * drawHeight
     })),
-    textEntries: record.semantics?.text || [],
-    linkEntries: record.semantics?.links || [],
+    textEntries: semantics.text,
+    linkEntries: semantics.links,
     sourceTopCss: 0,
-    sourceHeightCss: Math.max(1, record.report.dimensionsCss?.height || sourceHeight),
+    sourceHeightCss: semantics.height,
     drawX,
     drawY,
     drawWidth,
@@ -373,7 +470,10 @@ function buildPdf(images, title, options = {}) {
   for (const page of groups) {
     page.pageId = nextId++;
     page.contentId = nextId++;
-    for (const image of page.images) image.objectId = nextId++;
+    for (const entry of page.images) {
+      entry.objectId = nextId++;
+      if (entry.image.alpha) entry.maskId = nextId++;
+    }
     page.annotationIds = page.linkEntries.map(() => nextId++);
   }
   const objectCount = nextId - 1;
@@ -383,7 +483,7 @@ function buildPdf(images, title, options = {}) {
   objects[unicodeFontId] = [ascii(`<< /Type /Font /Subtype /Type0 /BaseFont /WinShotUnicode /Encoding /Identity-H /DescendantFonts [${cidFontId} 0 R] /ToUnicode ${toUnicodeId} 0 R >>`)];
   objects[cidFontId] = [ascii(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /WinShotUnicode /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${fontDescriptorId} 0 R /DW 500 /CIDToGIDMap /Identity >>`)];
   objects[fontDescriptorId] = [ascii("<< /Type /FontDescriptor /FontName /WinShotUnicode /Flags 4 /FontBBox [0 -250 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -220 /CapHeight 700 /StemV 80 >>")];
-  const supplementary = new Map(); // codePoint -> private CID; filled while pages render, CMap written after.
+  const supplementary = new Map();
 
   for (let pageIndex = 0; pageIndex < groups.length; pageIndex++) {
     const page = groups[pageIndex];
@@ -407,8 +507,6 @@ function buildPdf(images, title, options = {}) {
     if (furniture.header) lines.push(`BT /F1 10 Tf 0 Tr 0 g 1 0 0 1 ${furniture.left.toFixed(2)} ${(page.pageHeight - furniture.margin - 10).toFixed(2)} Tm (${pdfLiteral(furniture.header)}) Tj ET`);
     if (furniture.footer) lines.push(`BT /F1 10 Tf 0 Tr 0 g 1 0 0 1 ${furniture.left.toFixed(2)} ${Math.max(4, furniture.margin - 4).toFixed(2)} Tm (${pdfLiteral(furniture.footer)}) Tj ET`);
     if (furniture.watermark) {
-      // Truncate BEFORE escaping — cutting an escaped string can leave a bare
-      // trailing backslash that escapes the literal's closing ")".
       const text = pdfLiteral(String(furniture.watermark).slice(0, 300));
       lines.push(`q 0.75 g BT /F1 34 Tf 0 Tr 0.707 0.707 -0.707 0.707 ${(page.pageWidth * 0.25).toFixed(2)} ${(page.pageHeight * 0.35).toFixed(2)} Tm (${text}) Tj ET Q`);
     }
@@ -420,7 +518,13 @@ function buildPdf(images, title, options = {}) {
     objects[page.contentId] = [ascii(`<< /Length ${commands.length} >>\nstream\n`), commands, ascii("endstream")];
     for (const entry of page.images) {
       const image = entry.image;
-      objects[entry.objectId] = [ascii(`<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.bytes.length} >>\nstream\n`), image.bytes, ascii("\nendstream")];
+      const common = `/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /BitsPerComponent 8`;
+      const filter = image.alpha ? "/FlateDecode" : "/DCTDecode";
+      const mask = image.alpha ? ` /SMask ${entry.maskId} 0 R` : "";
+      objects[entry.objectId] = [ascii(`<< ${common} /ColorSpace /DeviceRGB /Filter ${filter}${mask} /Length ${image.bytes.length} >>\nstream\n`), image.bytes, ascii("\nendstream")];
+      if (image.alpha) {
+        objects[entry.maskId] = [ascii(`<< ${common} /ColorSpace /DeviceGray /Filter /FlateDecode /Length ${image.alpha.length} >>\nstream\n`), image.alpha, ascii("\nendstream")];
+      }
     }
     for (let index = 0; index < page.linkEntries.length; index++) {
       const entry = page.linkEntries[index];
@@ -432,7 +536,6 @@ function buildPdf(images, title, options = {}) {
     }
   }
 
-  // Written after the pages so every supplementary character has its bfchar entry.
   const bfChars = [...supplementary].map(([codePoint, cid]) => {
     const adjusted = codePoint - 0x10000;
     const pair = (0xd800 + (adjusted >> 10)).toString(16).padStart(4, "0") + (0xdc00 + (adjusted & 0x3ff)).toString(16).padStart(4, "0");
@@ -459,19 +562,23 @@ function buildPdf(images, title, options = {}) {
   const xrefOffset = length;
   const xref = [`xref\n0 ${objectCount + 1}\n`, "0000000000 65535 f \n"];
   for (let id = 1; id <= objectCount; id++) xref.push(`${String(offsets[id]).padStart(10, "0")} 00000 n \n`);
-  const safeTitle = String(title || "WinShot Capture").replace(/[()\\]/g, " ");
-  xref.push(`trailer\n<< /Size ${objectCount + 1} /Root 1 0 R /Info << /Title (${safeTitle}) /Producer (WinShot Capture) >> >>\nstartxref\n${xrefOffset}\n%%EOF`);
+  const safeTitle = String(title || "WinShot X Capture").replace(/[()\\]/g, " ");
+  xref.push(`trailer\n<< /Size ${objectCount + 1} /Root 1 0 R /Info << /Title (${safeTitle}) /Producer (WinShot X Capture) >> >>\nstartxref\n${xrefOffset}\n%%EOF`);
   parts.push(ascii(xref.join("")));
   return new Blob(parts, { type: "application/pdf" });
 }
 
-async function recordPdfImages(record, tiles, options, onProgress, progressStart = 0, progressSpan = 1) {
-  const { width, height } = record.report.dimensionsPx;
+async function recordPdfImages(record, tiles, options, onProgress, progressStart = 0, progressSpan = 1, exportOptions = {}) {
+  const view = resolvedViewport(record, exportOptions);
+  // Captured titles and URLs can repeat redacted content in PDF metadata
+  // or source templates. Use generic source metadata when privacy edits apply.
+  const pdfRecord = hasPrivacyEdits(view, exportOptions)
+    ? { ...record, sourceTitle: "", sourceUrl: "" }
+    : record;
+  const { width, height } = view;
   const outputWidth = Math.min(12000, width);
   const fixed = pdfPageSizePoints(options);
-  const furniture = fixed ? pageFurniture(options, record, 1, 1, fixed.width, fixed.height) : null;
-  // ponytail: floor at height/1000 — extreme custom aspect ratios (200in x 1in)
-  // otherwise degenerate to 1px-per-page slicing: thousands of pages and encodes.
+  const furniture = fixed ? pageFurniture(options, pdfRecord, 1, 1, fixed.width, fixed.height) : null;
   const sourcePageHeight = Math.max(
     Math.ceil(height / 1000),
     options.layout === "single" || !fixed
@@ -479,28 +586,33 @@ async function recordPdfImages(record, tiles, options, onProgress, progressStart
       : Math.max(1, Math.floor(width * furniture.height / furniture.width))
   );
   const images = [];
+  const semantics = visibleCaptureSemantics(record, exportOptions);
+  tiles = [...tiles].sort((a, b) => a.index - b.index);
   for (let top = 0; top < height; top += sourcePageHeight) {
-    const image = await pdfPageJpeg(record, tiles, top, Math.min(sourcePageHeight, height - top), outputWidth);
-    image.record = record;
+    const image = await pdfPageImage(record, tiles, view, top, Math.min(sourcePageHeight, height - top), outputWidth, exportOptions);
+    image.record = pdfRecord;
+    image.semantics = semantics;
+    image.sourceTotalWidth = width;
+    image.sourceTotalHeight = height;
     images.push(image);
     onProgress(progressStart + progressSpan * Math.min(1, (top + sourcePageHeight) / height));
   }
   return images;
 }
 
-export async function exportPdf(record, tiles, onProgress = () => {}, options = DEFAULT_SETTINGS.pdf) {
+export async function exportPdf(record, tiles, onProgress = () => {}, options = DEFAULT_SETTINGS.pdf, exportOptions = {}) {
   const normalized = normalizeSettings({ pdf: options }).pdf;
-  const images = await recordPdfImages(record, tiles, normalized, onProgress);
-  return buildPdf(images, record.sourceTitle, normalized);
+  const images = await recordPdfImages(record, tiles, normalized, onProgress, 0, 1, exportOptions);
+  return buildPdf(images, images[0].record.sourceTitle, normalized);
 }
 
-export async function exportBatchPdf(entries, onProgress = () => {}, options = DEFAULT_SETTINGS.pdf) {
+export async function exportBatchPdf(entries, onProgress = () => {}, options = DEFAULT_SETTINGS.pdf, exportOptions = {}) {
   if (!entries.length) throw new Error("No completed captures are available for the PDF.");
   const normalized = normalizeSettings({ pdf: { ...options, layout: options.layout || "multipage" } }).pdf;
   const images = [];
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index];
-    images.push(...await recordPdfImages(entry.record, entry.tiles, normalized, onProgress, index / entries.length, 1 / entries.length));
+    images.push(...await recordPdfImages(entry.record, entry.tiles, normalized, onProgress, index / entries.length, 1 / entries.length, exportOptions));
   }
-  return buildPdf(images, `WinShot batch ${new Date().toISOString().slice(0, 10)}`, normalized);
+  return buildPdf(images, `WinShot X batch ${new Date().toISOString().slice(0, 10)}`, normalized);
 }

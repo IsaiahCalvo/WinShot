@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "WinShot Capture",
-  "short_name": "WinShot",
-  "description": "Reliable, local-first webpage capture for WinShot.",
-  "version": "0.1.0",
+  "name": "WinShot X Capture",
+  "short_name": "WinShot X",
+  "description": "Reliable, local-first webpage capture and annotation for WinShot X.",
+  "version": "2.0.0",
   "minimum_chrome_version": "109",
   "offline_enabled": true,
   "incognito": "spanning",
   "action": {
-    "default_title": "Capture with WinShot",
+    "default_title": "Capture with WinShot X",
     "default_popup": "src/popup.html",
     "default_icon": {
       "16": "icons/16.png",
@@ -16,6 +16,10 @@
       "48": "icons/48.png",
       "128": "icons/128.png"
     }
+  },
+  "options_ui": {
+    "page": "src/options.html",
+    "open_in_tab": true
   },
   "background": {
     "service_worker": "src/background.js",
@@ -32,6 +36,7 @@
     "alarms",
     "contextMenus",
     "downloads",
+    "offscreen",
     "scripting",
     "storage",
     "tabs",
@@ -46,25 +51,29 @@
   "commands": {
     "capture-full-page": {
       "suggested_key": {
-        "default": "Alt+Shift+1"
+        "default": "Alt+Shift+1",
+        "mac": "MacCtrl+Shift+1"
       },
       "description": "Capture the entire page"
     },
     "capture-visible": {
       "suggested_key": {
-        "default": "Alt+Shift+3"
+        "default": "Alt+Shift+3",
+        "mac": "MacCtrl+Shift+3"
       },
       "description": "Capture the visible viewport"
     },
     "capture-region": {
       "suggested_key": {
-        "default": "Alt+Shift+4"
+        "default": "Alt+Shift+4",
+        "mac": "MacCtrl+Shift+4"
       },
       "description": "Capture a selection"
     },
     "last-used-action": {
       "suggested_key": {
-        "default": "Ctrl+Shift+S"
+        "default": "Ctrl+Shift+S",
+        "mac": "MacCtrl+Shift+S"
       },
       "description": "Repeat the last capture (or stop a running one)"
     }

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>WinShot X — Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <h1>WinShot X Settings</h1>
+        <p>Configure browser capture, export quality, PDF defaults, and WinShot X desktop handoff.</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <a class="link-btn" href="history.html">History</a>
+      <button id="reset-defaults" class="btn-destructive" type="button">Reset defaults</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Desktop Integration</h2>
+      <label class="toggle">
+        <input id="opt-auto-desktop" type="checkbox">
+        <span>
+          <strong>Auto-open captures in WinShot X desktop</strong>
+          <small>Sends completed captures to WinShot X via Native Messaging, or falls back to clipboard + winshot://load-clipboard?then=edit.</small>
+        </span>
+      </label>
+      <div class="bridge-row">
+        <div class="bridge-info">
+          <strong id="bridge-title">Checking WinShot X desktop bridge…</strong>
+          <small id="bridge-detail">Host: com.kalvoe.winshotx</small>
+        </div>
+        <div class="bridge-actions">
+          <button id="check-bridge" type="button">Test connection</button>
+          <button id="grant-native" class="btn-primary" type="button" hidden>Enable Native Messaging</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Capture &amp; Safety Limits</h2>
+      <div class="grid">
+        <div class="field">
+          <label for="opt-delay">Default capture delay</label>
+          <select id="opt-delay">
+            <option value="0">No delay</option>
+            <option value="3000">3 seconds</option>
+            <option value="5000">5 seconds</option>
+            <option value="10000">10 seconds</option>
+            <option value="15000">15 seconds</option>
+            <option value="30000">30 seconds</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-settle">Scroll settle timeout (ms)</label>
+          <input id="opt-settle" type="number" min="200" max="5000" step="100">
+          <small>Lower values capture static pages faster; raise for lazy-loaded images.</small>
+        </div>
+        <div class="field">
+          <label for="opt-timeout">Max capture duration (minutes)</label>
+          <input id="opt-timeout" type="number" min="0.5" max="60" step="0.5">
+        </div>
+        <div class="field">
+          <label for="opt-tiles">Max captured tiles</label>
+          <input id="opt-tiles" type="number" min="1" max="2000" step="1">
+        </div>
+        <div class="field">
+          <label for="opt-height">Max page height (CSS px)</label>
+          <input id="opt-height" type="number" min="1000" max="2000000" step="1000">
+        </div>
+        <div class="field">
+          <label for="opt-batch-mode">Batch capture area</label>
+          <select id="opt-batch-mode">
+            <option value="full-page">Entire page</option>
+            <option value="visible">Visible viewport</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-retention">Keep capture history for</label>
+          <select id="opt-retention">
+            <option value="7">1 week</option>
+            <option value="30">30 days</option>
+            <option value="90">3 months</option>
+            <option value="180">6 months</option>
+            <option value="365">1 year</option>
+            <option value="0">Forever</option>
+          </select>
+        </div>
+      </div>
+      <label class="toggle">
+        <input id="opt-infinite" type="checkbox">
+        <span><strong>Follow growing or infinite pages</strong><small>Continues tiling when dynamic content expands below the fold.</small></span>
+      </label>
+      <label class="toggle">
+        <input id="opt-context-menu" type="checkbox">
+        <span><strong>Right-click menu: repeat last capture</strong><small>Morphs into "Stop WinShot capture" while a capture is running.</small></span>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Filenames &amp; Export Quality</h2>
+      <div class="grid">
+        <div class="field span-2">
+          <label for="opt-filename">Filename template</label>
+          <input id="opt-filename" type="text" maxlength="160" placeholder="{title}-{date}-{time}">
+          <small>Preview: <code id="filename-preview"></code></small>
+        </div>
+        <div class="field">
+          <label for="opt-counter">Next counter (%n / {counter})</label>
+          <input id="opt-counter" type="number" min="0" max="1000000000" step="1">
+        </div>
+        <div class="field">
+          <label for="opt-counter-pad">Counter zero-padding</label>
+          <input id="opt-counter-pad" type="number" min="0" max="10" step="1">
+        </div>
+        <div class="field span-2">
+          <label for="opt-quality">JPEG &amp; WebP quality (<span id="quality-value">90%</span>)</label>
+          <input id="opt-quality" type="range" min="10" max="100" step="1">
+        </div>
+        <div class="field">
+          <label for="opt-canvas-fill">Default canvas fill</label>
+          <select id="opt-canvas-fill">
+            <option value="auto">Auto</option>
+            <option value="transparent">Transparent</option>
+            <option value="white">White (#FFFFFF)</option>
+            <option value="black">Black (#000000)</option>
+            <option value="custom">Custom color</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-canvas-color">Custom canvas fill color</label>
+          <div class="color-inline">
+            <input id="opt-canvas-color" type="color" value="#1C1C1E">
+            <input id="opt-canvas-hex" type="text" maxlength="7" value="#1C1C1E" aria-label="Custom canvas fill hex">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>PDF Export Defaults</h2>
+      <div class="grid">
+        <div class="field">
+          <label for="opt-pdf-layout">Layout</label>
+          <select id="opt-pdf-layout">
+            <option value="multipage">Multiple pages</option>
+            <option value="single">One continuous page</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-pdf-size">Page size</label>
+          <select id="opt-pdf-size">
+            <option value="auto">Match capture</option>
+            <option value="a4">A4</option>
+            <option value="letter">Letter</option>
+            <option value="legal">Legal</option>
+            <option value="custom">Custom</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-pdf-width">Custom width (inches)</label>
+          <input id="opt-pdf-width" type="number" min="1" max="200" step="0.1">
+        </div>
+        <div class="field">
+          <label for="opt-pdf-height">Custom height (inches)</label>
+          <input id="opt-pdf-height" type="number" min="1" max="200" step="0.1">
+        </div>
+        <div class="field span-2">
+          <label for="opt-pdf-header">Header template</label>
+          <input id="opt-pdf-header" type="text" maxlength="500" placeholder="{title}">
+        </div>
+        <div class="field span-2">
+          <label for="opt-pdf-footer">Footer template</label>
+          <input id="opt-pdf-footer" type="text" maxlength="500" placeholder="Page {page} of {pages}">
+        </div>
+        <div class="field span-2">
+          <label for="opt-pdf-watermark">Watermark template</label>
+          <input id="opt-pdf-watermark" type="text" maxlength="500" placeholder="Confidential">
+        </div>
+      </div>
+      <small class="hint">PDF tokens: {title}, {url}, {date}, {time}, {page}, {pages}</small>
+    </section>
+  </main>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

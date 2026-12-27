@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
@@ -6,8 +7,8 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   fullyParallel: false,
   workers: 1,
-  reporter: [["list"], ["html", { outputFolder: "playwright-report", open: "never" }]],
-  outputDir: "../output/playwright",
+  reporter: [["list"], ["html", { outputFolder: fileURLToPath(new URL("./playwright-report", import.meta.url)), open: "never" }]],
+  outputDir: "./test-results",
   webServer: {
     command: "node tests/fixture-server.mjs",
     url: "http://127.0.0.1:4173/",

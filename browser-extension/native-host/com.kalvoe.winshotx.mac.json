@@ -1,0 +1,9 @@
+{
+  "name": "com.kalvoe.winshotx",
+  "description": "WinShot X desktop native messaging host for macOS",
+  "path": "/Applications/WinShot X.app/Contents/Helpers/winshot-native-host",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://<WINSHOT_EXTENSION_ID>/"
+  ]
+}

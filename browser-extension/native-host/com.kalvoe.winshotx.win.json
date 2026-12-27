@@ -1,0 +1,9 @@
+{
+  "name": "com.kalvoe.winshotx",
+  "description": "WinShot X desktop native messaging host for Windows",
+  "path": "C:\\Users\\<USER>\\AppData\\Local\\Programs\\WinShot\\WinShot.NativeHost.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://<WINSHOT_EXTENSION_ID>/"
+  ]
+}
