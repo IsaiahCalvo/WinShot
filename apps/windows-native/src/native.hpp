@@ -119,7 +119,14 @@ struct CaptureCommand {
     unsigned then{}, delay{};
     RECT area{};
 };
-struct Selection { RECT area{}; Action action{}; POINT start{}, end{}; std::vector<RECT> regions{}; HWND window{}, interrupted{}; };
+struct Selection {
+    RECT area{};
+    Action action{};
+    POINT start{}, end{};
+    std::vector<RECT> regions{};
+    HWND window{}, interrupted{};
+    bool keepSnapshot{};
+};
 void ShowToast(PCWSTR message);
 void NotifyCapture(HWND host,unsigned style,PCWSTR message);
 void ShowCountdown(unsigned seconds,RECT area);
@@ -140,6 +147,7 @@ void TestPreviousRegion();
 void TestSelectorSettings(ID3D11Device* device,PCWSTR base,unsigned control);
 double TestOverlay(Desktop& desktop);
 void TestSelectorGeometry();
+void TestPopupWindowTargets();
 void TestSelectorInput(ID3D11Device* device,PCWSTR base,unsigned control);
 void TestSelectorNudge();
 void TestMixedDpiGeometry(ID3D11Device* device);

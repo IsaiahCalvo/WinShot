@@ -22,13 +22,11 @@ public static class WindowEnumerator
     private const int GwlExStyle = -20;
     private const long WsExTransparent = 0x00000020;
     private const long WsExLayered = 0x00080000;
-    private const long WsExToolWindow = 0x00000080;
-    private const long WsExNoActivate = 0x08000000;
 
     // Window classes that enumerate exactly like an ordinary top-level app but are never
     // something a user points at. "CEF-OSC-WIDGET" is NVIDIA's GeForce overlay: it is a
     // real visible top-level window, so nothing below filters it and it has to be named.
-    private static readonly string[] IgnoreClassNames = { "CEF-OSC-WIDGET" };
+    private static readonly string[] IgnoreClassNames = { "CEF-OSC-WIDGET", "Progman", "WorkerW" };
 
     /// <summary>
     /// Returns the top-level (root) window handle under <paramref name="screenPoint"/>
@@ -42,6 +40,8 @@ public static class WindowEnumerator
         if (hwnd == IntPtr.Zero)
             return IntPtr.Zero;
 
+        // GA_ROOT walks child controls up to their own top-level window, keeping an
+        // owned dialog or popup separate from the window that owns it.
         IntPtr root = GetAncestor(hwnd, GaRoot);
         return root != IntPtr.Zero ? root : hwnd;
     }
@@ -52,29 +52,15 @@ public static class WindowEnumerator
 
         EnumWindows((hwnd, _) =>
         {
-            if (!IsWindowVisible(hwnd)) return true;
             if (exclude is not null && exclude.Contains(hwnd)) return true;
-
-            // Skip UWP/ghost windows that are "cloaked" (invisible but enumerable).
-            if (DwmGetWindowAttributeInt(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
-                return true;
-
-            // Skip click-through overlays (layered + transparent, e.g. dictation HUDs, game
-            // overlays): they can never receive input, so they are never a meaningful capture
-            // target — and being TOPMOST they would otherwise shadow the real window
-            // underneath in the selectors' bounds fallback (ResolveWindow).
-            long exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
-            if ((exStyle & WsExTransparent) != 0 && (exStyle & WsExLayered) != 0)
+            // A visible flyout can have no caption or explicit window region.
+            if (!IsCapturableWindow(hwnd) || FrameBoundsOf(hwnd) is not Rectangle bounds ||
+                bounds.Width < 30 || bounds.Height < 30)
                 return true;
 
             const int capacity = 256;
             char* buffer = stackalloc char[capacity];
             int length = GetWindowText(hwnd, buffer, capacity);
-            // A borderless card can have a shape but no caption. Keep those
-            // targets without promoting every untitled desktop helper.
-            if (FrameBoundsOf(hwnd, out bool shaped) is not Rectangle bounds ||
-                (length == 0 && !shaped) || bounds.Width < 30 || bounds.Height < 30)
-                return true;
             string title;
             int full = length == capacity - 1 ? GetWindowTextLength(hwnd) : length;
             if (full > length)
@@ -84,7 +70,6 @@ public static class WindowEnumerator
                     title = new string(text, 0, GetWindowText(hwnd, text, longTitle.Length));
             }
             else title = new string(buffer, 0, length);
-            if (title == "Program Manager") return true;
 
             windows.Add(new WindowInfo(hwnd, title, bounds));
             return true;
@@ -195,7 +180,7 @@ public static class WindowEnumerator
         {
             if (_clock.ElapsedMilliseconds > _budgetMs)
                 return false;
-            if (Skip(hwnd) || !IsCapturableWindow(hwnd))
+            if ((_exclude is not null && _exclude.Contains(hwnd)) || !IsCapturableWindow(hwnd))
                 return true;
             if (FrameBoundsOf(hwnd) is not Rectangle frame || frame.Width <= 0 || frame.Height <= 0)
                 return true;
@@ -257,26 +242,29 @@ public static class WindowEnumerator
     }
 
     /// <summary>
-    /// Whether a visible top-level window can be what the user is pointing at. Cloaked windows
-    /// (UWP ghosts) are enumerable but not on screen. Two extended-style pairs also disqualify
-    /// one outright: WS_EX_TOOLWINDOW with WS_EX_NOACTIVATE can never take focus, and
-    /// WS_EX_TRANSPARENT with WS_EX_LAYERED can never take a click. Either way the pixels the
-    /// cursor is over belong to the window underneath.
+    /// Whether a top-level window can be a capture target. Flyouts and alerts can be visible
+    /// and take clicks without ever taking focus. Layered click-through overlays are skipped
+    /// so they cannot claim a bounds hit meant for the window underneath.
     /// </summary>
-    private static bool IsCapturableWindow(IntPtr hwnd)
+    private static unsafe bool IsCapturableWindow(IntPtr hwnd)
     {
+        if (!IsWindowVisible(hwnd) || IsIconic(hwnd))
+            return false;
         if (DwmGetWindowAttributeInt(hwnd, DwmwaCloaked, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
             return false;
-        if (IgnoredClass(hwnd))
+        if (hwnd == GetShellWindow() || IgnoredClass(hwnd))
             return false;
 
         long exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
-        if ((exStyle & WsExToolWindow) != 0 && (exStyle & WsExNoActivate) != 0)
-            return false;
         if ((exStyle & WsExTransparent) != 0 && (exStyle & WsExLayered) != 0)
             return false;
 
-        return true;
+        const string shellTitle = "Program Manager";
+        // Allow room for one more character so a longer title with this prefix still qualifies.
+        int capacity = shellTitle.Length + 2;
+        char* title = stackalloc char[capacity];
+        int length = GetWindowText(hwnd, title, capacity);
+        return !new ReadOnlySpan<char>(title, length).SequenceEqual(shellTitle);
     }
 
     /// <summary>
@@ -284,13 +272,11 @@ public static class WindowEnumerator
     /// resize border, falling back to GetWindowRect where DWM has no answer. Null if neither
     /// call succeeds.
     /// </summary>
-    internal static Rectangle? FrameBoundsOf(IntPtr hwnd) => FrameBoundsOf(hwnd, out _);
-
-    private static unsafe Rectangle? FrameBoundsOf(IntPtr hwnd, out bool shaped)
+    internal static unsafe Rectangle? FrameBoundsOf(IntPtr hwnd)
     {
         // Clip once, after applying the window shape and before SnapScan descends.
         // Client and child rectangles then inherit the same physical screen limit.
-        if (VisibleFrameOf(hwnd, out shaped) is not Rectangle frame) return null;
+        if (VisibleFrameOf(hwnd) is not Rectangle frame) return null;
         const int nearest = 2; // MONITOR_DEFAULTTONEAREST
         var info = new MonitorInfo { Size = sizeof(MonitorInfo) };
         if (!GetMonitorInfoW(MonitorFromWindow(hwnd, nearest), ref info)) return frame;
@@ -320,9 +306,8 @@ public static class WindowEnumerator
             ? inside : frame;
     }
 
-    private static Rectangle? VisibleFrameOf(IntPtr hwnd, out bool shaped)
+    private static Rectangle? VisibleFrameOf(IntPtr hwnd)
     {
-        shaped = false;
         if (System.Windows.Forms.Control.FromHandle(hwnd) is LayeredCardForm { HasCaptureSurface: false })
             return null;
         Rectangle? frame = DwmGetWindowAttributeRect(hwnd, DwmwaExtendedFrameBounds,
@@ -334,8 +319,7 @@ public static class WindowEnumerator
         // start at the raw window origin, including any invisible resize border.
         int kind = GetWindowRgnBox(hwnd, out Rect box);
         if (kind == 1) return null; // NULLREGION: no visible pixels
-        shaped = kind is 2 or 3;
-        return VisibleBounds(raw.Bounds, frame, shaped ? box.Bounds : null);
+        return VisibleBounds(raw.Bounds, frame, kind is 2 or 3 ? box.Bounds : null);
     }
 
     internal static Rectangle VisibleBounds(Rectangle raw, Rectangle? frame, Rectangle? localRegion)
@@ -483,6 +467,12 @@ public static class WindowEnumerator
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextLength(IntPtr hWnd);

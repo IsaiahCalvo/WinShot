@@ -225,6 +225,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         if (_gpu is null)
             _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
         SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, HasFullSurfaceBackground);
+        StartWindowLoad();
         CreatePanes();
         if (UsesGpu)
             SetPaneBuffering(false);
@@ -241,7 +242,6 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         foreach (var pane in _panes)
             pane.Show();
 
-        StartWindowLoad();
         BeginInvoke(new Action(() =>
         {
             // A fast Escape (or the flow cancelling) lands before these posted messages run;
@@ -1327,7 +1327,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         if (top != IntPtr.Zero && top != Handle && !_toolbar.OwnsSurface(top) && !IsPaneHandle(top))
         {
             var match = _windows.FirstOrDefault(w => w.Handle == top);
-            if (match is not null)
+            if (match is not null && match.Bounds.Contains(screenPoint))
                 return match;
         }
 

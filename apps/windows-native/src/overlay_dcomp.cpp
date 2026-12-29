@@ -99,7 +99,54 @@ int ToolbarHit(RECT bar, POINT p) {
     return PtInRect(&bar,p) ? int((p.x-bar.left)*std::size(Actions)/Width(bar)) : -1;
 }
 
-struct WindowTarget { RECT bounds; HWND window{}; std::wstring name; };
+struct WindowTarget { RECT bounds; HWND window{}; std::wstring name; bool transient{}; };
+
+std::vector<WindowTarget> EnumerateWindowTargets(RECT desktop, DWORD excludedProcess) {
+    struct Scan { RECT desktop; DWORD excludedProcess; std::vector<WindowTarget> targets; };
+    Scan scan{desktop,excludedProcess,{}};
+    EnumWindows([](HWND window, LPARAM data) -> BOOL {
+        auto& context = *reinterpret_cast<Scan*>(data);
+        if (!IsWindowVisible(window) || IsIconic(window) || window == GetShellWindow()) return TRUE;
+        DWORD process{};
+        GetWindowThreadProcessId(window,&process);
+        if (context.excludedProcess && process == context.excludedProcess) return TRUE;
+        constexpr LONG_PTR clickThrough = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        const auto exStyle = GetWindowLongPtrW(window,GWL_EXSTYLE);
+        if ((exStyle & clickThrough) == clickThrough) return TRUE;
+        DWORD cloaked{};
+        if (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) && cloaked) return TRUE;
+
+        wchar_t name[256]{};
+        GetClassNameW(window,name,int(std::size(name)));
+        if (!_wcsicmp(name,L"Progman") || !_wcsicmp(name,L"WorkerW") || !_wcsicmp(name,L"CEF-OSC-WIDGET"))
+            return TRUE;
+        wchar_t caption[std::size(L"Program Manager")+1]{};
+        const int length = GetWindowTextW(window,caption,int(std::size(caption)));
+        if (!wcscmp(caption,L"Program Manager")) return TRUE;
+
+        RECT raw{}, frame{}, region{}, clipped{};
+        if (!GetWindowRect(window,&raw)) return TRUE;
+        if (FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&frame,sizeof(frame))) ||
+            !HasArea(frame)) frame = raw;
+        else if (!IntersectRect(&frame,&frame,&raw)) return TRUE;
+        const int shape = GetWindowRgnBox(window,&region);
+        if (shape == NULLREGION) return TRUE;
+        if (shape == SIMPLEREGION || shape == COMPLEXREGION) {
+            OffsetRect(&region,raw.left,raw.top);
+            if (!IntersectRect(&frame,&frame,&region)) return TRUE;
+        }
+        if (Width(frame) < 30 || Height(frame) < 30 || !IntersectRect(&clipped,&frame,&context.desktop))
+            return TRUE;
+
+        // Keep the HWND in enumeration order, including owned dialogs and flyouts.
+        const bool transient = GetWindow(window,GW_OWNER) || (exStyle & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) ||
+            (!length && (GetWindowLongPtrW(window,GWL_STYLE) & WS_POPUP));
+        context.targets.push_back({clipped,window,{},transient});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&scan));
+    return std::move(scan.targets);
+}
+
 // The selector covers the screen. Walk the chosen app's subtree instead of
 // hit-testing the overlay, and retain the window bounds if UIA is unavailable.
 RECT AccessibleBounds(const WindowTarget& target,POINT point) {
@@ -883,9 +930,12 @@ struct Selector {
         } else {
             if (!HasArea(selected)) return;
             result={selected,action,start,point};
-            if (action==Action::Window)
-                for (const auto& target : windows)
-                    if (EqualRect(&target.bounds,&selected)) { result.window=target.window; break; }
+            if (action==Action::Window || action==Action::Region)
+                for (const auto& target : windows) if (EqualRect(&target.bounds,&selected)) {
+                    if (action==Action::Window) result.window=target.window;
+                    result.keepSnapshot=target.transient;
+                    break;
+                }
         }
         done = true;
     }
@@ -1057,20 +1107,8 @@ void Open(Selector& state, Desktop& desktop) {
         Check(HRESULT_FROM_WIN32(GetLastError()));
     state.bounds = desktop.bounds;
     GetCursorPos(&state.point);
-    if (state.desktop && (state.mode == Action::Window || state.mode == Action::Region || state.mode == Action::All)) {
-        EnumWindows([](HWND hwnd, LPARAM data) -> BOOL {
-            auto& selector = *reinterpret_cast<Selector*>(data);
-            if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || hwnd == GetShellWindow() ||
-                (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) return TRUE;
-            DWORD cloaked{};
-            if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return TRUE;
-            RECT rect{}, clipped{};
-            if ((SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof(rect))) ||
-                GetWindowRect(hwnd, &rect)) && IntersectRect(&clipped, &rect, &selector.bounds))
-                selector.windows.push_back({clipped,hwnd,{}});
-            return TRUE;
-        }, reinterpret_cast<LPARAM>(&state));
-    }
+    if (state.desktop && (state.mode == Action::Window || state.mode == Action::Region || state.mode == Action::All))
+        state.windows = EnumerateWindowTargets(state.bounds,GetCurrentProcessId());
     if (!desktop.composition) {
         auto cache = std::make_shared<CompositionCache>();
         for (auto& display : desktop.displays) cache->panes.push_back(CreatePane(state, display));
@@ -1097,6 +1135,62 @@ double TestOverlay(Desktop& desktop) {
     Open(selector, desktop);
     for (auto& pane : selector.panes) Check(pane->compositor->WaitForCommitCompletion());
     return Milliseconds(start);
+}
+
+void TestPopupWindowTargets() {
+    struct TestWindow {
+        HWND window;
+        ~TestWindow() { if (window) DestroyWindow(window); }
+    };
+    const auto create = [](DWORD exStyle, PCWSTR type, PCWSTR title, RECT bounds, HWND owner = nullptr) {
+        HWND window = CreateWindowExW(exStyle,type,title,WS_POPUP,bounds.left,bounds.top,
+            Width(bounds),Height(bounds),owner,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if (!window) Check(HRESULT_FROM_WIN32(GetLastError()));
+        return TestWindow{window};
+    };
+    const RECT desktop{0,0,600,450}, parentBounds{0,0,500,400}, dialogBounds{40,40,260,200};
+    const RECT popupBounds{120,100,220,165};
+    auto parent = create(WS_EX_TOPMOST,L"Static",L"Owner",parentBounds);
+    auto dialog = create(WS_EX_DLGMODALFRAME,L"#32770",L"Error",dialogBounds,parent.window);
+    auto popup = create(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,L"Static",L"",popupBounds,dialog.window);
+    auto overlay = create(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,L"Static",L"Overlay",parentBounds);
+    auto tiny = create(WS_EX_TOPMOST,L"Static",L"Tiny",{10,10,20,20});
+    auto hidden = create(0,L"Static",L"Hidden",parentBounds);
+    auto shell = create(WS_EX_TOPMOST,L"Static",L"Program Manager",parentBounds);
+    for (auto window : {parent.window,dialog.window,popup.window,overlay.window,tiny.window,shell.window})
+        ShowWindow(window,SW_SHOWNOACTIVATE);
+    if (!SetLayeredWindowAttributes(overlay.window,0,180,LWA_ALPHA)) Check(E_FAIL);
+    EnableWindow(parent.window,FALSE);
+    RECT region{};
+    if (GetWindowRgnBox(popup.window,&region) != ERROR) Check(E_FAIL);
+
+    // The probes are created in this process on the hidden desktop. Exercise the
+    // normal owner/visibility filters, then verify the live picker's process exclusion.
+    const auto targets = EnumerateWindowTargets(desktop,0);
+    const auto index = [&](HWND window) {
+        return std::find_if(targets.begin(),targets.end(),[=](const auto& target) { return target.window == window; });
+    };
+    if (!(index(popup.window) < index(dialog.window) && index(dialog.window) < index(parent.window) &&
+          index(parent.window) < targets.end())) Check(E_FAIL);
+    for (auto window : {overlay.window,tiny.window,hidden.window,shell.window})
+        if (index(window) != targets.end()) Check(E_FAIL);
+    if (!EnumerateWindowTargets(desktop,GetCurrentProcessId()).empty()) Check(E_FAIL);
+
+    for (auto mode : {Action::Window,Action::Region}) {
+        for (const auto& [cursor,window] : {std::pair{POINT{80,80},dialog.window},
+                                            std::pair{POINT{150,125},popup.window},
+                                            std::pair{POINT{400,350},parent.window}}) {
+            Selector selector(mode);
+            selector.bounds = desktop;
+            selector.windows = targets;
+            selector.Move(cursor);
+            selector.Confirm(mode);
+            const auto expected = index(window)->bounds;
+            if (!EqualRect(&selector.result.area,&expected) ||
+                selector.result.window != (mode == Action::Window ? window : nullptr) ||
+                selector.result.keepSnapshot != (window != parent.window)) Check(E_FAIL);
+        }
+    }
 }
 
 RECT PreviousRegion(RECT previous,RECT desktop) {
@@ -1143,9 +1237,9 @@ Selection Select(Desktop& desktop, Action mode,RECT initial) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
-    // A picked window is raised while the overlay still owns the foreground, which Windows always allows.
-    // Otherwise the interrupted app gets the foreground back.
-    if (selector.result.window) {
+    // Raise ordinary windows for an unobstructed capture. Transient surfaces can
+    // disappear on a focus change, so their capture uses the frame shown in the picker.
+    if (selector.result.window && !selector.result.keepSnapshot) {
         SetForegroundWindow(selector.result.window);
         selector.result.interrupted=interrupted;
     } else if (interrupted && IsWindow(interrupted)) SetForegroundWindow(interrupted);

@@ -2084,7 +2084,7 @@ public partial class App : Application
     private static Task WaitForOverlayDismissAsync() => Task.Delay(OverlayDismissDelayMs);
 
     private static Task<List<WindowInfo>> CreateWindowListTask() =>
-        Task.Run(() => WindowEnumerator.GetTopLevelWindows());
+        Task.FromResult(WindowEnumerator.GetTopLevelWindows());
 
     private static void TrackFirstRender(Window window, string metricName)
     {

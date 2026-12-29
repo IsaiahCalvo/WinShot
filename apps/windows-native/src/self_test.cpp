@@ -821,6 +821,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"MSR-003",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestMeasurementGuides); }},
         {"CAP-015",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,15); }); }},
         {"CAP-030",[](ID3D11Device* device,PCWSTR report){ OnTestDesktop([&]{ TestSelectorInput(device,report,30); }); }},
+        {"window_and_region_popup_targets",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestPopupWindowTargets); }},
         {"CFG-017",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,false); }},
         {"CFG-018",[](ID3D11Device* device,PCWSTR report){ TestConfiguredRecording(device,report,true); }},
         {"CFG-021",[](ID3D11Device*,PCWSTR report){ TestConfiguredExport(report,21); }},

@@ -460,6 +460,9 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             .Distinct().OrderBy(x => x).ToArray();
         _snapEdgesY = _snapRects.SelectMany(r => new[] { r.Bounds.Top, r.Bounds.Bottom })
             .Distinct().OrderBy(y => y).ToArray();
+        // Snapshot window targets before the selector can take focus and dismiss a flyout.
+        if (mode != SelectorMode.Color)
+            StartWindowLoad();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         CreatePanes();
         LastPaneTime = sw.Elapsed;
@@ -492,8 +495,6 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _holdFocus = SelectorFreeze.HoldsFocusUntilFrozen(entry);
         if (!Visible) Show();
         FadeInstructionIn();
-        if (mode != SelectorMode.Color)
-            StartWindowLoad();
         long showMs = sw.ElapsedMilliseconds - panesMs;
         var paneTimings = new List<string>(_panes.Count);
         foreach (var pane in _panes)

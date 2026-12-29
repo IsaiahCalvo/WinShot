@@ -435,12 +435,12 @@ struct Tray {
                     selection={};
                 }
             }
-            if (selection.action!=Action::None && !Settings().freezeScreen && !selection.window &&
+            if (selection.action!=Action::None && !selection.keepSnapshot && !Settings().freezeScreen && !selection.window &&
                 (action==Action::Region || action==Action::All || action==Action::Ocr || action==Action::Window)) {
                 Check(DwmFlush());
                 desktop->Freeze(200,true);
             }
-            if (selection.window) {
+            if (selection.window && !selection.keepSnapshot) {
                 // The chosen window is now in front: read the screen again so overlapping windows are not in its image.
                 DwmFlush();
                 Sleep(150);
