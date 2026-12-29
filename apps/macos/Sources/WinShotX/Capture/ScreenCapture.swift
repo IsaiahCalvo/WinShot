@@ -306,19 +306,50 @@ enum ScreenCapture {
     }
 
     static func windowTargets(_ content: SCShareableContent) -> [CaptureWindow] {
-        let allowed = Set(content.windows.filter {
-            $0.windowLayer == 0 && $0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier &&
-            $0.frame.width >= 24 && $0.frame.height >= 24
-        }.map(\.windowID))
         let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        return ordered.compactMap { info in
-            guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, allowed.contains(id),
+        return windowTargets(ordered, displayBounds: content.displays.map(\.frame))
+    }
+
+    /// WindowServer supplies front-to-back order and can list visible surfaces
+    /// that ScreenCaptureKit does not offer as independent windows.
+    static func windowTargets(_ ordered: [[String: Any]], displayBounds: [CGRect],
+                              ownPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> [CaptureWindow] {
+        ordered.compactMap { info in
+            guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != kCGNullWindowID,
+                  let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != ownPID,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
                   let values = info[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
-            return CaptureWindow(id: id, frame: frame, owner: (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                                 appName: info[kCGWindowOwnerName as String] as? String ?? "")
+            let appName = info[kCGWindowOwnerName as String] as? String ?? ""
+            guard isCapturableWindow(frame: frame, layer: layer, alpha: alpha, ownerName: appName,
+                                     displayBounds: displayBounds) else { return nil }
+            return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName)
         }
+    }
+
+    private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
+                                           displayBounds: [CGRect]) -> Bool {
+        guard layer >= Int(CGWindowLevelForKey(.normalWindow)),
+              layer < Int(CGWindowLevelForKey(.screenSaverWindow)),
+              layer != Int(CGWindowLevelForKey(.mainMenuWindow)),
+              alpha > 0.01, !frame.isInfinite, frame.width >= 24, frame.height >= 24,
+              ownerName != "Window Server", ownerName != "WindowServer" else { return false }
+        // Both can expose a transparent display-sized surface with an alpha of 1.
+        if ["Dock", "Notification Center", "NotificationCenter"].contains(ownerName),
+           displayBounds.contains(where: { frame.insetBy(dx: -2, dy: -2).contains($0) }) {
+            return false
+        }
+        // Status items hug the top edge. Alerts and popovers at the same level
+        // extend below the menu bar and should remain available.
+        if layer == Int(CGWindowLevelForKey(.statusWindow)), frame.height <= 40,
+           displayBounds.contains(where: {
+               abs(frame.minY - $0.minY) <= 2 && frame.minX < $0.maxX && frame.maxX > $0.minX
+           }) {
+            return false
+        }
+        return true
     }
 
     /// Everything under a point that could be captured, smallest first, and which one to take:
@@ -329,30 +360,56 @@ enum ScreenCapture {
         let under = windows.filter { $0.frame.contains(point) }
         guard let top = under.first else { return ([], 0) }
         let elements = chain(top, point)
+        let wanted = elements.first ?? top.frame
         // Two rectangles a few points apart read as one rung.
         func near(_ a: CGRect, _ b: CGRect) -> Bool {
             abs(a.minX - b.minX) <= 8 && abs(a.minY - b.minY) <= 8 && abs(a.maxX - b.maxX) <= 8 && abs(a.maxY - b.maxY) <= 8
         }
         var rects: [CGRect] = []
         for rect in (elements + under.map(\.frame)).sorted(by: { area($0) < area($1) }) {
-            if let last = rects.last, near(last, rect) { continue }
-            rects.append(rect)
+            if let last = rects.last, near(last, rect) {
+                if rect == wanted { rects[rects.count - 1] = rect }
+            } else {
+                rects.append(rect)
+            }
         }
-        let wanted = elements.first ?? top.frame
-        return (rects, rects.firstIndex { near($0, wanted) } ?? 0)
+        return (rects, rects.firstIndex(of: wanted) ?? 0)
     }
 
-    static func window(_ id: CGWindowID, content: SCShareableContent, withBackground: Bool, hideIcons: Bool = false) async throws -> CGImage {
-        guard let selected = content.windows.first(where: { $0.windowID == id }) else {
-            throw WinShotError.message("The selected window is no longer available.")
+    static func window(_ target: CaptureWindow, shareable: SCWindow?, displays: [FrozenDisplay],
+                       independent: (SCContentFilter) async throws -> CGImage) async throws -> (image: CGImage, scale: CGFloat) {
+        var independentError: Error?
+        if let shareable {
+            let filter = SCContentFilter(desktopIndependentWindow: shareable)
+            do {
+                let image = try await independent(filter)
+                return (image, CGFloat(filter.pointPixelScale))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                independentError = error
+            }
         }
-        guard withBackground else { return try await snapshot(SCContentFilter(desktopIndependentWindow: selected)) }
-        guard let display = content.displays.max(by: {
-            area($0.frame.intersection(selected.frame)) < area($1.frame.intersection(selected.frame))
-        }) else { throw WinShotError.message("The window’s display is unavailable.") }
-        let rect = selected.frame.insetBy(dx: -24, dy: -24).intersection(display.frame)
-        guard !rect.isEmpty else { throw WinShotError.message("The window is off screen.") }
-        return try await snapshot(filter(display, content: content, hideIcons: hideIcons), rect: rect.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY))
+        try Task.checkCancellation()
+        // The selector can dismiss a transient surface when it takes focus.
+        // Crop the pixels shown to the user before the overlay was opened.
+        let tiles = displays.compactMap { display -> (image: CGImage, frame: CGRect, scale: CGFloat)? in
+            let bounds = CGDisplayBounds(display.id)
+            let shown = target.frame.intersection(bounds)
+            guard !shown.isEmpty else { return nil }
+            let local = shown.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+            let pixels = CaptureRegion.pixels(from: local, view: bounds.size, image: display.size).integral
+            guard let image = display.image.cropping(to: pixels) else { return nil }
+            let frame = CGRect(x: shown.minX, y: display.screen.frame.maxY - local.maxY,
+                               width: shown.width, height: shown.height)
+            return (image, frame, display.pixelScale)
+        }
+        guard let first = tiles.first else {
+            throw independentError ?? WinShotError.message("The window is off screen.")
+        }
+        if tiles.count == 1 { return (first.image, first.scale) }
+        let scale = tiles.map(\.scale).max() ?? first.scale
+        return (try compositeTiles(tiles.map { ($0.image, $0.frame) }, scale: scale), scale)
     }
 
     private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }

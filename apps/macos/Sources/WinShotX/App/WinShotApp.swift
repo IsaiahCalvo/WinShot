@@ -390,29 +390,29 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         persist()
     }
 
-    private func deliverWindow(_ id: CGWindowID, in content: SCShareableContent, displays: [FrozenDisplay],
+    private func deliverWindow(_ target: CaptureWindow, in content: SCShareableContent, displays: [FrozenDisplay],
                                background: Bool, cursor: Bool, actions: Set<AfterCapture>,
                                foreground: CaptureForeground) async throws {
-        guard let window = content.windows.first(where: { $0.windowID == id }) else {
-            throw WinShotError.message("The selected window is no longer available.")
+        let window = content.windows.first { $0.windowID == target.id }
+        let (captured, scale) = try await ScreenCapture.window(target, shareable: window, displays: displays) { filter in
+            let frame = window?.frame ?? target.frame
+            let backdrop = settings.trimWindowShadow == false ? displays.lazy.compactMap { display -> CGImage? in
+                let bounds = CGDisplayBounds(display.id)
+                guard bounds.contains(frame) else { return nil }
+                let local = frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                let pixels = CaptureRegion.pixels(from: local, view: bounds.size, image: display.size)
+                return display.image.cropping(to: pixels)
+            }.first : nil
+            return try await windowScreenshot(filter, cursor: cursor, backdrop: backdrop)
         }
-        let filter = SCContentFilter(desktopIndependentWindow: window)
-        let scale = CGFloat(filter.pointPixelScale)
-        let backdrop = settings.trimWindowShadow == false ? displays.lazy.compactMap { display -> CGImage? in
-            let bounds = CGDisplayBounds(display.id)
-            guard bounds.contains(window.frame) else { return nil }
-            let local = window.frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-            let pixels = CaptureRegion.pixels(from: local, view: bounds.size, image: display.size)
-            return display.image.cropping(to: pixels)
-        }.first : nil
-        var image = try await windowScreenshot(filter, cursor: cursor, backdrop: backdrop)
+        var image = captured
         if background {
-            let display = content.displays.max { overlap($0.frame, window.frame) < overlap($1.frame, window.frame) }
+            let display = content.displays.max { overlap($0.frame, target.frame) < overlap($1.frame, target.frame) }
             let liveWallpaper = if let display { await ScreenCapture.wallpaperImage(for: display, in: content) } else { nil as CGImage? }
             let screen = NSScreen.screens.max { a, b in
                 func covered(_ screen: NSScreen) -> CGFloat {
                     guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return 0 }
-                    return overlap(CGDisplayBounds(id.uint32Value), window.frame)
+                    return overlap(CGDisplayBounds(id.uint32Value), target.frame)
                 }
                 return covered(a) < covered(b)
             }
@@ -610,11 +610,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                                restoreRegion: isRecording && settings.rememberRecordingSelection == true,
                                                command: command, refresh: refresh)
             if command != .color, command != .allInOne { finishHintSession(selection) }
-            if case .window(let id) = selection {
+            if case .window(let id) = selection, let target = targets.first(where: { $0.id == id }) {
                 try Task.checkCancellation()
                 let backdrop = Self.wantsBackdrop(settings, explicit: command == .windowBackground,
                                                   bare: overlay.bareRequested || (command != .windowBackground && request.actions != nil))
-                try await deliverWindow(id, in: content, displays: displays, background: backdrop,
+                try await deliverWindow(target, in: content, displays: displays, background: backdrop,
                                         cursor: cursor, actions: actions, foreground: foreground)
                 return
             }
