@@ -237,7 +237,7 @@ public sealed class RecordingController
         RecordingHudChoice choice;
         SD.Rectangle region;
         var selector = FastRegionSelectorDialog.Rent(
-            () => Task.Run(() => WindowEnumerator.GetTopLevelWindows()),
+            () => Task.FromResult(WindowEnumerator.GetTopLevelWindows()),
             settings: null);
         PerfLog.TrackFirstShown(selector, "record selector");
         try
