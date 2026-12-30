@@ -89,6 +89,24 @@ final class ModalWindowSelectionTests: XCTestCase {
                                                     displayBounds: [display]).map(\.id), [30, 31, 32])
     }
 
+    func testLiveSuperhumanGoEdgeSurfaceDoesNotStealWindowHover() {
+        var edge = row(44225, layer: .floatingWindow, owner: "Superhuman Go",
+                       frame: CGRect(x: 1480, y: 50, width: 35, height: 888), pid: 82703, title: "Grammarly")
+        edge[kCGWindowLayer as String] = 5
+        edge[kCGWindowIsOnscreen as String] = true
+        edge[kCGWindowSharingState as String] = CGWindowSharingType.readOnly.rawValue
+        edge[kCGWindowStoreType as String] = 1
+        edge[kCGWindowMemoryUsage as String] = 2432
+        var panel = row(42, layer: .floatingWindow, owner: "Superhuman Go", title: "Grammarly")
+        panel[kCGWindowLayer as String] = edge[kCGWindowLayer as String]
+        let t3 = row(18409, layer: .normalWindow, owner: "T3 Code (Beta)",
+                     frame: CGRect(x: 0, y: 33, width: 1512, height: 859))
+
+        let targets = ScreenCapture.windowTargets([edge, panel, t3], displayBounds: [display])
+        XCTAssertEqual(targets.map(\.id), [42, 18409])
+        XCTAssertEqual(targets.first { $0.frame.contains(CGPoint(x: 1490, y: 400)) }?.id, 18409)
+    }
+
     func testBothSelectorsHighlightAndPickTheFrontmostModal() throws {
         let policy = WinShotMotion.policy
         WinShotMotion.policy = { false }

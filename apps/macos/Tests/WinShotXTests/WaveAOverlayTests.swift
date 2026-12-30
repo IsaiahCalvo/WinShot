@@ -237,19 +237,21 @@ final class WaveAOverlayTests: XCTestCase {
         XCTAssertTrue(view.cursorRects.last?.1 === SelectorCursors.camera)
 
         view.cursorRects.removeAll()
-        view.subviews.forEach { $0.needsDisplay = false }
+        host.displayIfNeeded()
+        let dirtyViews = { view.subviews.filter(\.needsDisplay).map { String(describing: type(of: $0)) } }
+        XCTAssertEqual(dirtyViews(), [], "The initial display pass should settle the backdrop and chrome")
         for x in 151...200 {
             view.mouseMoved(with: try mouse(.mouseMoved, view, CGPoint(x: CGFloat(x), y: 150)))
         }
         XCTAssertEqual(view.applications.count, 1)
         XCTAssertTrue(view.cursorRects.isEmpty)
-        XCTAssertFalse(view.subviews.contains(where: \.needsDisplay))
+        XCTAssertEqual(dirtyViews(), [])
 
         NSCursor.arrow.set()
         view.mouseMoved(with: try mouse(.mouseMoved, view, CGPoint(x: 201, y: 150)))
         XCTAssertEqual(view.applications.count, 2, "Restore the camera if AppKit changed the current cursor")
         XCTAssertTrue(view.cursorRects.isEmpty, "Cursor recovery reuses the existing rectangle")
-        XCTAssertFalse(view.subviews.contains(where: \.needsDisplay))
+        XCTAssertEqual(dirtyViews(), [])
 
         view.keyDown(with: try key(" ", code: 49, in: view))
         view.resetCursorRects()

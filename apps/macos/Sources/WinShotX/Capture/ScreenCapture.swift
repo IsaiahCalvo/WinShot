@@ -351,6 +351,12 @@ enum ScreenCapture {
         // dimmer. Its WindowServer alpha can be 1 even when every pixel is transparent.
         let coversDisplay = displayBounds.contains { frame.insetBy(dx: -4, dy: -4).contains($0) }
         if layer > normal && coversDisplay { return false }
+        // Superhuman Go's transparent Grammarly edge surface reports alpha 1 and is shareable.
+        // Match the edge strip so its actual panels can still be selected.
+        if ownerName == "Superhuman Go", title == "Grammarly", layer == 5, frame.width <= 40,
+           displayBounds.contains(where: {
+               frame.height >= $0.height * 0.8 && abs(frame.maxX - $0.maxX) <= 4 && frame.intersects($0)
+           }) { return false }
         if layer == normal && (desktopShellOwners.contains(ownerName) && (title.isEmpty || coversDisplay)
                               || ownerName == "Finder" && title.isEmpty && coversDisplay) { return false }
         // Some elevated system alerts cannot be captured independently. Their pixels are

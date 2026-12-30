@@ -519,11 +519,14 @@ final class MacParityUITests: XCTestCase {
 
         let allInOne = SelectorView(frame: size, display: display, color: false, measure: false,
                                     windows: [], windowOnly: false, allInOne: true) { _ in }
-        let bar = try XCTUnwrap(allInOne.subviews.first)
+        let bar = try XCTUnwrap(allInOne.dockButtons.first?.superview)
         XCTAssertEqual(bar.frame, CGRect(x: 78, y: 18, width: 538, height: 64))
         let modes = bar.subviews.compactMap { ($0 as? ChromeButton)?.title }
         XCTAssertEqual(modes, ["Region", "Fullscreen", "Window", "Scrolling", "Timer", "OCR", "Recording", "Measure"])
-        let hud = try XCTUnwrap(allInOne.subviews.dropFirst().first)
+        let widthField = views(allInOne).compactMap { $0 as? NSTextField }.first {
+            $0.accessibilityLabel() == "Width in pixels"
+        }
+        let hud = try XCTUnwrap(widthField?.superview)
         XCTAssertFalse(hud.isHidden, "the size bar is up from the first frame")
         allInOne.showProofSelection()
         XCTAssertFalse(hud.isHidden)

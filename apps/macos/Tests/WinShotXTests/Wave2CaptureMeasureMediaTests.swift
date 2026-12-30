@@ -615,10 +615,10 @@ final class Wave2ColorTests: XCTestCase {
     func testOptionTogglesTheZoomDuringAPick() throws {
         let (view, window) = try view { _ in }
         defer { window.close() }
-        let zoomed = try Wave2.render(view)
+        let zoomed = try VisualProof.bitmap(view)
         view.flagsChanged(with: try Wave2.key(58, .option, type: .flagsChanged))
         view.flagsChanged(with: try Wave2.key(58, type: .flagsChanged))
-        XCTAssertNotEqual(try Images.png(Wave2.render(view)), try Images.png(zoomed))
+        XCTAssertNotEqual(try VisualProof.bitmap(view), zoomed)
     }
 
     func testPickerSaysCopiedOpensOnThePickedScreenAndSurvivesACancelledRepick() throws {
