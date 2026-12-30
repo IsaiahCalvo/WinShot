@@ -197,6 +197,10 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var cursorHideUntil: ContinuousClock.Instant?
     private var streamConfiguration: SCStreamConfiguration!
     private var imageContext: CIContext?
+    private enum StreamState { case starting, running, stopped }
+    private var streamState = StreamState.starting
+    private var startupFrame: CVPixelBuffer?
+    private var pauseStarted: CMTime?
     private var paused = false
     private var resuming = false
     private var audioBeforeVideo: [(CMSampleBuffer, SCStreamOutputType)] = []
@@ -216,9 +220,18 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     @MainActor var onClick: ((CGPoint) -> Void)?
     @MainActor var onShortcut: ((CGImage) -> Void)?
 
+    static func sourceRect(_ rect: CGRect, contentSize: CGSize) throws -> CGRect {
+        // ScreenCaptureKit uses points from the source's top left, independent of
+        // the display's desktop origin. Clamp before sizing the encoder as well.
+        let clipped = rect.intersection(CGRect(origin: .zero, size: contentSize))
+        guard !clipped.isEmpty else { throw WinShotError.message("Select an area inside the display.") }
+        return clipped
+    }
+
     convenience init(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, url: URL,
                      screenRegion: CGRect? = nil, renderBackend: RenderBackend = .automatic,
                      interrupted: @escaping (Error) -> Void) throws {
+        let rect = try Self.sourceRect(rect, contentSize: filter.contentRect.size)
         try self.init(pixelScale: CGFloat(filter.pointPixelScale), rect: rect, options: options, url: url,
                       renderBackend: renderBackend, interrupted: interrupted)
         if options.clicks, let screenRegion { clickArea = AspectPreset.crop(screenRegion, ratio: options.ratio) }
@@ -347,6 +360,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
                 stream.startCapture { error in reply(CaptureReply.value((), error)) }
             }
             try Task.checkCancellation()
+            // A cold microphone can take a while to start. Screen frames may
+            // arrive before the start reply, while the HUD is still absent.
+            queue.sync {
+                streamState = .running
+                if let startupFrame {
+                    appendVideo(startupFrame, at: CMClockGetTime(CMClockGetHostTimeClock()))
+                    self.startupFrame = nil
+                }
+            }
             watchClicks()
             queue.async { self.cameraSession?.startRunning() }
         } catch {
@@ -511,10 +533,35 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         clickMonitors.removeAll()
     }
 
+    // ScreenCaptureKit may stop sending complete frames on a still desktop.
+    // Hold the last encoded picture to the user's pause or stop time, even
+    // when there is no audio callback to advance the timeline.
+    private func holdLastFrame(until now: CMTime) {
+        let time = now - timeOffset - interval
+        guard canWrite, let lastVideo, let lastVideoBuffer, time >= lastVideo + interval,
+              video.isReadyForMoreMediaData else { return }
+        appendEncoded(lastVideoBuffer, at: time)
+    }
+
     func setPaused(_ value: Bool) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
         queue.async {
-            if self.paused && !value { self.resuming = true }
-            if value, !self.paused, let start = self.firstVideo, let last = self.lastVideo {
+            guard self.paused != value else { return }
+            if value, self.streamState == .running, self.firstVideo != nil {
+                self.holdLastFrame(until: now)
+                self.pauseStarted = now
+            } else if !value {
+                if let start = self.pauseStarted {
+                    self.timeOffset = self.timeOffset + (now - start)
+                    self.pauseStarted = nil
+                    self.frameCredit = .zero
+                    self.lastCaptureTime = nil
+                } else {
+                    // Offline writers receive their clock from the next sample.
+                    self.resuming = true
+                }
+            }
+            if value, let start = self.firstVideo, let last = self.lastVideo {
                 self.mixer?.discard(after: last + self.interval - start)
             }
             if value {
@@ -535,7 +582,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sample.isValid else { return }
+        guard streamState != .stopped, sample.isValid, sample.dataReadiness == .ready,
+              sample.presentationTimeStamp.isNumeric else { return }
         if type == .screen {
             guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
                   let raw = attachments.first?[.status] as? Int else { return }
@@ -543,14 +591,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             case .complete:
                 guard let buffer = sample.imageBuffer else { return }
                 if clickArea != nil || options.shortcutOverlay { latestOverlaySource = buffer }
+                guard streamState == .running else { startupFrame = buffer; return }
                 appendVideo(buffer, at: sample.presentationTimeStamp)
             case .idle:
-                if let latestOverlaySource, !clicks.isEmpty || shortcutImage != nil || drewOverlay {
+                if streamState == .running, let latestOverlaySource, !clicks.isEmpty || shortcutImage != nil || drewOverlay {
                     appendVideo(latestOverlaySource, at: sample.presentationTimeStamp)
                 }
             default: break
             }
-        } else {
+        } else if streamState == .running {
             appendAudio(sample, from: type)
         }
     }
@@ -558,7 +607,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     private var canWrite: Bool { !paused && writer.status == .writing && failure == nil }
 
     private func appendVideo(_ buffer: CVPixelBuffer, at pts: CMTime) {
-        guard canWrite, video.isReadyForMoreMediaData else { return }
+        guard pts.isNumeric, canWrite, video.isReadyForMoreMediaData else { return }
         if firstVideo == nil { firstVideo = pts; writer.startSession(atSourceTime: pts) }
         if resuming {
             if let lastVideo, pts - timeOffset > lastVideo + interval { timeOffset = pts - lastVideo - interval }
@@ -638,12 +687,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
             return false
         }
         lastVideo = time
-        if audio != nil { lastVideoBuffer = buffer }
+        if audio != nil || streamState == .running { lastVideoBuffer = buffer }
         return true
     }
 
     private func appendAudio(_ sample: CMSampleBuffer, from type: SCStreamOutputType) {
-        guard canWrite, let mixer else { return }
+        guard canWrite, sample.numSamples > 0, sample.presentationTimeStamp.isNumeric, let mixer else { return }
         guard !resuming, let firstVideo else {
             audioBeforeVideo.append((sample, type))
             if audioBeforeVideo.count > 24 { audioBeforeVideo.removeFirst() }
@@ -748,6 +797,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         cameraImage = nil
         shortcutImage = nil
         latestOverlaySource = nil
+        startupFrame = nil
         clicks.removeAll()
         drewOverlay = false
         imageContext?.clearCaches()
@@ -771,6 +821,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     func stop(discard: Bool) async throws {
         endShortcutMonitor()
         if let stream {
+            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            queue.async {
+                if !discard { self.holdLastFrame(until: now) }
+                self.streamState = .stopped
+                self.stopOverlayTimer()
+            }
             await Self.stopCapture(stream)
             removeOutputs(from: stream)
         }

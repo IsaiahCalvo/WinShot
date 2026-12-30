@@ -61,6 +61,7 @@ final class MacInteractionTests: XCTestCase {
     @MainActor
     func testQuickAccessButtonsRouteActions() throws {
         let panel = QuickAccess()
+        panel.isOptionHeld = { false } // Exercise normal Copy regardless of live keyboard modifiers.
         var actions: [String] = []
         let src = try image()
         func showFresh() throws -> NSView {

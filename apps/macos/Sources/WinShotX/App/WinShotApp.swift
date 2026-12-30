@@ -690,21 +690,13 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                 case .scrolling, .scrollUp, .scrollHorizontal:
                     // Plain scrolling capture reads the axis from the first movement.
                     let mode: ScrollDirection? = command == .scrollUp ? .up : command == .scrollHorizontal ? .horizontal : nil
-                    let point = CGPoint(x: display.frame.minX + rect.midX, y: display.frame.minY + rect.midY)
+                    let viewport = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
+                    let point = CGPoint(x: viewport.midX, y: viewport.midY)
                     guard let target = targets.first(where: { $0.frame.contains(point) }),
-                          ScrollingCapture.window(at: point) == target.id,
                           let window = content.windows.first(where: { $0.windowID == target.id }) else {
                         throw WinShotError.message("Select an area over a visible window to start scrolling capture.")
                     }
-                    // Capture the chosen window alone, so another window that briefly crosses the
-                    // selection never reaches the stitched image. A display filter that includes one
-                    // window moves it to the top-left of the output, so crop in window coordinates.
-                    let isolated = SCContentFilter(desktopIndependentWindow: window)
-                    let scale = CGFloat(isolated.pointPixelScale)
-                    let pixels = region.pixels.offsetBy(dx: (display.frame.minX - window.frame.minX) * scale,
-                                                        dy: (display.frame.minY - window.frame.minY) * scale)
-                    let session = try await ScrollingCapture(filter: isolated, pixels: pixels, rect: rect,
-                                                             pointer: point, direction: mode, target: target.id)
+                    let session = try ScrollingCapture(window: window, viewport: viewport, direction: mode)
                     if let stitched = try await session.run() {
                         try Task.checkCancellation()
                         try deliverScreenshot(stitched, scale: frame.pixelScale, actions: actions, kind: "scrolling", foreground: foreground)
@@ -768,7 +760,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     private func record(filter: SCContentFilter, rect: CGRect, gif: Bool, screenRegion: CGRect? = nil,
                         display: CGDirectDisplayID? = nil, selection: CaptureRegion? = nil, windows: [CaptureWindow] = []) async throws {
         guard recorder == nil else { throw WinShotError.message("A recording is already running.") }
-        let scale = Double(filter.pointPixelScale)
+        let scale = settings.recording?.scaleHiDPI == true ? 1 : Double(filter.pointPixelScale)
         let chooser = RecordingChoice(pixels: CGSize(width: rect.width * scale, height: rect.height * scale),
                                       defaults: settings.recording ?? .standard, preferGIF: gif,
                                       gifFPS: settings.gifFPS, region: screenRegion,
@@ -811,7 +803,6 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         var options = chosen
         options.scaleHiDPI = settings.recording?.scaleHiDPI
         options.silenceNotifications = settings.recording?.silenceNotifications
-        try await CapturePermissions.ensureRecordingInputs(options: options, provider: permissions)
         try Task.checkCancellation()
         try await startRecord(filter: filter, rect: rect, options: options, gif: gif, screenRegion: screenRegion,
                               display: display)
@@ -835,9 +826,10 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     func startRecord(filter: SCContentFilter, rect: CGRect, options: RecordingOptions, gif: Bool,
                      screenRegion: CGRect? = nil, display: CGDirectDisplayID? = nil) async throws {
         guard recorder == nil, !startingRecord else { throw WinShotError.message("A recording is already running.") }
-        try await CapturePermissions.ensureRecordingInputs(options: options, provider: permissions)
         startingRecord = true
         defer { startingRecord = false }
+        try await CapturePermissions.ensureRecordingInputs(options: options, provider: permissions)
+        try Task.checkCancellation()
         // Asked ahead of the countdown so the system prompt is not part of the take.
         let wantsKeys = askForKeystrokeAccess(options)
         let seconds = min(60, max(0, settings.recordingCountdown ?? 0))
@@ -855,7 +847,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let output = try recordingFiles.newTake()
         let recorder = try ScreenRecorder(filter: filter, rect: rect, options: options, url: output, screenRegion: screenRegion) { [weak self] error in
             Task { @MainActor in
-                guard let self, !self.stoppingRecord, self.recorder != nil else { return }
+                guard let self, !self.stoppingRecord, self.recorder?.url == output else { return }
                 try? await self.endRecord(discard: false, gif: gif)
                 self.report(error)
             }

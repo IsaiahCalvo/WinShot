@@ -6,16 +6,20 @@ capture history, and recording sources in `~/Library/Application Support/WinShot
 
 ## Build and verify
 
-From this directory, run:
+Quit WinShot X, then run these commands from this directory.
 
 ```sh
 cargo build --locked --manifest-path ../../Cargo.toml --release -p winshot-ffi
 swift test
-scripts/build-app.sh --run
+scripts/build-app.sh --install
+open "/Applications/WinShot X.app"
 ```
 
-The signed local app is in `dist/WinShot X.app`. Build and verify the drag-to-Applications
-disk image with:
+The installer replaces the signed app in `/Applications` and removes the build
+copy from `dist` so macOS lists one copy in Open With. For packaging only,
+`scripts/build-app.sh` leaves a signed bundle in `dist/WinShot X.app`.
+
+To build and verify the drag-to-Applications disk image, run the following command.
 
 ```sh
 scripts/build-dmg.sh
@@ -65,13 +69,26 @@ use, on a second open in the same process, and on a cold Launch Services open.
 The benchmark samples Shottr and CleanShot X during the same idle windows when
 they are already running.
 
+To exercise scrolling and recording on a live desktop, give the test runner
+Screen Recording and Accessibility access. The tests open temporary windows,
+move the pointer into a scroll view, post wheel events, and decode the saved files.
+Leave the pointer alone until the test restores its position.
+
+```sh
+WINSHOT_TEST_OWN_WINDOW=1 WINSHOT_TEST_LIVE_SCROLL=1 swift test --filter CaptureSessionTests
+```
+
+Set `WINSHOT_TEST_MICROPHONE=1` as well to include an already authorized microphone
+in the temporary MP4. The tests use separate settings and delete their captures
+during teardown.
+
 Run `scripts/verify-release.sh` from the desktop session to test the installed
 bundle and DMG. Quit WinShot X first. The runner uses a temporary profile for
 settings and capture history. The runner needs Accessibility and Screen Recording
 access, and macOS must allow the installed app to record the screen.
 
 For idle measurements on the installed bundle, run
-`scripts/bench-macos.py --app "$HOME/Applications/WinShot X.app" --idle-only --output dist/idle-release.json`.
+`scripts/bench-macos.py --app "/Applications/WinShot X.app" --idle-only --output dist/idle-release.json`.
 
 ## When Screen Recording is on but capture is blocked
 

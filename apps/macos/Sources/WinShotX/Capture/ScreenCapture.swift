@@ -146,11 +146,11 @@ enum ScreenCapture {
         private let configuration: SCStreamConfiguration
 
         init(_ filter: SCContentFilter, rect: CGRect? = nil, colorSpace: CFString? = nil, showsCursor: Bool = false,
-             trimWindowShadow: Bool = true) {
+             trimWindowShadow: Bool = true, windowSize: CGSize? = nil) {
             self.filter = filter
             let config = SCStreamConfiguration()
             let scale = CGFloat(filter.pointPixelScale)
-            let size = rect?.size ?? filter.contentRect.size
+            let size = rect?.size ?? windowSize ?? filter.contentRect.size
             config.width = max(1, Int((size.width * scale).rounded()))
             config.height = max(1, Int((size.height * scale).rounded()))
             if let rect { config.sourceRect = rect }
@@ -178,6 +178,21 @@ enum ScreenCapture {
         init(_ filter: SCContentFilter, pixels: CGRect) {
             display = PreparedSnapshot(filter, colorSpace: CGColorSpace.sRGB)
             self.pixels = pixels.integral
+        }
+
+        init(_ filter: SCContentFilter, window: CGRect, viewport: CGRect) {
+            // PreparedSnapshot excludes the shadow. Map both edges from desktop
+            // points into that window's backing pixels, even across Retina displays.
+            let scale = CGFloat(filter.pointPixelScale)
+            display = PreparedSnapshot(filter, colorSpace: CGColorSpace.sRGB, windowSize: window.size)
+            pixels = Self.windowPixels(viewport, in: window, scale: scale)
+        }
+
+        static func windowPixels(_ viewport: CGRect, in window: CGRect, scale: CGFloat) -> CGRect {
+            let x = ((viewport.minX - window.minX) * scale).rounded()
+            let y = ((viewport.minY - window.minY) * scale).rounded()
+            return CGRect(x: x, y: y, width: ((viewport.maxX - window.minX) * scale).rounded() - x,
+                          height: ((viewport.maxY - window.minY) * scale).rounded() - y)
         }
 
         func image() async throws -> CGImage {

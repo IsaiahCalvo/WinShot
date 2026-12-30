@@ -45,9 +45,9 @@ enum CapturePermissions {
             case .inputMonitoring:
                 "Input Monitoring access was denied. Allow WinShot X in System Settings to show keystrokes while recording."
             case .camera:
-                "Camera access was denied. Allow Camera in System Settings to record your webcam."
+                "Camera access was denied. Turn off Webcam in recording setup or allow Camera in System Settings."
             case .microphone:
-                "Microphone access was denied. Allow Microphone in System Settings to record your microphone."
+                "Microphone access was denied. Turn off Microphone in recording setup or allow access in System Settings."
             }
         }
 

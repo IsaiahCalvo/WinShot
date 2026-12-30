@@ -209,6 +209,32 @@ extension RemainingParityTests {
     }
 
     @MainActor
+    func testSilentInputKeepsPaceAndInvalidFramesCannotStartSession() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("silent.mp4")
+        var options = RecordingOptions.standard
+        options.fps = 30
+        options.systemAudio = true
+        let crop = try ScreenRecorder.sourceRect(CGRect(x: -5, y: 4, width: 166, height: 106),
+                                                 contentSize: CGSize(width: 200, height: 101))
+        XCTAssertEqual(crop, CGRect(x: 0, y: 4, width: 161, height: 97))
+        XCTAssertThrowsError(try ScreenRecorder.sourceRect(crop, contentSize: .zero))
+        let recorder = try ScreenRecorder(pixelScale: 1, rect: crop, options: options, url: url) { XCTFail("\($0)") }
+        XCTAssertEqual(recorder.outputSize, CGSize(width: 160, height: 96))
+        try recorder.startWriting()
+        let pixel = try frame(recorder.outputSize)
+        XCTAssertFalse(recorder.writeFrame(pixel, at: .invalid))
+        for index in 0..<90 {
+            try await write(recorder, frame: pixel, at: CMTime(value: Int64(index), timescale: 30))
+        }
+        try await recorder.finishWriting()
+        let pcm = try await audioReadback(url, channels: 2)
+        XCTAssertEqual(pcm[0].count, 3 * 48_000, accuracy: 48)
+        XCTAssertTrue(pcm[0].allSatisfy { abs($0) < 0.001 })
+    }
+
+    @MainActor
     func testPauseKeepsTimerAndEncodedAudioVideoContinuous() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -25,7 +25,8 @@ final class SelectorSession<Value> {
 
     init(cancelled: Value) { self.cancelled = cancelled }
 
-    func run(timeout limit: Duration = .seconds(120), keepOnFocusLoss: Bool = false, timedOut: Value? = nil,
+    func run(timeout limit: Duration = .seconds(120), keepOnFocusLoss: Bool = false, activate: Bool? = nil,
+             timedOut: Value? = nil,
              present: () -> [NSWindow]) async -> Value {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -35,14 +36,15 @@ final class SelectorSession<Value> {
                 }
                 self.continuation = continuation
                 wasActive = false
-                if !keepOnFocusLoss {
+                let takesFocus = activate ?? !keepOnFocusLoss
+                if takesFocus {
                     let front = NSWorkspace.shared.frontmostApplication
                     previousApp = front?.processIdentifier != ProcessInfo.processInfo.processIdentifier ? front : nil
                 } else {
                     previousApp = nil
                 }
                 installMonitors(keepOnFocusLoss: keepOnFocusLoss)
-                if !keepOnFocusLoss { activateSelector() }
+                if takesFocus { activateSelector() }
                 let windows = present()
                 guard self.continuation != nil else {
                     windows.forEach { $0.dismissSurface() }

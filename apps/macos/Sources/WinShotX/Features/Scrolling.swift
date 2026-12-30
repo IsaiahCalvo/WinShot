@@ -528,15 +528,17 @@ final class ScrollingCapture: NSObject {
         self.limit = limit
     }
 
-    convenience init(filter: SCContentFilter, pixels: CGRect, rect: CGRect, pointer: CGPoint,
-                     direction: ScrollDirection?, target: CGWindowID) async throws {
-        let viewport = CGRect(x: pointer.x - rect.width / 2, y: pointer.y - rect.height / 2,
-                              width: rect.width, height: rect.height)
-        guard let frame = Self.visibleFrame(of: target, covering: viewport) else {
+    convenience init(window: SCWindow, viewport: CGRect, direction: ScrollDirection?) throws {
+        let target = window.windowID
+        guard let frame = Self.visibleFrame(of: target, covering: viewport), frame == window.frame else {
             throw WinShotError.message("Select an area inside one visible window.")
         }
-        let snapshot = ScreenCapture.ScrollSnapshot(filter, pixels: pixels)
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let snapshot = ScreenCapture.ScrollSnapshot(filter, window: frame, viewport: viewport)
         let region = ScrollGeometry.appKit(fromGlobal: viewport)
+        let pointer = CGPoint(x: viewport.midX, y: viewport.midY)
+        // Never inherit a held modifier from the shortcut or the target app.
+        let wheelSource = CGEventSource(stateID: .privateState)
         let source = ScrollSource(
             image: { try await snapshot.image() },
             isVisible: { Self.visibleFrame(of: target, covering: viewport) == frame },
@@ -547,13 +549,13 @@ final class ScrollingCapture: NSObject {
                 return false
             },
             post: { vertical, horizontal in
-                if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                if let event = CGEvent(scrollWheelEvent2Source: wheelSource, units: .pixel, wheelCount: 2,
                                        wheel1: vertical, wheel2: horizontal, wheel3: 0) {
                     event.location = pointer
                     event.post(tap: .cghidEventTap)
                 }
             })
-        self.init(source: source, rect: rect, region: region, direction: direction)
+        self.init(source: source, rect: viewport, region: region, direction: direction)
     }
 
     /// A borderless, non-activating capsule: the status pill and the buttons on one row.
@@ -628,7 +630,7 @@ final class ScrollingCapture: NSObject {
             return
         }
         guard source.canAutoScroll() else {
-            say("Auto-scroll needs Accessibility access. Manual scrolling still works.")
+            notice("Scroll manually or allow Accessibility.", warning: true)
             return
         }
         setAutomatic(true)
@@ -912,7 +914,12 @@ final class ScrollingCapture: NSObject {
                         before: before, grab: { try await self.source.image() },
                         wait: { try await Task.sleep(for: .milliseconds($0)) },
                         milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) })
-                    guard let settled else { continue }
+                    guard let settled else {
+                        // Never post another step without matching the previous one.
+                        setAutomatic(false)
+                        notice("Page still moving. Scroll manually.", warning: true)
+                        continue
+                    }
                     image = settled
                 } else {
                     try await Task.sleep(for: .milliseconds(ScrollPolling.manualMilliseconds))
@@ -983,8 +990,8 @@ final class ScrollingCapture: NSObject {
                             : "No further movement. Choose Done or scroll manually.")
                     }
                 case .lost:
-                    // While the axis is unknown, the wrong stitcher losing alignment means nothing.
-                    if direction != nil { recover(ScrollHintText.text(for: .lost) ?? "", hint: .lost) }
+                    // Neither candidate matched. Stop before another wheel step loses more overlap.
+                    recover(ScrollHintText.text(for: .lost) ?? "", hint: .lost)
                 case .limit:
                     recover("Capture size limit reached. Save the matched part or cancel.")
                     limited = true
@@ -1009,22 +1016,9 @@ final class ScrollingCapture: NSObject {
 
     static func windows(_ entries: [[String: Any]], excluding pid: pid_t,
                         displays: [CGRect]) -> [(CGWindowID, CGRect)] {
-        let dock = Int(CGWindowLevelForKey(.dockWindow))
-        return entries.compactMap { info in
-            guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer >= 0,
-                  (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value != pid,
-                  (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
-                  let raw = info[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
-                  let window = info[kCGWindowNumber as String] as? NSNumber,
-                  // The Dock keeps a clear, click-through window over each whole display.
-                  layer != dock || !displays.contains(frame) else { return nil }
-            return (window.uint32Value, frame)
-        }
-    }
-
-    static func window(at point: CGPoint) -> CGWindowID? {
-        windows().first { $0.1.contains(point) }?.0
+        // Selection, occlusion checks and auto-scroll must agree about transparent
+        // desktop overlays, including those that advertise a fully opaque surface.
+        ScreenCapture.windowTargets(entries, displayBounds: displays, ownPID: pid).map { ($0.id, $0.frame) }
     }
 
     private static func visibleFrame(of target: CGWindowID, covering viewport: CGRect) -> CGRect? {

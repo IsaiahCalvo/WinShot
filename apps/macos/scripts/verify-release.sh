@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="${WINSHOT_INSTALLED_APP:-$HOME/Applications/WinShot X.app}"
+app="${WINSHOT_INSTALLED_APP:-/Applications/WinShot X.app}"
 dmg="$PWD/dist/WinShot-X-macOS-arm64.dmg"
 work="$(mktemp -d "$PWD/dist/qa.XXXXXX")"
 mount="$work/volume"

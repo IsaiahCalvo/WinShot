@@ -155,6 +155,7 @@ class RecordingPanel: NSPanel {
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
         panel.level = .floating
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
@@ -787,21 +788,21 @@ final class RecordingChoice: NSObject, NSTextFieldDelegate {
         let gif = ChromeButton("Record GIF", width: 460, height: 30) { [weak self] in self?.finish(gif: true) }
         gif.face = ShippedChrome.field
         gif.textLeft = true
-        gif.trailingHint = "⌥↵"
+        gif.trailingHint = preferGIF ? "↵" : "⌥↵"
         gif.font = ShippedChrome.font(12)
         gif.frame.origin = CGPoint(x: 8, y: 42)
         gif.keyEquivalent = "\r"
-        gif.keyEquivalentModifierMask = .option
+        gif.keyEquivalentModifierMask = preferGIF ? [] : .option
         actions.addSubview(gif)
         let video = ChromeButton("Record video", width: 460, height: 30) { [weak self] in self?.finish(gif: false) }
         video.textLeft = true
-        video.trailingHint = "↵"
+        video.trailingHint = preferGIF ? "⌥↵" : "↵"
         video.font = ShippedChrome.font(12)
         video.frame.origin = CGPoint(x: 8, y: 8)
-        video.face = ShippedChrome.accent
+        video.face = preferGIF ? ShippedChrome.field : ShippedChrome.accent
         video.radius = 8
         video.keyEquivalent = "\r"
-        video.keyEquivalentModifierMask = []
+        video.keyEquivalentModifierMask = preferGIF ? .option : []
         actions.addSubview(video)
         let cancel = ChromeButton("Esc to cancel", width: 104, height: 24) { [weak session] in session?.cancel() }
         cancel.face = ShippedChrome.chrome
@@ -944,7 +945,7 @@ final class RecordingChoice: NSObject, NSTextFieldDelegate {
         // Return and Escape also work while the region itself has the keyboard.
         surface.onKey = { [weak self] event in
             switch event.keyCode {
-            case 36, 76: self?.finish(gif: event.modifierFlags.contains(.option))
+            case 36, 76: self?.finish(gif: preferGIF != event.modifierFlags.contains(.option))
             default: return false
             }
             return true
@@ -1007,8 +1008,9 @@ final class RecordingChoice: NSObject, NSTextFieldDelegate {
             editorPanel?.dismissSurface()
             editorPanel = nil
         }
-        // Framing a shot takes longer than choosing from a selector.
-        guard let result = await session.run(timeout: .seconds(600), present: {
+        // Restoring the previous app after selection or clicking the target while
+        // framing must not dismiss setup. Escape and explicit Cancel still work.
+        guard let result = await session.run(timeout: .seconds(600), keepOnFocusLoss: true, activate: true, present: {
             editorPanel?.orderFrontRegardless()
             panel.makeKeyAndOrderFront(nil)
             return [panel]

@@ -1360,7 +1360,9 @@ enum Wave2 {
 
     /// One wheel notch; positive is "away from the user".
     static func wheel(_ notches: Int32) throws -> NSEvent {
-        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+        // The live session's Shift state can turn a vertical notch into a horizontal one.
+        let source = try XCTUnwrap(CGEventSource(stateID: .privateState))
+        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1,
                                           wheel1: notches, wheel2: 0, wheel3: 0))
         return try XCTUnwrap(NSEvent(cgEvent: event))
     }

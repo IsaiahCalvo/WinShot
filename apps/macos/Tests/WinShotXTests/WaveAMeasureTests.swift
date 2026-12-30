@@ -71,9 +71,7 @@ final class WaveAMeasureTests: XCTestCase {
         }
 
         func wheel(_ notches: Int32) throws {
-            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
-                                           wheel1: notches, wheel2: 0, wheel3: 0))
-            view.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)))
+            view.scrollWheel(with: try Wave2.wheel(notches))
         }
     }
 

@@ -92,7 +92,11 @@ final class RecordingAudio {
     @discardableResult
     func drain(to input: AVAssetWriterInput, origin: CMTime, through end: CMTime, final: Bool = false) throws -> Bool {
         let videoEnd = Int(CMTimeConvertScale(end, timescale: Self.rate, method: .roundTowardZero).value)
-        let limit = final ? min(videoEnd, received) : min(videoEnd, received - Self.holdback)
+        // Allow delayed startup packets to arrive before committing silence.
+        // If a source never sends data, keep the audio track within one second
+        // of video so backpressure from the missing input cannot stall encoding.
+        let available = max(received - Self.holdback, videoEnd - Int(Self.rate))
+        let limit = final ? videoEnd : min(videoEnd, available)
         while written < limit, input.isReadyForMoreMediaData {
             let offset = written % Self.block
             let count = min(Self.block - offset, limit - written)

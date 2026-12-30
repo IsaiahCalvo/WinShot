@@ -274,6 +274,19 @@ class Round18LiveCase: XCTestCase {
                         view.wantsLayer = true
                         view.layer!.backgroundColor = color(Array(v[4...6])).cgColor
                         root.addSubview(view)
+                    case "pane":
+                        let scroll = root.subviews.compactMap { $0 as? NSScrollView }.first ?? {
+                            w.hasShadow = true
+                            let scroll = NSScrollView(frame: root.bounds)
+                            scroll.verticalScrollElasticity = .none
+                            scroll.horizontalScrollElasticity = .none
+                            let page = Page(frame: NSRect(x: 0, y: 0, width: root.bounds.width, height: 880))
+                            scroll.documentView = page
+                            root.addSubview(scroll)
+                            return scroll
+                        }()
+                        scroll.contentView.scroll(to: CGPoint(x: 0, y: Double(parts[2])!))
+                        scroll.reflectScrolledClipView(scroll.contentView)
                     case "scroll":
                         let page = root.subviews.compactMap { $0 as? Page }.first ?? {
                             let page = Page(frame: root.bounds)
@@ -356,6 +369,7 @@ struct ForeignWindows {
     }
 
     func text(_ index: Int, _ string: String) throws { try send("text \(index) \(string)") }
+    func pane(_ index: Int, to offset: Int) throws { try send("pane \(index) \(offset)") }
     func scroll(_ index: Int, to offset: Int) throws { try send("scroll \(index) \(offset)") }
     func clear(_ index: Int) throws { try send("clear \(index) -") }
 }
