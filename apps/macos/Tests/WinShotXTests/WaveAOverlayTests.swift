@@ -220,9 +220,10 @@ final class WaveAOverlayTests: XCTestCase {
     func testRepeatedWindowHoverKeepsCursorRectAndLeavesChromeClean() throws {
         let screen = try XCTUnwrap(NSScreen.main)
         let local = CGRect(x: 100, y: 80, width: 300, height: 220)
+        let adjacent = CGRect(x: 420, y: 80, width: 160, height: 220)
         let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try desktop())
         let view = CursorProbe(frame: frame, display: display, color: false, measure: false,
-                               windows: [window(1, local)], windowOnly: true) { _ in }
+                               windows: [window(1, local), window(2, adjacent)], windowOnly: true) { _ in }
         let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         host.isReleasedWhenClosed = false
         host.contentView = view
@@ -253,10 +254,20 @@ final class WaveAOverlayTests: XCTestCase {
         XCTAssertTrue(view.cursorRects.isEmpty, "Cursor recovery reuses the existing rectangle")
         XCTAssertEqual(dirtyViews(), [])
 
+        view.cursorUpdate(with: try mouse(.mouseMoved, view, CGPoint(x: 201, y: 150)))
+        XCTAssertEqual(view.applications.count, 3, "Reapply the camera when WindowServer requests a cursor update")
+        XCTAssertTrue(view.cursorRects.isEmpty)
+        XCTAssertEqual(dirtyViews(), [])
+
+        try view.mouseMoved(with: mouse(.mouseMoved, view, CGPoint(x: 460, y: 150)))
+        XCTAssertEqual(view.hoverPresentation, adjacent)
+        XCTAssertEqual(view.applications.count, 4, "Keep the camera applied across a window boundary")
+        XCTAssertTrue(view.cursorRects.isEmpty)
+
         view.keyDown(with: try key(" ", code: 49, in: view))
         view.resetCursorRects()
         XCTAssertTrue(view.cursorRects.last?.1 === NSCursor.crosshair)
-        XCTAssertEqual(view.applications.count, 3)
+        XCTAssertEqual(view.applications.count, 5)
     }
 
     func testFrozenBackdropExportsInScreenOrientationAfterFrameReplacement() throws {

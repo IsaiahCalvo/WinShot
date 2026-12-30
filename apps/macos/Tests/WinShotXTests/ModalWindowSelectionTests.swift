@@ -343,6 +343,14 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
         XCTAssertTrue(attempted)
         XCTAssertEqual([result.image.width, result.image.height],
                        [Int(modal.width * result.scale), Int(modal.height * result.scale)])
-        XCTAssertTrue(matches(result.image, result.image.width / 2, result.image.height / 2, 0, 255, 0))
+        let display = try XCTUnwrap(displays.first { $0.id == CGMainDisplayID() })
+        let bounds = CGDisplayBounds(display.id)
+        let frozenCenter = try XCTUnwrap(ScreenColor.sample(
+            display.image, x: Int((target.frame.midX - bounds.minX) * display.pixelScale),
+            y: Int((target.frame.midY - bounds.minY) * display.pixelScale)))
+        // The display capture can translate the fixture's green through the monitor profile.
+        XCTAssertGreaterThan(Int(frozenCenter.green) - Int(max(frozenCenter.red, frozenCenter.blue)), 50)
+        XCTAssertEqual(ScreenColor.sample(result.image, x: result.image.width / 2, y: result.image.height / 2),
+                       frozenCenter)
     }
 }

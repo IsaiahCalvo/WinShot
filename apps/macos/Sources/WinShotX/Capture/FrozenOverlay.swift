@@ -144,7 +144,11 @@ final class FrozenOverlay {
             target?.makeKeyAndOrderFront(nil)
             if let view = target?.contentView { target?.makeFirstResponder(view) }
             (target?.contentView as? SelectorView)?.updatePointer()
-            session.fadeIn(panels, screen: target?.screen)
+            session.fadeIn(panels, screen: target?.screen) {
+                let pointer = NSEvent.mouseLocation
+                let panel = panels.first { $0.frame.contains(pointer) }
+                (panel?.contentView as? SelectorView)?.updateCursor(force: true)
+            }
             panels.compactMap { $0.contentView as? SelectorView }.forEach { $0.startChrome() }
             return panels
         }
@@ -816,7 +820,7 @@ class SelectorView: NSView, FrameReleasing {
         addTrackingArea(area)
     }
 
-    override func cursorUpdate(with event: NSEvent) { updateCursor() }
+    override func cursorUpdate(with event: NSEvent) { updateCursor(force: true) }
 
     override func resetCursorRects() {
         super.resetCursorRects()
@@ -851,14 +855,15 @@ class SelectorView: NSView, FrameReleasing {
 
     func applyCursor(_ cursor: NSCursor) { cursor.set() }
 
-    private func updateCursor() {
+    fileprivate func updateCursor(force: Bool = false) {
         guard image != nil else { return }
         let desired = desiredCursor()
         if desired !== appliedCursor {
             appliedCursor = desired
             window?.invalidateCursorRects(for: self)
         }
-        if NSCursor.current !== desired { applyCursor(desired) }
+        // AppKit can remember our camera while WindowServer is still showing the arrow.
+        if force || NSCursor.current !== desired { applyCursor(desired) }
     }
     override func mouseExited(with event: NSEvent) {
         hovered = nil
@@ -876,7 +881,7 @@ class SelectorView: NSView, FrameReleasing {
             panel.makeKey()
             panel.makeFirstResponder(self)
         }
-        update(event)
+        update(event, forceCursor: true)
     }
 
     override func flagsChanged(with event: NSEvent) {
@@ -1600,13 +1605,14 @@ class SelectorView: NSView, FrameReleasing {
         chrome.needsDisplay = true
     }
 
-    private func update(_ event: NSEvent) {
+    private func update(_ event: NSEvent, forceCursor: Bool = false) {
         let previous = cursor
         let previousModifiers = modifiers
+        let previousWindow = hovered?.id
         cursor = clamped(convert(event.locationInWindow, from: nil))
         modifiers = event.modifierFlags
         updateHover()
-        updateCursor()
+        updateCursor(force: forceCursor || (picksWindow && hovered?.id != previousWindow))
         if previous != cursor { sampleLiveScreen() }
         if (previous == nil && instructionAmount > 0) || previousModifiers != modifiers {
             chrome.needsDisplay = true

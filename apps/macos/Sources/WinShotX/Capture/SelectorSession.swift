@@ -42,7 +42,7 @@ final class SelectorSession<Value> {
                     previousApp = nil
                 }
                 installMonitors(keepOnFocusLoss: keepOnFocusLoss)
-                if !keepOnFocusLoss { NSApp.activate() }
+                if !keepOnFocusLoss { activateSelector() }
                 let windows = present()
                 guard self.continuation != nil else {
                     windows.forEach { $0.dismissSurface() }
@@ -68,11 +68,22 @@ final class SelectorSession<Value> {
         }
     }
 
-    func fadeIn(_ windows: [NSWindow], screen: NSScreen?) {
+    func fadeIn(_ windows: [NSWindow], screen: NSScreen?, done: (() -> Void)? = nil) {
         windows.forEach { $0.displayIfNeeded() }
-        freezeMotion.run(WinShotMotion.selectorFreezeFade, on: screen, ease: WinShotMotion.easeInOutSine) { amount in
-            windows.forEach { $0.alphaValue = amount }
-        }
+        freezeMotion.run(WinShotMotion.selectorFreezeFade, on: screen, ease: WinShotMotion.easeInOutSine,
+                         frame: { amount in windows.forEach { $0.alphaValue = amount } }, done: done)
+    }
+
+    private func activateSelector() {
+        NSApp.activate()
+        // A background URL can leave the menu bar app ineligible for AppKit activation.
+        // Ask Launch Services to activate the running bundle so its selector can take input.
+        guard !NSApp.isActive, Bundle.main.bundleIdentifier == "com.kalvoe.winshotx" else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
     }
 
     private func installMonitors(keepOnFocusLoss: Bool) {
