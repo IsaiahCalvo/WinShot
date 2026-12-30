@@ -13,6 +13,21 @@ final class WaveAOverlayTests: XCTestCase {
     private var hosts: [NSWindow] = []
     private var views: [SelectorView] = []
 
+    private final class CursorProbe: SelectorView {
+        var applications: [NSCursor] = []
+        var cursorRects: [(CGRect, NSCursor)] = []
+
+        override func applyCursor(_ cursor: NSCursor) {
+            applications.append(cursor)
+            super.applyCursor(cursor)
+        }
+
+        override func addCursorRect(_ rect: NSRect, cursor: NSCursor) {
+            cursorRects.append((rect, cursor))
+            super.addCursorRect(rect, cursor: cursor)
+        }
+    }
+
     override func setUp() async throws {
         _ = NSApplication.shared
         savedPolicy = WinShotMotion.policy
@@ -180,9 +195,81 @@ final class WaveAOverlayTests: XCTestCase {
         let outside = try luminance(image, CGPoint(x: local.minX - 20, y: local.minY - 20))
         XCTAssertGreaterThan(inside, corner + 60, "the dim must still cover the square corner outside the rounded window")
         XCTAssertEqual(corner, outside, accuracy: 24, "the square corner reads as dimmed backdrop, not as window")
-        XCTAssertEqual(SelectorView.windowCornerRadius(for: local), 12)
+        XCTAssertEqual(SelectorView.windowCornerRadius(for: local), 8)
         XCTAssertEqual(SelectorView.windowCornerRadius(for: CGRect(x: 0, y: 0, width: 10, height: 40)), 5)
         XCTAssertEqual(SelectorView.windowCornerRadius(for: CGRect(x: 0, y: 0, width: 400, height: 8)), 4)
+    }
+
+    func testWindowHoverUsesSquareCornersForMaximizedAndDisplaySpanningWindows() throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let full = CGRect(origin: .zero, size: screen.frame.size)
+        let work = CGRect(x: screen.visibleFrame.minX - screen.frame.minX,
+                          y: screen.frame.maxY - screen.visibleFrame.maxY,
+                          width: screen.visibleFrame.width, height: screen.visibleFrame.height)
+        let floating = work.insetBy(dx: 40, dy: 50)
+        frame = full
+        let view = try makeView(windowOnly: true)
+        for rect in [full, work, full.offsetBy(dx: -40, dy: 0)] {
+            view.showProofWindow(window(1, rect))
+            XCTAssertEqual(view.hoverCornerRadius, 0)
+        }
+        view.showProofWindow(window(2, floating))
+        XCTAssertEqual(view.hoverCornerRadius, 8)
+    }
+
+    func testRepeatedWindowHoverKeepsCursorRectAndLeavesChromeClean() throws {
+        let screen = try XCTUnwrap(NSScreen.main)
+        let local = CGRect(x: 100, y: 80, width: 300, height: 220)
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try desktop())
+        let view = CursorProbe(frame: frame, display: display, color: false, measure: false,
+                               windows: [window(1, local)], windowOnly: true) { _ in }
+        let host = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.contentView = view
+        defer { host.dismissSurface() }
+
+        NSCursor.arrow.set()
+        view.mouseMoved(with: try mouse(.mouseMoved, view, CGPoint(x: 150, y: 150)))
+        XCTAssertEqual(view.hoverPresentation, local)
+        XCTAssertEqual(view.applications.count, 1)
+        view.resetCursorRects()
+        XCTAssertEqual(view.cursorRects.last?.0, view.bounds)
+        XCTAssertTrue(view.cursorRects.last?.1 === SelectorCursors.camera)
+
+        view.cursorRects.removeAll()
+        view.subviews.forEach { $0.needsDisplay = false }
+        for x in 151...200 {
+            view.mouseMoved(with: try mouse(.mouseMoved, view, CGPoint(x: CGFloat(x), y: 150)))
+        }
+        XCTAssertEqual(view.applications.count, 1)
+        XCTAssertTrue(view.cursorRects.isEmpty)
+        XCTAssertFalse(view.subviews.contains(where: \.needsDisplay))
+
+        NSCursor.arrow.set()
+        view.mouseMoved(with: try mouse(.mouseMoved, view, CGPoint(x: 201, y: 150)))
+        XCTAssertEqual(view.applications.count, 2, "Restore the camera if AppKit changed the current cursor")
+        XCTAssertTrue(view.cursorRects.isEmpty, "Cursor recovery reuses the existing rectangle")
+        XCTAssertFalse(view.subviews.contains(where: \.needsDisplay))
+
+        view.keyDown(with: try key(" ", code: 49, in: view))
+        view.resetCursorRects()
+        XCTAssertTrue(view.cursorRects.last?.1 === NSCursor.crosshair)
+        XCTAssertEqual(view.applications.count, 3)
+    }
+
+    func testFrozenBackdropExportsInScreenOrientationAfterFrameReplacement() throws {
+        let view = try makeView(windowOnly: true)
+        let context = try XCTUnwrap(Images.context(1200, 800))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 400, width: 1200, height: 400))
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 400))
+        view.replaceFrame(try XCTUnwrap(context.makeImage()))
+        let rendered = try render(view)
+        let top = try XCTUnwrap(ScreenColor.sample(rendered, x: 20, y: 20))
+        let bottom = try XCTUnwrap(ScreenColor.sample(rendered, x: 20, y: rendered.height - 20))
+        XCTAssertGreaterThan(top.red, top.blue)
+        XCTAssertGreaterThan(bottom.blue, bottom.red)
     }
 
     // MARK: P0-3 pointer-seeded hover
@@ -381,7 +468,7 @@ final class WaveAOverlayTests: XCTestCase {
         let slide = try XCTUnwrap(source.range(of: "dockMotion.run("))
         XCTAssertTrue(source[slide.lowerBound...].prefix(80).contains("WinShotMotion.swap"))
         timer.performClick(nil)
-        XCTAssertEqual(chip.frame, timer.frame)
+        XCTAssertEqual(chip.frame, timer.frame.insetBy(dx: 4, dy: 2))
     }
 
     func testAllInOneRatioBadgeAppearsAndExpandKeepsTheRatio() throws {
@@ -438,6 +525,27 @@ final class WaveAOverlayTests: XCTestCase {
         try drag(view, from: CGPoint(x: 450, y: 250), to: CGPoint(x: 520, y: 320))
         guard case .region(_, _, let mode)? = results.last else { return XCTFail("expected a region, got \(results)") }
         XCTAssertEqual(mode, .region)
+    }
+
+    func testAllInOneWindowModeCommitsAClickOrAMarqueeOnlyOnRelease() throws {
+        var results: [Selection] = []
+        let local = CGRect(x: 100, y: 100, width: 300, height: 240)
+        let view = try makeView(allInOne: true, windows: [window(7, local)]) { results.append($0) }
+        let mode = try XCTUnwrap(view.dockButtons.first { $0.title == "Window" })
+        mode.performClick(nil)
+        let start = CGPoint(x: 240, y: 210)
+        view.mouseMoved(with: try mouse(.mouseMoved, view, start))
+        view.mouseDown(with: try mouse(.leftMouseDown, view, start))
+        XCTAssertTrue(results.isEmpty)
+        view.mouseUp(with: try mouse(.leftMouseUp, view, start))
+        guard case .window(7)? = results.popLast() else { return XCTFail("Expected a window click") }
+
+        view.mouseDown(with: try mouse(.leftMouseDown, view, start))
+        let end = CGPoint(x: 288, y: 249)
+        view.mouseDragged(with: try mouse(.leftMouseDragged, view, end))
+        XCTAssertTrue(results.isEmpty)
+        view.mouseUp(with: try mouse(.leftMouseUp, view, end))
+        guard case .region(_, _, .window?)? = results.last else { return XCTFail("Expected a marquee from Window mode") }
     }
 
     // MARK: P1-11 snapping, halo, flash

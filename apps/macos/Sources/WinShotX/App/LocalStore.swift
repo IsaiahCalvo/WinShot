@@ -322,9 +322,9 @@ enum QuickAccessAnchor: String, Codable, CaseIterable {
             return CGPoint(x: max(bounds.minX, target.x - travel), y: target.y)
         case .right:
             return CGPoint(x: min(bounds.maxX - size.width, target.x + travel), y: target.y)
-        case .top, .topLeft, .topRight:
+        case .top:
             return CGPoint(x: target.x, y: min(bounds.maxY - size.height, target.y + travel))
-        case .bottom, .bottomLeft, .bottomRight:
+        case .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight:
             return CGPoint(x: target.x, y: max(bounds.minY, target.y - travel))
         }
     }

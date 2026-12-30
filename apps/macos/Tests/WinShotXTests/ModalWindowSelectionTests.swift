@@ -54,6 +54,41 @@ final class ModalWindowSelectionTests: XCTestCase {
         XCTAssertEqual(ScreenCapture.windowTargets(rows, displayBounds: [display, secondary]).map(\.id), [13, 14, 15])
     }
 
+    func testRaisedDisplayBackdropsAreExcludedBeforeHitTestingRegardlessOfOwner() {
+        let secondary = CGRect(x: -1920, y: 100, width: 1920, height: 1080)
+        let owners = ["ControlCenter", "WindowManager", "Wallpaper", "SystemUIServer", "CoreServicesUIAgent",
+                      "CursorUIViewService", "Any Third-Party Owner"]
+        let overlays = owners.enumerated().map { offset, owner in
+            row(offset + 1, layer: .modalPanelWindow, owner: owner,
+                frame: (offset.isMultiple(of: 2) ? display : secondary).insetBy(dx: 3, dy: 3), title: "Backdrop")
+        }
+        var hotspot = row(20, layer: .modalPanelWindow, owner: "ControlCenter", title: "Personal Hotspot")
+        hotspot[kCGWindowSharingState as String] = CGWindowSharingType.none.rawValue
+        let targets = ScreenCapture.windowTargets(overlays + [hotspot, row(21, layer: .normalWindow, frame: normal)],
+                                                   displayBounds: [display, secondary])
+        XCTAssertEqual(targets.map(\.id), [20, 21])
+        XCTAssertEqual(targets.first { $0.frame.contains(CGPoint(x: modal.midX, y: modal.midY)) }?.id, 20)
+        XCTAssertEqual(targets.first { $0.frame.contains(CGPoint(x: 120, y: 120)) }?.id, 21)
+        XCTAssertNil(targets.first { $0.frame.contains(CGPoint(x: 1490, y: 940)) })
+    }
+
+    func testNormalLayerDropsDesktopSurfacesAndKeepsUntitledFullscreenApps() {
+        let owners = ["Dock", "Wallpaper", "WallpaperAgent", "WindowManager", "ControlCenter", "Notification Center",
+                      "NotificationCenter", "SystemUIServer", "Spotlight", "ScreenSaverEngine", "Finder"]
+        let desktops = owners.enumerated().map { offset, owner in
+            row(offset + 1, layer: .normalWindow, owner: owner, frame: display)
+        }
+        var offscreen = row(20, layer: .modalPanelWindow, owner: "SecurityAgent")
+        offscreen[kCGWindowIsOnscreen as String] = false
+        var unshareable = row(21, layer: .normalWindow)
+        unshareable[kCGWindowSharingState as String] = CGWindowSharingType.none.rawValue
+        let allowed = [row(30, layer: .normalWindow, owner: "Finder", frame: display, title: "Downloads"),
+                       row(31, layer: .normalWindow, owner: "T3 Code", frame: display),
+                       row(32, layer: .statusWindow, owner: "Notification Center")]
+        XCTAssertEqual(ScreenCapture.windowTargets(desktops + [offscreen, unshareable] + allowed,
+                                                    displayBounds: [display]).map(\.id), [30, 31, 32])
+    }
+
     func testBothSelectorsHighlightAndPickTheFrontmostModal() throws {
         let policy = WinShotMotion.policy
         WinShotMotion.policy = { false }
@@ -131,8 +166,8 @@ final class ModalWindowSelectionTests: XCTestCase {
     }
 
     private func row(_ id: Int, layer: CGWindowLevelKey, owner: String = "Fixture", frame: CGRect? = nil,
-                     alpha: Double = 1, pid: pid_t = 42) -> [String: Any] {
-        [
+                     alpha: Double = 1, pid: pid_t = 42, title: String? = nil) -> [String: Any] {
+        var info: [String: Any] = [
             kCGWindowNumber as String: id,
             kCGWindowLayer as String: Int(CGWindowLevelForKey(layer)),
             kCGWindowBounds as String: (frame ?? modal).dictionaryRepresentation,
@@ -140,6 +175,8 @@ final class ModalWindowSelectionTests: XCTestCase {
             kCGWindowOwnerPID as String: pid,
             kCGWindowAlpha as String: alpha
         ]
+        info[kCGWindowName as String] = title
+        return info
     }
 
     private func overlappingTargets() throws -> [CaptureWindow] {
@@ -202,8 +239,7 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
         XCTAssertEqual(shown.map(\.id).filter { panelIDs.contains($0) }, Array(panelIDs.reversed()))
         XCTAssertFalse(ScreenCapture.windowTargets(rows, displayBounds: displays).contains { panelIDs.contains($0.id) })
 
-        // The test runner can inspect AppKit's alert surface even when AppKit
-        // keeps the alert off the active desktop for a background process.
+        // The test runner can inspect the row even when AppKit keeps the alert off the active desktop.
         let alert = NSAlert()
         alert.messageText = "WinShot alert capture fixture"
         alert.addButton(withTitle: "OK")
@@ -221,7 +257,13 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
         let alertID = try XCTUnwrap(CGWindowID(exactly: alertWindow.windowNumber))
         let allRows = try XCTUnwrap(CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]])
         let alertRows = allRows.filter { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == alertID }
-        let target = try XCTUnwrap(ScreenCapture.windowTargets(alertRows, displayBounds: displays, ownPID: -1).first)
+        let alertRow = try XCTUnwrap(alertRows.first)
+        let alertTargets = ScreenCapture.windowTargets(alertRows, displayBounds: displays, ownPID: -1)
+        if (alertRow[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == false {
+            XCTAssertTrue(alertTargets.isEmpty)
+            return
+        }
+        let target = try XCTUnwrap(alertTargets.first)
         XCTAssertEqual(target.id, alertID)
         XCTAssertEqual(target.owner, own)
         XCTAssertFalse(panelIDs.contains(target.id))

@@ -7,10 +7,10 @@ struct SelectorLoupe {
     let imageSize: CGSize
     let bounds: CGRect
 
-    private func clamp(_ value: CGFloat, upper: CGFloat) -> CGFloat { min(max(0, upper), max(0, value)) }
+    private static func clamp(_ value: CGFloat, upper: CGFloat) -> CGFloat { min(max(0, upper), max(0, value)) }
 
-    private func loupeFrame(at cursor: CGPoint) -> CGRect {
-        let edge: CGFloat = 120
+    private static func loupeFrame(at cursor: CGPoint, in bounds: CGRect) -> CGRect {
+        let edge = Self.edge
         let x = cursor.x + 24 + edge <= bounds.width ? cursor.x + 24 : cursor.x - 24 - edge
         let y = cursor.y + 52 + edge + 58 <= bounds.height ? cursor.y + 52 : cursor.y - 56 - edge
         return CGRect(x: clamp(x, upper: bounds.width - edge), y: clamp(y, upper: bounds.height - edge),
@@ -18,27 +18,48 @@ struct SelectorLoupe {
     }
 
     /// Edge of the lens in points: 15 cells of 8.
-    static let edge: CGFloat = 120
+    private static let cells = 15
+    private static let cell: CGFloat = 8
+    static let edge = CGFloat(cells) * cell
 
     /// The Color picker's zoom lens, centred on the pointer (`ScreenColorZoom.Arrange`).
     static func centeredFrame(at cursor: CGPoint) -> CGRect {
         CGRect(x: cursor.x - edge / 2, y: cursor.y - edge / 2, width: edge, height: edge)
     }
 
+    static func inkFrame(at cursor: CGPoint, in bounds: CGRect, centered: Bool) -> CGRect {
+        let lens = centered ? centeredFrame(at: cursor) : loupeFrame(at: cursor, in: bounds)
+        let content = centered ? lens : lens.union(readoutFrame(for: lens, in: bounds))
+        return content.insetBy(dx: -8, dy: -8)
+    }
+
+    private static func readoutFrame(for lens: CGRect, in bounds: CGRect) -> CGRect {
+        let size = CGSize(width: min(bounds.width, 119), height: min(bounds.height, 52))
+        let below = lens.maxY + 6
+        let x = clamp(lens.minX, upper: bounds.width - size.width)
+        let y = clamp(below + size.height <= bounds.height ? below : lens.minY - 6 - size.height,
+                      upper: bounds.height - size.height)
+        return CGRect(origin: CGPoint(x: x, y: y), size: size)
+    }
+
     func draw(in context: CGContext, cursor: CGPoint, x: Int, y: Int, detail: String, centered: Bool = false) {
         // The corner loupe slides its window over the picture to stay full; the centred Color lens
         // keeps the pointer's pixel in its middle cell and simply crops at the screen edge.
-        let wanted = CGRect(x: CGFloat(x - 7), y: CGFloat(y - 7), width: 15, height: 15)
+        let cells = CGFloat(Self.cells)
+        let half = Self.cells / 2
+        let wanted = CGRect(x: CGFloat(x - half), y: CGFloat(y - half), width: cells, height: cells)
         let sample = centered
             ? wanted.intersection(CGRect(origin: .zero, size: imageSize))
-            : CGRect(x: clamp(CGFloat(x - 7), upper: imageSize.width - 15),
-                     y: clamp(CGFloat(y - 7), upper: imageSize.height - 15),
-                     width: min(15, imageSize.width), height: min(15, imageSize.height))
+            : CGRect(x: Self.clamp(wanted.minX, upper: imageSize.width - cells),
+                     y: Self.clamp(wanted.minY, upper: imageSize.height - cells),
+                     width: min(cells, imageSize.width), height: min(cells, imageSize.height))
         let gridOrigin = centered ? wanted.origin : sample.origin
         guard !sample.isEmpty, let crop = image.cropping(to: sample) else { return }
-        let lens = centered ? Self.centeredFrame(at: cursor) : loupeFrame(at: cursor)
+        let scale = max(1, context.convertToDeviceSpace(CGRect(x: 0, y: 0, width: 1, height: 1)).width)
+        let pointer = CGPoint(x: (cursor.x * scale).rounded() / scale, y: (cursor.y * scale).rounded() / scale)
+        let lens = centered ? Self.centeredFrame(at: pointer) : Self.loupeFrame(at: pointer, in: bounds)
         let radius = min(14, max(6, lens.width * 0.075))
-        let cell: CGFloat = 8
+        let cell = Self.cell
         let target = CGRect(x: lens.minX + (CGFloat(x) - gridOrigin.x) * cell,
                             y: lens.minY + (CGFloat(y) - gridOrigin.y) * cell, width: cell, height: cell)
         for ring in (1...5).reversed() {
@@ -65,13 +86,14 @@ struct SelectorLoupe {
 
         NSColor.black.withAlphaComponent(28 / 255).setStroke()
         let grid = NSBezierPath()
-        for index in 1..<15 {
-            let offset = CGFloat(index) * cell
+        for index in 1..<Self.cells {
+            let offset = CGFloat(index) * cell + 0.5 / scale
             grid.move(to: CGPoint(x: lens.minX + offset, y: lens.minY))
             grid.line(to: CGPoint(x: lens.minX + offset, y: lens.maxY))
             grid.move(to: CGPoint(x: lens.minX, y: lens.minY + offset))
             grid.line(to: CGPoint(x: lens.maxX, y: lens.minY + offset))
         }
+        grid.lineWidth = 1 / scale
         grid.stroke()
 
         let guides = NSBezierPath()
@@ -84,51 +106,61 @@ struct SelectorLoupe {
         guides.move(to: CGPoint(x: target.midX + cell, y: target.midY))
         guides.line(to: CGPoint(x: lens.maxX, y: target.midY))
         guides.lineWidth = max(2, cell * 0.5)
-        ShippedChrome.color(0x965A5A5C).setStroke()
+        ShippedChrome.color(0x9645454A).setStroke()
         guides.stroke()
         ShippedChrome.accent.withAlphaComponent(235 / 255).setStroke()
         let targetBorder = NSBezierPath(rect: target)
-        targetBorder.lineWidth = 1.5
+        let outlineWidth = max(1, (1.5 * scale).rounded(.toNearestOrEven)) / scale
+        targetBorder.lineWidth = outlineWidth
         targetBorder.stroke()
         context.restoreGState()
 
         ShippedChrome.color(0xBE1C1C1E).setStroke()
-        frame.lineWidth = 1.5
+        frame.lineWidth = outlineWidth
         frame.stroke()
         NSColor.white.withAlphaComponent(60 / 255).setStroke()
         NSBezierPath(roundedRect: lens.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1).stroke()
         if !centered, let value = ScreenColor.sample(image, x: x, y: y) {
-            readout(detail: detail, color: value, lens: lens)
+            Self.drawReadout(frame: Self.readoutFrame(for: lens, in: bounds), color: value, detail: detail)
         }
     }
 
-    private func readout(detail: String, color: ScreenColor, lens: CGRect) {
+    static func drawReadout(frame: CGRect, color: ScreenColor, detail: String? = nil) {
+        guard frame.width > 1, frame.height > 1, let context = NSGraphicsContext.current?.cgContext else { return }
+        let edge = ShippedChrome.color(0xFF45454A)
+        let pill = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        ShippedChrome.canvas.setFill()
+        pill.fill()
+        edge.setStroke()
+        pill.stroke()
+
+        context.saveGState()
+        defer { context.restoreGState() }
+        pill.addClip()
         let detailAttributes: [NSAttributedString.Key: Any] = [
-            .font: ShippedChrome.font(11), .foregroundColor: ShippedChrome.muted
+            .font: ShippedChrome.font(11), .foregroundColor: ShippedChrome.color(0xFFBEBEBF)
         ]
         let hexAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: NSColor.white
+            .font: ShippedChrome.font(13, weight: .bold), .foregroundColor: ShippedChrome.ink
         ]
-        let detailSize = (detail as NSString).size(withAttributes: detailAttributes)
-        let hexSize = (color.hex as NSString).size(withAttributes: hexAttributes)
-        let size = CGSize(width: max(100, ceil(max(detailSize.width + 12, hexSize.width + 40))), height: 52)
-        let below = lens.maxY + 6
-        let x = clamp(lens.minX, upper: bounds.width - size.width)
-        let y = clamp(below + size.height <= bounds.height ? below : lens.minY - 6 - size.height,
-                      upper: bounds.height - size.height)
-        let pill = NSBezierPath(roundedRect: CGRect(origin: CGPoint(x: x, y: y), size: size),
-                                xRadius: 8, yRadius: 8)
-        SelectorView.pillColor.setFill()
-        pill.fill()
-        SelectorView.frameColor.setStroke()
-        pill.stroke()
-        (detail as NSString).draw(at: CGPoint(x: x + 6, y: y + 4), withAttributes: detailAttributes)
-        let swatch = NSBezierPath(roundedRect: CGRect(x: x + 6, y: y + 24, width: 22, height: 22),
-                                  xRadius: 5, yRadius: 5)
+        let rowTop = frame.minY + (detail == nil ? 0 : 19)
+        let centerY = (rowTop + frame.maxY) / 2
+        if let detail {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            var attributes = detailAttributes
+            attributes[.paragraphStyle] = style
+            (detail as NSString).draw(in: CGRect(x: frame.minX + 6, y: frame.minY + 3,
+                                                  width: max(0, frame.width - 12), height: 16),
+                                      withAttributes: attributes)
+        }
+        let swatchRect = CGRect(x: frame.minX + 6, y: centerY - 11, width: 22, height: 22)
+        let swatch = NSBezierPath(roundedRect: swatchRect, xRadius: 5, yRadius: 5)
         color.appKit.setFill()
         swatch.fill()
         swatch.stroke()
-        (color.hex as NSString).draw(at: CGPoint(x: x + 34, y: y + 35 - hexSize.height / 2),
-                                     withAttributes: hexAttributes)
+        let hexSize = (color.hex as NSString).size(withAttributes: hexAttributes)
+        (color.hex as NSString).draw(at: CGPoint(x: swatchRect.maxX + 6, y: centerY - hexSize.height / 2),
+                                      withAttributes: hexAttributes)
     }
 }

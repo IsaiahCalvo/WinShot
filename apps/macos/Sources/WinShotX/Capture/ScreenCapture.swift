@@ -308,7 +308,7 @@ enum ScreenCapture {
     static func windowTargets(_ content: SCShareableContent) -> [CaptureWindow] {
         let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        return windowTargets(ordered, displayBounds: content.displays.map(\.frame))
+        return windowTargets(ordered, displayBounds: content.displays.map { CGDisplayBounds($0.displayID) })
     }
 
     /// WindowServer supplies front-to-back order and can list visible surfaces
@@ -320,27 +320,42 @@ enum ScreenCapture {
                   let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != ownPID,
                   let layer = info[kCGWindowLayer as String] as? Int,
                   let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+                  (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != false,
                   let values = info[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
             let appName = info[kCGWindowOwnerName as String] as? String ?? ""
+            let title = info[kCGWindowName as String] as? String ?? ""
+            let sharing = (info[kCGWindowSharingState as String] as? NSNumber)?.uint32Value
             guard isCapturableWindow(frame: frame, layer: layer, alpha: alpha, ownerName: appName,
-                                     displayBounds: displayBounds) else { return nil }
+                                     title: title, sharing: sharing, displayBounds: displayBounds) else { return nil }
             return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName)
         }
     }
 
+    private static let desktopShellOwners: Set<String> = [
+        "Dock", "Wallpaper", "WallpaperAgent", "WallpaperImageExtension", "WindowManager",
+        "ControlCenter", "Control Center", "Notification Center", "NotificationCenter",
+        "SystemUIServer", "Spotlight", "ScreenSaverEngine"
+    ]
+
     private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
+                                           title: String, sharing: UInt32?,
                                            displayBounds: [CGRect]) -> Bool {
-        guard layer >= Int(CGWindowLevelForKey(.normalWindow)),
+        let normal = Int(CGWindowLevelForKey(.normalWindow))
+        guard layer >= normal,
               layer < Int(CGWindowLevelForKey(.screenSaverWindow)),
               layer != Int(CGWindowLevelForKey(.mainMenuWindow)),
               alpha > 0.01, !frame.isInfinite, frame.width >= 24, frame.height >= 24,
               ownerName != "Window Server", ownerName != "WindowServer" else { return false }
-        // Both can expose a transparent display-sized surface with an alpha of 1.
-        if ["Dock", "Notification Center", "NotificationCenter"].contains(ownerName),
-           displayBounds.contains(where: { frame.insetBy(dx: -2, dy: -2).contains($0) }) {
-            return false
-        }
+        // A raised surface that covers a display is typically an invisible backdrop or
+        // dimmer. Its WindowServer alpha can be 1 even when every pixel is transparent.
+        let coversDisplay = displayBounds.contains { frame.insetBy(dx: -4, dy: -4).contains($0) }
+        if layer > normal && coversDisplay { return false }
+        if layer == normal && (desktopShellOwners.contains(ownerName) && (title.isEmpty || coversDisplay)
+                              || ownerName == "Finder" && title.isEmpty && coversDisplay) { return false }
+        // Some elevated system alerts cannot be captured independently. Their pixels are
+        // still available from the frozen display, so keep them in the front-to-back list.
+        if layer == normal && sharing == CGWindowSharingType.none.rawValue { return false }
         // Status items hug the top edge. Alerts and popovers at the same level
         // extend below the menu bar and should remain available.
         if layer == Int(CGWindowLevelForKey(.statusWindow)), frame.height <= 40,

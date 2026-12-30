@@ -115,10 +115,7 @@ final class SelectorSession<Value> {
         monitors.removeAll()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
-        for panel in panels {
-            (panel.contentView as? FrameReleasing)?.releaseFrame()
-            panel.dismissSurface()
-        }
+        panels.forEach { $0.dismissSurface() }
         panels.removeAll()
         let appToRestore = previousApp
         previousApp = nil
@@ -138,6 +135,7 @@ final class SelectorSession<Value> {
 extension NSWindow {
     func dismissSurface() {
         orderOut(nil)
+        (contentView as? FrameReleasing)?.releaseFrame()
         initialFirstResponder = nil
         makeFirstResponder(nil)
         contentView?.layer?.contents = nil

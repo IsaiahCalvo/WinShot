@@ -624,6 +624,7 @@ class ChromeButton: NSButton {
     var onFallbackSymbol: String?
     var glyphOnly = false
     var iconAbove = false
+    var stackedContentCenters: (glyph: CGFloat, caption: CGFloat)?
     var checkbox = false
     var textLeft = false
     var trailingHint: String?
@@ -847,16 +848,19 @@ class ChromeButton: NSButton {
         let x = checkbox ? bounds.minX + 25 : textLeft ? bounds.minX + 12 : bounds.midX - (iconSpace + textSize.width) / 2
         if isMorphing, let iconW = iconWidth, let iconH = iconHeight, let cg = NSGraphicsContext.current?.cgContext {
             let imageX = iconAbove ? bounds.midX - iconW / 2 : x
-            let imageY = iconAbove ? bounds.midY - iconH - 3 : bounds.midY - iconH / 2
+            let imageY = iconAbove ? stackedContentCenters.map { $0.glyph - iconH / 2 } ?? bounds.midY - iconH - 3
+                : bounds.midY - iconH / 2
             morphAnimator.draw(in: CGRect(x: imageX, y: imageY, width: iconW, height: iconH),
                                context: cg, color: color, isFlipped: isFlipped)
         } else if let image {
             let imageX = iconAbove ? bounds.midX - image.size.width / 2 : x
-            let imageY = iconAbove ? bounds.midY - image.size.height - 3 : bounds.midY - image.size.height / 2
+            let imageY = iconAbove ? stackedContentCenters.map { $0.glyph - image.size.height / 2 } ?? bounds.midY - image.size.height - 3
+                : bounds.midY - image.size.height / 2
             image.draw(in: CGRect(x: imageX, y: imageY, width: image.size.width, height: image.size.height))
         }
         let textX = iconAbove ? bounds.midX - textSize.width / 2 : x + iconSpace
-        let textY = iconAbove ? bounds.midY + 1 : bounds.midY - textSize.height / 2
+        let textY = iconAbove ? stackedContentCenters.map { $0.caption - textSize.height / 2 } ?? bounds.midY + 1
+            : bounds.midY - textSize.height / 2
         (text as NSString).draw(at: CGPoint(x: textX, y: textY), withAttributes: attrs)
         if checkbox {
             let box = CGRect(x: 1, y: bounds.midY - 9, width: 18, height: 18)

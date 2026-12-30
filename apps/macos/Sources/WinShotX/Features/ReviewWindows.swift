@@ -625,7 +625,6 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
                 // Hidden-card revive: slide the new card in while fading previously hidden cards back.
                 hidden = false
                 positionCards(entering: panel)
-                panel.orderFrontRegardless()
                 scheduleTimeout(panel, hovering: false)
                 for card in cards where card.panel !== panel && !card.panel.parked {
                     card.panel.fade(visible: true)
@@ -633,7 +632,6 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
                 }
             } else {
                 positionCards(entering: panel)
-                panel.orderFrontRegardless()
                 scheduleTimeout(panel, hovering: false)
             }
         } else {
@@ -771,9 +769,11 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
             if !frame.isEmpty {
                 let target = stackFrame(for: card, offset: offset).origin
                 let panel = card.panel
-                if panel === entering, WinShotMotion.enabled {
-                    let start = card.anchor.enterOrigin(target: target, size: size, in: frame, travel: 12)
+                if panel === entering {
+                    let start = WinShotMotion.enabled
+                        ? card.anchor.enterOrigin(target: target, size: size, in: frame, travel: 12) : target
                     panel.setFrameOrigin(start)
+                    panel.orderFrontRegardless()
                     panel.move(to: target, entering: true)
                 } else if panel.isVisible {
                     panel.move(to: target, entering: panel.entering)
@@ -783,6 +783,7 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
             }
             heights[key, default: [:]][card.anchor] = offset + card.panel.frame.height + 12
         }
+        if let entering, !entering.isVisible { entering.orderFrontRegardless() }
     }
 
     private func finishDismiss(_ panel: QuickAccessPanel) {
@@ -817,11 +818,17 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
         }
         departing.append(panel)
         let overshoot = max(16, floor(panel.frame.width / 6))
-        let end = card.anchor.isLeft ? card.screen.minX - panel.frame.width - overshoot : card.screen.maxX + overshoot
+        let exitsLeft: Bool
+        switch card.anchor {
+        case .left, .bottomLeft: exitsLeft = true
+        case .right, .bottomRight: exitsLeft = false
+        default: exitsLeft = panel.frame.midX < card.screen.midX
+        }
+        let end = exitsLeft ? card.screen.minX - panel.frame.width - overshoot : card.screen.maxX + overshoot
         // Moving a window onto the next display stalls the window server, so the panel stays
         // on its own display, stretched to that edge, and the card slides inside it.
         let display = panel.screen?.frame ?? card.screen
-        let sled = panel.anchor(to: card.anchor.isLeft ? display.minX : display.maxX)
+        let sled = panel.anchor(to: exitsLeft ? display.minX : display.maxX)
         let start = sled.frame.minX, finish = end - panel.frame.minX
         let alpha = panel.alphaValue
         panel.travel.run(WinShotMotion.exit, on: panel.screen, spatial: true, ease: WinShotMotion.linear) { [weak panel, weak sled] t in
@@ -1027,9 +1034,7 @@ private final class QuickAccessPanel: NSPanel {
         destination = target
         self.entering = entering
         travel.run(entering ? WinShotMotion.quickAccessEnter : WinShotMotion.restack, on: screen,
-                   ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic,
-                   // Drawing a new card can stall a frame for longer than the whole entrance.
-                   longestStep: entering ? 1.0 / 30 : .infinity) { [weak self] t in
+                   ease: entering ? WinShotMotion.easeOutBack : WinShotMotion.easeOutCubic) { [weak self] t in
             guard let self else { return }
             let origin = CGPoint(x: WinShotMotion.mix(from.x, target.x, t),
                                  y: WinShotMotion.mix(from.y, target.y, t))
@@ -1302,6 +1307,7 @@ final class QuickAccessCard: ContextSurface {
     }
     private var tracking: NSTrackingArea?
     private let showControls: Bool
+    private let statusTint: NSColor
     var onHover: ((Bool) -> Void)?
     var onHoverFrame: ((CGFloat) -> Void)?
     /// True while the real pointer is over the card, false when it leaves.
@@ -1313,11 +1319,20 @@ final class QuickAccessCard: ContextSurface {
     private var flashDwell: Task<Void, Never>?
     private var flashPointerOrigin: CGPoint?
     private var status: NSTextField?
+    private lazy var statusScrim: QuickAccessTint = {
+        let view = QuickAccessTint(frame: bounds)
+        view.contextOwner = self
+        view.wantsLayer = true
+        view.layer?.backgroundColor = statusTint.cgColor
+        view.autoresizingMask = [.width, .height]
+        return view
+    }()
     private var copyDwell: Task<Void, Never>?
     var isFlashing: Bool { status?.superview != nil }
 
     init(frame: CGRect, light: Bool, showControls: Bool) {
         self.showControls = showControls
+        statusTint = ShippedChrome.color(light ? 0x6BECF3FC : 0x8C0F1219)
         super.init(frame: frame)
         ShippedChrome.clipCorners(of: self, radius: 11)
         layer?.borderWidth = 1
@@ -1426,17 +1441,11 @@ final class QuickAccessCard: ContextSurface {
         flashMotion.cancel()
         flashPointerOrigin = nil
         status?.removeFromSuperview()
+        statusScrim.removeFromSuperview()
         let nextHover = hovering ?? (hoverTarget == true)
         hoverTarget = nil
-        if nextHover {
-            hoverAmount = 1
-            hoverViews.forEach { $0.isHidden = false; $0.alphaValue = 1 }
-            onHoverFrame?(1)
-            setHovered(true)
-        } else {
-            hoverAmount = 0
-            setHovered(false)
-        }
+        hoverViews.forEach { $0.isHidden = false; $0.alphaValue = 1 }
+        setHovered(nextHover)
     }
 
     func flash(_ message: String, pointerOrigin: CGPoint = NSEvent.mouseLocation) {
@@ -1451,18 +1460,19 @@ final class QuickAccessCard: ContextSurface {
         label.wantsLayer = true
         label.frame = CGRect(x: 8, y: bounds.midY - 11, width: bounds.width - 16, height: 22)
         label.alphaValue = 1
+        addSubview(statusScrim, positioned: .above, relativeTo: nil)
         addSubview(label, positioned: .above, relativeTo: nil)
         hoverMotion.cancel()
         hoverViews.forEach { $0.isHidden = true }
+        hoverAmount = 1
         onHoverFrame?(1)
         onHover?(true)
         let hold = min(5200, max(1300, message.split(whereSeparator: \.isWhitespace).count * 300))
         flashDwell = Task { [weak self, weak label] in
             do { try await Task.sleep(for: .milliseconds(hold)) } catch { return }
             self?.flashDwell = nil
-            self?.flashMotion.run(420, on: self?.window?.screen, ease: WinShotMotion.easeOutCubic) { [weak self] t in
+            self?.flashMotion.run(420, on: self?.window?.screen, ease: WinShotMotion.easeOutCubic) { t in
                 label?.alphaValue = 1 - t
-                self?.onHoverFrame?(1 - t)
             } done: { [weak self] in
                 self?.endStatusFlash()
             }

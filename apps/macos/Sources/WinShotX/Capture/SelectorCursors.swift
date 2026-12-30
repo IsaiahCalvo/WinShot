@@ -18,12 +18,25 @@ enum SelectorCursors {
     }()
 
     /// The window-pick cursor: a dark camera silhouette inside a white contour, so it reads over
-    /// light and dark windows alike. Built with 1x and 2x representations for Retina.
+    /// light and dark windows alike. The centered hotspot matches Windows' camera HICON.
     static let camera: NSCursor = {
         let image = cameraImage()
         let hot = CGPoint(x: cameraPoints / 2, y: cameraPoints / 2)
         return NSCursor(image: image, hotSpot: hot)
     }()
+
+    // frameResize creates a cursor for a given position. Keep one identity per corner so
+    // re-entering the same handle doesn't rebuild AppKit's cursor rects on each move.
+    private static let topLeft = NSCursor.frameResize(position: .topLeft, directions: .all)
+    private static let topRight = NSCursor.frameResize(position: .topRight, directions: .all)
+    private static let bottomLeft = NSCursor.frameResize(position: .bottomLeft, directions: .all)
+    private static let bottomRight = NSCursor.frameResize(position: .bottomRight, directions: .all)
+    static let columnResize = NSCursor.columnResize
+    static let rowResize = NSCursor.rowResize
+
+    static func diagonalResize(left: Bool, top: Bool) -> NSCursor {
+        top ? (left ? topLeft : topRight) : (left ? bottomLeft : bottomRight)
+    }
 
     static func cameraImage() -> NSImage {
         let image = NSImage(size: CGSize(width: cameraPoints, height: cameraPoints))
@@ -40,7 +53,6 @@ enum SelectorCursors {
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32),
               let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        rep.size = CGSize(width: cameraPoints, height: cameraPoints)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -70,6 +82,8 @@ enum SelectorCursors {
         cg.addEllipse(in: lens.applying(transform))
         cg.setLineWidth(max(1.5, stroke * 0.75))
         cg.strokePath()
+        // Assign the logical size after painting in device pixels.
+        rep.size = CGSize(width: cameraPoints, height: cameraPoints)
         return rep
     }
 

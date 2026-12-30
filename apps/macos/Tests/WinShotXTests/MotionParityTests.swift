@@ -329,7 +329,7 @@ final class MotionParityTests: XCTestCase {
             record.performClick(nil)
             XCTAssertEqual(chip.frame.minX, start)
             try await until { start < chip.frame.minX && chip.frame.minX < record.frame.minX }
-            try await until { chip.frame == record.frame }
+            try await until { chip.frame == record.frame.insetBy(dx: 4, dy: 2) }
         }
     }
 
