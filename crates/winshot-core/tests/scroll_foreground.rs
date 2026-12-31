@@ -283,6 +283,65 @@ fn collapsed_rail_on_a_revisit_requires_review() {
 }
 
 #[test]
+fn jittered_document_keeps_static_sidebar_once_even_after_relock() {
+    // Match the WPF captures. The blank margin beside the sidebar has only
+    // antialiasing noise, so it also passes the translucent rail tolerance.
+    let page = pattern(640, 900, 123);
+    let marker = [105, 214, 32, 255];
+    let arrow = [76, 76, 242, 255];
+    let draw = |top, seed| {
+        let mut f = page.view().crop(rect(0, top, 640, 360)).unwrap();
+        f.fill(rect(336, 0, 160, 360), [243, 240, 238, 255]);
+        let noise = pattern(496, 360, seed);
+        for y in 0..360 {
+            for (pixel, sample) in f
+                .row_mut(y)
+                .chunks_exact_mut(4)
+                .zip(noise.view().row(y).chunks_exact(4))
+            {
+                let jitter = (sample[0] & 3) as i8 - 1;
+                for channel in &mut pixel[..3] {
+                    *channel = channel.saturating_add_signed(jitter);
+                }
+            }
+        }
+        f.fill(rect(496, 0, 144, 360), DARK);
+        for y in [
+            0, 24, 57, 81, 97, 120, 150, 174, 194, 220, 243, 267, 291, 320, 350,
+        ] {
+            f.fill(rect(496, y, 132, 5), marker);
+        }
+        for i in 0..18 {
+            f.fill(rect(246 - i / 2, 328 + i, 5 + 2 * (i / 2), 1), arrow);
+        }
+        f
+    };
+    for steps in [[0, 31, 166, 301, 436], [0, 135, 270, 405, 540]] {
+        let first = draw(0, 1);
+        let mut s = Session::begin(Vertical, first.view(), IMAGE_BUDGET).unwrap();
+        for (i, pair) in steps.windows(2).enumerate() {
+            let frame = draw(pair[1], i as u32 + 2);
+            assert_eq!(s.feed(frame.view()).unwrap().offset, pair[1] - pair[0]);
+        }
+        let out = s.finish_complete().unwrap();
+        let end = steps[4] as usize;
+        assert_eq!(out.view().bounds(), rect(0, 0, 640, 360 + steps[4]));
+        for y in 0..end + 360 {
+            assert_eq!(
+                &out.view().row(y)[496 * 4..],
+                &first.view().row(y.min(359))[496 * 4..],
+                "sidebar row {y}"
+            );
+            assert_eq!(
+                out.view().pixel(248, y) == arrow,
+                (end + 328..end + 346).contains(&y),
+                "arrow row {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn finder_dithered_sidebar_preserves_labels_once() {
     let page = pattern(800, 1440, 48);
     let draw = |p| {

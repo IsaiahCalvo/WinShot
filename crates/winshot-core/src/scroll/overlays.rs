@@ -299,7 +299,14 @@ impl Rail {
         a == b || a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= 3)
     }
 
-    fn extent(axis: Axis, old: View<'_>, new: View<'_>, right: bool, mut width: usize) -> usize {
+    fn extent(
+        axis: Axis,
+        old: View<'_>,
+        new: View<'_>,
+        right: bool,
+        mut width: usize,
+        matches: impl Fn([u8; 4], [u8; 4]) -> bool,
+    ) -> usize {
         let (length, cross) = axis.dimensions(new);
         let original = axis.dimensions(old).1;
         for y in 0..length {
@@ -316,7 +323,7 @@ impl Rail {
             width = (0..width)
                 .find(|&i| {
                     let d = if right { width - 1 - i } else { i };
-                    !Self::close(axis.pixel(old, y, a + d), axis.pixel(new, y, b + d))
+                    !matches(axis.pixel(old, y, a + d), axis.pixel(new, y, b + d))
                 })
                 .unwrap_or(width);
         }
@@ -417,16 +424,34 @@ impl Rail {
         let mut needs_review = false;
         let cross = axis.dimensions(old).1;
         for right in [false, true] {
-            let width = Self::extent(axis, old, new, right, cross / 2);
+            let width = Self::extent(axis, old, new, right, cross / 2, Self::close);
             if width < 12 {
                 continue;
             }
-            let rect = Self::across(axis).rect(old, if right { cross - width } else { 0 }, width);
-            let view = old.subview(rect)?;
+            let bounds = |w| Self::across(axis).rect(old, if right { cross - w } else { 0 }, w);
+            let view = old.subview(bounds(width))?;
+            // A jittering page margin can pass the dither tolerance but spoil
+            // every background row. Retry just the byte-stable edge, keeping
+            // the same displacement and stripe checks for either candidate.
+            let (view, background) = match Self::background(axis, view) {
+                Some(bg) => (view, bg),
+                None => {
+                    let exact = Self::extent(axis, old, new, right, width, |a, b| a == b);
+                    if exact < 12 || exact == width {
+                        continue;
+                    }
+                    let edge = old.subview(bounds(exact))?;
+                    let Some(bg) = Self::background(axis, edge) else {
+                        continue;
+                    };
+                    (edge, bg)
+                }
+            };
+            let (split, background_row) = background;
+            let (n, width) = axis.dimensions(view);
             // Repeated list avatars can be invariant at exactly one line
             // pitch. They also match the document displacement, unlike a rail.
             let shift = delta.unsigned_abs() as usize;
-            let n = axis.dimensions(view).0;
             // Use the same dither tolerance as extent. Otherwise repeated
             // terminal prefixes can look fixed but fail the alignment check.
             let aligned = |y| {
@@ -453,33 +478,39 @@ impl Rail {
             {
                 continue;
             }
-            if let Some((split, background_row)) = Self::background(axis, view) {
-                // Full-width repeating stripes have no identifiable gutter
-                // between labels. Stretching a stripe would invent a gap.
-                if (0..n).all(|y| {
-                    let first = axis.pixel(view, y, 0);
-                    (1..width).all(|x| axis.pixel(view, y, x) == first)
-                }) && super::repeated_view(view, axis, (0, 0))
-                {
-                    needs_review = true;
-                    continue;
-                }
-                rails.push(Self {
-                    axis,
-                    right,
-                    rect,
-                    original: old.crop(rect)?,
-                    split,
-                    background_row,
-                });
+            // Full-width repeating stripes have no identifiable gutter
+            // between labels. Stretching a stripe would invent a gap.
+            if (0..n).all(|y| {
+                let first = axis.pixel(view, y, 0);
+                (1..width).all(|x| axis.pixel(view, y, x) == first)
+            }) && super::repeated_view(view, axis, (0, 0))
+            {
+                needs_review = true;
+                continue;
             }
+            let rect = bounds(width);
+            rails.push(Self {
+                axis,
+                right,
+                rect,
+                original: old.crop(rect)?,
+                split,
+                background_row,
+            });
         }
         Ok((rails, needs_review))
     }
     pub(super) fn observe(&mut self, frame: View<'_>) -> bool {
         let axis = self.axis;
         let old = self.original.view();
-        let width = Self::extent(axis, old, frame, self.right, axis.dimensions(old).1);
+        let width = Self::extent(
+            axis,
+            old,
+            frame,
+            self.right,
+            axis.dimensions(old).1,
+            Self::close,
+        );
         if width == axis.dimensions(old).1 {
             return true;
         }
