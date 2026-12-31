@@ -283,7 +283,7 @@ pub(super) fn inset_footer(axis: Axis, old: View<'_>, new: View<'_>) -> usize {
     }
 }
 
-// A rail is a prefix/suffix which has never changed on a matched move.
+// A rail is a fixed prefix/suffix. Small controls may repaint in place.
 // Retain its original pixels. Later wide paragraphs can only shrink it.
 pub(super) struct Rail {
     axis: Axis,
@@ -291,7 +291,7 @@ pub(super) struct Rail {
     rect: Rect,
     original: Image,
     split: usize,
-    background_row: usize,
+    background: Image,
 }
 
 impl Rail {
@@ -305,10 +305,12 @@ impl Rail {
         new: View<'_>,
         right: bool,
         mut width: usize,
+        offset: i32,
         matches: impl Fn([u8; 4], [u8; 4]) -> bool,
     ) -> usize {
         let (length, cross) = axis.dimensions(new);
         let original = axis.dimensions(old).1;
+        let mut changed = vec![(0usize, false); width];
         for y in 0..length {
             if width < 12 {
                 return 0;
@@ -320,19 +322,52 @@ impl Rail {
             {
                 continue;
             }
-            width = (0..width)
-                .find(|&i| {
-                    let d = if right { width - 1 - i } else { i };
-                    !matches(axis.pixel(old, y, a + d), axis.pixel(new, y, b + d))
-                })
-                .unwrap_or(width);
+            for (i, (count, body)) in changed.iter_mut().enumerate().take(width) {
+                let x = if right { original - 1 - i } else { i };
+                let z = if right { cross - 1 - i } else { i };
+                let before = axis.pixel(old, y, x);
+                let after = axis.pixel(new, y, z);
+                if matches(before, after) {
+                    continue;
+                }
+                *count += 1;
+                // A title bar may repaint across the whole window. Only
+                // use body pixels to refine the inner document boundary.
+                if (length / 16..length - length / 16).contains(&y) {
+                    *body = true;
+                }
+                // Sparse text can occupy far less than 8% of a column. Look
+                // for a translated edge with changes at both ends, not just
+                // a match against the many identical background pixels.
+                let source = y.wrapping_add_signed(offset as isize);
+                let moves = source < length
+                    && matches(axis.pixel(old, source, x), after)
+                    && !matches(axis.pixel(new, source, z), after)
+                    && [1, -1].into_iter().any(|dy| {
+                        let from = source.wrapping_add_signed(dy);
+                        let to = y.wrapping_add_signed(dy);
+                        from < length
+                            && to < length
+                            && !matches(axis.pixel(old, from, x), after)
+                            && matches(axis.pixel(old, from, x), axis.pixel(new, to, z))
+                    });
+                if *count > length * 2 / 25 || moves {
+                    width = i;
+                    break;
+                }
+            }
+        }
+        // The last frame can reveal a wider line below the original
+        // viewport. Don't trim the tip of a line joined to the document.
+        while width > 0 && changed[width - 1].1 {
+            width -= 1;
         }
         width
     }
 
     // Extend a real background scanline. A long empty gap before a bottom
     // control separates it from the top list. A full list stays intact.
-    fn background(axis: Axis, view: View<'_>) -> Option<(usize, usize)> {
+    fn background(axis: Axis, view: View<'_>) -> Option<(usize, Image)> {
         let (n, w) = axis.dimensions(view);
         let mut counts = std::collections::HashMap::new();
         let mut hashes = Vec::with_capacity(n);
@@ -362,23 +397,37 @@ impl Rail {
                 }
             }
             // An icon or the stems of list labels can occur more frequently
-            // than the background. Exclude them, and the outer toolbar rows.
-            if edges <= 2 && (n / 10..n - n / 10).contains(&y) {
-                *counts.entry((edges, hash)).or_insert(0usize) += 1;
+            // than the background. Prefer the body over toolbar margins.
+            if edges <= 2 {
+                *counts
+                    .entry((!(n / 10..n - n / 10).contains(&y), edges, hash))
+                    .or_insert(0usize) += 1;
             }
         }
-        let Some((&(_, bg), &count)) = counts
-            .iter()
-            .filter(|&(_, count)| *count >= 4)
-            .max_by_key(|&(&(edges, hash), &count)| (std::cmp::Reverse(edges), count, hash))
+        let Some((&(_, _, bg), &count)) =
+            counts.iter().filter(|&(_, count)| *count >= 4).max_by_key(
+                |&(&(outer, edges, hash), &count)| (!outer, std::cmp::Reverse(edges), count, hash),
+            )
         else {
             // Translucent sidebars can have no byte-identical scanline.
             // Stretch a quiet interior gap without resampling its labels.
             if fewest > 8 || detailed < 16 || smooth.len() < n / 10 {
                 return None;
             }
-            let row = smooth.windows(5).rev().find(|w| w[4] == w[0] + 4)?[2];
-            return Some((row, row));
+            // Short quiet runs between tightly packed labels can still
+            // contain card outlines. Only extend a substantial gap.
+            let gap = (n / 12).max(5);
+            let rows = smooth
+                .windows(gap)
+                .rev()
+                .find(|w| w[gap - 1] == w[0] + gap - 1)?;
+            let row = rows[gap / 2];
+            if rows.iter().any(|&i| {
+                (0..w).any(|x| !Self::close(axis.pixel(view, row, x), axis.pixel(view, i, x)))
+            }) {
+                return None;
+            }
+            return Some((row, view.crop(axis.rect(view, row, 1)).ok()?));
         };
         if count < 4 || hashes.iter().filter(|&&h| h != bg).count() < 6 {
             return None;
@@ -405,8 +454,42 @@ impl Rail {
         if changes < 4 {
             return None;
         }
-        Some((gap.unwrap_or(n), split))
+        Some((gap.unwrap_or(n), view.crop(axis.rect(view, split, 1)).ok()?))
     }
+    // Dense lists have no empty scanline. Sample their margins, avoiding
+    // the divider itself. Require a common color and real vertical detail
+    // so that a blank or noisy document gutter does not become a rail.
+    fn dense_background(axis: Axis, view: View<'_>, right: bool) -> Option<(usize, Image)> {
+        let (n, w) = axis.dimensions(view);
+        let mut colors = std::collections::HashMap::new();
+        let mut detail = 0;
+        for y in 0..n {
+            for x in [2, 3, w - 4, w - 3] {
+                *colors.entry(axis.pixel(view, y, x)).or_insert(0usize) += 1;
+            }
+            if y > 0
+                && (0..w).any(|x| !Self::close(axis.pixel(view, y, x), axis.pixel(view, y - 1, x)))
+            {
+                detail += 1;
+            }
+        }
+        let (color, count) = colors
+            .into_iter()
+            .max_by_key(|&(color, count)| (count, color))?;
+        if detail < 6 || count < n {
+            return None;
+        }
+        let mut line = view.crop(axis.rect(view, 0, 1)).ok()?;
+        line.fill(line.view().bounds(), color);
+        // Continue the one-pixel divider if it spans the whole viewport.
+        let edge = if right { 0 } else { w - 1 };
+        let border = axis.pixel(view, 0, edge);
+        if (1..n).all(|i| axis.pixel(view, i, edge) == border) {
+            line.fill(Self::across(axis).rect(line.view(), edge, 1), border);
+        }
+        Some((n, line))
+    }
+
     fn across(axis: Axis) -> Axis {
         if axis == Axis::Vertical {
             Axis::Horizontal
@@ -424,7 +507,7 @@ impl Rail {
         let mut needs_review = false;
         let cross = axis.dimensions(old).1;
         for right in [false, true] {
-            let width = Self::extent(axis, old, new, right, cross / 2, Self::close);
+            let width = Self::extent(axis, old, new, right, cross / 2, delta, Self::close);
             if width < 12 {
                 continue;
             }
@@ -436,19 +519,32 @@ impl Rail {
             let (view, background) = match Self::background(axis, view) {
                 Some(bg) => (view, bg),
                 None => {
-                    let exact = Self::extent(axis, old, new, right, width, |a, b| a == b);
-                    if exact < 12 || exact == width {
-                        continue;
-                    }
-                    let edge = old.subview(bounds(exact))?;
-                    let Some(bg) = Self::background(axis, edge) else {
+                    let exact = Self::extent(axis, old, new, right, width, delta, |a, b| a == b);
+                    let edge = if (12..width).contains(&exact) {
+                        old.subview(bounds(exact))?
+                    } else {
+                        view
+                    };
+                    let Some(bg) = Self::background(axis, edge)
+                        .or_else(|| Self::dense_background(axis, edge, right))
+                    else {
                         continue;
                     };
                     (edge, bg)
                 }
             };
-            let (split, background_row) = background;
+            let (split, background) = background;
             let (n, width) = axis.dimensions(view);
+            // A blank margin can include a sliver of a rounded prompt.
+            // Ignore the window outline and require at least a rail's
+            // width of detail before treating the margin as a sidebar.
+            let varied = |&x: &usize| {
+                (2..n.saturating_sub(1))
+                    .any(|y| !Self::close(axis.pixel(view, 1, x), axis.pixel(view, y, x)))
+            };
+            if (0..width).filter(varied).take(12).count() < 12 {
+                continue;
+            }
             // Repeated list avatars can be invariant at exactly one line
             // pitch. They also match the document displacement, unlike a rail.
             let shift = delta.unsigned_abs() as usize;
@@ -495,12 +591,12 @@ impl Rail {
                 rect,
                 original: old.crop(rect)?,
                 split,
-                background_row,
+                background,
             });
         }
         Ok((rails, needs_review))
     }
-    pub(super) fn observe(&mut self, frame: View<'_>) -> bool {
+    pub(super) fn observe(&mut self, frame: View<'_>, position: i32) -> bool {
         let axis = self.axis;
         let old = self.original.view();
         let width = Self::extent(
@@ -509,6 +605,7 @@ impl Rail {
             frame,
             self.right,
             axis.dimensions(old).1,
+            position,
             Self::close,
         );
         if width == axis.dimensions(old).1 {
@@ -525,25 +622,23 @@ impl Rail {
             }
         };
         let slice = Self::across(axis).rect(old, start(old), width);
-        let Some((split, background_row)) = Self::background(axis, old.subview(slice).unwrap())
+        let edge = old.subview(slice).unwrap();
+        let Some((split, background)) =
+            Self::background(axis, edge).or_else(|| Self::dense_background(axis, edge, self.right))
         else {
             return false;
         };
         self.rect = Self::across(axis).rect(frame, start(frame), width);
         self.original = old.crop(slice).unwrap();
         self.split = split;
-        self.background_row = background_row;
+        self.background = background;
         true
     }
-    pub(super) fn paint(self, out: &mut Image) {
+    pub(super) fn paint(self, out: &mut Image, bands: (usize, usize)) {
         let v = self.original.view();
         let n = self.axis.dimensions(v).0;
         let extra = self.axis.dimensions(out.view()).0 - n;
         let (x, y) = (self.rect.x, self.rect.y);
-        out.blit(v, x, y);
-        let line = v
-            .subview(self.axis.rect(v, self.background_row, 1))
-            .unwrap();
         let at = |i: usize| {
             if self.axis == Axis::Vertical {
                 (x, i as i32)
@@ -551,16 +646,29 @@ impl Rail {
                 (i as i32, y)
             }
         };
+        // Keep the stitched endpoints of pinned toolbars. Their badges
+        // can depend on the scroll position at either end of the capture.
+        let top = bands.0.min(self.split);
+        if top < self.split {
+            let (x, y) = at(top);
+            out.blit(
+                v.subview(self.axis.rect(v, top, self.split - top)).unwrap(),
+                x,
+                y,
+            );
+        }
+        let line = self.background.view();
         for i in self.split..self.split + extra {
             let (x, y) = at(i);
             out.blit(line, x, y);
         }
-        if self.split == n {
+        let end = (n - bands.1).max(self.split);
+        if self.split == end {
             return;
         }
         let (x, y) = at(self.split + extra);
         out.blit(
-            v.subview(self.axis.rect(v, self.split, n - self.split))
+            v.subview(self.axis.rect(v, self.split, end - self.split))
                 .unwrap(),
             x,
             y,

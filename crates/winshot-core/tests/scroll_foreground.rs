@@ -570,3 +570,119 @@ fn coalesced_video_step_matches_short_columns_outside_playback() {
         );
     }
 }
+
+fn dense_t3(left: i32, margin: i32) {
+    let page = pattern(W as u32, (H + END) as u32, 611);
+    let divider = [54, 54, 54, 255];
+    let draw = |p, height| {
+        let mut f = page.view().crop(rect(0, p, W, height)).unwrap();
+        f.fill(rect(0, 0, left, height), DARK);
+        if left > 0 {
+            for i in 0..12 {
+                label(&mut f, 10, 16 + 38 * i, &format!("Thread {i}"));
+            }
+            f.fill(rect(5, 5, 7, 7), [p as u8, 96, 114, 255]);
+        }
+        f.fill(rect(left, height - 90, 580 - left, 90), DARK);
+        label(&mut f, left + 30, height - 50, "Ask anything...");
+        f.fill(rect(580, 0, 220, height), DARK);
+        f.fill(rect(580, 0, 1, height), divider);
+        for (i, text) in [
+            "Local checkout",
+            "Open in Finder",
+            "+ Add project script",
+            "CB-Operations +348 -261",
+            "Automations",
+            "Business Regi...",
+            "Lineage",
+            "Previous agents 50 >",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = i as i32 * (H - margin) / 8;
+            let bottom = (i as i32 + 1) * (H - margin) / 8;
+            for row in y..bottom {
+                let inset = (5 - (row - y).min(bottom - row - 1)).max(0);
+                for x in [591 + inset, 789 - inset] {
+                    f.fill(rect(x, row, 1, 1), divider);
+                }
+            }
+            label(&mut f, 604, y + 20, text);
+        }
+        f.fill(
+            rect(748, 5 * (H - margin) / 8 + 18, 32, 16),
+            [244, 123, 38, 255],
+        );
+        f.fill(rect(764, 5 * (H - margin) / 8 + 20, 12, 12), INK);
+        f.fill(rect(778, 35, 1, 1), [p as u8, 76, 155, 255]);
+        // A narrow thumb appears after the first successful join.
+        if p >= 160 {
+            f.fill(rect(794, 150 + p / 5, 6, 22), INK);
+        }
+        f
+    };
+    let first = draw(0, H);
+    let mut s = Session::begin(Vertical, first.view(), IMAGE_BUDGET).unwrap();
+    for p in (80..=END).step_by(80) {
+        assert_eq!(s.feed(draw(p, H).view()).unwrap().offset, 80);
+        assert_eq!(s.review_flags(), 0, "at {p}");
+    }
+    let out = s.finish_complete().unwrap();
+    let expected = draw(0, H + END);
+    assert_eq!(out.view().bounds(), expected.view().bounds());
+    for y in 0..(H + END) as usize {
+        if let Some(x) = out
+            .view()
+            .row(y)
+            .iter()
+            .zip(expected.view().row(y))
+            .position(|(a, b)| a != b)
+        {
+            panic!("unexpected pixel at ({}, {y})", x / 4);
+        }
+    }
+}
+
+#[test]
+fn t3_dense_inspector_with_live_counter_and_late_thumb() {
+    dense_t3(0, 0);
+}
+
+#[test]
+fn t3_three_panes_with_spinner_and_only_bottom_margin() {
+    dense_t3(156, 32);
+}
+
+#[test]
+fn sparse_document_line_moving_through_a_wide_margin_is_preserved() {
+    let mut page = pattern(W as u32, (H + END) as u32, 403);
+    page.fill(rect(540, 0, 260, H + END), DARK);
+    for y in [245, 860] {
+        page.fill(rect(540, y, 55, 3), INK);
+    }
+    check(&[0, 120, 240, 360, 480, 600, 720, 840, 960], |p, h| {
+        let mut f = page.view().crop(rect(0, p, W, h)).unwrap();
+        label(&mut f, 650, 35, "Inspector");
+        f
+    });
+}
+
+#[test]
+fn rounded_prompt_edge_in_a_blank_chat_margin_is_not_a_rail() {
+    let mut page = pattern(W as u32, (H + END) as u32, 115);
+    page.fill(rect(590, 0, 210, H + END), DARK);
+    page.fill(rect(590, 580, 5, 110), INK);
+    check(
+        &[0, 80, 160, 240, 320, 400, 480, 560, 640, 720, 800, 880, 960],
+        |p, h| {
+            let mut f = page.view().crop(rect(0, p, W, h)).unwrap();
+            f.fill(rect(0, h - 80, 590, 80), [35; 4]);
+            for i in 0..5 {
+                f.fill(rect(590 + i, h - 80 + i, 1, 80 - 2 * i), [35; 4]);
+            }
+            label(&mut f, 30, h - 52, "Ask anything...");
+            f
+        },
+    );
+}

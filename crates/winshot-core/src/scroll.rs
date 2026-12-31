@@ -1602,7 +1602,7 @@ impl Session {
         }
         // Revisits are evidence too, even when no new rows were appended.
         self.rails.retain_mut(|rail| {
-            let keep = rail.observe(frame);
+            let keep = rail.observe(frame, position);
             self.fixed_rail |= !keep;
             keep
         });
@@ -1665,7 +1665,7 @@ impl Session {
                 caret.paint(&mut output, extra);
             }
             for rail in self.rails {
-                rail.paint(&mut output);
+                rail.paint(&mut output, self.bands);
             }
             return Ok(output);
         }
@@ -1676,7 +1676,7 @@ impl Session {
             offset += tile.rect.width;
         }
         for rail in self.rails {
-            rail.paint(&mut output);
+            rail.paint(&mut output, self.bands);
         }
         Ok(output)
     }
