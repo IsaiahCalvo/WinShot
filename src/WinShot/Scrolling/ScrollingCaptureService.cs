@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using WinShot.Core;
 using SD = System.Drawing;
 
@@ -174,7 +174,8 @@ public static class ScrollingCaptureService
                     if (++localChanges < 3) continue;
                 }
                 if (milliseconds() - start < NoMovementMs &&
-                    (!changed || ImageStitcher.FramesIdentical(before, current)))
+                    (!changed || ImageStitcher.FramesIdentical(before, current) ||
+                     ViewportContent.LocalChange(before, current)))
                     continue;
 
                 previous = null;
@@ -213,7 +214,8 @@ public static class ScrollingCaptureService
         /// columns count in neither array.</summary>
         private int[]? _columnUnmovedStructured;
         private int _columnPairs;
-        private int _columnPairWidth;
+        private readonly FixedRail _nearRail = new(false);
+        private readonly FixedRail _farRail = new(true);
         private int _previousAppendWidth;
 
         private ScrollDirection? _direction;
@@ -252,6 +254,7 @@ public static class ScrollingCaptureService
         // every frame written off as "footer"). Grow only on agreement across consecutive
         // differing pairs; decay back when detections run consistently lower.
         private SD.Bitmap? _firstFrameKeep;
+        private SD.Bitmap? _savedEdge;
         private bool _retryFractionalFrame;
         private int _footerGrowCandidate;
         private int _footerGrowStreak;
@@ -447,10 +450,10 @@ public static class ScrollingCaptureService
             try
             {
                 Unflip(result);
-                if (!horizontal && result is not null)
+                if (result is not null)
                 {
                     Unflip(_firstFrameKeep);
-                    DeduplicateStaticRails(result);
+                    DeduplicateStaticRails(result, horizontal);
                 }
                 return result;
             }
@@ -466,6 +469,7 @@ public static class ScrollingCaptureService
             _timerResolution?.Dispose();
             _lastFrame?.Dispose();
             _firstFrameKeep?.Dispose();
+            _savedEdge?.Dispose();
             _horizontal.Dispose();
             _stitch.Dispose();
             _strip?.Dispose();
@@ -524,10 +528,12 @@ public static class ScrollingCaptureService
             }
             if (!identical)
                 _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
+            bool local = !identical && _state == Track.Tracking && _match.Offset == 0 &&
+                ViewportContent.LocalChange(_lastFrame!, frame);
             if (!identical && _match.Offset == 0 && (_state != Track.Lost || _direction is null))
             {
                 var back = MeasureSeam(frame, false, _runningHeader, _runningFooter, backward: true);
-                if (back.Offset == 0 && !back.Ambiguous && !_match.Ambiguous)
+                if (!local && back.Offset == 0 && !back.Ambiguous && !_match.Ambiguous)
                 {
                     int d = ScrollMatcher.FindOffset(sig, _prevSig, _runningHeader, _runningFooter);
                     if (d > 0) back = new SeamMatch(d, 0, 0, false);
@@ -570,9 +576,7 @@ public static class ScrollingCaptureService
             if (!identical && _direction is null && _match.Offset == 0 &&
                 LockHorizontalIfMatched(frame, out bool keepGoing))
                 return keepGoing;
-            if (identical ||
-                (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
-                 ViewportContent.LocalChange(_lastFrame!, frame)))
+            if (identical || (local && _match.Offset == 0))
             {
                 if (!identical)
                 {
@@ -875,6 +879,7 @@ public static class ScrollingCaptureService
 
         private void FinishVerticalFrame(SD.Bitmap frame, FrameSignature sig, FrameSignature matchSig)
         {
+            RememberEdge();
             _prevSig = sig;
             _prevMatchSig = matchSig;
             _lastFrame?.Dispose();
@@ -969,65 +974,45 @@ public static class ScrollingCaptureService
             }
         }
 
-        private SD.Bitmap DeduplicateStaticRails(SD.Bitmap vertical)
+        private void ObserveRails(SD.Bitmap frame, bool horizontal, int offset)
         {
-            if (_paneScoped || _stitchedFrames < 3 || _columnPairs < 3 || vertical.Height <= _region.Height)
-                return vertical;
-            int width = _columnPairWidth;
-            if (width != vertical.Width)
-                return vertical;
+            if (_paneScoped || _lastFrame is null) return;
+            _nearRail.Observe(_lastFrame, frame, horizontal, offset);
+            _farRail.Observe(_lastFrame, frame, horizontal, offset);
+        }
 
-            try
-            {
-                // A rail is an edge strip whose columns NEVER MOVED WITH THE SCROLL — no
-                // matter how often it changed (a contextual panel re-renders as the view
-                // moves but its pixels never match at the scroll offset; content always
-                // does; blank margins are neutral and can never anchor or extend the band).
-                // The user's selection is honored: the output keeps its full width, the
-                // rail keeps its on-screen appearance for the first viewport (exactly like
-                // the pinned input bar keeps its place at the bottom), and below that the
-                // band is filled with the rail's own background — never cropped, and never
-                // able to touch content because moved-evidence columns bound the band.
-                int bandLeft = EdgeUnmovedCluster(true);
-                int bandRight = EdgeUnmovedCluster(false);
-                int bandCap = width * 3 / 5;
-                if (bandLeft < 64 || bandLeft > bandCap) bandLeft = 0;
-                if (bandRight < 64 || bandRight > bandCap) bandRight = 0;
-                if (bandLeft == 0 && bandRight == 0)
-                    return vertical;
+        private void DeduplicateStaticRails(SD.Bitmap result, bool horizontal)
+        {
+            if (_paneScoped || _firstFrameKeep is null || _stitchedFrames < 3) return;
+            int length = horizontal ? result.Width : result.Height;
+            int viewport = horizontal ? _firstFrameKeep.Width : _firstFrameKeep.Height;
+            int cross = horizontal ? result.Height : result.Width;
+            if (length <= viewport) return;
 
-                // The output is [frame 1 minus the footer band] + appends + [footer band
-                // re-attached once]. The rail's "shown once" pixels therefore end at
-                // viewport - footer, and the re-attached bottom band contains the rail's
-                // own bottom corner — the fill must stop ABOVE it or it slices a chunk out
-                // of the bottom-right (live 2026-08-07 report).
-                // Composite the band straight from the RETAINED FIRST FRAME: the rail
-                // exactly as it looked on screen when the capture started, once, followed
-                // by its own background — no reconstruction from stitched leftovers, so no
-                // seam/retract/footer geometry can ever slice a chunk out of it.
-                if (_firstFrameKeep is null || _firstFrameKeep.Width != width)
-                    return vertical;
-                int viewport = Math.Min(_firstFrameKeep.Height, vertical.Height);
-                using var graphics = SD.Graphics.FromImage(vertical);
-                graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                foreach ((int x0, int w) in new[] { (0, bandLeft), (width - bandRight, bandRight) })
-                {
-                    if (w <= 0)
-                        continue;
-                    var bandRect = new SD.Rectangle(x0, 0, w, viewport);
-                    graphics.DrawImage(_firstFrameKeep, bandRect, bandRect, SD.GraphicsUnit.Pixel);
-                    using var band = _firstFrameKeep.Clone(bandRect,
-                        System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                    using var brush = new SD.SolidBrush(StationaryViewportCompositor.DominantColor(band));
-                    graphics.FillRectangle(brush, x0, viewport, w, vertical.Height - viewport);
-                }
-                Log.Info($"Scroll: static rail kept once (left={bandLeft} right={bandRight}, from first frame)");
-            }
-            catch (Exception ex)
+            // Exact stationary evidence also works on horizontal tables. Keep
+            // the older motion-based fallback for animated vertical sidebars.
+            int Band(FixedRail rail, bool fromLeft)
             {
-                Log.Error("Static rail de-duplication failed (non-fatal)", ex);
+                if (rail.Extent > 0) return rail.Extent;
+                if (horizontal || _columnPairs < 3) return 0;
+                int width = EdgeUnmovedCluster(fromLeft);
+                return width >= 64 && width <= cross * 3 / 5 ? width : 0;
             }
-            return vertical;
+            int near = Band(_nearRail, true), far = Band(_farRail, false);
+            if (near + far == 0 || near + far >= cross) return;
+            using var graphics = SD.Graphics.FromImage(result);
+            graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            foreach ((int start, int size) in new[] { (0, near), (cross - far, far) })
+            {
+                if (size == 0) continue;
+                SD.Rectangle Slice(int at, int count) => horizontal
+                    ? new(at, start, count, size) : new(start, at, size, count);
+                var source = Slice(0, viewport);
+                graphics.DrawImage(_firstFrameKeep, source, source, SD.GraphicsUnit.Pixel);
+                using var band = _firstFrameKeep.Clone(source, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using var brush = new SD.SolidBrush(StationaryViewportCompositor.DominantColor(band, sourcePixel: true));
+                graphics.FillRectangle(brush, Slice(viewport, length - viewport));
+            }
         }
 
         /// <summary>
@@ -1152,7 +1137,10 @@ public static class ScrollingCaptureService
             // Keep the leading edge of the previous overlap. A header can
             // gain a shadow on the first tick, and rounded corners do not
             // occupy enough columns to qualify as a full-width fixed band.
-            int overlapAbove = Math.Max(0, srcStart - header - 16);
+            // In upward captures the jump button sits near the leading edge.
+            // Keep the older, unobstructed half of the overlap there.
+            int inset = _reverse ? Math.Max(16, (srcStart - header) / 2) : 16;
+            int overlapAbove = Math.Max(0, srcStart - header - inset);
             int heal = Math.Min(Math.Min(overlapAbove, _match.Offset == offset
                 ? sig.Height : sig.Height / 4), _stitch.Height);
             // Adaptive seam: extend the heal zone upward through rows where the canvas
@@ -1190,12 +1178,12 @@ public static class ScrollingCaptureService
                 int width = frame.Width;
                 if (_previousAppendWidth == width)
                 {
-                    if (_columnPairs == 0) _columnPairWidth = width;
                     _columnPairs++;
                 }
                 if (_lastFrame is not null && _lastFrame.Width == frame.Width &&
                     _lastFrame.Height == frame.Height)
                 {
+                    ObserveRails(frame, horizontal: false, offset);
                     AccumulateMovedEvidence(_lastFrame, frame, offset, header, footer);
                 }
                 _previousAppendWidth = width;
@@ -1395,23 +1383,43 @@ public static class ScrollingCaptureService
             return false;
         }
 
+        // On a reversal the last observed frame can be in the middle of the
+        // document. Keep the actual endpoint's footer (or frozen column),
+        // including its shadow state, until we extend that edge again.
+        private void RememberEdge()
+        {
+            if (_state == Track.Tracking)
+            {
+                _savedEdge?.Dispose();
+                _savedEdge = null;
+                return;
+            }
+            if (_lastFrame is null || _savedEdge is not null) return;
+            int w = _lastFrame.Width, h = _lastFrame.Height;
+            var band = _direction == ScrollDirection.Horizontal
+                ? new SD.Rectangle(w - _runningRightBand, 0, _runningRightBand, h)
+                : new SD.Rectangle(0, h - _runningFooter, w, _runningFooter);
+            if (band.Width > 0 && band.Height > 0)
+                _savedEdge = _lastFrame.Clone(band, _lastFrame.PixelFormat);
+        }
+
         /// <summary>Trailing fixed chrome was excluded from every seam; put it back exactly once.</summary>
         private void AttachTrailingBandOnce()
         {
-            if (_lastFrame is null)
-                return;
+            var edge = _savedEdge ?? _lastFrame;
+            if (edge is null) return;
             if (_direction == ScrollDirection.Horizontal)
             {
                 if (_runningRightBand <= 0 || _horizontal.Width + _runningRightBand > _horizontalLimit)
                     return;
-                _horizontal.Append(_lastFrame, _lastFrame.Width - _runningRightBand, _runningRightBand);
+                _horizontal.Append(edge, edge.Width - _runningRightBand, _runningRightBand);
                 return;
             }
             if (_runningFooter <= 0)
                 return;
             if (_stitch.Height + _runningFooter > _verticalLimit)
                 return;
-            _stitch.Append(_lastFrame, _lastFrame.Height - _runningFooter, _runningFooter);
+            _stitch.Append(edge, edge.Height - _runningFooter, _runningFooter);
         }
 
         // ------------------------------------------------------------ horizontal
@@ -1436,6 +1444,18 @@ public static class ScrollingCaptureService
             if (identical || (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
                 ViewportContent.LocalChange(_lastFrame!, frame)))
             {
+                if (!identical)
+                {
+                    // A late tile can replace its placeholder after the
+                    // last wheel tick. Refresh pixels and hashes together.
+                    int count = Math.Min(_horizontal.Width, frame.Width - _runningLeftBand - _runningRightBand);
+                    _horizontal.Retract(count);
+                    _horizontalCanvas.Retract(count);
+                    _horizontal.Append(frame, _runningLeftBand, count);
+                    _horizontalCanvas.Append(columns, _runningLeftBand, count);
+                    _lastFrame!.Dispose();
+                    _lastFrame = frame;
+                }
                 if (!auto || _state != Track.Tracking)
                     return true;
 
@@ -1472,6 +1492,7 @@ public static class ScrollingCaptureService
                     {
                         _state = Track.Reviewing;
                         _horizontalReviewPos = position - back.Offset;
+                        RememberEdge();
                         if (!auto) _reviewBackward = true;
                         _healSteps = 0;
                         SetHint(ScrollHint.AlreadyCaptured);
@@ -1539,6 +1560,7 @@ public static class ScrollingCaptureService
                 }
             }
 
+            RememberEdge();
             _lastFrame?.Dispose();
             _lastFrame = frame;
             PushPreview(force: false);
@@ -1554,6 +1576,7 @@ public static class ScrollingCaptureService
 
         private void AdoptFirstHorizontalFrame(SD.Bitmap frame, ulong[]? columns = null)
         {
+            if (!_paneScoped) _firstFrameKeep ??= (SD.Bitmap)frame.Clone();
             columns ??= ImageStitcher.ComputeColumnHashes(frame);
             int count = Math.Min(frame.Width, _horizontalLimit);
             _horizontal.Append(frame, 0, count);
@@ -1570,6 +1593,7 @@ public static class ScrollingCaptureService
             if (newColumns <= 0) return;
             int sourceX = Math.Max(left, frame.Width - right - offset);
             _probeOpposite = false;
+            ObserveRails(frame, horizontal: true, offset);
             _horizontal.Append(frame, sourceX, newColumns);
             _horizontalCanvas.Append(columns, sourceX, newColumns);
             _horizontalStrip?.Append(frame, sourceX, newColumns);
@@ -1665,6 +1689,7 @@ public static class ScrollingCaptureService
             _lastProbe = null;
             frame.RotateFlip(Flip);
             _lastFrame!.RotateFlip(Flip);
+            _firstFrameKeep?.RotateFlip(Flip);
             if (_direction == ScrollDirection.Horizontal)
             {
                 using var image = _horizontal.Take()!;
@@ -1682,7 +1707,6 @@ public static class ScrollingCaptureService
             {
                 using var image = _stitch.Take()!;
                 image.RotateFlip(Flip);
-                _firstFrameKeep?.RotateFlip(Flip);
                 (_runningHeader, _runningFooter) = (_runningFooter, _runningHeader);
                 int count = image.Height - _runningFooter;
                 _canvas.Retract(_canvas.Height);

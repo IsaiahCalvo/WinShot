@@ -17,20 +17,20 @@ internal static class ViewportContent
             ImageStitcher.ReadFormat(frame));
         try
         {
-            var lines = new List<(int Y, int Width)>();
-            int top = -1, last = -1, right = 0;
+            var lines = new List<(int Y, int Left, int Right)>();
+            int top = -1, last = -1, left = w, right = 0;
             int step = Math.Max(1, w / 500);
             for (int y = 0; y < h; y += 2)
             {
                 uint* row = (uint*)((byte*)data.Scan0 + (nint)y * data.Stride);
-                int edges = 0, extent = 0;
+                int edges = 0, start = w, extent = 0;
                 int prior = (int)(row[0] >> 8 & 255);
                 for (int x = step; x < w * 3 / 4; x += step)
                 {
                     int level = (int)(row[x] >> 8 & 255);
                     if (Math.Abs(level - prior) >= 48)
                     {
-                        edges++;
+                        if (edges++ == 0) start = x;
                         extent = x;
                     }
                     prior = level;
@@ -39,12 +39,14 @@ internal static class ViewportContent
                 {
                     if (top < 0) top = y;
                     last = y;
+                    left = Math.Min(left, start);
                     right = Math.Max(right, extent);
                 }
                 if (top >= 0 && (y - last >= 8 || y + 2 >= h))
                 {
-                    if (last - top >= 6) lines.Add((top, right));
+                    if (last - top >= 6) lines.Add((top, left, right));
                     top = -1;
+                    left = w;
                     right = 0;
                 }
             }
@@ -55,9 +57,13 @@ internal static class ViewportContent
                 Math.Abs(line.Y - lines[i].Y - pitch) <= pitch / 6).Count() < lines.Count - 2)
                 return false;
 
-            int typical = lines.Select(line => line.Width).Order().ElementAt(lines.Count / 2);
-            return lines.Any(line => line.Width > w / 20 && line.Width < w / 4 &&
-                line.Width * 2 < typical && line.Y + pitch / 2 < h);
+            // A short toolbar label outside the message column persists
+            // forever. Only wait for labels aligned with the repeated rows.
+            int column = lines.Select(line => line.Left).Order().ElementAt(lines.Count / 2);
+            int typical = lines.Select(line => line.Right).Order().ElementAt(lines.Count / 2);
+            return lines.Any(line => Math.Abs(line.Left - column) <= w / 20 &&
+                line.Right > w / 20 && line.Right < w / 4 &&
+                line.Right * 2 < typical && line.Y + pitch / 2 < h);
         }
         finally { frame.UnlockBits(data); }
     }
@@ -75,7 +81,8 @@ internal static class ViewportContent
             try
             {
                 int minX = bounds.Width, minY = bounds.Height, maxX = -1, maxY = -1;
-                int structure = 0;
+                int structure = 0, changed = 0, chrome = 0;
+                int bodyLeft = bounds.Width, bodyTop = bounds.Height, bodyRight = -1, bodyBottom = -1;
                 for (int y = 0; y < bounds.Height; y += 3)
                 {
                     uint* p = (uint*)((byte*)a.Scan0 + (nint)y * a.Stride);
@@ -88,13 +95,27 @@ internal static class ViewportContent
                             continue;
                         }
                         minX = Math.Min(x, minX);
+                        changed++;
+                        if (y < bounds.Height / 10 || y >= bounds.Height * 9 / 10) chrome++;
+                        else
+                        {
+                            bodyLeft = Math.Min(bodyLeft, x);
+                            bodyRight = Math.Max(bodyRight, x);
+                            bodyTop = Math.Min(bodyTop, y);
+                            bodyBottom = y;
+                        }
                         maxX = Math.Max(x, maxX);
                         minY = Math.Min(y, minY);
                         maxY = y;
                     }
                 }
-                return structure >= 32 && maxX > minX && maxY > minY &&
-                    (long)(maxX - minX + 1) * (maxY - minY + 1) <= (long)bounds.Width * bounds.Height / 4;
+                // A clock and a blinking caret can span the whole viewport
+                // while a single thumbnail finishes loading between them.
+                long area = (long)bounds.Width * bounds.Height;
+                long body = bodyRight < 0 ? 0 : (long)(bodyRight - bodyLeft + 1) * (bodyBottom - bodyTop + 1);
+                return structure >= 32 && changed > 0 &&
+                    ((long)(maxX - minX + 1) * (maxY - minY + 1) <= area / 4 ||
+                     chrome * 9L <= area / 100 && body <= area / 8);
             }
             finally { after.UnlockBits(b); }
         }

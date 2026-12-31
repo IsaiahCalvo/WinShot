@@ -130,7 +130,7 @@ internal static class StationaryViewportDetector
         // The RENDER width must stop at the last STRUCTURED stationary block: a blank gutter
         // or the document's empty margin is same-in-place too, and extending the painted
         // sidebar through it blanks real content (observed live: the compositor cropped the
-        // chat text's right edge). Matching may crop the stable background freely â€” excluding
+        // chat text's right edge). Matching may crop the stable background freely — excluding
         // blank columns from row hashing loses nothing.
         int lastStable = fromLeft ? -1 : evidence.Length;
         int lastStructured = fromLeft ? -1 : evidence.Length;
@@ -286,11 +286,11 @@ internal static class StationaryViewportCompositor
 {
     /// <summary>
     /// Row-level rail cleanup: within the band's columns, a stitched row BELOW the first
-    /// viewport is erased only when its band pixels are a REPEAT â€” the same band-row hash
+    /// viewport is erased only when its band pixels are a REPEAT — the same band-row hash
     /// occurs at three or more stitch rows. Stamps of a static rail repeat by construction
     /// (every append re-copies the same viewport rows); real content rows are unique, so a
     /// chat line crossing an over-wide band survives. Blank rows repeat massively and get
-    /// filled with the band's dominant color â€” background over background. Returns the
+    /// filled with the band's dominant color — background over background. Returns the
     /// number of rows erased.
     /// </summary>
     public static int EraseRepeatedBandRows(SD.Bitmap stitched, int bandX, int bandWidth, int firstViewportHeight)
@@ -383,13 +383,14 @@ internal static class StationaryViewportCompositor
             SD.GraphicsUnit.Pixel);
     }
 
-    internal static unsafe SD.Color DominantColor(SD.Bitmap bitmap)
+    internal static unsafe SD.Color DominantColor(SD.Bitmap bitmap, bool sourcePixel = false)
     {
         int width = bitmap.Width, height = bitmap.Height;
         // Preserve first-seen order for ties, just like Dictionary.MaxBy.
         const int bins = 1 << 15;
         int[] scratch = ArrayPool<int>.Shared.Rent(bins * 2);
         int winner = 0;
+        uint sample = 0;
         try
         {
             Array.Clear(scratch, 0, bins);
@@ -408,11 +409,17 @@ internal static class StationaryViewportCompositor
                         uint p = row[x];
                         int key = (int)(((p >> 9) & 0x7c00) | ((p >> 6) & 0x3e0) | ((p >> 3) & 31));
                         if (scratch[key]++ == 0) scratch[end++] = key;
+                        if (sourcePixel && (key == winner || scratch[key] > scratch[winner]))
+                        {
+                            winner = key;
+                            sample = p;
+                        }
                     }
                 }
             }
             finally { bitmap.UnlockBits(data); }
 
+            if (sourcePixel) return SD.Color.FromArgb(unchecked((int)(sample | 0xff000000)));
             winner = scratch[bins];
             for (int i = bins + 1; i < end; i++)
                 if (scratch[scratch[i]] > scratch[winner]) winner = scratch[i];

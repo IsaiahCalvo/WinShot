@@ -231,6 +231,79 @@ void CheckScrollControls() {
     }
 }
 
+void CheckScrollSplitView() {
+    constexpr unsigned side=360, travel=252;
+    for (const bool horizontal:{false,true}) {
+        const unsigned rail=horizontal ? 126u : 144u;
+        const unsigned width=horizontal ? side+travel : side;
+        const unsigned height=horizontal ? side : side+travel;
+        Image page{width,height,std::vector<uint8_t>(width*height*4)};
+        uint32_t seed=137;
+        for (unsigned y=0;y<height;++y) for (unsigned x=0;x<width;++x) {
+            seed=seed*1664525u+1013904223u;
+            const auto along=horizontal ? x : y, cross=horizontal ? y : x;
+            const uint32_t pixel=cross<rail ?
+                (along<side && along%31<6 && cross>10 ? 0xff112233u : 0xffeeeeeeu) : seed;
+            memcpy(page.pixels.data()+4ull*(y*width+x),&pixel,4);
+        }
+        const auto view=[&](unsigned position) {
+            Image image{side,side,std::vector<uint8_t>(side*side*4)};
+            for (unsigned y=0;y<side;++y) for (unsigned x=0;x<side;++x) {
+                const unsigned shift=(horizontal ? y : x)<rail ? 0 : position;
+                const auto source=y*width+x+(horizontal ? shift : shift*width);
+                memcpy(image.pixels.data()+4ull*(y*side+x),page.pixels.data()+4ull*source,4);
+            }
+            return image;
+        };
+        ScrollSession session(view(126));
+        int previous=126;
+        for (const int position:{63,0,84,168,252}) {
+            int32_t offset{};
+            if (session.Feed(CoreImage(view(position)),ScrollWay::Down,false,offset)!=WINSHOT_OK ||
+                offset!=position-previous) Check(E_FAIL);
+            previous=position;
+        }
+        FixtureRaster output;
+        if (session.Finish(false,&output.value)!=WINSHOT_OK) Check(E_FAIL);
+        CheckRaster(output.View(),CoreImage(page));
+    }
+}
+
+void CheckScrollLateTile() {
+    constexpr unsigned width=420,height=360,travel=480;
+    Image page{width,height+travel,std::vector<uint8_t>(width*(height+travel)*4)};
+    uint32_t seed=159;
+    for (auto& byte:page.pixels) {
+        seed=seed*1664525u+1013904223u;
+        byte=static_cast<uint8_t>(seed>>24);
+    }
+    const auto paint=[](Image& image,unsigned x,unsigned y,unsigned w,unsigned h,uint8_t color) {
+        for (unsigned i=0;i<h;++i)
+            memset(image.pixels.data()+4ull*((y+i)*image.width+x),color,4ull*w);
+    };
+    paint(page,0,page.height-36,width,36,160);
+    const auto view=[&](unsigned position,bool loaded) {
+        const auto start=page.pixels.begin()+4ull*position*width;
+        Image frame{width,height,{start,start+4ull*height*width}};
+        paint(frame,0,height-36,width,36,160);
+        if (position<travel) paint(frame,165,height-65,90,22,32);
+        else if (!loaded) paint(frame,80,height-100,60,56,220);
+        return frame;
+    };
+    ScrollSession session(view(0,false));
+    for (unsigned at=120;at<=travel;at+=120) {
+        int32_t offset{};
+        if (session.Feed(CoreImage(view(at,false)),ScrollWay::Down,true,offset)!=WINSHOT_OK ||
+            offset!=120) Check(E_FAIL);
+    }
+    int32_t offset{};
+    if (session.Feed(CoreImage(view(travel,true)),ScrollWay::Down,true,offset)!=WINSHOT_OK ||
+        offset) Check(E_FAIL);
+    FixtureRaster output;
+    if (session.Finish(false,&output.value)!=WINSHOT_OK) Check(E_FAIL);
+    CheckRaster(output.View(),CoreImage(page));
+}
+
 void CheckQr() {
     for (const auto name : {L"qr-000.png", L"qr-090.png", L"qr-180.png", L"qr-270.png", L"blank.png"}) {
         FixtureRaster image;
@@ -785,6 +858,8 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CLR-007", TestDisplayP3},
         {"REC-003", CheckAspects},
         {"scroll_controls_four_directions", CheckScrollControls},
+        {"scroll_split_view_reversal", CheckScrollSplitView},
+        {"scroll_late_tile_and_jump_button", CheckScrollLateTile},
         {"SCR-001", [] { CheckScroll(L"vertical", {29, 29, 26}); }},
         {"SCR-002", [] { CheckScroll(L"upward", {-27, -30, -27}); }},
         {"SCR-003", [] { CheckScroll(L"horizontal", {32, 35, 28}, WINSHOT_HORIZONTAL); }},

@@ -63,7 +63,7 @@ internal static class FixedRegionDetector
         int edgeThreshold = Math.Max(1, samples / 100);
         int lastAccepted = 0, gap = 0, evidence = 0, pinned = 0;
         double priorMean = 0;
-        bool priorNeedsBorder = false;
+        bool priorNeedsBorder = false, priorSolidEdge = false;
         int prevAxis = horizontal ? 4 : prev.Stride;
         int currAxis = horizontal ? 4 : curr.Stride;
         int prevStep = (horizontal ? prev.Stride : 4) * SampleStep;
@@ -97,7 +97,13 @@ internal static class FixedRegionDetector
 
             double mean = sum / (double)samples;
             bool border = distance > 0 && Math.Abs(mean - priorMean) >= 4;
-            if (priorNeedsBorder && border) evidence++;
+            if (priorNeedsBorder && border)
+            {
+                evidence++;
+                // A single border cannot distinguish near-white page
+                // padding from an unlabelled bar wider than the tick.
+                priorSolidEdge = distance == lastAccepted && hasShift && priorMean < 224;
+            }
             if (distance == maximum) break;
             priorMean = mean;
             priorNeedsBorder = false;
@@ -125,9 +131,14 @@ internal static class FixedRegionDetector
                     else priorNeedsBorder = true;
                 }
             }
+            // A short first tick can land entirely inside a solid toolbar.
+            // Neutral lines may lead to its inner edge but cannot prove it.
+            else if (hasShift && same == samples && moved == samples && lastAccepted == 0)
+                continue;
             else if (++gap > allowedGap) break;
         }
-        bool solid = pinned == lastAccepted && pinned < offset && evidence > 0;
+        bool solid = evidence > 0 && (pinned == lastAccepted && pinned < offset ||
+            offset > 0 && lastAccepted >= offset && priorSolidEdge);
         return lastAccepted >= MinimumBand && (evidence >= 2 || solid) ? lastAccepted : 0;
     }
 

@@ -1735,7 +1735,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,95,106,30,2);
     Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,95,82,30,3);
     ShowWindow(state.window, SW_SHOWNOACTIVATE);
-    unsigned added=1,still=0;
+    unsigned added=1,still=0,covered=0;
     int step=1;
     bool running=false,partial=false;
     const auto unobstructed=[&](auto read) {
@@ -1755,8 +1755,24 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
         SetWindowTextW(stop,partial ? L"Keep partial" : L"Finish");
         SetWindowTextW(status,text);
     };
+    // Retry the same operation after a short-lived tooltip. A covered read
+    // must not post another wheel message and skip the unseen viewport.
+    bool retryInput=false;
+    const auto waitForPane=[&](bool sending) {
+        if (running && ++covered<=10) {
+            retryInput=sending;
+            SetWindowTextW(status,L"Waiting for the pane to clear...");
+            if (!SetTimer(state.window,1,100,nullptr)) Check(E_FAIL);
+        } else pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
+    };
     const auto advance=[&] {
-        if (!unobstructed([&]{return target.Clear();}) || !PostMessageW(target.pane,
+        if (!unobstructed([&]{return target.Clear();})) {
+            waitForPane(true);
+            return;
+        }
+        retryInput=false;
+        covered=0;
+        if (!PostMessageW(target.pane,
                 Sideways(way) ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,MAKEWPARAM(0,ScrollDelta(way,step)),
                 MAKELPARAM(target.center.x,target.center.y))) {
             pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
@@ -1788,7 +1804,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
             else {
                 running=true;
                 EnableWindow(selector,FALSE);
-                still=0;
+                still=covered=0;
                 SetWindowTextW(start,L"Pause");
                 SetWindowTextW(status,L"Measuring scroll distance...");
                 advance();
@@ -1796,14 +1812,20 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
             break;
         case 5:
             if (!running) break;
+            if (retryInput) {
+                KillTimer(state.window,1);
+                advance();
+                break;
+            }
             [[fallthrough]];
         case 1: {
             KillTimer(state.window,1);
             const auto frame=unobstructed([&]{return target.Read(desktop);});
             if (frame.pixels.empty()) {
-                pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
+                waitForPane(false);
                 break;
             }
+            covered=0;
             int32_t offset{};
             const auto result=stitcher.Feed(CoreImage(frame),way,running,offset);
             if (result!=WINSHOT_OK) {
