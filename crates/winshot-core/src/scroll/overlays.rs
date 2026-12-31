@@ -295,6 +295,10 @@ pub(super) struct Rail {
 }
 
 impl Rail {
+    fn close(a: [u8; 4], b: [u8; 4]) -> bool {
+        a == b || a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= 3)
+    }
+
     fn extent(axis: Axis, old: View<'_>, new: View<'_>, right: bool, mut width: usize) -> usize {
         let (length, cross) = axis.dimensions(new);
         let original = axis.dimensions(old).1;
@@ -312,7 +316,7 @@ impl Rail {
             width = (0..width)
                 .find(|&i| {
                     let d = if right { width - 1 - i } else { i };
-                    axis.pixel(old, y, a + d) != axis.pixel(new, y, b + d)
+                    !Self::close(axis.pixel(old, y, a + d), axis.pixel(new, y, b + d))
                 })
                 .unwrap_or(width);
         }
@@ -325,26 +329,50 @@ impl Rail {
         let (n, w) = axis.dimensions(view);
         let mut counts = std::collections::HashMap::new();
         let mut hashes = Vec::with_capacity(n);
+        let mut smooth = Vec::new();
+        let mut fewest = 9;
+        let mut detailed = 0;
         for y in 0..n {
             let mut previous = axis.pixel(view, y, 0);
             let mut edges = 0;
             let hash = (0..w).fold(0u64, |h, x| {
                 let pixel = axis.pixel(view, y, x);
-                edges += usize::from(pixel != previous);
+                edges += usize::from(!Self::close(pixel, previous));
                 previous = pixel;
                 (h ^ u32::from_le_bytes(pixel) as u64).wrapping_mul(super::PRIME)
             });
             hashes.push(hash);
+            if (n / 8..n - n / 8).contains(&y) {
+                if edges < fewest {
+                    fewest = edges;
+                    smooth.clear();
+                }
+                if edges == fewest {
+                    smooth.push(y);
+                }
+                if edges >= 16 {
+                    detailed += 1;
+                }
+            }
             // An icon or the stems of list labels can occur more frequently
             // than the background. Exclude them, and the outer toolbar rows.
             if edges <= 2 && (n / 10..n - n / 10).contains(&y) {
                 *counts.entry((edges, hash)).or_insert(0usize) += 1;
             }
         }
-        let (&(_, bg), &count) = counts
+        let Some((&(_, bg), &count)) = counts
             .iter()
             .filter(|&(_, count)| *count >= 4)
-            .max_by_key(|&(&(edges, hash), &count)| (std::cmp::Reverse(edges), count, hash))?;
+            .max_by_key(|&(&(edges, hash), &count)| (std::cmp::Reverse(edges), count, hash))
+        else {
+            // Translucent sidebars can have no byte-identical scanline.
+            // Stretch a quiet interior gap without resampling its labels.
+            if fewest > 8 || detailed < 16 || smooth.len() < n / 10 {
+                return None;
+            }
+            let row = smooth.windows(5).rev().find(|w| w[4] == w[0] + 4)?[2];
+            return Some((row, row));
+        };
         if count < 4 || hashes.iter().filter(|&&h| h != bg).count() < 6 {
             return None;
         }
@@ -384,8 +412,9 @@ impl Rail {
         old: View<'_>,
         new: View<'_>,
         delta: i32,
-    ) -> crate::Result<Vec<Self>> {
+    ) -> crate::Result<(Vec<Self>, bool)> {
         let mut rails = Vec::new();
+        let mut needs_review = false;
         let cross = axis.dimensions(old).1;
         for right in [false, true] {
             let width = Self::extent(axis, old, new, right, cross / 2);
@@ -398,8 +427,12 @@ impl Rail {
             // pitch. They also match the document displacement, unlike a rail.
             let shift = delta.unsigned_abs() as usize;
             let n = axis.dimensions(view).0;
-            let aligned =
-                |y| (0..width).all(|x| axis.pixel(view, y, x) == axis.pixel(view, y - shift, x));
+            // Use the same dither tolerance as extent. Otherwise repeated
+            // terminal prefixes can look fixed but fail the alignment check.
+            let aligned = |y| {
+                (0..width)
+                    .all(|x| Self::close(axis.pixel(view, y, x), axis.pixel(view, y - shift, x)))
+            };
             // Pinned headers can disagree even when the repeated body
             // (for example, a column of "Row" labels) matches perfectly.
             // A blank middle is not evidence against a top-only inspector.
@@ -410,7 +443,9 @@ impl Rail {
                     && interior.clone().all(aligned)
                     && interior
                         .filter(|&y| {
-                            (0..width).any(|x| axis.pixel(view, y, x) != axis.pixel(view, y - 1, x))
+                            (0..width).any(|x| {
+                                !Self::close(axis.pixel(view, y, x), axis.pixel(view, y - 1, x))
+                            })
                         })
                         .take(4)
                         .count()
@@ -419,6 +454,16 @@ impl Rail {
                 continue;
             }
             if let Some((split, background_row)) = Self::background(axis, view) {
+                // Full-width repeating stripes have no identifiable gutter
+                // between labels. Stretching a stripe would invent a gap.
+                if (0..n).all(|y| {
+                    let first = axis.pixel(view, y, 0);
+                    (1..width).all(|x| axis.pixel(view, y, x) == first)
+                }) && super::repeated_view(view, axis, (0, 0))
+                {
+                    needs_review = true;
+                    continue;
+                }
                 rails.push(Self {
                     axis,
                     right,
@@ -429,7 +474,7 @@ impl Rail {
                 });
             }
         }
-        Ok(rails)
+        Ok((rails, needs_review))
     }
     pub(super) fn observe(&mut self, frame: View<'_>) -> bool {
         let axis = self.axis;

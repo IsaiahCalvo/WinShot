@@ -279,10 +279,17 @@ fn similar(a: Strip, b: Strip) -> bool {
 #[derive(Default)]
 struct StaticMask {
     votes: Vec<[u8; LANES]>,
+    header: Option<usize>,
 }
 
 impl StaticMask {
     fn observe(&mut self, old: &[Row], new: &[Row]) {
+        // Never let repeated rows in a later frame enlarge the known header.
+        if let Some(y) = old.iter().zip(new).position(|(a, b)| {
+            a.iter().zip(b).filter(|(x, y)| !similar(**x, **y)).count() >= LANES - 1
+        }) {
+            self.header = Some(self.header.map_or(y, |h| h.min(y)));
+        }
         self.votes.resize(old.len(), [0; LANES]);
         for ((votes, a), b) in self.votes.iter_mut().zip(old).zip(new) {
             for i in 0..LANES {
@@ -293,6 +300,54 @@ impl StaticMask {
                 };
             }
         }
+    }
+
+    // During overscroll a translated layer can cover the bottom of a
+    // previously fixed header. Verify that edge and the same small shift
+    // in the textured body before discarding the resampled animation.
+    fn covers_header(&self, old: &[Row], new: &[Row], (top, bottom): (usize, usize)) -> bool {
+        let limit = (old.len() / 24).min(64);
+        if top < 8 || limit == 0 || self.votes.is_empty() {
+            return false;
+        }
+        let header = self.header.unwrap_or(0).min(top);
+        let edge = (1..header).find(|&y| {
+            (0..LANES)
+                .filter(|&i| {
+                    self.votes[y][i] >= 2
+                        && (old[y][i].mean - new[y][i].mean).abs() > 5.
+                        && similar(old[y - 1][i], new[y - 1][i])
+                })
+                .count()
+                >= LANES - 1
+        });
+        let Some(y) = edge else { return false };
+        let Some(shift) = (1..=limit.min(header - y)).find(|&d| {
+            (0..LANES)
+                .filter(|&i| {
+                    similar(old[y + d][i], new[y][i])
+                        && (old[y + d][i].mean - old[y + d - 1][i].mean).abs() > 5.
+                })
+                .count()
+                >= LANES - 1
+        }) else {
+            return false;
+        };
+        let mut moved = 0.;
+        let mut still = 0.;
+        let mut detail = 0;
+        for j in top..old.len().saturating_sub(bottom + shift) {
+            for i in 0..LANES {
+                let a = old[j + shift][i];
+                let b = new[j][i];
+                if a.texture.max(b.texture) > 3. {
+                    detail += 1;
+                    moved += (a.mean - b.mean).abs();
+                    still += (old[j][i].mean - b.mean).abs();
+                }
+            }
+        }
+        detail >= 24 && moved < still * 0.75
     }
 
     fn fixed_bands(&self, previous: &[Row], frame: &[Row]) -> (usize, usize) {
@@ -1058,6 +1113,85 @@ impl Session {
         .then_some(self.offset + delta)
     }
 
+    // File names and line numbers can be the only unique part of a list.
+    // Compare narrow strips against the actual canvas when sampled lanes
+    // cannot distinguish the repeated rows. Ignore fixed columns and require
+    // many distinct rows to agree on one displacement.
+    fn list_delta(&self, frame: View<'_>, at: usize, bands: (usize, usize)) -> Option<i32> {
+        use std::hash::BuildHasher;
+        if self.axis != Axis::Vertical || frame.height() < 128 {
+            return None;
+        }
+        let n = frame.height() - bands.0 - bands.1;
+        let rows: Vec<_> = self
+            .tiles
+            .iter()
+            .flat_map(|tile| {
+                let v = tile.view();
+                (0..v.height()).map(move |y| v.row(y))
+            })
+            .skip(at + bands.0)
+            .take(n)
+            .collect();
+        let state = foldhash::fast::RandomState::default();
+        let mut positions = HashMap::with_capacity_and_hasher(n, state.clone());
+        let mut votes = vec![0usize; 2 * n];
+        let mut counts = vec![0usize; 2 * n];
+        let patch = |rows: &[u64], y: usize| (rows[y], rows[y - 2], rows[y - 5]);
+        let mut fresh = vec![0u64; n];
+        let mut prior = vec![0u64; n];
+        for x in (0..frame.width()).step_by(64) {
+            let range = 4 * x..4 * (x + 64).min(frame.width());
+            positions.clear();
+            for y in 0..n {
+                let a = state.hash_one(&rows[y][range.clone()]);
+                let b = state.hash_one(&frame.row(y + bands.0)[range.clone()]);
+                prior[y] = a;
+                fresh[y] = b;
+            }
+            // Several scanlines distinguish glyphs with identical stems.
+            for y in 5..n {
+                positions
+                    .entry(patch(&prior, y))
+                    .and_modify(|v: &mut (usize, Option<usize>)| v.0 = usize::MAX)
+                    .or_insert((y, None));
+            }
+            for i in 5..n {
+                if let Some((_, found)) = positions.get_mut(&patch(&fresh, i)) {
+                    *found = Some(if found.is_none() { i } else { usize::MAX });
+                }
+            }
+            counts.fill(0);
+            for &(j, found) in positions.values() {
+                if let Some(i) = found
+                    && i != usize::MAX
+                    && j != usize::MAX
+                    && i != j
+                {
+                    counts[n + j - i] += 1;
+                }
+            }
+            let (best, &count) = counts.iter().enumerate().max_by_key(|&(_, v)| v)?;
+            let overlap = n - best.abs_diff(n);
+            if count < 12
+                || overlap < MIN_OVERLAP.max(n / 4)
+                || counts.iter().sum::<usize>() > count + count / 4
+            {
+                continue;
+            }
+            let matched = prior[best.saturating_sub(n)..]
+                .iter()
+                .zip(&fresh[n.saturating_sub(best)..])
+                .filter(|(a, b)| a == b)
+                .count();
+            if matched * 2 >= overlap {
+                votes[best] += count;
+            }
+        }
+        let (best, &count) = votes.iter().enumerate().max_by_key(|&(_, v)| v)?;
+        (count >= 24 && votes.iter().sum::<usize>() == count).then_some(best as i32 - n as i32)
+    }
+
     fn feed_frame(&mut self, frame: View<'_>) -> Result<Match> {
         if frame.bounds() != self.bounds {
             return Err(Error::InvalidInput);
@@ -1163,6 +1297,13 @@ impl Session {
             }
         }
 
+        if self.offset == self.high
+            && self.high > self.low
+            && self.mask.covers_header(&self.last, incoming, self.bands)
+        {
+            return Ok(Match::default());
+        }
+
         let mut detected = self.mask.fixed_bands(&self.last, incoming);
         let inset = if self.low == self.high && detected.1 < length / 2 {
             overlays::inset_footer(self.axis, self.tiles[0].view(), frame)
@@ -1198,13 +1339,29 @@ impl Session {
         });
         let canvas = &self.canvas.rows[self.canvas.start..];
         let checked = if candidate.is_none_or(|p| p.abs_diff(self.offset) as usize > length / 2) {
-            exact_delta(&self.last, incoming, canvas, at).map(|d| self.offset + d)
+            // Large fixed regions can consume most of the apparent overlap.
+            // Verify unique patches inside the scrolling body independently.
+            let body = bands.0..length - bands.1;
+            exact_delta(&self.last, incoming, canvas, at)
+                .or_else(|| {
+                    if bands == (0, 0) {
+                        return None;
+                    }
+                    exact_delta(
+                        &self.last[body.clone()],
+                        &incoming[body],
+                        &canvas[bands.0..],
+                        at,
+                    )
+                })
+                .map(|d| self.offset + d)
         } else {
             None
         };
         let position = dense
             .or(checked)
             .or(candidate)
+            .or_else(|| self.list_delta(frame, at, bands).map(|d| self.offset + d))
             .or_else(|| self.resolve_repetition(frame, at, false))
             .or_else(|| stationary().then_some(self.offset))
             .ok_or(Error::Ambiguous)?;
@@ -1302,7 +1459,7 @@ impl Session {
                 if self.pinned.count_ones() as usize == LANES {
                     self.pinned = 0;
                 }
-                self.rails = Rail::detect(self.axis, first, frame, delta)?;
+                (self.rails, self.fixed_rail) = Rail::detect(self.axis, first, frame, delta)?;
                 if self.axis == Axis::Vertical {
                     self.widgets = Widgets::detect(first, frame, bands, &self.rails)?;
                 }

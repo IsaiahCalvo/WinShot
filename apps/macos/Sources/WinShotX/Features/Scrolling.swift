@@ -34,6 +34,24 @@ struct ScrollStitcher {
 
     func output() -> CGImage? { try? session?.finish() }
 
+    /// Before axis lock, a failed perpendicular match cannot veto a valid frame.
+    static func combine(_ prior: RustScroll.Tracking, _ next: RustScroll.Tracking) -> RustScroll.Tracking {
+        switch (prior, next) {
+        case (.moved, _): return prior
+        case (_, .moved): return next
+        case (.stationary, _), (_, .stationary): return .stationary
+        case (.limit, _), (_, .limit): return .limit
+        case (.lost, .lost): return .lost
+        }
+    }
+
+    // Rust has already committed a move. Preserve those pixels even if
+    // the controls changed while tracking, but discard stale decisions.
+    static func accepts(_ result: RustScroll.Tracking, from run: Int, current: Int) -> Bool {
+        if case .moved = result { return true }
+        return run == current
+    }
+
     func track(_ frame: CGImage) throws -> RustScroll.Tracking {
         guard let session else { throw WinShotError.message("Could not start scrolling capture.") }
         return try session.track(frame)
@@ -77,6 +95,65 @@ struct ScrollCalibration {
 enum ScrollWheel {
     static let tag: Int64 = 0x57534D345343
 
+    static func limitLineReports(_ event: CGEvent) {
+        for field: CGEventField in [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                                    .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2] {
+            let bound: Int64 = field == .scrollWheelEventDeltaAxis1 || field == .scrollWheelEventDeltaAxis2 ? 3 : 3 << 16
+            event.setIntegerValueField(field, value: min(bound, max(-bound, event.getIntegerValueField(field))))
+        }
+    }
+
+    static func nativePosition(_ value: Double, visible: CGFloat, document: CGFloat, vertical: Int32) -> Double? {
+        guard (0...1).contains(value), visible > 0, document > visible, vertical != 0 else { return nil }
+        // Leave enough overlap for the header and repeated list rows.
+        let step = min(visible / 5, abs(CGFloat(vertical))) / (document - visible)
+        return min(1, max(0, value + (vertical < 0 ? step : -step)))
+    }
+
+    // A native scroll area can ignore PID-addressed wheel events. Retry
+    // through the scrollbar under the same verified point, never a sibling.
+    static func advanceNativePane(pid: pid_t, point: CGPoint, vertical: Int32) -> Bool {
+        guard vertical != 0 else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.04)
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success else { return false }
+        func attribute(_ item: AXUIElement, _ key: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            AXUIElementCopyAttributeValue(item, key as CFString, &value)
+            return value
+        }
+        let deadline = ContinuousClock.now + .milliseconds(80)
+        for _ in 0..<16 {
+            guard let current = element, ContinuousClock.now < deadline else { return false }
+            AXUIElementSetMessagingTimeout(current, 0.04)
+            let role = attribute(current, kAXRoleAttribute) as? String
+            if role == kAXScrollAreaRole {
+                guard let raw = attribute(current, kAXVerticalScrollBarAttribute),
+                      CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+                let bar = raw as! AXUIElement
+                func height(_ item: AXUIElement) -> CGFloat? {
+                    var size = CGSize.zero
+                    guard let value = attribute(item, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID(),
+                          AXValueGetValue(value as! AXValue, .cgSize, &size), size.height.isFinite, size.height > 0 else { return nil }
+                    return size.height
+                }
+                guard let value = attribute(bar, kAXValueAttribute) as? NSNumber,
+                      let visible = height(current),
+                      let children = attribute(current, kAXChildrenAttribute) as? [AXUIElement],
+                      children.count <= 32, let document = children.compactMap(height).max(),
+                      let next = nativePosition(value.doubleValue, visible: visible, document: document,
+                                                vertical: vertical) else { return false }
+                return AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: next)) == .success
+            }
+            guard role != kAXWindowRole, role != "AXWebArea",
+                  let parent = attribute(current, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+            element = (parent as! AXUIElement)
+        }
+        return false
+    }
+
     static func post(to pid: pid_t, window: CGWindowID, frame: CGRect, point: CGPoint,
                      vertical: Int32, horizontal: Int32) -> Bool {
         // A foreign window has no local NSWindow. AppKit flips the supplied
@@ -97,6 +174,11 @@ enum ScrollWheel {
                                     .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2] {
             event.setIntegerValueField(field, value: wheel.getIntegerValueField(field))
         }
+        // Terminal expands the line fields into mouse reports. One report
+        // can scroll several rows, so a normal pixel step can skip a screen.
+        if NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.Terminal" {
+            limitLineReports(event)
+        }
         event.setIntegerValueField(.eventSourceUserData, value: tag)
         event.postToPid(pid)
         return true
@@ -111,6 +193,7 @@ struct ScrollSource {
     var canAutoScroll: @MainActor () -> Bool
     var post: @MainActor (_ vertical: Int32, _ horizontal: Int32) throws -> Void
     var stream: ScrollStream? = nil
+    var retryNative: @MainActor (_ vertical: Int32) -> Bool = { _ in false }
     var beginAuto: @MainActor (_ overHUD: Bool) -> Void = { _ in }
 }
 
@@ -242,6 +325,34 @@ enum ScrollFrameProbe {
             }
         }
         return hash
+    }
+
+    static func titleRepaint(_ a: CGImage, _ b: CGImage, scale: CGFloat) -> Bool {
+        guard scale.isFinite, scale > 0, scale <= 8 else { return false }
+        let width = Int(96 * scale), height = Int(44 * scale)
+        guard a.width == b.width, a.height == b.height, width > 0, height > 0,
+              a.width >= 2 * width, a.height >= 3 * height,
+              a.bitsPerPixel == 32, b.bitsPerPixel == 32,
+              let left = a.dataProvider?.data, let right = b.dataProvider?.data,
+              let l = CFDataGetBytePtr(left), let r = CFDataGetBytePtr(right),
+              CFDataGetLength(left) >= a.bytesPerRow * a.height,
+              CFDataGetLength(right) >= b.bytesPerRow * b.height else { return false }
+        // A spinner or caret can repaint in the same callback. Require an
+        // actual title change and only a small amount of other damage.
+        guard (0..<height).contains(where: { y in
+            memcmp(l + y * a.bytesPerRow, r + y * b.bytesPerRow, width * 4) != 0
+        }) else { return false }
+        var allowance = Int(512 * scale * scale)
+        for y in 0..<a.height {
+            let skip = y < height ? width * 4 : 0
+            let lhs = l + y * a.bytesPerRow, rhs = r + y * b.bytesPerRow
+            if memcmp(lhs + skip, rhs + skip, a.width * 4 - skip) == 0 { continue }
+            for x in stride(from: skip, to: a.width * 4, by: 4) where memcmp(lhs + x, rhs + x, 4) != 0 {
+                allowance -= 1
+                if allowance < 0 { return false }
+            }
+        }
+        return true
     }
 
     static func identical(_ a: CGImage, _ b: CGImage) -> Bool {
@@ -637,6 +748,10 @@ final class ScrollingCapture: NSObject {
                     throw WinShotError.message("Check the selected pane and retry.")
                 }
             }, stream: snapshot,
+            retryNative: { vertical in
+                guard let point = destination() else { return false }
+                return ScrollWheel.advanceNativePane(pid: owner, point: point, vertical: vertical)
+            },
             beginAuto: { overHUD in
                 anchor = CGEvent(source: nil)?.location
                 if !overHUD, let start = anchor, viewport.contains(start) { anchor = nil }
@@ -703,8 +818,8 @@ final class ScrollingCapture: NSObject {
     /// Shows a persistent hint on both surfaces, in the Windows copy and colors.
     func setHint(_ newHint: ScrollHint) {
         guard let text = ScrollHintText.text(for: newHint) else {
-            hint = .none
-            previewCaption.textColor = ScrollHintText.secondary
+            say(automatic ? "Auto-scrolling…" : "Scroll manually or choose an arrow and Auto-Scroll.",
+                caption: automatic ? "Auto-scrolling…" : "Ready to scroll")
             return
         }
         notice(text, warning: ScrollHintText.isWarning(newHint), hint: newHint)
@@ -809,11 +924,11 @@ final class ScrollingCapture: NSObject {
     }
 
     private func setAutomatic(_ running: Bool) {
+        if automatic != running { automaticRun += 1 }
         automatic = running
         wheelMonitors.forEach(NSEvent.removeMonitor)
         wheelMonitors.removeAll()
         if running {
-            automaticRun += 1
             targetPane()
             if source.stream != nil {
                 let manual: (NSEvent) -> Void = { [weak self] event in
@@ -1043,6 +1158,13 @@ final class ScrollingCapture: NSObject {
         stitchers.first { $0.direction.across == (direction?.across ?? false) } ?? stitchers.first
     }
 
+    private func seed(_ image: CGImage) {
+        stitchers = [ScrollDirection.down, .horizontal].map { ScrollStitcher(image, direction: $0) }
+        preview.begin(image, horizontal: direction?.across ?? false)
+        dimensions.stringValue = preview.dimensions
+        firstFrame = image
+    }
+
     private func capture() async {
         var observedRun = automaticRun
         var calibration = ScrollCalibration(extent: direction?.across == true ? extent.width : extent.height)
@@ -1056,6 +1178,8 @@ final class ScrollingCapture: NSObject {
         var posted = last, changed = last
         var motion = 0
         var unresolved = false
+        var retryNative = false
+        var recoveryAnchor: CGImage?
 
         func recover(_ message: String, hint: ScrollHint = .none) {
             setAutomatic(false)
@@ -1080,6 +1204,7 @@ final class ScrollingCapture: NSObject {
         }
 
         func confirmStop(_ sent: Int) {
+            if matchedFrames == 0 { retryNative = true }
             if calibration.stationary(after: sent, cap: speed.cap(calibration.maximum)) {
                 setAutomatic(false)
                 if checkContent() { return }
@@ -1096,6 +1221,7 @@ final class ScrollingCapture: NSObject {
                 finishing = false
                 if !partial { session.finish(true); return }
             }
+            let frameRun = automaticRun
             do {
                 guard started, !paused else {
                     try await Task.sleep(for: .milliseconds(ScrollPolling.idleMilliseconds))
@@ -1103,10 +1229,7 @@ final class ScrollingCapture: NSObject {
                 }
                 if stitchers.isEmpty {
                     let first = try await source.image()
-                    stitchers = [ScrollDirection.down, .horizontal].map { ScrollStitcher(first, direction: $0) }
-                    preview.begin(first, horizontal: direction?.across ?? false)
-                    dimensions.stringValue = preview.dimensions
-                    firstFrame = first
+                    seed(first)
                     lastFrame = first
                     continue
                 }
@@ -1115,6 +1238,8 @@ final class ScrollingCapture: NSObject {
                     calibration = ScrollCalibration(extent: heading.across ? extent.width : extent.height)
                     observedRun = automaticRun
                     step = nil
+                    motion = 0
+                    retryNative = false
                 }
                 if !automatic { step = nil }
                 guard source.isVisible() else {
@@ -1153,8 +1278,11 @@ final class ScrollingCapture: NSObject {
                         let amount = min(calibration.step, speed.cap(calibration.maximum))
                         step = amount
                         let wheel = heading.wheel(amount)
-                        do { try source.post(wheel.vertical, wheel.horizontal) }
-                        catch {
+                        do {
+                            if !retryNative || !source.retryNative(wheel.vertical) {
+                                try source.post(wheel.vertical, wheel.horizontal)
+                            }
+                        } catch {
                             setAutomatic(false)
                             step = nil
                             notice("Check the selected pane and retry.", warning: true)
@@ -1179,6 +1307,7 @@ final class ScrollingCapture: NSObject {
                         milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) },
                         quietMilliseconds: source.stream == nil ? 0 : ScrollPolling.quietTime(
                             loading: chosen?.review.contains(.loading) == true)) else {
+                        guard frameRun == automaticRun else { continue }
                         recover("Page still moving. Scroll manually.")
                         continue
                     }
@@ -1191,30 +1320,38 @@ final class ScrollingCapture: NSObject {
                     image = try await source.image()
                     if let lastFrame, ScrollFrameProbe.identical(lastFrame, image) { continue }
                 }
-                guard !paused else { continue }
+                guard !paused, frameRun == automaticRun else { continue }
                 guard source.isVisible() else {
                     recover("Target moved or is covered. Restore it to resume.")
                     continue
                 }
                 try Task.checkCancellation()
+                let previous = lastFrame
                 lastFrame = image
-                var tracking = RustScroll.Tracking.stationary
+                var tracking = RustScroll.Tracking.lost
+                var rejected = false
                 for stitcher in stitchers where (direction == nil && !automatic) || stitcher.direction.across == heading.across {
                     let result = try await Task.detached { try stitcher.track(image) }.value
+                    rejected = rejected || result == .lost
+                    tracking = ScrollStitcher.combine(tracking, result)
                     if case .moved(let delta) = result {
-                        tracking = result
                         lockAxis(stitcher, displacement: delta)
                         break
                     }
-                    if result != .stationary { tracking = result }
+                    if frameRun != automaticRun { break }
+                }
+                guard ScrollStitcher.accepts(tracking, from: frameRun, current: automaticRun) else {
+                    if rejected, let firstFrame { seed(firstFrame) }
+                    continue
                 }
                 switch tracking {
                 case .moved(let displacement):
+                    recoveryAnchor = nil
                     matchedFrames += 1
                     changed = clock.now
                     motion += displacement
                     unresolved = false
-                    if fallbackStep != nil {
+                    if frameRun == automaticRun, fallbackStep != nil {
                         calibration.moved(displacement, pixelExtent: heading.across ? image.width : image.height)
                     }
                     let grew = preview.add(image, displacement: displacement, replacing: chosen?.replacedRows ?? 0,
@@ -1225,11 +1362,21 @@ final class ScrollingCapture: NSObject {
                     if checkContent() { continue }
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
-                    if grew {
+                    if grew || frameRun != automaticRun || (chosen?.retractedRows ?? 0) != 0 {
                         say(automatic ? "Auto-scrolling…" : "\(matchedFrames) matched · Scroll or choose Done.",
                             caption: automatic ? "Auto-scrolling…" : "Scrolling…")
                     } else { setHint(.alreadyCaptured) }
                 case .stationary:
+                    // The sharing indicator can invalidate a whole sidebar's
+                    // pixel match. Update the seed only after a verified repaint.
+                    if let firstFrame, recoveryAnchor == nil {
+                        if ScrollFrameProbe.titleRepaint(firstFrame, image, scale: CGFloat(image.width) / max(1, extent.width)) {
+                            seed(image)
+                        } else if rejected {
+                            // The losing session still carries Rust's incomplete flag.
+                            seed(firstFrame)
+                        }
+                    }
                     if let replaced = chosen?.replacedRows, replaced > 0 {
                         changed = clock.now
                         preview.add(image, displacement: 0, replacing: replaced)
@@ -1242,8 +1389,20 @@ final class ScrollingCapture: NSObject {
                             previewCaption.textColor = ScrollHintText.secondary
                         }
                     }
+                    // Returning to the exact pre-gap pixels is safe. An
+                    // unrelated stationary repaint must not dismiss a gap.
+                    if let anchor = recoveryAnchor, ScrollFrameProbe.identical(anchor, image), !checkContent() {
+                        unresolved = false
+                        recoveryAnchor = nil
+                        partial = false
+                        buttons["done"]?.title = "Done · Enter"
+                        setHint(.none)
+                    } else if !partial && !unresolved && ScrollHintText.isWarning(hint) {
+                        setHint(.none)
+                    }
                     if automatic, observedRun == automaticRun, let fallbackStep { confirmStop(fallbackStep) }
                 case .lost:
+                    if recoveryAnchor == nil { recoveryAnchor = previous }
                     if live && step != nil && automatic {
                         unresolved = true
                         partial = true
@@ -1264,6 +1423,7 @@ final class ScrollingCapture: NSObject {
                 buttons["auto"]?.isEnabled = false
                 return
             } catch {
+                guard frameRun == automaticRun else { continue }
                 recover("Cannot read pane · Scroll to retry or Save Partial")
                 do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
             }

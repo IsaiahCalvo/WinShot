@@ -281,3 +281,170 @@ fn collapsed_rail_on_a_revisit_requires_review() {
     assert_eq!(s.feed(draw(80, false).view()).unwrap().offset, -80);
     assert_eq!(s.review_flags() & 2, 2);
 }
+
+#[test]
+fn finder_dithered_sidebar_preserves_labels_once() {
+    let page = pattern(800, 1440, 48);
+    let draw = |p| {
+        let mut f = page.view().crop(rect(0, p, W, H)).unwrap();
+        f.fill(rect(0, 0, 180, H), [40 + (p / 120 % 3) as u8, 42, 44, 255]);
+        for x in [4, 10, 168] {
+            f.fill(rect(x, 0, 2, H), [68, 68, 68, 255]);
+        }
+        for y in [40, 110, 255] {
+            label(&mut f, 20, y, "Project files");
+        }
+        f
+    };
+    let first = draw(0);
+    let mut s = Session::begin(Vertical, first.view(), IMAGE_BUDGET).unwrap();
+    for p in (120..=960).step_by(120) {
+        assert_eq!(s.feed(draw(p).view()).unwrap().offset, 120);
+    }
+    let out = s.finish_complete().unwrap();
+    assert_eq!(out.view().height(), 1440);
+    for y in 0..1440 {
+        assert_eq!(
+            &out.view().row(y)[..720],
+            &first.view().row(y.min(400))[..720],
+            "sidebar at {y}"
+        );
+        assert_eq!(&out.view().row(y)[720..], &page.view().row(y)[720..]);
+    }
+}
+
+#[test]
+fn repeated_list_uses_unique_name_column_with_a_moving_scrollbar() {
+    let mut page = pattern(800, 1440, 71);
+    let row = pattern(800, 40, 42);
+    for y in (0..1440).step_by(40) {
+        page.blit(row.view(), 0, y);
+    }
+    page.blit(pattern(36, 1440, 82).view(), 257, 0);
+    let draw = |p| {
+        let mut f = page.view().crop(rect(0, p, W, H)).unwrap();
+        f.fill(rect(0, 0, 190, H), DARK);
+        f.fill(rect(0, 0, W, 50), DARK);
+        f.fill(rect(0, H - 42, W, 42), INK);
+        f.fill(rect(790, 60 + p / 4, 6, 100), INK);
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0).view(), IMAGE_BUDGET).unwrap();
+    let mut last = 0;
+    for p in [150, 299, 449, 599, 748, 898, 960] {
+        assert_eq!(
+            s.feed(draw(p).view()).map(|m| m.offset),
+            Ok(p - last),
+            "{p}"
+        );
+        last = p;
+    }
+    let out = s.finish_complete().unwrap();
+    assert_eq!(out.view().height(), 1440);
+    for y in 50..1398 {
+        assert_eq!(
+            &out.view().row(y)[1028..1172],
+            &page.view().row(y)[1028..1172]
+        );
+    }
+}
+
+#[test]
+fn mail_translated_layer_covering_header_cannot_extend_the_page() {
+    let page = pattern(800, 1440, 101);
+    let draw = |p, bounce| {
+        let mut f = Image::new(800, 480).unwrap();
+        f.fill(f.view().bounds(), DARK);
+        f.blit(
+            page.view().subview(rect(0, p, W, 340)).unwrap(),
+            0,
+            80 - bounce,
+        );
+        f.fill(rect(0, H - 60, W, 60), INK);
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0, 0).view(), IMAGE_BUDGET).unwrap();
+    for p in (120..=960).step_by(120) {
+        assert_eq!(s.feed(draw(p, 0).view()).unwrap().offset, 120);
+    }
+    for shift in [2, 5, 7, 12, 6, 2, 0, 3, 9, 1, 0] {
+        assert_eq!(
+            s.feed(draw(960, shift).view()).map(|m| m.offset),
+            Ok(0),
+            "bounce {shift}"
+        );
+    }
+    let out = s.finish_complete().unwrap();
+    assert_eq!(out.view().height(), 1440);
+    for y in 0..1300 {
+        assert_eq!(out.view().row(y + 80), page.view().row(y));
+    }
+}
+
+#[test]
+fn tall_chrome_and_prompt_do_not_outvote_chat_rows() {
+    let page = pattern(800, 1440, 610);
+    check(&[0, 120, 240, 360, 480, 600, 720, 840, 960], |p, h| {
+        let mut f = page.view().crop(rect(0, p, W, h)).unwrap();
+        f.fill(rect(0, 0, W, 145), DARK);
+        f.fill(rect(0, h - 105, W, 105), INK);
+        f.fill(rect(0, 145, 185, h - 250), DARK);
+        f.fill(rect(620, 145, 180, h - 250), INK);
+        label(&mut f, 24, 180, "Contents");
+        f
+    });
+}
+
+#[test]
+fn stationary_video_and_title_repaint_do_not_hide_first_scroll() {
+    let page = pattern(800, 900, 991);
+    let draw = |p, seed| {
+        let mut f = page.view().crop(rect(0, p, W, H)).unwrap();
+        f.fill(rect(0, 0, W, 54), DARK);
+        f.fill(rect(12, 10, 64, 19), [seed as u8, 140, 21, 255]);
+        f.blit(pattern(270, 130, seed).view(), 494, 70);
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0, 1).view(), IMAGE_BUDGET).unwrap();
+    for i in 2..9 {
+        assert_eq!(s.feed(draw(0, i).view()).map(|m| m.offset), Ok(0));
+    }
+    for p in [105, 210, 315, 420] {
+        assert_eq!(s.feed(draw(p, p as u32).view()).map(|m| m.offset), Ok(105));
+    }
+    assert_eq!(s.finish_complete().unwrap().view().height(), 900);
+}
+
+#[test]
+fn dithered_terminal_row_prefix_is_not_a_sidebar() {
+    let mut page = pattern(800, 1440, 52);
+    for y in 0..1440 {
+        page.fill(rect(0, y, 80, 1), [30 + (y % 3) as u8, 30, 30, 255]);
+    }
+    for y in (0..1440).step_by(20) {
+        label(&mut page, 8, y + 2, "Item");
+    }
+    check(&[0, 160, 320, 480, 640, 800, 960], |p, h| {
+        let mut f = page.view().crop(rect(0, p, W, h)).unwrap();
+        f.fill(rect(0, 0, W, 20), DARK);
+        f.fill(rect(0, h - 40, W, 40), DARK);
+        label(&mut f, 10, h - 22, "Ask anything");
+        f
+    });
+}
+
+#[test]
+fn periodic_fixed_stripes_need_review_instead_of_an_invented_gap() {
+    let page = pattern(320, 400, 910);
+    let draw = |offset| {
+        let mut f = page.view().crop(rect(0, offset, 320, 320)).unwrap();
+        for i in 0..20 {
+            f.fill(rect(0, 16 * i, 98, 6), DARK);
+            f.fill(rect(0, 16 * i + 6, 98, 10), INK);
+        }
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0).view(), IMAGE_BUDGET).unwrap();
+    assert_eq!(s.feed(draw(60).view()).unwrap().offset, 60);
+    assert_eq!(s.review_flags() & 2, 2);
+}
