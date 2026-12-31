@@ -26,9 +26,16 @@ impl Patch {
         if width < 160 || n < 128 {
             return None;
         }
+        // A narrow overlay track can sit directly beside a rounded
+        // inspector. The usual 32-pixel probe then crosses the card.
+        Self::gutter(axis, view, 32).or_else(|| Self::gutter(axis, view, 16))
+    }
+
+    fn gutter(axis: Axis, view: View<'_>, gutter: usize) -> Option<Self> {
+        let (n, width) = axis.dimensions(view);
         let pixel = |y, d| axis.pixel(view, y, width - 1 - d);
         let bg = pixel(n / 2, 0);
-        let flat = |y| pixel(y, 0) == bg && pixel(y, 31) == bg;
+        let flat = |y| pixel(y, 0) == bg && pixel(y, gutter - 1) == bg;
         // Bound the gutter independently of the text-based header estimate.
         if !(n / 3..2 * n / 3).step_by(16).all(flat) {
             return None;
@@ -39,8 +46,10 @@ impl Patch {
         if !(0..n).step_by(16).any(|y| {
             flat(y)
                 && match axis {
-                    Axis::Vertical => view.row(y)[(width - 32) * 4..] != *blank.as_flattened(),
-                    Axis::Horizontal => (1..31).any(|d| pixel(y, d) != bg),
+                    Axis::Vertical => {
+                        view.row(y)[(width - gutter) * 4..] != *blank[..gutter].as_flattened()
+                    }
+                    Axis::Horizontal => (1..gutter - 1).any(|d| pixel(y, d) != bg),
                 }
         }) {
             return None;
@@ -49,10 +58,10 @@ impl Patch {
         let end = (n / 2..n).find(|&y| !flat(y)).unwrap_or(n);
         let mut first = end;
         let mut last = top;
-        let mut left = 31;
+        let mut left = gutter - 1;
         let mut right = 0;
         for y in (top..end).step_by(8) {
-            for d in 1..31 {
+            for d in 1..gutter - 1 {
                 if pixel(y, d) != bg {
                     first = first.min(y);
                     last = y;
@@ -136,9 +145,18 @@ impl Scrollbar {
         };
         let (x, w, y, h) = prev.track(axis);
         let (nx, nw, ny, nh) = next.track(axis);
-        if (x, w, h) == (nx, nw, nh) && y != ny && (pos + y).abs_diff(origin + ny) > 2 {
+        if (x, w) == (nx, nw)
+            && h.abs_diff(nh) <= 1
+            && y != ny
+            && (pos + y).abs_diff(origin + ny) > 2
+        {
             self.confirmed = true;
         }
+    }
+
+    pub(super) fn start(&self, axis: Axis) -> Option<usize> {
+        let (patch, _) = self.sample?;
+        self.confirmed.then(|| patch.track(axis).0 as usize)
     }
 
     pub(super) fn matches(&self, axis: Axis, patch: Patch) -> bool {
@@ -146,7 +164,7 @@ impl Scrollbar {
             && self.sample.is_some_and(|(first, _)| {
                 let (x, w, _, h) = first.track(axis);
                 let (nx, nw, _, nh) = patch.track(axis);
-                x == nx && w == nw && nh <= h
+                x == nx && w == nw && nh <= h + 1
             })
     }
 }
@@ -505,16 +523,21 @@ impl Rail {
         old: View<'_>,
         new: View<'_>,
         delta: i32,
+        track: Option<usize>,
     ) -> crate::Result<(Vec<Self>, bool)> {
         let mut rails = Vec::new();
         let mut needs_review = false;
         let cross = axis.dimensions(old).1;
         for right in [false, true] {
+            // Leave the independently moving thumb to the tile patches.
+            let end = if right { track.unwrap_or(cross) } else { cross };
+            let crop = Self::across(axis).rect(old, 0, end);
+            let (old, new) = (old.subview(crop)?, new.subview(crop)?);
             let width = Self::extent(axis, old, new, right, cross / 2, delta, Self::close);
             if width < 12 {
                 continue;
             }
-            let bounds = |w| Self::across(axis).rect(old, if right { cross - w } else { 0 }, w);
+            let bounds = |w| Self::across(axis).rect(old, if right { end - w } else { 0 }, w);
             let view = old.subview(bounds(width))?;
             // A jittering page margin can pass the dither tolerance but spoil
             // every background row. Retry just the byte-stable edge, keeping
@@ -602,6 +625,17 @@ impl Rail {
     pub(super) fn observe(&mut self, frame: View<'_>, position: i32) -> bool {
         let axis = self.axis;
         let old = self.original.view();
+        let frame = if self.right {
+            let end = match axis {
+                Axis::Vertical => self.rect.x + self.rect.width,
+                Axis::Horizontal => self.rect.y + self.rect.height,
+            };
+            frame
+                .subview(Self::across(axis).rect(frame, 0, end as usize))
+                .unwrap()
+        } else {
+            frame
+        };
         let width = Self::extent(
             axis,
             old,

@@ -1394,6 +1394,35 @@ impl Session {
         if delta == 0 {
             return Ok(Match::default());
         }
+        // A floating control can appear just after the first upward wheel.
+        // One changed lane can then correlate with the previous endpoint.
+        // Require the proposed revisit to explain more textured rows than
+        // staying put. Ignore pinned lanes and unchanged blank margins.
+        if (self.low..=self.high).contains(&position) && !sampled_pause && stationary() {
+            let mut fixed = 0;
+            let mut moved = 0;
+            for y in bands.0..length - bands.1 {
+                let Some(old) = y.checked_add_signed(delta as isize) else {
+                    continue;
+                };
+                if old < bands.0 || old >= length - bands.1 {
+                    continue;
+                }
+                for lane in 0..LANES {
+                    let strip = incoming[y][lane];
+                    if self.pinned & (1 << lane) != 0 || strip.energy <= ENERGY_FLOOR {
+                        continue;
+                    }
+                    let here = self.last[y][lane].hash == strip.hash;
+                    let shifted = self.last[old][lane].hash == strip.hash;
+                    fixed += usize::from(here && !shifted);
+                    moved += usize::from(shifted && !here);
+                }
+            }
+            if fixed >= 32 && fixed > 8 * moved {
+                return Ok(Match::default());
+            }
+        }
         // Do not lock onto a perpendicular alias in a periodic document.
         if self.low == self.high && delta.unsigned_abs() as usize > length / 2 {
             let other = if self.axis == Axis::Vertical {
@@ -1469,13 +1498,15 @@ impl Session {
             if detected != (0, 0) && protected.0 + protected.1 + MIN_OVERLAP <= overlap {
                 bands = protected;
             }
+            let thumb = Patch::thumb(self.axis, frame);
             if self.low == self.high {
                 let first = self.tiles[0].view();
                 if self.axis == Axis::Vertical {
                     self.caret = Caret::detect(first, frame, bands);
                 }
-                let thumb = Patch::thumb(self.axis, first);
-                self.scrollbar.observe(self.axis, thumb, self.offset);
+                let initial = Patch::thumb(self.axis, first);
+                self.scrollbar.observe(self.axis, initial, self.offset);
+                self.scrollbar.observe(self.axis, thumb, position);
                 for lane in 0..LANES {
                     if strip_is_static(&self.last, incoming, lane) {
                         self.pinned |= 1 << lane;
@@ -1484,11 +1515,19 @@ impl Session {
                 if self.pinned.count_ones() as usize == LANES {
                     self.pinned = 0;
                 }
-                (self.rails, self.fixed_rail) = Rail::detect(self.axis, first, frame, delta)?;
+                (self.rails, self.fixed_rail) = Rail::detect(
+                    self.axis,
+                    first,
+                    frame,
+                    delta,
+                    self.scrollbar.start(self.axis),
+                )?;
                 if self.axis == Axis::Vertical {
                     self.widgets = Widgets::detect(first, frame, bands, &self.rails)?;
                 }
-                self.tiles[0].thumb = thumb;
+                self.tiles[0].thumb = initial;
+            } else {
+                self.scrollbar.observe(self.axis, thumb, position);
             }
             let (old, new) = if forward {
                 (&self.last[growth..], &incoming[..overlap])
@@ -1557,8 +1596,6 @@ impl Session {
                     break;
                 }
             }
-            let thumb = Patch::thumb(self.axis, frame);
-            self.scrollbar.observe(self.axis, thumb, position);
             let first = &mut self.tiles[0];
             if self.axis == Axis::Vertical
                 && self.low == self.high

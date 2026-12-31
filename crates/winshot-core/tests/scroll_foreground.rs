@@ -761,3 +761,45 @@ fn live_preview_bounds_and_latency() {
         assert!(times[15] < 2000, "median {} us", times[15]);
     }
 }
+
+#[test]
+fn upward_chat_repaint_and_narrow_moving_thumb_beside_inspector() {
+    let page = pattern(W as u32, (H + END) as u32, 634);
+    let draw = |pos, height, thumb| {
+        let mut frame = page.view().crop(rect(0, pos, W, height)).unwrap();
+        frame.fill(rect(0, 0, 160, height), DARK);
+        frame.fill(rect(160, height - 80, 400, 80), DARK);
+        label(&mut frame, 190, height - 48, "Ask anything...");
+        frame.fill(rect(560, 0, 240, height), DARK);
+        frame.fill(rect(578, 8, 204, 270), [21, 21, 21, 255]);
+        for (i, text) in ["Automations", "Lineage", "Previous agents"]
+            .iter()
+            .enumerate()
+        {
+            label(&mut frame, 594, 35 + i as i32 * 72, text);
+            label(&mut frame, 12, 50 + i as i32 * 50, "Earlier thread");
+        }
+        if thumb {
+            frame.fill(
+                rect(787, 120 + pos / 4, 6, 68 + pos / 120 % 2),
+                [92, 92, 92, 255],
+            );
+        }
+        frame
+    };
+    let mut s = Session::begin(Vertical, draw(END, H, true).view(), IMAGE_BUDGET).unwrap();
+    for step in 1..=8 {
+        let p = END - step * 120;
+        let mut frame = draw(p, H, true);
+        assert_eq!(s.feed(frame.view()).unwrap().offset, -120);
+        // The jump control arrives after the compositor presents the scroll.
+        frame.fill(rect(244, 332, 122, 24), DARK);
+        label(&mut frame, 258, 337, "Scroll down");
+        assert_eq!(s.feed(frame.view()).unwrap().offset, 0);
+        if matches!(step + 1, 2 | 4 | 8) {
+            check_preview(&s, draw(p, H + step * 120, false));
+        }
+    }
+    assert_eq!(s.review_flags(), 0);
+    assert_eq!(s.finish_complete().unwrap(), draw(0, H + END, false));
+}
