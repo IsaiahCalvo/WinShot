@@ -188,7 +188,7 @@ final class Round19ParityTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(40))
             }
             XCTAssertFalse(capture.automatic, "\(label) pane must stop auto-scroll at confirmed extent")
-            XCTAssertEqual(capture.status.stringValue, "No further movement. Choose Done or scroll manually.", label)
+            XCTAssertEqual(capture.status.stringValue, "Reached end · Done", label)
             XCTAssertGreaterThanOrEqual(postedSteps.count, 4, label)
             if label == "slow" {
                 XCTAssertGreaterThan(postedSteps.max() ?? 0, postedSteps.first ?? 0, "Slow pane must increase step")

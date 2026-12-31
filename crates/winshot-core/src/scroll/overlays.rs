@@ -230,3 +230,93 @@ impl Caret {
         }
     }
 }
+
+/// Resolve an inset card that straddles the regular matching lanes (for
+/// example beside a thread list). Look for a shared top edge across at
+/// least a quarter of the window, with moving pixels on either side. The
+/// card may start above a small scrolling gap at the bottom of the view.
+pub(super) fn inset_footer(axis: Axis, old: View<'_>, new: View<'_>) -> usize {
+    let (n, width) = axis.dimensions(old);
+    if n < 128 || width < 128 {
+        return 0;
+    }
+    const COLS: usize = 32;
+    let mut runs = [0; COLS];
+    let mut moving = 0u32;
+    let mut best = 0;
+    for d in 0..n / 2 {
+        let y = n - 1 - d;
+        let mut edge = 0u32;
+        for (i, run) in runs.iter_mut().enumerate() {
+            let x = (2 * i + 1) * width / (2 * COLS);
+            let p = axis.pixel(new, y, x);
+            if axis.pixel(old, y, x) != p {
+                *run = 0;
+                moving |= 1 << i;
+                continue;
+            }
+            *run += 1;
+            if *run >= n / 10 && d + 1 - *run <= n / 10 {
+                let above = axis.pixel(new, y - 1, x);
+                if p.iter().zip(above).any(|(&a, b)| a.abs_diff(b) > 6) {
+                    edge |= 1 << i;
+                }
+            }
+        }
+        if edge.count_ones() < 7 {
+            continue;
+        }
+        for i in 1..COLS - 8 {
+            let span = 255u32 << i;
+            if (edge & span).count_ones() >= 7
+                && moving & ((1u32 << i) - 1) != 0
+                && moving >> (i + 8) != 0
+            {
+                best = d + 1;
+            }
+        }
+    }
+    if best == 0 {
+        0
+    } else {
+        (best + n / 12).min(n / 2)
+    }
+}
+
+/// Before the first scroll there is no verified mask. Accept only a small
+/// caret/badge repaint in the lower half, checking even the unsampled pixels.
+pub(super) fn prompt_repaint(old: View<'_>, new: View<'_>) -> bool {
+    let mut spans = 0;
+    let mut start = 0;
+    let mut end = 0;
+    let mut last = None;
+    let mut changed = 0;
+    for y in 0..old.height() {
+        if old.row(y) == new.row(y) {
+            continue;
+        }
+        if y < old.height() / 2 {
+            return false;
+        }
+        if last != y.checked_sub(1) {
+            spans += 1;
+            if spans > 2 {
+                return false;
+            }
+            start = old.width();
+            end = 0;
+        }
+        last = Some(y);
+        for x in 0..old.width() {
+            if old.pixel(x, y) != new.pixel(x, y) {
+                start = start.min(x);
+                end = end.max(x);
+                changed += 1;
+                if end - start >= 16 || changed > 512 {
+                    return false;
+                }
+            }
+        }
+    }
+    changed > 0
+}

@@ -261,12 +261,22 @@ class Round18LiveCase: XCTestCase {
         // A tall document: every 12pt row has its own colors, so overlap is unambiguous.
         final class Page: NSView {
             var offset = 0
+            var exact = false
             override var isFlipped: Bool { true }
             override func draw(_ dirtyRect: NSRect) {
                 for row in (offset / 12)...((offset + Int(bounds.height)) / 12) {
                     for column in 0..<Int(bounds.width / 40 + 1) {
                         var seed = UInt64(row * 131 + column * 17 + 7) &* 0x9E3779B97F4A7C15
                         seed ^= seed >> 29
+                        // Endpoints survive display dithering. Use the same seeded
+                        // pattern with narrower cells for exact cross-frame checks.
+                        if exact {
+                            for i in 0..<5 {
+                                (seed & (1 << i) == 0 ? NSColor.black : NSColor.white).setFill()
+                                NSRect(x: column * 40 + i * 8, y: row * 12 - offset, width: 8, height: 12).fill()
+                            }
+                            continue
+                        }
                         color([0, 8, 16].map { CGFloat((seed >> $0) & 255) / 255 }).setFill()
                         NSRect(x: column * 40, y: row * 12 - offset, width: 40, height: 12).fill()
                     }
@@ -333,18 +343,27 @@ class Round18LiveCase: XCTestCase {
                             reply(error == nil ? "ok " + String(describing: value ?? "") : "error")
                         }
                         return
-                    case "pane":
+                    case "position":
+                        let scroll = root.subviews.compactMap { $0 as? NSScrollView }.first!
+                        let origin = scroll.contentView.bounds.origin
+                        reply(String(Int(parts[2] == "x" ? origin.x : origin.y)))
+                        return
+                    case "pane", "exact", "wide":
+                        let wide = parts[0] == "wide"
                         let scroll = root.subviews.compactMap { $0 as? NSScrollView }.first ?? {
                             w.hasShadow = true
                             let scroll = NSScrollView(frame: root.bounds)
                             scroll.verticalScrollElasticity = .none
                             scroll.horizontalScrollElasticity = .none
-                            let page = Page(frame: NSRect(x: 0, y: 0, width: root.bounds.width, height: 880))
+                            let page = Page(frame: NSRect(x: 0, y: 0, width: wide ? root.bounds.width + 720 : root.bounds.width,
+                                                          height: wide ? root.bounds.height : 880))
+                            page.exact = parts[0] != "pane"
                             scroll.documentView = page
                             root.addSubview(scroll)
                             return scroll
                         }()
-                        scroll.contentView.scroll(to: CGPoint(x: 0, y: Double(parts[2])!))
+                        let offset = Double(parts[2])!
+                        scroll.contentView.scroll(to: CGPoint(x: wide ? offset : 0, y: wide ? 0 : offset))
                         scroll.reflectScrolledClipView(scroll.contentView)
                     case "scroll":
                         let page = root.subviews.compactMap { $0 as? Page }.first ?? {
@@ -442,6 +461,11 @@ struct ForeignWindows {
     func showSurface(_ name: String) throws { try send("surface 0 " + name) }
     func text(_ index: Int, _ string: String) throws { try send("text \(index) \(string)") }
     func pane(_ index: Int, to offset: Int) throws { try send("pane \(index) \(offset)") }
+    func exactPane(across: Bool, to offset: Int) throws { try send("\(across ? "wide" : "exact") 0 \(offset)") }
+    func position(across: Bool) throws -> Int? {
+        try input.write(contentsOf: Data("position 0 \(across ? "x" : "y")\n".utf8))
+        return Int(String(decoding: output.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     func scroll(_ index: Int, to offset: Int) throws { try send("scroll \(index) \(offset)") }
     func clear(_ index: Int) throws { try send("clear \(index) -") }
 }

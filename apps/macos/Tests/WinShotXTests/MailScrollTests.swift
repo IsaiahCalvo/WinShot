@@ -126,7 +126,7 @@ final class MailScrollTests: Round18LiveCase {
             if auto {
                 try await wait("automatic stop", seconds: 20) { !capture.automatic }
                 print("Auto stopped", capture.status.stringValue, try page.javascript("steps.join(',')"))
-                XCTAssertEqual(capture.status.stringValue, "No further movement. Choose Done or scroll manually.")
+                XCTAssertEqual(capture.status.stringValue, "Reached end · Done")
                 XCTAssertEqual(try page.javascript("scrollY"), "1900")
                 let largest = try page.javascript("Math.max(...steps.map((y,i)=>y-(steps[i-1]||0)))")
                 XCTAssertLessThanOrEqual(Int(largest) ?? Int.max, 350)

@@ -273,43 +273,102 @@ fn similar(a: Strip, b: Strip) -> bool {
     a.hash == b.hash || ((a.mean - b.mean).abs() <= 4. && (a.texture - b.texture).abs() <= 5.)
 }
 
-/// Look for a stationary band with a visible edge or texture. Uniform
-/// padding by itself is not evidence of a toolbar. Ignore isolated changes
-/// (e.g. the cursor or a clock) inside a stationary band.
-fn fixed_bands(previous: &[Row], frame: &[Row]) -> (usize, usize) {
-    let length = frame.len();
-    let find = |trailing: bool| {
-        let mut last = 0;
-        let mut evidence = false;
-        for d in 0..=length / 3 {
-            let y = if trailing { length - 1 - d } else { d };
-            let still = (0..LANES)
-                .filter(|&s| similar(previous[y][s], frame[y][s]))
-                .count();
-            if d > 0 {
-                let neighbor = if trailing { y + 1 } else { y - 1 };
-                let border = (0..LANES)
-                    .filter(|&s| (frame[y][s].mean - frame[neighbor][s].mean).abs() > 6.)
-                    .count();
-                evidence |= border >= 2 && last == d;
-            }
-            if d == length / 3 {
-                break;
-            }
-            if still >= LANES - 1 {
-                last = d + 1;
-                evidence |= frame[y].iter().any(|s| s.texture > 2.);
-            } else if d >= last + 2 {
-                break;
+/// Evidence belongs to viewport coordinates, never canvas coordinates.
+/// Only matched, nonzero moves can reinforce a lane. A short repaint can
+/// cost a vote without forgetting the whole composer.
+#[derive(Default)]
+struct StaticMask {
+    votes: Vec<[u8; LANES]>,
+}
+
+impl StaticMask {
+    fn observe(&mut self, old: &[Row], new: &[Row]) {
+        self.votes.resize(old.len(), [0; LANES]);
+        for ((votes, a), b) in self.votes.iter_mut().zip(old).zip(new) {
+            for i in 0..LANES {
+                votes[i] = if similar(a[i], b[i]) {
+                    (votes[i] + 1).min(3)
+                } else {
+                    votes[i].saturating_sub(2)
+                };
             }
         }
-        if last >= 4 && evidence && last < length / 3 {
-            last
+    }
+
+    fn fixed_bands(&self, previous: &[Row], frame: &[Row]) -> (usize, usize) {
+        let length = frame.len();
+        let cap = length / 2;
+        let still = |y: usize, i: usize| {
+            similar(previous[y][i], frame[y][i]) || self.votes.get(y).is_some_and(|v| v[i] >= 2)
+        };
+        let find = |trailing: bool| {
+            let mut last = 0;
+            let mut evidence = false;
+            for d in 0..=cap {
+                let y = if trailing { length - 1 - d } else { d };
+                if d > 0 {
+                    let neighbor = if trailing { y + 1 } else { y - 1 };
+                    let border = (0..LANES)
+                        .filter(|&s| (frame[y][s].mean - frame[neighbor][s].mean).abs() > 6.)
+                        .count();
+                    evidence |= border >= 2 && last == d;
+                }
+                if d == cap {
+                    break;
+                }
+                if (0..LANES).filter(|&s| still(y, s)).count() >= LANES - 1 {
+                    last = d + 1;
+                    evidence |= frame[y].iter().any(|s| s.texture > 2.);
+                } else if d >= last + 2 {
+                    break;
+                }
+            }
+            if last >= 4 && evidence && last < cap {
+                last
+            } else {
+                0
+            }
+        };
+        let top = find(false);
+        let mut bottom = find(true);
+
+        // A floating composer has open corners and a gap below it. Require
+        // stationary detail in the middle AND motion beside it. A long run
+        // of white rows or a fixed sidebar alone does not establish a card.
+        if bottom < length / 8 && length >= 128 {
+            let mut run = 0;
+            let mut detail = 0;
+            let mut gutters = 0;
+            for d in 0..cap {
+                let y = length - 1 - d;
+                let center = 1..LANES - 1;
+                if center.clone().filter(|&i| still(y, i)).count() >= 2 {
+                    run += 1;
+                    detail += usize::from(center.clone().any(|i| {
+                        still(y, i) && (frame[y][i].texture > 2. || frame[y][i].energy > 4.)
+                    }));
+                    gutters += usize::from(!still(y, 0) || !still(y, LANES - 1));
+                    if run >= length / 10 && detail >= 4 && gutters >= run / 5 {
+                        // Keep the translucent shadow/fade with the card. It
+                        // changes with the text beneath, so is not invariant.
+                        bottom = (d + 1 + length / 12).min(cap);
+                    }
+                } else {
+                    if d > length / 10 {
+                        break;
+                    }
+                    run = 0;
+                    detail = 0;
+                    gutters = 0;
+                }
+            }
+        }
+        if length - top - bottom < 64.max(length / 4).min(length / 2) {
+            (0, 0)
         } else {
-            0
+            (top, bottom)
         }
-    };
-    (find(false), find(true))
+    }
 }
 
 const ENERGY_FLOOR: f32 = 1.5;
@@ -808,6 +867,8 @@ pub struct Session {
     retracted: i32,
     pending_tail: bool,
     fixed_rail: bool,
+    inset: usize,
+    mask: StaticMask,
     pinned: u8,
     rails: Vec<Rail>,
     axis: Axis,
@@ -859,6 +920,8 @@ impl Session {
             retracted: 0,
             pending_tail: false,
             fixed_rail: false,
+            inset: 0,
+            mask: StaticMask::default(),
             pinned: 0,
             rails: Vec::new(),
             canvas: CanvasProfile {
@@ -1035,6 +1098,24 @@ impl Session {
             .iter()
             .zip(incoming)
             .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash));
+        if self.low == self.high
+            && self.axis == Axis::Vertical
+            && self.last[..length / 2]
+                .iter()
+                .zip(incoming)
+                .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash))
+            && self.last[..length / 2]
+                .iter()
+                .flatten()
+                .filter(|s| s.energy > ENERGY_FLOOR)
+                .take(32)
+                .count()
+                == 32
+            && overlays::prompt_repaint(self.tiles[0].view(), frame)
+            && !repeated_view(frame, self.axis, (0, length - length / 2))
+        {
+            return Ok(Match::default());
+        }
         let mut dense = None;
         if sampled_pause {
             if repeated_view(frame, self.axis, self.bands) {
@@ -1060,7 +1141,14 @@ impl Session {
             let mut differences = 0;
             let mut stable = 0;
             let allowance = (length * LANES / 100).max(2);
-            for (a, b) in self.last.iter().flatten().zip(incoming.iter().flatten()) {
+            let mut chrome_changes = 0;
+            for (i, (a, b)) in self
+                .last
+                .iter()
+                .flatten()
+                .zip(incoming.iter().flatten())
+                .enumerate()
+            {
                 // AppKit may redither the entire surface at rest. Two
                 // levels per channel allow four in a pairwise gradient.
                 if a.hash != b.hash
@@ -1068,6 +1156,13 @@ impl Session {
                         || (a.texture - b.texture).abs() > 4.
                         || (a.energy - b.energy).abs() > 4.)
                 {
+                    let y = i / LANES;
+                    if (y < self.bands.0 || y >= length - self.bands.1)
+                        && chrome_changes < allowance
+                    {
+                        chrome_changes += 1;
+                        continue;
+                    }
                     differences += 1;
                     if differences > allowance {
                         break;
@@ -1100,18 +1195,37 @@ impl Session {
             }
         }
 
-        let detected = fixed_bands(&self.last, incoming);
-        let mut bands = self.bands;
+        let mut detected = self.mask.fixed_bands(&self.last, incoming);
+        let inset = if self.low == self.high && detected.1 < length / 2 {
+            overlays::inset_footer(self.axis, self.tiles[0].view(), frame)
+        } else {
+            self.inset
+        };
+        if detected.0 + inset + 64.max(length / 4) <= length {
+            detected.1 = detected.1.max(inset);
+        }
+        // A repeated list can have a convincing short alias when the fixed
+        // areas dominate the view. Search the moving body first.
+        let mut bands = if self.low == self.high {
+            detected
+        } else {
+            self.bands
+        };
+        let alternate = if bands == detected {
+            self.bands
+        } else {
+            detected
+        };
         let mut locate = |bands| {
             self.canvas
                 .locate(incoming, &self.last, bands, self.low, &mut self.search)
         };
         let candidate = locate(bands).ok().flatten().or_else(|| {
-            if detected == bands {
+            if alternate == bands {
                 return None;
             }
-            let pos = locate(detected).ok().flatten()?;
-            bands = detected;
+            let pos = locate(alternate).ok().flatten()?;
+            bands = alternate;
             Some(pos)
         });
         let canvas = &self.canvas.rows[self.canvas.start..];
@@ -1193,8 +1307,16 @@ impl Session {
         if growth > 0 {
             let incoming = &self.incoming;
             let overlap = length - growth;
-            if detected != (0, 0) && detected.0 + detected.1 + MIN_OVERLAP <= overlap {
-                bands = detected;
+            // A blank tail can hide the moving gutters on the final step.
+            // The outgoing tile still contains the *previous* card, so a
+            // shorter new estimate must never cut the seam through it.
+            let protected = if forward {
+                (detected.0, detected.1.max(self.bands.1))
+            } else {
+                (detected.0.max(self.bands.0), detected.1)
+            };
+            if detected != (0, 0) && protected.0 + protected.1 + MIN_OVERLAP <= overlap {
+                bands = protected;
             }
             if self.low == self.high {
                 let first = self.tiles[0].view();
@@ -1334,6 +1456,8 @@ impl Session {
             self.low = low;
             self.high = high;
         }
+        self.inset = inset;
+        self.mask.observe(&self.last, &self.incoming);
         std::mem::swap(&mut self.last, &mut self.incoming);
         self.bands = bands;
         self.last_step = delta;

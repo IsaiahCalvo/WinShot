@@ -70,14 +70,48 @@ struct ScrollCalibration {
     mutating func resetExtentCheck() { stationaryAtMaximum = 0 }
 }
 
+/// A plain CGEvent posted to a PID reaches AppKit with windowNumber == 0.
+/// Preserve the NSEvent window address and local hit point when changing the
+/// event type. Setting CGEvent.location afterwards clears the local hit point.
+@MainActor
+enum ScrollWheel {
+    static let tag: Int64 = 0x57534D345343
+
+    static func post(to pid: pid_t, window: CGWindowID, frame: CGRect, point: CGPoint,
+                     vertical: Int32, horizontal: Int32) -> Bool {
+        // A foreign window has no local NSWindow. AppKit flips the supplied
+        // point about the primary screen before storing the window coordinates.
+        let location = CGPoint(x: point.x - frame.minX,
+                               y: ScrollGeometry.primaryBounds().height - (point.y - frame.minY))
+        guard pid > 0, frame.contains(point),
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                  wheelCount: horizontal == 0 ? 1 : 2, wheel1: vertical, wheel2: horizontal, wheel3: 0),
+              let event = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [],
+                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: Int(window), context: nil,
+                  eventNumber: 0, clickCount: 0, pressure: 0)?.cgEvent else { return false }
+        event.type = .scrollWheel
+        event.flags = []
+        for field: CGEventField in [.scrollWheelEventIsContinuous,
+                                    .scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                                    .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,
+                                    .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2] {
+            event.setIntegerValueField(field, value: wheel.getIntegerValueField(field))
+        }
+        event.setIntegerValueField(.eventSourceUserData, value: tag)
+        event.postToPid(pid)
+        return true
+    }
+}
+
 /// What a scrolling capture reads from and writes to.
 struct ScrollSource {
     var image: @MainActor () async throws -> CGImage
     var isVisible: @MainActor () -> Bool
     var pointerInside: @MainActor () -> Bool
     var canAutoScroll: @MainActor () -> Bool
-    var post: @MainActor (_ vertical: Int32, _ horizontal: Int32) -> Void
+    var post: @MainActor (_ vertical: Int32, _ horizontal: Int32) throws -> Void
     var stream: ScrollStream? = nil
+    var beginAuto: @MainActor (_ overHUD: Bool) -> Void = { _ in }
 }
 
 enum ScrollSpeed: CaseIterable {
@@ -369,6 +403,11 @@ final class ScrollPreviewView: NSView {
     private var factor: CGFloat = 1
     private(set) var horizontal = false
 
+    var dimensions: String {
+        let width = horizontal ? extent : cross, height = horizontal ? cross : extent
+        return "\(width) × \(height) px"
+    }
+
     /// Pixels of source content held, along the scrolling axis.
     var extent: Int { slices.isEmpty ? 0 : high - low + window0 }
 
@@ -440,6 +479,7 @@ final class ScrollPreviewView: NSView {
         let origin = CGPoint(x: (bounds.width - whole.width * scale) / 2, y: (bounds.height - whole.height * scale) / 2)
         context.saveGState()
         defer { context.restoreGState() }
+        context.interpolationQuality = .high
         context.clip(to: CGRect(origin: origin, size: CGSize(width: whole.width * scale, height: whole.height * scale)))
         for slice in slices {
             // Neighbours share one whole-point edge: no backing between them and no overlap.
@@ -518,6 +558,7 @@ final class ScrollingCapture: NSObject {
     private(set) var paused = false
     private(set) var speed = ScrollSpeed.fast
     private var automaticRun = 0
+    private var wheelMonitors: [Any] = []
     private let session = SelectorSession(cancelled: false)
     private let source: ScrollSource
     var usingScreenshotFallback: Bool { source.stream?.usingFallback ?? false }
@@ -535,7 +576,8 @@ final class ScrollingCapture: NSObject {
     private var partial = false
     let status = NSTextField(labelWithString: "Position the page, then choose Start capture.")
     let preview = ScrollPreviewView(frame: CGRect(x: 8, y: 40, width: 204, height: 252))
-    let previewCaption = ShippedChrome.label("Capturing…", size: 11, color: ScrollHintText.secondary)
+    let dimensions = ShippedChrome.label("Selection", size: 12, weight: .medium, mono: true)
+    let previewCaption = ShippedChrome.label("Ready", size: 11, color: ScrollHintText.secondary)
     /// The persistent guidance currently showing on both surfaces.
     private(set) var hint = ScrollHint.none
     private let fadeMotion = WinShotMotion.Tween()
@@ -569,31 +611,36 @@ final class ScrollingCapture: NSObject {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let snapshot = ScrollStream(filter, window: frame, viewport: viewport)
         let region = ScrollGeometry.appKit(fromGlobal: viewport)
-        // Never inherit a held modifier from the shortcut or the target app.
-        let wheelSource = CGEventSource(stateID: .privateState)
+        let owner = window.owningApplication?.processID ?? 0
+        var anchor: CGPoint?
+        // Leave the pointer on the nonactivating HUD. After the user moves
+        // away, resume only over the selected pane, never a covering window.
+        func destination() -> CGPoint? {
+            guard let pointer = CGEvent(source: nil)?.location else { return nil }
+            if let start = anchor, hypot(start.x - pointer.x, start.y - pointer.y) > 5 { anchor = nil }
+            let point = anchor == nil ? pointer : CGPoint(x: viewport.midX, y: viewport.minY + viewport.height * 0.42)
+            return Self.canScroll(target, at: point, in: viewport, windows: Self.windows()) ? point : nil
+        }
         let source = ScrollSource(
             image: { try await snapshot.image(latest: true) },
             isVisible: { Self.visibleFrame(of: target, covering: viewport) == frame },
-            pointerInside: {
-                guard let pointer = CGEvent(source: nil)?.location else { return false }
-                return Self.canScroll(target, at: pointer, in: viewport, windows: Self.windows())
-            },
+            pointerInside: { destination() != nil },
             canAutoScroll: {
                 if AXIsProcessTrusted(), CGPreflightPostEventAccess() { return true }
                 Task { await CapturePermissions.offer(.accessibility) }
                 return false
             },
             post: { vertical, horizontal in
-                if let event = CGEvent(scrollWheelEvent2Source: wheelSource, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2,
-                                       wheel1: vertical, wheel2: horizontal, wheel3: 0) {
-                    guard let pointer = CGEvent(source: nil)?.location,
-                          Self.canScroll(target, at: pointer, in: viewport, windows: Self.windows()) else { return }
-                    event.location = pointer
-                    event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
-                    event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(target))
-                    event.post(tap: .cgSessionEventTap)
+                guard let point = destination(),
+                      ScrollWheel.post(to: owner, window: target, frame: frame, point: point,
+                                       vertical: vertical, horizontal: horizontal) else {
+                    throw WinShotError.message("Check the selected pane and retry.")
                 }
-            }, stream: snapshot)
+            }, stream: snapshot,
+            beginAuto: { overHUD in
+                anchor = CGEvent(source: nil)?.location
+                if !overHUD, let start = anchor, viewport.contains(start) { anchor = nil }
+            })
         self.init(source: source, rect: viewport, region: region, direction: direction)
     }
 
@@ -623,11 +670,24 @@ final class ScrollingCapture: NSObject {
 
     private var hud: ScrollHUDView? { panel?.contentView as? ScrollHUDView }
 
+    private func setStatus(_ text: String) {
+        guard status.stringValue != text else { return }
+        let width = ScrollCapsule.statusWidth - 30
+        var size: CGFloat = 12
+        while size > 10 && (text as NSString).size(withAttributes: [.font: ShippedChrome.font(size)]).width > width {
+            size -= 0.5
+        }
+        status.font = ShippedChrome.font(size)
+        status.stringValue = text
+    }
+
     /// Plain status text: clears any hint and returns to the body color.
-    private func say(_ text: String) {
+    private func say(_ text: String, caption: String? = nil) {
+        previewCaption.textColor = ScrollHintText.secondary
+        previewCaption.stringValue = caption ?? (automatic && !paused ? "Auto-scrolling…" : text)
         hint = .none
         status.textColor = ScrollHintText.secondary
-        status.stringValue = text
+        setStatus(text)
     }
 
     /// Shows one message on the capsule and the preview caption, in amber when it is a warning.
@@ -635,7 +695,7 @@ final class ScrollingCapture: NSObject {
         hint = newHint
         let color = warning ? ScrollHintText.warn : ScrollHintText.secondary
         status.textColor = color
-        status.stringValue = text
+        setStatus(text)
         previewCaption.textColor = color
         previewCaption.stringValue = caption ?? text
     }
@@ -656,7 +716,7 @@ final class ScrollingCapture: NSObject {
         for (name, button) in buttons { button.isHidden = name == "start" }
         hud?.pill.isHidden = false
         arrows.isHidden = false
-        say("Scroll manually or choose an arrow and Auto-Scroll.")
+        say("Scroll manually or choose an arrow and Auto-Scroll.", caption: "Ready to scroll")
         expandCapsule()
         armKeys()
         if auto { toggleAuto() }
@@ -672,6 +732,7 @@ final class ScrollingCapture: NSObject {
         if preview.horizontal != next.across, let firstFrame {
             preview.begin(firstFrame, horizontal: next.across)
         }
+        if automatic { targetPane() }
         direction = next
         arrows.selectedSegment = Int(next.rawValue)
         automaticRun += 1
@@ -704,21 +765,24 @@ final class ScrollingCapture: NSObject {
             notice("Scroll manually or allow Accessibility.", warning: true)
             return
         }
+        if paused { togglePause() }
         setAutomatic(true)
-        say("Auto-scrolling the selected area.")
+        say("Auto-scrolling…")
     }
 
     /// Holds both the scrolling and the frame grabs, so the page can be rearranged.
     func togglePause() {
         guard started else { return }
         paused.toggle()
+        if !paused && automatic { targetPane() }
         source.stream?.setPaused(paused)
         automaticRun += 1
         buttons["pause"]?.title = paused ? "Resume" : "Pause"
-        say(paused ? "Paused" : automatic ? "Auto-scrolling the selected area." : "Scrolling…")
+        say(paused ? "Paused" : automatic ? "Auto-scrolling…" : "Scrolling…")
     }
 
     func cycleSpeed() {
+        if automatic { targetPane() }
         speed = speed.next
         buttons["speed"]?.title = speed.title
     }
@@ -740,9 +804,30 @@ final class ScrollingCapture: NSObject {
 
     func cancel() { session.cancel() }
 
+    private func targetPane() {
+        source.beginAuto(panel?.frame.contains(NSEvent.mouseLocation) == true)
+    }
+
     private func setAutomatic(_ running: Bool) {
         automatic = running
-        if running { automaticRun += 1 }
+        wheelMonitors.forEach(NSEvent.removeMonitor)
+        wheelMonitors.removeAll()
+        if running {
+            automaticRun += 1
+            targetPane()
+            if source.stream != nil {
+                let manual: (NSEvent) -> Void = { [weak self] event in
+                    guard let self, self.automatic,
+                          event.cgEvent?.getIntegerValueField(.eventSourceUserData) != ScrollWheel.tag else { return }
+                    self.setAutomatic(false)
+                    self.say(self.paused ? "Paused" : "Manual scrolling…")
+                }
+                wheelMonitors = [
+                    NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel, handler: manual),
+                    NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { manual($0); return $0 }
+                ].compactMap { $0 }
+            }
+        }
         buttons["auto"]?.title = running ? "Manual" : "Auto-Scroll"
         buttons["auto"]?.setAccessibilityLabel(buttons["auto"]?.title)
     }
@@ -802,9 +887,17 @@ final class ScrollingCapture: NSObject {
 
         let preview = ScrollPreviewPanel.floating(size: CGSize(width: 220, height: 300), canActivate: false)
         preview.ignoresMouseEvents = true
-        let card = ShippedChrome.surface(ShippedChrome.canvas, radius: 12, border: ShippedChrome.line)
+        let card = ShippedChrome.surface(ShippedChrome.canvas.withAlphaComponent(0.95), radius: 16,
+                                         border: ShippedChrome.line)
         card.frame = CGRect(x: 0, y: 0, width: 220, height: 300)
-        self.preview.frame = CGRect(x: 8, y: 40, width: 204, height: 252)
+        let badge = ShippedChrome.surface(ShippedChrome.field, radius: 11)
+        badge.frame = CGRect(x: 28, y: 269, width: 164, height: 22)
+        dimensions.frame = CGRect(x: 2, y: 3, width: 160, height: 16)
+        dimensions.alignment = .center
+        badge.addSubview(dimensions)
+        card.addSubview(badge)
+        self.preview.frame = CGRect(x: 8, y: 42, width: 204, height: 218)
+        ShippedChrome.clipCorners(of: self.preview, radius: 9)
         previewCaption.frame = CGRect(x: 8, y: 6, width: 204, height: 30)
         previewCaption.alignment = .center
         previewCaption.maximumNumberOfLines = 2
@@ -924,6 +1017,7 @@ final class ScrollingCapture: NSObject {
             sentinel = holder
             return [holder]
         }
+        setAutomatic(false)
         keys.disarm()
         task?.cancel()
         await task?.value
@@ -989,9 +1083,7 @@ final class ScrollingCapture: NSObject {
             if calibration.stationary(after: sent, cap: speed.cap(calibration.maximum)) {
                 setAutomatic(false)
                 if checkContent() { return }
-                say(matchedFrames == 0
-                    ? "No movement detected. Scroll the selected pane manually or retry."
-                    : "No further movement. Choose Done or scroll manually.")
+                say(matchedFrames == 0 ? "No movement · Try manual scrolling" : "Reached end · Done")
             }
         }
 
@@ -1013,6 +1105,7 @@ final class ScrollingCapture: NSObject {
                     let first = try await source.image()
                     stitchers = [ScrollDirection.down, .horizontal].map { ScrollStitcher(first, direction: $0) }
                     preview.begin(first, horizontal: direction?.across ?? false)
+                    dimensions.stringValue = preview.dimensions
                     firstFrame = first
                     lastFrame = first
                     continue
@@ -1060,12 +1153,18 @@ final class ScrollingCapture: NSObject {
                         let amount = min(calibration.step, speed.cap(calibration.maximum))
                         step = amount
                         let wheel = heading.wheel(amount)
-                        source.post(wheel.vertical, wheel.horizontal)
+                        do { try source.post(wheel.vertical, wheel.horizontal) }
+                        catch {
+                            setAutomatic(false)
+                            step = nil
+                            notice("Check the selected pane and retry.", warning: true)
+                            continue
+                        }
                         posted = clock.now
                         changed = posted
                         motion = 0
                         unresolved = false
-                        say("Auto-scrolling the selected area.")
+                        say("Auto-scrolling…")
                     } else {
                         setHint(.moveCursorHere)
                     }
@@ -1120,20 +1219,21 @@ final class ScrollingCapture: NSObject {
                     }
                     let grew = preview.add(image, displacement: displacement, replacing: chosen?.replacedRows ?? 0,
                                            retracting: chosen?.retractedRows ?? 0)
+                    dimensions.stringValue = preview.dimensions
                     // The core only reports movement relative to the verified
                     // canvas. A stationary repaint alone cannot close a gap.
                     if checkContent() { continue }
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
                     if grew {
-                        say("\(matchedFrames) matched · Scroll or choose Done.")
-                        previewCaption.textColor = ScrollHintText.secondary
-                        previewCaption.stringValue = "\(matchedFrames + 1) frames — \(preview.extent)px"
+                        say(automatic ? "Auto-scrolling…" : "\(matchedFrames) matched · Scroll or choose Done.",
+                            caption: automatic ? "Auto-scrolling…" : "Scrolling…")
                     } else { setHint(.alreadyCaptured) }
                 case .stationary:
                     if let replaced = chosen?.replacedRows, replaced > 0 {
                         changed = clock.now
                         preview.add(image, displacement: 0, replacing: replaced)
+                        dimensions.stringValue = preview.dimensions
                         if !checkContent() && !unresolved && hint != .lost {
                             partial = false
                             buttons["done"]?.title = "Done · Enter"
@@ -1154,17 +1254,17 @@ final class ScrollingCapture: NSObject {
                     }
                     recover(ScrollHintText.text(for: .lost) ?? "", hint: .lost)
                 case .limit:
-                    recover("Capture size limit reached. Save the matched part or cancel.")
+                    recover("Size limit reached · Save Partial or cancel")
                     buttons["auto"]?.isEnabled = false
                     return
                 }
             } catch is CancellationError { return }
             catch ScrollFrames.QueueError.overflow {
-                recover("Capture queue full. Save the matched part or cancel.")
+                recover("Capture queue full · Save Partial or cancel")
                 buttons["auto"]?.isEnabled = false
                 return
             } catch {
-                recover("Could not read the selected area. Scroll to retry or save the matched part.")
+                recover("Cannot read pane · Scroll to retry or Save Partial")
                 do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
             }
         }
