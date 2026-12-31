@@ -354,6 +354,14 @@ public final class RustScroll: @unchecked Sendable {
         }
     }
 
+    /// Render the current canvas without consuming the session.
+    public func preview(maxCross: UInt32 = 408) -> CGImage? {
+        lock.withLock {
+            guard let handle else { return nil }
+            return try? RustCore.raster { winshot_scroll_preview(handle, maxCross, $0) }
+        }
+    }
+
     public func finish(partial: Bool = false) throws -> CGImage {
         try lock.withLock {
             guard let handle else { throw RustFailure(status: 1) }

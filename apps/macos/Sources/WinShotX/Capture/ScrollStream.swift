@@ -6,7 +6,12 @@ import ScreenCaptureKit
 /// boundary follows a quarter circle and both adjacent margins are solid.
 enum ScrollCorners {
     static func flatten(_ bytes: UnsafeMutableRawPointer, width: Int, height: Int, stride: Int) {
-        guard min(width, height) >= 160 else { return }
+        _ = flattenIfNeeded(bytes, width: width, height: height, stride: stride)
+    }
+
+    static func flattenIfNeeded(_ bytes: UnsafeMutableRawPointer, width: Int, height: Int, stride: Int) -> Bool {
+        guard min(width, height) >= 160 else { return false }
+        var changed = false
         let data = bytes.assumingMemoryBound(to: UInt8.self)
         for right in [false, true] {
             func pixel(_ x: Int, _ y: Int) -> UnsafeMutablePointer<UInt8> {
@@ -37,10 +42,12 @@ enum ScrollCorners {
                       let feather = y == 0 ? max(4, w / 3) : 4
                       return (0..<max(0, n - feather)).allSatisfy { close(pixel($0, y), outside) }
                   }) else { continue }
+            changed = true
             for (y, n) in widths.enumerated() {
                 for x in 0..<n { memcpy(pixel(x, y), pixel(64, y), 4) }
             }
         }
+        return changed
     }
 }
 
@@ -51,6 +58,10 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let lock = NSLock()
     private var pending: [CGImage] = []
     private var last: CGImage?
+    // Only the serial producer uses these. When a mail pane needs corner
+    // repair, compare against its original pixels on the next callback.
+    private weak var roundedFrame: CGImage?
+    private var originalCorners = Data()
     private var failed = false
     private var overflow = false
     private var paused = false
@@ -64,6 +75,10 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     func enqueue(_ image: CGImage) {
         let prior = lock.withLock { pending.last ?? last }
         if let prior, ScrollFrameProbe.identical(prior, image) { return }
+        append(image)
+    }
+
+    private func append(_ image: CGImage) {
         lock.withLock {
             guard !paused, !overflow else { return }
             let capacity = min(32, max(2, (192 << 20) / max(1, image.bytesPerRow * image.height)))
@@ -143,7 +158,7 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 as? [[SCStreamFrameInfo: Any]],
               let status = metadata.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
               let buffer = sample.imageBuffer else { return }
-        let width = Int(crop.width), height = Int(crop.height), row = width * 4
+        let width = Int(crop.width), height = Int(crop.height)
         guard width > 0, height > 0,
               CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)).contains(crop),
               CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
@@ -155,18 +170,73 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
         let origin = base + Int(crop.minY) * stride + Int(crop.minX) * 4
-        var pixels = Data(count: row * height)
-        pixels.withUnsafeMutableBytes { bytes in
-            for y in 0..<height { memcpy(bytes.baseAddress! + y * row, origin + y * stride, row) }
-            ScrollCorners.flatten(bytes.baseAddress!, width: width, height: height, stride: row)
+        enqueueBGRA(origin, width: width, height: height, stride: stride)
+    }
+
+    // Compare the visible rows while the surface is locked. Neither row
+    // padding nor changes outside the viewport belong to the capture.
+    func enqueueBGRA(_ origin: UnsafeRawPointer, width: Int, height: Int, stride: Int) {
+        let row = width * 4, size = row * height
+        let corner = 64, edge = corner * 4
+        let prior = lock.withLock { pending.last ?? last }
+        if let prior, prior.width == width, prior.height == height, prior.bytesPerRow == row,
+           let data = prior.dataProvider?.data, CFDataGetLength(data) >= size,
+           let bytes = CFDataGetBytePtr(data) {
+            let rounded = prior === roundedFrame
+            let rows = rounded ? height - corner : height
+            let same = stride == row ? memcmp(bytes, origin, rows * row) == 0 :
+                (0..<rows).allSatisfy { memcmp(bytes + $0 * row, origin + $0 * stride, row) == 0 }
+            if same && !rounded { return }
+            if same && originalCorners.withUnsafeBytes({ corners in
+                (rows..<height).allSatisfy { y in
+                    let src = origin + y * stride
+                    let saved = corners.baseAddress! + (y - rows) * 2 * edge
+                    return memcmp(src, saved, edge) == 0 &&
+                        memcmp(src + edge, bytes + y * row + edge, row - 2 * edge) == 0 &&
+                        memcmp(src + row - edge, saved + edge, edge) == 0
+                }
+            }) { return }
         }
+
+        // Give the provider ownership of the mapping so the last image
+        // reference releases large frames directly back to the OS.
+        let pixels: NSData
+        let address: UnsafeMutableRawPointer
+        if size >= 1 << 20,
+           let mapping = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+           mapping != MAP_FAILED {
+            address = mapping
+            pixels = NSData(bytesNoCopy: mapping, length: size, deallocator: { pointer, length in
+                munmap(pointer, length)
+            })
+        } else {
+            address = .allocate(byteCount: size, alignment: 16)
+            pixels = NSData(bytesNoCopy: address, length: size, deallocator: { pointer, _ in
+                pointer.deallocate()
+            })
+        }
+        if stride == row { memcpy(address, origin, size) }
+        else { for y in 0..<height { memcpy(address + y * row, origin + y * stride, row) } }
+        let normalized = ScrollCorners.flattenIfNeeded(address, width: width, height: height, stride: row)
         guard let provider = CGDataProvider(data: pixels as CFData),
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
                                   bytesPerRow: row, space: space,
                                   bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue)],
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-        enqueue(image)
+        // The previous crop may have had its rounded corners flattened.
+        if normalized, let prior, ScrollFrameProbe.identical(prior, image) { return }
+        roundedFrame = normalized ? image : nil
+        if normalized {
+            // Two 64 × 64 BGRA corners, independent of capture resolution.
+            originalCorners.removeAll(keepingCapacity: true)
+            for y in (height - corner)..<height {
+                let src = origin.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+                originalCorners.append(src, count: edge)
+                originalCorners.append(src + row - edge, count: edge)
+            }
+        }
+        append(image)
     }
 }
 

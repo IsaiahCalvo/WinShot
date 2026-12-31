@@ -202,8 +202,26 @@ final class MailScrollTests: Round18LiveCase {
             pixels.withUnsafeMutableBytes {
                 ScrollCorners.flatten($0.baseAddress!, width: width, height: height, stride: width * 4)
             }
-            if shouldFlatten { XCTAssertTrue(pixels.allSatisfy { $0 == 255 }) }
-            else { XCTAssertTrue(original == pixels) }
+            if shouldFlatten {
+                XCTAssertTrue(pixels.allSatisfy { $0 == 255 })
+                let queue = ScrollFrames(.zero)
+                func send(_ raw: [UInt8]) {
+                    raw.withUnsafeBytes {
+                        queue.enqueueBGRA($0.baseAddress!, width: width, height: height, stride: width * 4)
+                    }
+                }
+                send(original)
+                let first = try XCTUnwrap(queue.read(latest: false))
+                send(original)
+                XCTAssertFalse(queue.hasPendingFrames)
+                for x in [30, 120, 239] {
+                    var changed = original
+                    changed[((height - 1) * width + x) * 4] = 200
+                    send(changed)
+                    XCTAssertTrue(queue.hasPendingFrames)
+                    XCTAssertFalse(ScrollFrameProbe.identical(first, try XCTUnwrap(queue.read(latest: false))))
+                }
+            } else { XCTAssertTrue(original == pixels) }
         }
     }
 

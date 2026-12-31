@@ -32,6 +32,8 @@ struct ScrollStitcher {
     var retractedRows: Int { session?.retractedRows ?? 0 }
     var replacedRows: Int { session?.replacedRows ?? 0 }
 
+    func preview(maxCross: UInt32 = 408) -> CGImage? { session?.preview(maxCross: maxCross) }
+
     func output() -> CGImage? { try? session?.finish() }
 
     /// Before axis lock, a failed perpendicular match cannot veto a valid frame.
@@ -503,108 +505,57 @@ final class ScrollHUDView: NSView {
     }
 }
 
-/// The stitched picture as it grows, kept small enough to redraw on every frame.
+/// Keep document coordinates separate from Rust's bounded preview raster.
 final class ScrollPreviewView: NSView {
-    private var slices: [(image: CGImage, start: Int, length: Int)] = []
+    private(set) var image: CGImage?
     private var position = 0
     private var low = 0
     private var high = 0
     private var window0 = 0
     private var cross = 0
-    private var factor: CGFloat = 1
     private(set) var horizontal = false
 
+    var extent: Int { high - low + window0 }
     var dimensions: String {
         let width = horizontal ? extent : cross, height = horizontal ? cross : extent
         return "\(width) × \(height) px"
     }
 
-    /// Pixels of source content held, along the scrolling axis.
-    var extent: Int { slices.isEmpty ? 0 : high - low + window0 }
-
     func begin(_ frame: CGImage, horizontal: Bool) {
         self.horizontal = horizontal
         window0 = horizontal ? frame.width : frame.height
         cross = horizontal ? frame.height : frame.width
-        factor = min(1, 408 / CGFloat(max(1, cross)))
         (position, low, high) = (0, 0, 0)
-        slices = shrink(frame).map { [($0, 0, window0)] } ?? []
+        image = nil
         needsDisplay = true
     }
 
-    /// Positive displacement scrolled down or right, so the new content is at the far end.
-    /// Returns true if the rendered canvas changed, including a repaired edge.
     @discardableResult
-    func add(_ frame: CGImage, displacement: Int, replacing: Int = 0, retracting: Int = 0) -> Bool {
+    func advance(_ displacement: Int, retracting: Int = 0) -> Bool {
+        let oldExtent = extent
         position += displacement
-        if retracting != 0 || (displacement == 0 && replacing > 0) {
-            if retracting > 0 { high -= retracting } else { low -= retracting }
-            let offset = retracting >= 0 ? window0 - replacing : 0
-            append(frame, at: offset, count: replacing, start: position + offset)
-            needsDisplay = true
-            return true
-        }
-        var grew = false
-        if position > high {
-            grew = true
-            // Redraw the same overlap the core replaced at the old edge.
-            let count = min(window0, position - high + replacing)
-            append(frame, at: window0 - count, count: count, start: window0 + position - count)
-            high = position
-        } else if position < low {
-            grew = true
-            let count = min(window0, low - position + replacing)
-            append(frame, at: 0, count: count, start: position)
-            low = position
-        }
+        if retracting > 0 { high -= retracting }
+        if retracting < 0 { low -= retracting }
+        low = min(low, position)
+        high = max(high, position)
+        return extent > oldExtent
+    }
+
+    func show(_ image: CGImage) {
+        self.image = image
         needsDisplay = true
-        return grew
     }
-
-    private func append(_ frame: CGImage, at offset: Int, count: Int, start: Int) {
-        let box = horizontal ? CGRect(x: offset, y: 0, width: count, height: cross)
-            : CGRect(x: 0, y: offset, width: cross, height: count)
-        if let crop = frame.cropping(to: box), let small = shrink(crop) {
-            // A repair can cover many short strips. Release fully covered
-            // images rather than repainting them for the rest of the capture.
-            slices.removeAll { $0.start >= start && $0.start + $0.length <= start + count }
-            slices.append((small, start, count))
-        }
-    }
-
-    private func shrink(_ image: CGImage) -> CGImage? {
-        let width = max(1, Int(CGFloat(image.width) * factor)), height = max(1, Int(CGFloat(image.height) * factor))
-        guard let context = Images.context(width, height) else { return nil }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
-    }
-
-    override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         ShippedChrome.chrome.setFill()
         bounds.fill()
-        guard !slices.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
+        guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
         let whole = horizontal ? CGSize(width: extent, height: cross) : CGSize(width: cross, height: extent)
         let scale = min(bounds.width / whole.width, bounds.height / whole.height)
-        let origin = CGPoint(x: (bounds.width - whole.width * scale) / 2, y: (bounds.height - whole.height * scale) / 2)
-        context.saveGState()
-        defer { context.restoreGState() }
+        let size = CGSize(width: whole.width * scale, height: whole.height * scale)
         context.interpolationQuality = .high
-        context.clip(to: CGRect(origin: origin, size: CGSize(width: whole.width * scale, height: whole.height * scale)))
-        for slice in slices {
-            // Neighbours share one whole-point edge: no backing between them and no overlap.
-            let along = (CGFloat(slice.start - low) * scale).rounded()
-            let length = (CGFloat(slice.start - low + slice.length) * scale).rounded() - along
-            let target = horizontal
-                ? CGRect(x: origin.x + along, y: origin.y, width: length, height: whole.height * scale)
-                : CGRect(x: origin.x, y: origin.y + along, width: whole.width * scale, height: length)
-            context.saveGState()
-            context.translateBy(x: target.minX, y: target.maxY)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(slice.image, in: CGRect(origin: .zero, size: target.size))
-            context.restoreGState()
-        }
+        context.draw(image, in: CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                       width: size.width, height: size.height))
     }
 }
 
@@ -682,7 +633,12 @@ final class ScrollingCapture: NSObject {
     private var axisLocked = false
     private var savePartial = false
     private var finishing = false
-    private var stitchers: [ScrollStitcher] = []
+    private var chosen: ScrollStitcher?
+    private var perpendicular: ScrollStitcher?
+    private var previewTask: Task<Void, Never>?
+    private var previewDirty = false
+    private var nextPreview = ContinuousClock.now
+    private var lastMovement = 0
     private var firstFrame: CGImage?
     private var partial = false
     let status = NSTextField(labelWithString: "Position the page, then choose Start capture.")
@@ -845,7 +801,7 @@ final class ScrollingCapture: NSObject {
     func selectDirection(_ next: ScrollDirection) {
         guard !axisLocked || next.across == direction?.across else { return }
         if preview.horizontal != next.across, let firstFrame {
-            preview.begin(firstFrame, horizontal: next.across)
+            seed(firstFrame, across: next.across)
         }
         if automatic { targetPane() }
         direction = next
@@ -864,7 +820,8 @@ final class ScrollingCapture: NSObject {
         for item in ScrollDirection.allCases {
             arrows.setEnabled(item.across == across, forSegment: Int(item.rawValue))
         }
-        stitchers = [stitcher]
+        chosen = stitcher
+        perpendicular = nil
         if let firstFrame, preview.horizontal != across { preview.begin(firstFrame, horizontal: across) }
         firstFrame = nil
     }
@@ -1136,6 +1093,12 @@ final class ScrollingCapture: NSObject {
         keys.disarm()
         task?.cancel()
         await task?.value
+        if accepted, chosen != nil {
+            refreshPreview(immediate: true)
+            await previewTask?.value
+        }
+        previewTask?.cancel()
+        previewTask = nil
         await source.stream?.stop()
         task = nil
         await fadeOutSurfaces()
@@ -1148,21 +1111,42 @@ final class ScrollingCapture: NSObject {
         dim = nil
         sentinel = nil
         buttons = [:]
+        perpendicular = nil
+        firstFrame = nil
         guard accepted, let stitcher = chosen else { return nil }
         guard !partial || savePartial else { throw WinShotError.message("Capture stopped with an uncertain join.") }
         return try stitcher.finish(partial: savePartial)
     }
 
-    /// The stitcher for the locked axis; before any movement, the first one still holds the first frame.
-    private var chosen: ScrollStitcher? {
-        stitchers.first { $0.direction.across == (direction?.across ?? false) } ?? stitchers.first
+    private func seed(_ image: CGImage, across: Bool? = nil) {
+        let horizontal = across ?? direction?.across ?? false
+        perpendicular = nil
+        chosen = ScrollStitcher(image, direction: horizontal ? .horizontal : .down)
+        firstFrame = image
+        lastMovement = 0
+        preview.begin(image, horizontal: horizontal)
+        refreshPreview(immediate: true)
     }
 
-    private func seed(_ image: CGImage) {
-        stitchers = [ScrollDirection.down, .horizontal].map { ScrollStitcher(image, direction: $0) }
-        preview.begin(image, horizontal: direction?.across ?? false)
+    // Only throttle rendering. The badge and matcher see every committed frame.
+    // A trailing render also covers the last move when the stream goes quiet.
+    private func refreshPreview(immediate: Bool) {
         dimensions.stringValue = preview.dimensions
-        firstFrame = image
+        guard let chosen else { return }
+        if immediate { previewTask?.cancel() }
+        else if previewTask != nil { previewDirty = true; return }
+        let deadline = immediate ? ContinuousClock.now : nextPreview
+        previewTask = Task { [weak self] in
+            if deadline > .now { try? await Task.sleep(until: deadline, clock: .continuous) }
+            guard !Task.isCancelled else { return }
+            self?.previewDirty = false
+            self?.nextPreview = .now + .milliseconds(33)
+            let raster = await Task.detached(priority: .userInitiated) { chosen.preview(maxCross: 408) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.previewTask = nil
+            if let raster { self.preview.show(raster) }
+            if self.previewDirty { self.refreshPreview(immediate: false) }
+        }
     }
 
     private func capture() async {
@@ -1227,7 +1211,7 @@ final class ScrollingCapture: NSObject {
                     try await Task.sleep(for: .milliseconds(ScrollPolling.idleMilliseconds))
                     continue
                 }
-                if stitchers.isEmpty {
+                if chosen == nil {
                     let first = try await source.image()
                     seed(first)
                     lastFrame = first
@@ -1330,7 +1314,21 @@ final class ScrollingCapture: NSObject {
                 lastFrame = image
                 var tracking = RustScroll.Tracking.lost
                 var rejected = false
-                for stitcher in stitchers where (direction == nil && !automatic) || stitcher.direction.across == heading.across {
+                let wasLocked = axisLocked
+                guard let primary = chosen else { continue }
+                let probeBoth = direction == nil && !automatic && !axisLocked
+                for across in probeBoth ? [false, true] : [heading.across] {
+                    let stitcher: ScrollStitcher
+                    if primary.direction.across == across {
+                        stitcher = primary
+                    } else if let perpendicular {
+                        stitcher = perpendicular
+                    } else if let firstFrame {
+                        // A stationary primary match can still hide horizontal motion.
+                        // Reuse this probe across repaints until movement locks the axis.
+                        stitcher = ScrollStitcher(firstFrame, direction: .horizontal)
+                        perpendicular = stitcher
+                    } else { break }
                     let result = try await Task.detached { try stitcher.track(image) }.value
                     rejected = rejected || result == .lost
                     tracking = ScrollStitcher.combine(tracking, result)
@@ -1354,15 +1352,17 @@ final class ScrollingCapture: NSObject {
                     if frameRun == automaticRun, fallbackStep != nil {
                         calibration.moved(displacement, pixelExtent: heading.across ? image.width : image.height)
                     }
-                    let grew = preview.add(image, displacement: displacement, replacing: chosen?.replacedRows ?? 0,
-                                           retracting: chosen?.retractedRows ?? 0)
-                    dimensions.stringValue = preview.dimensions
+                    let retracted = chosen?.retractedRows ?? 0
+                    let grew = preview.advance(displacement, retracting: retracted)
+                    let reversed = displacement.signum() != lastMovement.signum()
+                    lastMovement = displacement
+                    refreshPreview(immediate: !wasLocked || reversed || retracted != 0)
                     // The core only reports movement relative to the verified
                     // canvas. A stationary repaint alone cannot close a gap.
                     if checkContent() { continue }
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
-                    if grew || frameRun != automaticRun || (chosen?.retractedRows ?? 0) != 0 {
+                    if grew || frameRun != automaticRun || retracted != 0 {
                         say(automatic ? "Auto-scrolling…" : "\(matchedFrames) matched · Scroll or choose Done.",
                             caption: automatic ? "Auto-scrolling…" : "Scrolling…")
                     } else { setHint(.alreadyCaptured) }
@@ -1379,8 +1379,7 @@ final class ScrollingCapture: NSObject {
                     }
                     if let replaced = chosen?.replacedRows, replaced > 0 {
                         changed = clock.now
-                        preview.add(image, displacement: 0, replacing: replaced)
-                        dimensions.stringValue = preview.dimensions
+                        refreshPreview(immediate: true)
                         if !checkContent() && !unresolved && hint != .lost {
                             partial = false
                             buttons["done"]?.title = "Done · Enter"

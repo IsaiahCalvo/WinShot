@@ -299,8 +299,15 @@ enum VisualProof {
             }
             return image
         }
-        scrolling.preview.begin(try strip(0), horizontal: false)
-        for offset in stride(from: 179, through: 1074, by: 179) { scrolling.preview.add(try strip(offset), displacement: 179) }
+        let first = try strip(0)
+        let stitcher = ScrollStitcher(first, direction: .down)
+        scrolling.preview.begin(first, horizontal: false)
+        for offset in stride(from: 179, through: 1074, by: 179) {
+            let delta = stitcher.displacement(in: try strip(offset))
+            scrolling.preview.advance(delta, retracting: stitcher.retractedRows)
+        }
+        if let raster = stitcher.preview() { scrolling.preview.show(raster) }
+        scrolling.dimensions.stringValue = scrolling.preview.dimensions
         scrolling.start()
         if let controls = scrolling.panel, let side = scrolling.previewPanel, let bar = controls.contentView,
            let card = side.contentView {

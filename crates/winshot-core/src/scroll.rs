@@ -1394,11 +1394,12 @@ impl Session {
         if delta == 0 {
             return Ok(Match::default());
         }
-        // A floating control can appear just after the first upward wheel.
-        // One changed lane can then correlate with the previous endpoint.
-        // Require the proposed revisit to explain more textured rows than
-        // staying put. Ignore pinned lanes and unchanged blank margins.
-        if (self.low..=self.high).contains(&position) && !sampled_pause && stationary() {
+        // A floating control can mimic a revisit, and a playing video can
+        // suggest a small extension at the current edge. Check both against
+        // stationary textured rows outside pinned lanes and blank margins.
+        let revisit = (self.low..=self.high).contains(&position);
+        let small_extension = self.low != self.high && delta.abs() <= PEAK_ZONE;
+        if (revisit || small_extension) && !sampled_pause && stationary() {
             let mut fixed = 0;
             let mut moved = 0;
             for y in bands.0..length - bands.1 {

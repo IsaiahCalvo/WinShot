@@ -274,11 +274,16 @@ final class WaveAScrollingTests: XCTestCase {
             try XCTUnwrap(tall.cropping(to: CGRect(x: 0, y: offset, width: 200, height: 160)))
         }
         let view = ScrollPreviewView(frame: CGRect(x: 0, y: 0, width: 204, height: 252))
-        view.begin(try strip(0), horizontal: false)
-        XCTAssertTrue(view.add(try strip(60), displacement: 60), "new content at the end: it grew")
-        XCTAssertFalse(view.add(try strip(20), displacement: -40), "back over captured content: nothing appended")
-        XCTAssertFalse(view.add(try strip(60), displacement: 40), "still inside what is held")
-        XCTAssertTrue(view.add(try strip(120), displacement: 60), "past the end again: appending resumes")
+        let first = try strip(0)
+        let stitcher = ScrollStitcher(first, direction: .down)
+        view.begin(first, horizontal: false)
+        for (offset, expected) in [(60, true), (20, false), (60, false), (120, true)] {
+            let delta = stitcher.displacement(in: try strip(offset))
+            XCTAssertNotEqual(delta, 0)
+            XCTAssertEqual(view.advance(delta), expected)
+            view.show(try XCTUnwrap(stitcher.preview()))
+            XCTAssertEqual(view.image?.height, view.extent)
+        }
     }
 
     // MARK: Polling
@@ -413,8 +418,15 @@ final class WaveAScrollingTests: XCTestCase {
         scrolling.buildChrome()
         let panel = try XCTUnwrap(scrolling.panel)
         let side = try XCTUnwrap(scrolling.previewPanel)
-        scrolling.preview.begin(try strip(0), horizontal: false)
-        for offset in stride(from: 179, through: 895, by: 179) { scrolling.preview.add(try strip(offset), displacement: 179) }
+        let first = try strip(0)
+        let stitcher = ScrollStitcher(first, direction: .down)
+        scrolling.preview.begin(first, horizontal: false)
+        for offset in stride(from: 179, through: 895, by: 179) {
+            let delta = stitcher.displacement(in: try strip(offset))
+            scrolling.preview.advance(delta, retracting: stitcher.retractedRows)
+        }
+        if let raster = stitcher.preview() { scrolling.preview.show(raster) }
+        scrolling.dimensions.stringValue = scrolling.preview.dimensions
 
         func render(_ view: NSView?) throws -> NSImage {
             let view = try XCTUnwrap(view)

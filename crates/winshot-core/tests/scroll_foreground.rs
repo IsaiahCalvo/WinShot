@@ -803,3 +803,24 @@ fn upward_chat_repaint_and_narrow_moving_thumb_beside_inspector() {
     assert_eq!(s.review_flags(), 0);
     assert_eq!(s.finish_complete().unwrap(), draw(0, H + END, false));
 }
+
+#[test]
+fn video_pan_at_the_growing_edge_is_not_a_document_step() {
+    let page = pattern(800, 900, 42);
+    let movie = pattern(220, 200, 96);
+    let draw = |pos, pan| {
+        let mut f = page.view().crop(rect(0, pos, W, H)).unwrap();
+        f.fill(rect(570, 0, 230, H), DARK);
+        f.blit(
+            movie.view().subview(rect(0, pan, 220, 155)).unwrap(),
+            580,
+            325,
+        );
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0, 0).view(), IMAGE_BUDGET).unwrap();
+    for (pos, pan, delta) in [(90, 0, 90), (225, 0, 135), (225, 4, 0), (229, 4, 4)] {
+        assert_eq!(s.feed(draw(pos, pan).view()).map(|m| m.offset), Ok(delta));
+    }
+    assert_eq!(s.finish_complete().unwrap().view().height(), 709);
+}

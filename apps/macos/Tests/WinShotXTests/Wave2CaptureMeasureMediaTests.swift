@@ -1292,10 +1292,23 @@ final class Wave2ProofFindingTests: XCTestCase {
 
     @MainActor
     func testStitchedPreviewHasNoLinesBetweenItsSlices() throws {
-        let white = try Wave2.image(204, 100) { _, _ in 255 }
+        let page = try Wave2.image(204, 359) { x, y in
+            if (80..<124).contains(x) { return 255 }
+            let hash = UInt64(y * 131 + x * 17 + 9) &* 0x9E3779B97F4A7C15
+            return UInt8(truncatingIfNeeded: hash ^ (hash >> 29))
+        }
+        func strip(_ y: Int) throws -> CGImage {
+            try XCTUnwrap(page.cropping(to: CGRect(x: 0, y: y, width: 204, height: 100)))
+        }
         let preview = ScrollPreviewView(frame: CGRect(x: 0, y: 0, width: 204, height: 252))
-        preview.begin(white, horizontal: false)
-        for _ in 0..<7 { preview.add(white, displacement: 37) }
+        let first = try strip(0)
+        let stitcher = ScrollStitcher(first, direction: .down)
+        preview.begin(first, horizontal: false)
+        for i in 1...7 {
+            XCTAssertEqual(try stitcher.track(strip(i * 37)), .moved(37))
+            preview.advance(37)
+            preview.show(try XCTUnwrap(stitcher.preview()))
+        }
         let rep = try XCTUnwrap(NSBitmapImageRep(data: try VisualProof.bitmap(preview, scale: 1)))
         // 359 rows of page shown 252 tall, centred: stay inside the picture and off its edges.
         let dirty = (2..<250).filter { (rep.colorAt(x: 102, y: $0)?.redComponent ?? 0) < 0.99 }

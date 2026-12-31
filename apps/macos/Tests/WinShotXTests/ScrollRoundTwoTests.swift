@@ -106,6 +106,29 @@ final class ScrollRoundTwoTests: XCTestCase {
         }
     }
 
+    func testManualHorizontalMovementLocksFromVerticalSeed() async throws {
+        _ = NSApplication.shared
+        var image = try frame(0, across: true)
+        let region = CGRect(x: 200, y: 200, width: 320, height: 320)
+        let source = ScrollSource(image: { image }, isVisible: { true }, pointerInside: { true },
+                                  canAutoScroll: { false }, post: { _, _ in })
+        let capture = ScrollingCapture(source: source, rect: region, region: region, direction: nil)
+        let task = Task { try await capture.run() }
+        defer { capture.cancel() }
+        for _ in 0..<100 where capture.panel == nil { try await Task.sleep(for: .milliseconds(10)) }
+        capture.start()
+        for _ in 0..<100 where capture.preview.image == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(capture.preview.horizontal)
+        image = try frame(94, across: true)
+        for _ in 0..<100 where capture.preview.image?.width != 414 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(capture.preview.horizontal)
+        XCTAssertEqual(capture.dimensions.stringValue, "414 × 320 px")
+        let live = try XCTUnwrap(capture.preview.image)
+        capture.done()
+        let final = try await task.value
+        XCTAssertTrue(ScrollFrameProbe.identical(live, try XCTUnwrap(final)))
+    }
+
     func testBothAxesRelocateAcrossOriginWithoutPreviewDrift() throws {
         for across in [false, true] {
             let first = try frame(220, across: across)
@@ -116,7 +139,8 @@ final class ScrollRoundTwoTests: XCTestCase {
             for offset in [110, 0, 220, 400, 510, 40, 290, 0, 510] {
                 let next = try frame(offset, across: across)
                 XCTAssertEqual(try session.track(next), .moved(offset - last))
-                preview.add(next, displacement: offset - last, replacing: session.replacedRows)
+                preview.advance(offset - last)
+                preview.show(try XCTUnwrap(session.preview()))
                 low = min(low, offset)
                 high = max(high, offset)
                 XCTAssertEqual(preview.extent, 320 + high - low)
@@ -124,6 +148,8 @@ final class ScrollRoundTwoTests: XCTestCase {
             }
             let image = try session.finish()
             XCTAssertEqual(across ? image.width : image.height, preview.extent)
+            XCTAssertTrue(ScrollFrameProbe.identical(try XCTUnwrap(preview.image), image))
+            XCTAssertNil(session.preview())
         }
     }
 
@@ -138,12 +164,15 @@ final class ScrollRoundTwoTests: XCTestCase {
                 let next = try frame(220 + sign * distance, bars: true)
                 let step = sign * (distance - last)
                 XCTAssertEqual(try session.track(next), .moved(step))
-                preview.add(next, displacement: step, replacing: session.replacedRows, retracting: session.retractedRows)
+                preview.advance(step, retracting: session.retractedRows)
+                preview.show(try XCTUnwrap(session.preview()))
                 last = distance
             }
             XCTAssertEqual(session.retractedRows, sign * 20)
             XCTAssertEqual(preview.extent, 480)
-            XCTAssertEqual(try session.finish().height, preview.extent)
+            let image = try session.finish()
+            XCTAssertEqual(image.height, preview.extent)
+            XCTAssertTrue(ScrollFrameProbe.identical(try XCTUnwrap(preview.image), image))
         }
     }
 
@@ -154,7 +183,10 @@ final class ScrollRoundTwoTests: XCTestCase {
         XCTAssertEqual(try session.track(frame(70)), .stationary)
         XCTAssertTrue(session.review.isEmpty)
         XCTAssertGreaterThanOrEqual(session.replacedRows, 68)
-        XCTAssertEqual(try session.finish().height, 390)
+        let repaired = try XCTUnwrap(session.preview())
+        let final = try session.finish()
+        XCTAssertEqual(final.height, 390)
+        XCTAssertTrue(ScrollFrameProbe.identical(repaired, final))
         let rail = try RustScroll(first: frame(0, rail: true), horizontal: false)
         XCTAssertEqual(try rail.track(frame(60, rail: true)), .moved(60))
         XCTAssertTrue(rail.review.contains(.fixedColumn))
