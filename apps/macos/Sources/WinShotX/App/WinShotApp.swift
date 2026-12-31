@@ -396,7 +396,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                                background: Bool, cursor: Bool, actions: Set<AfterCapture>,
                                foreground: CaptureForeground) async throws {
         let window = content.windows.first { $0.windowID == target.id }
-        let (captured, scale) = try await ScreenCapture.window(target, shareable: window, displays: displays) { filter in
+        let (captured, scale) = try await ScreenCapture.window(target, shareable: window, displays: displays,
+                                                               trimCorners: settings.trimWindowShadow != false) { filter in
             let frame = window?.frame ?? target.frame
             let backdrop = settings.trimWindowShadow == false ? displays.lazy.compactMap { display -> CGImage? in
                 let bounds = CGDisplayBounds(display.id)
@@ -745,7 +746,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func windowScreenshot(_ filter: SCContentFilter, cursor: Bool, backdrop: CGImage?) async throws -> CGImage {
         let trimmed = try await ScreenCapture.snapshot(filter, showsCursor: cursor, trimWindowShadow: true)
-        guard settings.trimWindowShadow == false, let backdrop else { return trimmed }
+        // Don't fill the corners of an empty buffer and make it look like a valid snapshot.
+        guard settings.trimWindowShadow == false, let backdrop,
+              !ScreenCapture.blankWindow(trimmed, prompt: false) else { return trimmed }
         return WindowCaptureAppearance.restoreCornerWedges(trimmed, from: backdrop, scale: CGFloat(filter.pointPixelScale))
     }
 

@@ -461,7 +461,7 @@ final class Eval {
                 || find("Allow Screen & System Audio Recording", in: ax) != nil {
                 return WindowInfo(id: 0, rect: .zero, layer: 0, title: "", alpha: 0)
             }
-            return ownWindows().first { $0.layer == Int(CGWindowLevelForKey(.screenSaverWindow)) }
+            return ownWindows().first { $0.layer >= Int(CGWindowLevelForKey(.screenSaverWindow)) }
         }.requireCapturePermission()
     }
 
@@ -692,7 +692,7 @@ extension Eval {
             var selector: WindowInfo?
             repeat {
                 picker = windows().first { labels($0).contains(where: { $0.contains("Capture Window") }) }
-                selector = ownWindows().first { $0.layer == Int(CGWindowLevelForKey(.screenSaverWindow)) }
+                selector = ownWindows().first { $0.layer >= Int(CGWindowLevelForKey(.screenSaverWindow)) }
                 if picker != nil || selector != nil { break }
                 pause(0.05)
             } while Date().timeIntervalSince(start) < 10

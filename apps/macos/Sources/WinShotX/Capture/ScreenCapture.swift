@@ -26,6 +26,17 @@ struct CaptureWindow {
     let frame: CGRect
     var owner: pid_t? = nil
     var appName = ""
+    var layer = 0
+
+    static let promptOwners: Set<String> = [
+        "SecurityAgent", "LocalAuthenticationUIAgent", "CoreServicesUIAgent", "UserNotificationCenter",
+        "ControlCenter", "Control Center", "NotificationCenter", "Notification Center"
+    ]
+
+    // A prompt is a single capture target, even over its buttons and password field.
+    var prefersWholeWindow: Bool {
+        layer >= Int(CGWindowLevelForKey(.screenSaverWindow)) || Self.promptOwners.contains(appName)
+    }
 
     /// During selection, ask Chromium to publish its accessibility tree. Passive
     /// probes can run the same hit test without changing either app attribute.
@@ -444,7 +455,8 @@ enum ScreenCapture {
     }
 
     /// WindowServer supplies front-to-back order and can list visible surfaces
-    /// that ScreenCaptureKit does not offer as independent windows.
+    /// that ScreenCaptureKit does not offer as independent windows. Sharing state
+    /// alone does not tell us whether the frozen display includes their pixels.
     static func windowTargets(_ ordered: [[String: Any]], displayBounds: [CGRect],
                               ownPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> [CaptureWindow] {
         ordered.compactMap { info in
@@ -457,32 +469,37 @@ enum ScreenCapture {
                   let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
             let appName = info[kCGWindowOwnerName as String] as? String ?? ""
             let title = info[kCGWindowName as String] as? String ?? ""
-            let sharing = (info[kCGWindowSharingState as String] as? NSNumber)?.uint32Value
             guard isCapturableWindow(frame: frame, layer: layer, alpha: alpha, ownerName: appName,
-                                     title: title, sharing: sharing, displayBounds: displayBounds) else { return nil }
-            return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName)
+                                     title: title, displayBounds: displayBounds) else { return nil }
+            return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName, layer: layer)
         }
     }
 
     private static let desktopShellOwners: Set<String> = [
         "Dock", "Wallpaper", "WallpaperAgent", "WallpaperImageExtension", "WindowManager",
-        "ControlCenter", "Control Center", "Notification Center", "NotificationCenter",
         "SystemUIServer", "Spotlight", "ScreenSaverEngine"
     ]
 
     private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
-                                           title: String, sharing: UInt32?,
-                                           displayBounds: [CGRect]) -> Bool {
+                                           title: String, displayBounds: [CGRect]) -> Bool {
         let normal = Int(CGWindowLevelForKey(.normalWindow))
         guard layer >= normal,
-              layer < Int(CGWindowLevelForKey(.screenSaverWindow)),
+              layer < Int(CGWindowLevelForKey(.cursorWindow)),
               layer != Int(CGWindowLevelForKey(.mainMenuWindow)),
               alpha > 0.01, !frame.isInfinite, frame.width >= 24, frame.height >= 24,
               ownerName != "Window Server", ownerName != "WindowServer" else { return false }
         // A raised surface that covers a display is typically an invisible backdrop or
         // dimmer. Its WindowServer alpha can be 1 even when every pixel is transparent.
         let coversDisplay = displayBounds.contains { frame.insetBy(dx: -4, dy: -4).contains($0) }
-        if layer > normal && coversDisplay { return false }
+        if coversDisplay && (layer > normal || CaptureWindow.promptOwners.contains(ownerName)) { return false }
+        // Vorssaint splits its transparent shield across the two halves of the screen.
+        // Both halves report alpha 1 and would otherwise win every hit test.
+        if layer == Int(CGShieldingWindowLevel()), ownerName == "Vorssaint",
+           displayBounds.contains(where: {
+               abs(frame.minX - $0.minX) <= 1 && abs(frame.width - $0.width) <= 1 &&
+               abs(frame.height - $0.height / 2) <= 1 &&
+               (abs(frame.minY - $0.minY) <= 1 || abs(frame.maxY - $0.maxY) <= 1)
+           }) { return false }
         // Superhuman Go's transparent Grammarly edge surface reports alpha 1 and is shareable.
         // Match the edge strip so its actual panels can still be selected.
         if ownerName == "Superhuman Go", title == "Grammarly", layer == 5, frame.width <= 40,
@@ -491,12 +508,8 @@ enum ScreenCapture {
            }) { return false }
         if layer == normal && (desktopShellOwners.contains(ownerName) && (title.isEmpty || coversDisplay)
                               || ownerName == "Finder" && title.isEmpty && coversDisplay) { return false }
-        // Some elevated system alerts cannot be captured independently. Their pixels are
-        // still available from the frozen display, so keep them in the front-to-back list.
-        if layer == normal && sharing == CGWindowSharingType.none.rawValue { return false }
-        // Status items hug the top edge. Alerts and popovers at the same level
-        // extend below the menu bar and should remain available.
-        if layer == Int(CGWindowLevelForKey(.statusWindow)), frame.height <= 40,
+        // Status strips can also sit above the status level.
+        if layer > normal, frame.height <= 40,
            displayBounds.contains(where: {
                abs(frame.minY - $0.minY) <= 2 && frame.minX < $0.maxX && frame.maxX > $0.minX
            }) {
@@ -529,14 +542,39 @@ enum ScreenCapture {
         return (rects, rects.firstIndex(of: wanted) ?? 0)
     }
 
+    /// Sample in a known RGBA layout, independent of ScreenCaptureKit's pixel format.
+    /// Ordinary single-colour windows are valid. A solid neutral buffer cannot be a prompt.
+    static func blankWindow(_ image: CGImage, prompt: Bool) -> Bool {
+        guard image.width > 1, image.height > 1 else { return true }
+        let side = 32
+        guard let context = Images.context(side, side), let data = context.data else { return false }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        let neutral = prompt && bytes[0] == bytes[1] && bytes[1] == bytes[2]
+        guard bytes[3] == 0 || neutral else { return false }
+        let first = data.load(as: UInt32.self)
+        for y in 0..<side {
+            let row = data.advanced(by: y * context.bytesPerRow)
+            for x in 0..<side where row.load(fromByteOffset: x * 4, as: UInt32.self) != first {
+                return false
+            }
+        }
+        return true
+    }
+
     static func window(_ target: CaptureWindow, shareable: SCWindow?, displays: [FrozenDisplay],
+                       trimCorners: Bool = true,
                        independent: (SCContentFilter) async throws -> CGImage) async throws -> (image: CGImage, scale: CGFloat) {
         var independentError: Error?
         if let shareable {
             let filter = SCContentFilter(desktopIndependentWindow: shareable)
             do {
                 let image = try await independent(filter)
-                return (image, CGFloat(filter.pointPixelScale))
+                try Task.checkCancellation()
+                if !blankWindow(image, prompt: target.prefersWholeWindow) {
+                    return (image, CGFloat(filter.pointPixelScale))
+                }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -560,9 +598,18 @@ enum ScreenCapture {
         guard let first = tiles.first else {
             throw independentError ?? WinShotError.message("The window is off screen.")
         }
-        if tiles.count == 1 { return (first.image, first.scale) }
         let scale = tiles.map(\.scale).max() ?? first.scale
-        return (try compositeTiles(tiles.map { ($0.image, $0.frame) }, scale: scale), scale)
+        let crop = tiles.count == 1 ? first.image : try compositeTiles(tiles.map { ($0.image, $0.frame) }, scale: scale)
+        // Only round intact prompts. A clipped edge is not a window corner.
+        guard trimCorners, target.prefersWholeWindow,
+              displays.contains(where: { CGDisplayBounds($0.id).contains(target.frame) }),
+              let context = Images.context(crop.width, crop.height) else { return (crop, scale) }
+        let rect = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
+        let radius = SelectorView.windowCornerRadius(for: target.frame) * scale
+        context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.clip()
+        context.draw(crop, in: rect)
+        return (context.makeImage() ?? crop, scale)
     }
 
     private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }

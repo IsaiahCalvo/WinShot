@@ -296,7 +296,7 @@ extension LiveQA {
         let ready = try wait("capture overlay or permission prompt") {
             if screenAccessBlocked { return false }
             return quartzWindows().contains {
-                ($0[kCGWindowLayer as String] as? Int ?? 0) == Int(CGWindowLevelForKey(.screenSaverWindow))
+                ($0[kCGWindowLayer as String] as? Int ?? 0) >= Int(CGWindowLevelForKey(.screenSaverWindow))
             } ? true : nil
         }
         if !ready {

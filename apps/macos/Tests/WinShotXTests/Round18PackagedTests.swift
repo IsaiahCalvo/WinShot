@@ -31,7 +31,7 @@ struct PackagedProbe {
         }
     }
 
-    var selectors: [Surface] { surfaces().filter { $0.layer == Int(CGWindowLevelForKey(.screenSaverWindow)) } }
+    var selectors: [Surface] { surfaces().filter { $0.layer >= Int(CGWindowLevelForKey(.screenSaverWindow)) } }
 
     private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?

@@ -69,10 +69,13 @@ final class OverlayPanel: NSPanel {
     /// A borderless panel on `frame`, in global coordinates. The level is set before the frame so
     /// nothing re-places it, and no screen is passed so `frame` is not read as screen-relative.
     @MainActor
-    static func make(covering frame: CGRect) -> OverlayPanel {
+    static func make(covering frame: CGRect, windows: [CaptureWindow] = []) -> OverlayPanel {
         let panel = OverlayPanel(contentRect: frame, styleMask: .borderless,
                                  backing: .buffered, defer: false, screen: nil)
-        panel.level = .screenSaver
+        let ceiling = Int(CGWindowLevelForKey(.cursorWindow)) - 1
+        let highest = windows.lazy.map(\.layer).max() ?? 0
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.screenSaver.rawValue, min(ceiling, highest + 1)))
+        panel.ignoresMouseEvents = false
         panel.setFrame(frame, display: false)
         panel.hasShadow = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .canJoinAllApplications]
@@ -97,9 +100,11 @@ final class FrozenOverlay {
         var updates: [Task<Void, Never>] = []
         defer { updates.forEach { $0.cancel() } }
         let picks = RegionPicks()
+        // An alpha-zero panel can pass the first click through to a live prompt.
+        let fade = WinShotMotion.enabled && !windows.contains(where: \.prefersWholeWindow)
         return await session.run {
             let panels = displays.map { display in
-                let panel = OverlayPanel.make(covering: display.screen.frame)
+                let panel = OverlayPanel.make(covering: display.screen.frame, windows: windows)
                 let liveColor = color && refresh != nil
                 // With "freeze screen" off the desktop shows through the panel and is sampled
                 // on demand, instead of repainting the whole display from a polling loop.
@@ -119,7 +124,7 @@ final class FrozenOverlay {
                     self?.wantsCMYK = cmyk
                 }
                 panel.contentView = view
-                panel.alphaValue = WinShotMotion.enabled ? 0 : 1
+                panel.alphaValue = fade ? 0 : 1
                 panel.orderFrontRegardless()
                 if liveColor, let refresh {
                     updates.append(Task { [weak view, id = display.id] in
@@ -144,10 +149,16 @@ final class FrozenOverlay {
             target?.makeKeyAndOrderFront(nil)
             if let view = target?.contentView { target?.makeFirstResponder(view) }
             (target?.contentView as? SelectorView)?.updatePointer()
-            session.fadeIn(panels, screen: target?.screen) {
-                let pointer = NSEvent.mouseLocation
-                let panel = panels.first { $0.frame.contains(pointer) }
-                (panel?.contentView as? SelectorView)?.updateCursor(force: true)
+            if fade {
+                session.fadeIn(panels, screen: target?.screen) {
+                    let pointer = NSEvent.mouseLocation
+                    let panel = panels.first { $0.frame.contains(pointer) }
+                    (panel?.contentView as? SelectorView)?.updateCursor(force: true)
+                }
+            } else {
+                panels.forEach { $0.displayIfNeeded() }
+                CATransaction.flush()
+                (target?.contentView as? SelectorView)?.updateCursor(force: true)
             }
             panels.compactMap { $0.contentView as? SelectorView }.forEach { $0.startChrome() }
             return panels
@@ -960,11 +971,13 @@ class SelectorView: NSView, FrameReleasing {
             return
         }
         let point = desktopPoint(cursor)
-        // All-in-One's Region mode is a plain marquee: windows are not hover targets there.
-        let hoversWindows = !(allInOne && mode == .region)
-        hovered = hoversWindows ? windows.first { $0.frame.contains(point) } : nil
+        // All-in-One keeps its plain region marquee except over system prompts.
+        let front = windows.first { $0.frame.contains(point) }
+        let wholePrompt = (allInOne ? mode : command) == .region && front?.prefersWholeWindow == true
+        let hoversWindows = !(allInOne && mode == .region) || wholePrompt
+        hovered = hoversWindows ? front : nil
         hoveredElement = nil
-        if !hoversWindows {
+        if !hoversWindows || (wholePrompt && !picksWindow) {
             candidates = ([], 0)
         } else if picksWindow {
             if let pinned, pinned.contains(point) {
@@ -1462,7 +1475,7 @@ class SelectorView: NSView, FrameReleasing {
                 if !picks.items.contains(where: { $0.region == pick.region }) { picks.toggle(pick) }
             }
             confirm()
-        } else if !allInOne, command == .region, !measure, !color, !travelled, idle, !pressedWithSelection,
+        } else if region == .region, !measure, !color, !travelled, idle, !pressedWithSelection,
                   hoveredElement == nil, picks?.items.isEmpty != false, let hovered {
             // A plain click on the highlighted window takes the window itself, so its backdrop,
             // shadow and padding apply exactly as they do on Windows.
