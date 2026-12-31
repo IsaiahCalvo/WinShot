@@ -448,3 +448,66 @@ fn periodic_fixed_stripes_need_review_instead_of_an_invented_gap() {
     assert_eq!(s.feed(draw(60).view()).unwrap().offset, 60);
     assert_eq!(s.review_flags() & 2, 2);
 }
+
+#[test]
+fn coalesced_first_wheels_require_a_verified_edge_and_scrollbar() {
+    let draw = |p: i32, thumb: i32| {
+        let mut f = Image::new(800, 600).unwrap();
+        f.fill(rect(0, 0, 800, 600), DARK);
+        f.blit(pattern(100, 382, 111).view(), 0, 128);
+        f.blit(pattern(104, 382, 117).view(), 696, 128);
+        for y in 0..382 {
+            let row = (p + y) / 76;
+            let color = if row % 2 == 0 {
+                INK
+            } else {
+                [244, 246, 250, 255]
+            };
+            f.fill(rect(100, 128 + y, 580, 1), color);
+        }
+        for i in 0..13 {
+            let y = 128 + 76 * i + 22 - p;
+            if y >= 128 && y + 18 < 510 {
+                label(&mut f, 120, y, &format!("Note {i} name {}", i * 3453));
+            }
+        }
+        f.fill(rect(680, 128, 16, 382), [255; 4]);
+        f.fill(rect(684, 131 + thumb, 8, 50), [155, 155, 155, 255]);
+        label(&mut f, 140, 60, "Page header");
+        label(&mut f, 140, 540, "Prompt");
+        f
+    };
+    let seed = draw(0, 0);
+    let step = draw(360, 53);
+    let mut s = Session::begin(Vertical, seed.view(), IMAGE_BUDGET).unwrap();
+    assert_eq!(s.feed(step.view()).map(|m| m.offset), Ok(360));
+    let mut s = Session::begin(Vertical, seed.view(), IMAGE_BUDGET).unwrap();
+    assert_ne!(s.feed(draw(360, 0).view()).map(|m| m.offset), Ok(360));
+    let mut s = Session::begin(Vertical, seed.view(), IMAGE_BUDGET).unwrap();
+    let mut altered = draw(360, 53);
+    altered.fill(rect(618, 144, 1, 1), DARK);
+    assert_ne!(s.feed(altered.view()).map(|m| m.offset), Ok(360));
+}
+
+#[test]
+fn coalesced_video_step_matches_short_columns_outside_playback() {
+    let page = pattern(800, 1200, 779);
+    let draw = |p| {
+        let mut f = page.view().crop(rect(0, p, W, H)).unwrap();
+        f.fill(rect(0, 0, W, 130), DARK);
+        label(&mut f, 48, 60, "Video feed");
+        f.blit(pattern(530, 170, 120 + p as u32).view(), 270, 130);
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0).view(), IMAGE_BUDGET).unwrap();
+    assert_eq!(s.feed(draw(276).view()).map(|m| m.offset), Ok(276));
+    assert_eq!(s.feed(draw(414).view()).map(|m| m.offset), Ok(138));
+    let result = s.finish_complete().unwrap();
+    assert_eq!(result.view().height(), 894);
+    for y in 130..894 {
+        assert_eq!(
+            &result.view().row(y)[..256 * 4],
+            &page.view().row(y)[..256 * 4]
+        );
+    }
+}

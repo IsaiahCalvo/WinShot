@@ -1136,6 +1136,7 @@ impl Session {
         let state = foldhash::fast::RandomState::default();
         let mut positions = HashMap::with_capacity_and_hasher(n, state.clone());
         let mut votes = vec![0usize; 2 * n];
+        let mut exact_columns = vec![0usize; 2 * n];
         let mut counts = vec![0usize; 2 * n];
         let patch = |rows: &[u64], y: usize| (rows[y], rows[y - 2], rows[y - 5]);
         let mut fresh = vec![0u64; n];
@@ -1174,7 +1175,7 @@ impl Session {
             let (best, &count) = counts.iter().enumerate().max_by_key(|&(_, v)| v)?;
             let overlap = n - best.abs_diff(n);
             if count < 12
-                || overlap < MIN_OVERLAP.max(n / 4)
+                || overlap < MIN_OVERLAP
                 || counts.iter().sum::<usize>() > count + count / 4
             {
                 continue;
@@ -1184,11 +1185,20 @@ impl Session {
                 .zip(&fresh[n.saturating_sub(best)..])
                 .filter(|(a, b)| a == b)
                 .count();
-            if matched * 2 >= overlap {
+            // A video and a row of blank padding can leave less than a
+            // quarter of the pane. Require independent, pixel-exact columns
+            // across the entire short overlap, not just matching glyphs.
+            if matched == overlap {
+                exact_columns[best] += 1;
+            }
+            if matched * 2 >= overlap && (overlap >= n / 4 || matched == overlap) {
                 votes[best] += count;
             }
         }
         let (best, &count) = votes.iter().enumerate().max_by_key(|&(_, v)| v)?;
+        if n - best.abs_diff(n) < n / 4 && (count < 64 || exact_columns[best] < 3) {
+            return None;
+        }
         (count >= 24 && votes.iter().sum::<usize>() == count).then_some(best as i32 - n as i32)
     }
 
@@ -1358,9 +1368,23 @@ impl Session {
         } else {
             None
         };
+        let short = if self.axis == Axis::Vertical
+            && self.low == self.high
+            && candidate.is_none()
+            && checked.is_none()
+            && dense.is_none()
+        {
+            overlays::first_page_step(self.tiles[0].view(), frame, detected)
+        } else {
+            None
+        };
+        if let Some((_, bounds)) = short {
+            bands = bounds;
+        }
         let position = dense
             .or(checked)
             .or(candidate)
+            .or_else(|| short.map(|(step, _)| step as i32))
             .or_else(|| self.list_delta(frame, at, bands).map(|d| self.offset + d))
             .or_else(|| self.resolve_repetition(frame, at, false))
             .or_else(|| stationary().then_some(self.offset))
@@ -1396,7 +1420,7 @@ impl Session {
         if extent.checked_mul(cross * 4).ok_or(Error::Limit)? > self.budget {
             return Err(Error::Limit);
         }
-        if growth > 0 && bands.0 + bands.1 + MIN_OVERLAP > length - growth {
+        if growth > 0 && short.is_none() && bands.0 + bands.1 + MIN_OVERLAP > length - growth {
             return Err(Error::Ambiguous);
         }
         if let Some(mut trip) = self.excursion.take() {

@@ -751,3 +751,87 @@ impl Widgets {
         }
     }
 }
+
+// A browser can merge the first two wheel events. Only a thin slice of
+// the list may survive, with no text to match. Use a moving scrollbar to
+// bound the search, never to estimate a seam. Require a unique, pixel-exact
+// overlap with a wide horizontal edge in the content beside the track.
+pub(super) fn first_page_step(
+    old: View<'_>,
+    new: View<'_>,
+    (top, bottom): (usize, usize),
+) -> Option<(usize, (usize, usize))> {
+    let (w, h) = (old.width(), old.height());
+    if w < 320 || top < 8 || bottom < 8 || top + bottom + 160 > h {
+        return None;
+    }
+    for x in (w / 2..w).step_by(4) {
+        let a = |y| old.pixel(x, y);
+        let b = |y| new.pixel(x, y);
+        let y = top + 4;
+        let bg = b(y);
+        if a(y) == bg || a(y + 8) != a(y) || b(y + 8) != bg {
+            continue;
+        }
+        let track = |j| a(j) == bg || b(j) == bg;
+        let start = (0..y).rev().find(|&j| !track(j)).map_or(0, |j| j + 1);
+        let end = (y..h).find(|&j| !track(j)).unwrap_or(h);
+        if start.abs_diff(top) > 32 || end.abs_diff(h - bottom) > 32 {
+            continue;
+        }
+        let n = end - start;
+        let Some(first) = (start..end).find(|&j| a(j) != bg) else {
+            continue;
+        };
+        let Some(last) = (first..end).find(|&j| a(j) == bg) else {
+            continue;
+        };
+        let Some(next) = (last..end).find(|&j| b(j) != bg) else {
+            continue;
+        };
+        let thumb = last - first;
+        let travel = next - first;
+        if first - start > 8
+            || thumb < 16
+            || travel > n / 3
+            || travel.abs_diff(thumb) > 8
+            || next + thumb > end
+            || !(first..last).all(|j| a(j) == b(j + travel))
+            || !(last..end).all(|j| a(j) == bg)
+            || !(next + thumb..end).all(|j| b(j) == bg)
+        {
+            continue;
+        }
+        let left = x - w / 4;
+        let range = 4 * left..4 * (x - 16);
+
+        let mut found = None;
+        for overlap in 16..=n / 8 {
+            let step = n - overlap;
+            // The visible thumb can be inset by a few pixels at each end.
+            if !(thumb..=thumb + 16).contains(&(travel * n / step)) {
+                continue;
+            }
+            if !(0..overlap).all(|i| {
+                old.row(end - overlap + i)[range.clone()] == new.row(start + i)[range.clone()]
+            }) {
+                continue;
+            }
+            if !(1..overlap).any(|i| {
+                (left..x - 16)
+                    .step_by(8)
+                    .filter(|&u| new.pixel(u, start + i) != new.pixel(u, start + i - 1))
+                    .count()
+                    >= w / 48
+            }) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some((step, (start, h - end)));
+        }
+        return found;
+    }
+    None
+}
