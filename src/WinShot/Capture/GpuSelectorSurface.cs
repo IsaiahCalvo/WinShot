@@ -26,6 +26,15 @@ internal sealed class GpuSelectorSurface : IDisposable
             int2 p = int2(position.xy);
             float3 rgb = desktop.Load(int3(p, 0)).rgb;
             if (!inside(p, bright)) rgb *= dim;
+            else if (style.z > 0) {
+                // Signed distance to the same rounded pane used by the CPU.
+                float radius = style.z;
+                float2 edge = min(position.xy - bright.xy, bright.zw - position.xy);
+                float2 q = radius - edge;
+                float d = length(max(q, 0)) + min(max(q.x, q.y), 0) - radius;
+                float3 face = lerp(rgb, accent, saturate(d + 1.5) * style.x / 255.0);
+                rgb = lerp(rgb * dim, face, saturate(0.5 - d));
+            }
             else {
                 // Test the original half-open rectangle. Clipping first would
                 // add a blue border at every monitor seam.
@@ -79,7 +88,7 @@ internal sealed class GpuSelectorSurface : IDisposable
         _device == plane.Device && _size == plane.Bounds.Size && _hwnd == hwnd;
 
     internal void Render(GpuDesktopSnapshot.Plane plane, Rectangle bright, Rectangle ink = default,
-        Action<Graphics>? paint = null, int borderAlpha = 0, int washAlpha = 0)
+        Action<Graphics>? paint = null, int borderAlpha = 0, int washAlpha = 0, int cornerRadius = 0)
     {
         static Rect Edges(Rectangle r) => new() { Left = r.Left, Top = r.Top, Right = r.Right, Bottom = r.Bottom };
         ink.Intersect(new Rectangle(Point.Empty, _size));
@@ -114,7 +123,7 @@ internal sealed class GpuSelectorSurface : IDisposable
                 bool plain = !bright.IntersectsWith(new Rectangle(Point.Empty, _size)) && ink.IsEmpty;
                 DrawSelector(plane.Context, _vertex, plain ? _dim : _pixel, plain ? 0 : _constants,
                     view, _overlayView, _target, _size.Width, _size.Height, Edges(bright), Edges(ink),
-                    borderAlpha, washAlpha);
+                    borderAlpha, washAlpha, cornerRadius: cornerRadius);
                 if (_chain != 0) Occluded = !Present(_chain);
             }
         }

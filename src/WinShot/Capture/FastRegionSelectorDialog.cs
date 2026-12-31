@@ -111,6 +111,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// a hand-drawn marquee — only pane clicks opt into probe refinement downstream; a rect
     /// the user deliberately drew is captured exactly as drawn.</summary>
     public bool SelectedByPaneClick { get; private set; }
+    internal SD.Point? PanePress => SelectedByPaneClick ? _pressScreen : null;
     private List<WindowInfo>? _windows;
     private List<SnapRect> _snapRects = new();
     private IntPtr _pendingWindow;
@@ -2762,6 +2763,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             // Preserve the wheel-selected rung when it still contains the press.
             SD.Rectangle? pane = _hoverPane is SD.Rectangle hovered && hovered.Contains(_pressScreen)
                 ? hovered : SnapRectAt(_pressScreen);
+            // UI Automation can finish while the mouse is down. Re-check the
+            // press against the cached panes without waiting on another lookup.
+            if (!_elementGranularity && _wheelPinned is null && ResolveWindow(_pressScreen) is WindowInfo win &&
+                _scrollPanes.TryGetValue(win.Handle, out var panes))
+                pane = Scrolling.ScrollPaneDetector.HoverPane(panes, _pressScreen, win.Bounds, pane);
             if (_combineOnClick)
             {
                 if (pane is SD.Rectangle picked)
@@ -3150,7 +3156,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             }
 
             presenter.Render(plane, bright, ink, g => PaintSurface(g, bounds),
-                (int)Math.Round(255 * highlight), window ? (int)Math.Round(WindowWashAlpha * highlight) : 0);
+                (int)Math.Round(255 * highlight), window ? (int)Math.Round(WindowWashAlpha * highlight) : 0,
+                selection is { } target ? PaneHoverRadius(target, bounds, RecordingMonitorDpi.ScaleFor(bounds)) : 0);
             if (requireVisible && presenter.Occluded)
                 throw new InvalidOperationException("No visible swap chain at the end of the selector fade.");
             return true;
@@ -3208,6 +3215,14 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             return 0f;
         float maxRadius = Math.Min(screenBounds.Width, screenBounds.Height) / 2f;
         return Math.Min((float)(8.0 * Math.Max(1.0, scale)), maxRadius);
+    }
+
+    private int PaneHoverRadius(SD.Rectangle bright, SD.Rectangle monitorBounds, double scale)
+    {
+        if (!_paneHover || _elementGranularity || _hoverPane is null || _pendingScreen is not null ||
+            _dragging || _combinedElements.Count > 0 || _mode != SelectorMode.Area || !monitorBounds.Contains(bright))
+            return 0;
+        return (int)Math.Round(WindowHighlightCornerRadius(bright, monitorBounds, scale));
     }
 
     private float HighlightCornerRadiusFor(SD.Rectangle bright, SD.Rectangle monitorBounds, double scale)
@@ -3300,7 +3315,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
             bool windowHover = _mode == SelectorMode.Window && HighlightWindow is not null && _pendingScreen is null && !_dragging;
             float windowRadius = windowHover
                 ? HighlightCornerRadiusFor(bright, monitorBounds, s)
-                : 0f;
+                : PaneHoverRadius(bright, monitorBounds, s);
             if (!UsesGpu) PaintCpuSelection(g, monitorBounds, local, highlight, windowRadius);
             // The edge under the pointer thickens: the only thing on the selection that says
             // "clicking here moves this one edge onto the nearest boundary".

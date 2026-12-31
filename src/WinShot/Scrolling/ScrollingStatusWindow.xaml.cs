@@ -34,7 +34,7 @@ public static class ScrollingStatusWindow
 
         var overlay = new ScrollDimOverlay(screenRegion);
         var preview = new ScrollPreviewPanel(screenRegion);
-        var controls = new ScrollControlsBar(screenRegion);
+        var controls = new ScrollControlsBar(screenRegion, presetDirection, reverse);
         using var keyboard = new HotkeyManager();
         controls.StartRequested += () => started.TrySetResult(true);
         controls.AutoScrollToggled += on => Volatile.Write(ref autoFlag[0], on);
@@ -144,7 +144,7 @@ public static class ScrollingStatusWindow
         try
         {
             if (!preview.IsDisposed && preview.IsHandleCreated)
-                preview.BeginInvoke(new Action(() => preview.SetImage(thumb, "Capturing…")));
+                preview.BeginInvoke(new Action(() => preview.SetImage(thumb)));
             else
                 thumb.Dispose();
         }

@@ -299,7 +299,8 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
 
     private static async Task<SD.Bitmap> Manual(SD.Bitmap page, bool horizontal, int[] positions,
         Action<SD.Bitmap, int>? paint = null, Action<ScrollHint>? hint = null,
-        ScrollDirection? axis = null, bool reverse = false, Action<int>? wait = null)
+        ScrollDirection? axis = null, bool reverse = false, Action<int>? wait = null,
+        Action<string>? status = null)
     {
         int index = 0;
         using var done = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -316,7 +317,7 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
             Clock = () => now, AdvanceTime = ms => { now += ms; wait?.Invoke(ms); }
         };
         var result = await ScrollingCaptureService.RunControlledAsync(View(horizontal), axis,
-            () => false, _ => { }, hint ?? (_ => { }), done.Token, controls,
+            () => false, status ?? (_ => { }), hint ?? (_ => { }), done.Token, controls,
             frameSource: Grab, reverse: reverse);
         Assert.NotNull(result);
         Assert.Equal(positions.Length, index);
@@ -357,8 +358,12 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         int[] positions = [0, 360, 696, 1056, 1416];
         using var page = Page(horizontal, positions[^1]);
         if (reverse) Array.Reverse(positions);
-        using var result = await Manual(page, horizontal, positions);
+        var status = new List<string>();
+        using var result = await Manual(page, horizontal, positions, status: status.Add);
         EqualPixels(page, result);
+        string heading = horizontal ? (reverse ? "Left" : "Right") : (reverse ? "Up" : "Down");
+        Assert.Contains(heading, status[1]);
+        Assert.Contains((Length + 360).ToString(), status[1]);
     }
 
     [Theory]
@@ -415,6 +420,63 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         Assert.InRange(waits[1], 12, 16);
         Assert.InRange(waits[^2], 30, 50);
         Assert.InRange(waits[^1], 12, 16);
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData("Down", false, -1)]
+    [InlineData("Up", false, 1)]
+    [InlineData("Right", true, 1)]
+    [InlineData("Left", true, -1)]
+    public async Task ScrollHudChoiceDrivesOnlyTheRequestedDirection(string heading, bool horizontal, int sign)
+    {
+        using var bar = new ScrollControlsBar(View(horizontal));
+        bool auto = false;
+        int starts = 0;
+        bar.AutoScrollToggled += on => auto = on;
+        bar.StartRequested += () => starts++;
+        void Click(string name) => Assert.IsType<WinShot.Core.DarkButton>(
+            Assert.Single(bar.Controls.Find("ScrollCapture" + name, true))).PerformClick();
+        bar.Show();
+        Click("Auto");
+        Assert.Equal(0, starts);
+        foreach (string name in new[] { "Down", "Up", "Right", "Left" })
+            Assert.True(Assert.Single(bar.Controls.Find("ScrollCapture" + name, true)).Visible);
+        // Switch before the first movement, without starting a second capture.
+        Click(heading == "Left" ? "Up" : "Left");
+        Assert.True(auto);
+        Click("Auto");
+        Assert.False(auto);
+        Click("Auto");
+        Click(heading);
+        Assert.True(auto);
+        Assert.Equal(1, starts);
+        bar.Close();
+
+        const int travel = 420;
+        using var page = Page(horizontal, travel);
+        int position = 0;
+        long now = 0;
+        var controls = new ScrollingCaptureService.Controls
+        {
+            Requested = bar.Session.Requested, Clock = () => now, AdvanceTime = ms => now += ms
+        };
+        using var done = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        bool reverse = heading is "Up" or "Left";
+        var statuses = new List<string>();
+        using var result = await ScrollingCaptureService.RunControlledAsync(View(horizontal), null,
+            () => auto, statuses.Add, _ => { }, done.Token, controls, paneScoped: true,
+            frameSource: _ => Crop(page, horizontal, reverse ? travel - position : position),
+            cursorSource: () => new SD.Point(20, 20), scrollInput: (delta, sideways) =>
+            {
+                Assert.Equal(horizontal, sideways);
+                Assert.Equal(sign, Math.Sign(delta));
+                position = Math.Min(position + Math.Abs(delta / 120) * 55, travel);
+            });
+        Assert.False(done.IsCancellationRequested);
+        Assert.NotNull(result);
+        Assert.Equal(heading, controls.Detected.ToString());
+        Assert.Contains(heading, statuses[0]);
         EqualPixels(page, result);
     }
 
@@ -491,6 +553,9 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         }
         void Wheel(int delta, bool sideways)
         {
+            if (turned && position == edge + (reverse ? 40 : -40))
+                Assert.Equal(ScrollCaptureCommand.Heading(horizontal ? ScrollDirection.Horizontal : ScrollDirection.Vertical,
+                    !reverse), controls.Detected);
             if (++inputs > 65) { done.Cancel(); return; }
             if (sideways != horizontal) return;
             position = Math.Clamp(position + (horizontal ? 1 : -1) * delta / 120 * 40, 0, travel);

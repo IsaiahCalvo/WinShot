@@ -35,8 +35,19 @@ public class ScrollingChromeRenderHarness
                 controls.PerformLayout();
                 Save(controls, Path.Combine(outDir, "controls-ready.png"));
 
+                var auto = (WinShot.Core.DarkButton)controls.Controls.Find("ScrollCaptureAuto", true).Single();
+                auto.PerformClick();
+                Save(controls, Path.Combine(outDir, "controls-directions.png"));
+                auto.PerformClick();
                 controls.StartAutomatically(auto: false);
-                controls.SetStatus("8 frames - 2,840px");
+                controls.Session.Detected = ScrollHeading.Left;
+                controls.SetStatus("Left  ·  2,840 × 900 px");
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (WinShot.Core.Motion.Holders > 0 && timer.ElapsedMilliseconds < 3000)
+                {
+                    System.Windows.Forms.Application.DoEvents();
+                    Thread.Sleep(1);
+                }
                 controls.PerformLayout();
                 Save(controls, Path.Combine(outDir, "controls-capturing.png"));
 
@@ -55,13 +66,13 @@ public class ScrollingChromeRenderHarness
         thread.Join();
 
         Assert.Null(failure);
-        Assert.Equal(3, Directory.GetFiles(outDir, "*.png").Length);
+        Assert.Equal(4, Directory.GetFiles(outDir, "*.png").Length);
     }
 
     private static void Save(System.Windows.Forms.Form form, string path)
     {
-        var size = form.PreferredSize;
-        form.ClientSize = size;
+        System.Windows.Forms.Application.DoEvents();
+        var size = form.ClientSize;
         using var bitmap = new SD.Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height), PixelFormat.Format32bppArgb);
         form.DrawToBitmap(bitmap, new SD.Rectangle(SD.Point.Empty, bitmap.Size));
         bitmap.Save(path, ImageFormat.Png);

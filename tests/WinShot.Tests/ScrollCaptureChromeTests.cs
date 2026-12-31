@@ -117,21 +117,8 @@ public class ScrollCaptureChromeTests
         Assert.Equal(WF.AutoScaleMode.None, preview.AutoScaleMode);
     }
 
-    /// <summary>
-    /// The arithmetic behind the manual scaling, at the four factors the app has to survive.
-    /// Every hand-laid-out surface rounds through this one helper, and _scale comes from a
-    /// live monitor, so this is the only seam that can assert 150% behaviour on a machine
-    /// that is not at 150%. Deleting ScrollChromeMetrics took the equivalent coverage with it.
-    /// </summary>
-    /// <summary>
-    /// Before capture the bar is one Start Capture capsule. A status line reading "ready"
-    /// and an Auto-Scroll toggle for a run that hasn't begun are answers to questions
-    /// nobody has asked, so both stay hidden until Start reveals them -- and the bar grows
-    /// into them rather than being replaced. Runs the reveal to completion so the tween's
-    /// hold on the process-wide timer resolution is released.
-    /// </summary>
     [Fact]
-    public void PreCaptureBar_IsOneCapsuleAndGrowsIntoTheCaptureControls()
+    public void PreCaptureBar_OffersAutoScrollAndGrowsIntoTheCaptureControls()
     {
         Assert.Equal(0, Motion.Holders);
         using var controls = new ScrollControlsBar(new SD.Rectangle(200, 200, 900, 600));
@@ -145,7 +132,7 @@ public class ScrollCaptureChromeTests
         var auto = Assert.Single(controls.Controls.Find("ScrollCaptureAuto", true));
         var start = Assert.Single(controls.Controls.Find("ScrollCaptureStart", true));
         Assert.False(status.Visible);
-        Assert.False(auto.Visible);
+        Assert.True(auto.Visible);
         Assert.True(start.Visible);
         int capsuleWidth = controls.Width;
 
@@ -159,6 +146,26 @@ public class ScrollCaptureChromeTests
             $"the bar should grow past the capsule ({capsuleWidth}px), got {controls.Width}px");
         Assert.Equal(0, Motion.Holders);
         controls.Hide();
+    }
+
+    [Fact]
+    public void ScrollingControlsKeepCancelInsideTheBarAtTheWidestLabels()
+    {
+        using var bar = new ScrollControlsBar(new SD.Rectangle(10, 10, 900, 600));
+        bar.Show();
+        bar.StartAutomatically(false);
+        bar.Session.Detected = ScrollHeading.Right;
+        bar.SetStatus("Right  ·  2800 × 600 px");
+        bar.PerformAction(ScrollChromeAction.Pause);
+        var speed = Assert.IsType<DarkButton>(Assert.Single(bar.Controls.Find("ScrollCaptureSpeed", true)));
+        speed.PerformClick();
+        speed.PerformClick();
+        PumpUntil(() => Motion.Holders == 0);
+        var cancel = Assert.Single(bar.Controls.Find("ScrollCaptureCancel", true));
+        Assert.True(cancel.Right <= cancel.Parent!.ClientSize.Width,
+            $"Cancel ends at {cancel.Right} in {cancel.Parent.ClientSize.Width} px, bar width {bar.Width}, " +
+            $"monitor {WF.Screen.FromControl(bar).Bounds.Width}");
+        Assert.True(WF.Screen.FromControl(bar).Bounds.Contains(bar.Bounds));
     }
 
     /// <summary>Closing the bar mid-reveal must not strand the timer-resolution hold.</summary>
@@ -221,6 +228,24 @@ public class ScrollCaptureChromeTests
 
         PumpUntil(() => Motion.Holders == 0);
         Assert.Equal(0, Motion.Holders);
+    }
+
+    [Fact]
+    public void PreviewRefreshAndClearedHintsKeepTheLatestDirection()
+    {
+        var region = new SD.Rectangle(100, 100, 600, 400);
+        using var bar = new ScrollControlsBar(region);
+        using var preview = new ScrollPreviewPanel(region);
+        bar.SetHint(ScrollHint.MoveCursorHere);
+        preview.SetHint(ScrollHint.MoveCursorHere);
+        const string status = "Left  ·  900 × 400 px";
+        bar.SetStatus(status);
+        preview.SetCaption(status);
+        preview.SetHint(ScrollHint.None);
+        bar.SetHint(ScrollHint.None);
+        preview.SetImage(new SD.Bitmap(80, 40));
+        Assert.Equal(status, Assert.Single(bar.Controls.Find("ScrollCaptureStatus", true)).Text);
+        Assert.Equal(status, Assert.Single(preview.Controls.Find("ScrollPreviewStatus", true)).Text);
     }
 
     private static void PumpUntil(Func<bool> condition, int ms = 5000)

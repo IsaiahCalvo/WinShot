@@ -81,6 +81,28 @@ public class SelectorCrosshairAndMultiRegionTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(140, false)]
+    [InlineData(700, true)]
+    public void ScrollingClickUsesThePaneResolvedDuringThePress(int x, bool main)
+    {
+        using var session = new Session();
+        session.Set("_elementGranularity", false);
+        session.Set("_windows", new List<WindowInfo> { new(4, "Chat", Primary) });
+        var sidebar = new Rectangle(0, 50, 320, 700);
+        var chat = new Rectangle(320, 50, 960, 700);
+        var panes = (Dictionary<nint, Rectangle[]>)typeof(FastRegionSelectorDialog)
+            .GetField("_scrollPanes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Selector)!;
+        panes[4] = [];
+        session.Move(new Point(x, 380));
+        var click = new WF.MouseEventArgs(WF.MouseButtons.Left, 1, 0, 0, 0);
+        session.Selector.HandleMouseDown(click);
+        panes[4] = [sidebar, chat, Primary];
+        session.Selector.HandleMouseUp(click);
+        Assert.Equal(main ? chat : sidebar, session.Selector.SelectedRegionPx);
+        Assert.Equal(new Point(x, 380), session.Selector.PanePress);
+    }
+
     [Fact]
     public void FrozenDesktopTracksCtrlAndAlwaysGuides()
     {

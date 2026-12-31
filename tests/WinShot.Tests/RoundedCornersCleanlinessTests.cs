@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using WinShot.Core;
 using WinShot.Overlay;
 using WinShot.Pin;
+using WinShot.Scrolling;
 using WinShot.Recording;
 using Xunit;
 using SD = System.Drawing;
@@ -92,6 +93,32 @@ public sealed class RoundedCornersCleanlinessTests
         using var face = RenderFace(bar);
         AssertCornerComposite(barSurface, face, LightGray, bar.Height / 2f);
         Assert.Equal(1, ((WF.Form)bar).Opacity);
+    });
+
+    [Fact]
+    public void ScrollHudAndPreviewKeepNativeCornersAndPaintCleanEdges() => Sta(() =>
+    {
+        var region = new SD.Rectangle(200, 200, 600, 400);
+        using var bar = new ScrollControlsBar(region);
+        using var preview = new ScrollPreviewPanel(region);
+        foreach (WF.Form form in new WF.Form[] { bar, preview })
+        {
+            form.Show();
+            Assert.Null(form.Region);
+            Assert.Equal(0, GetWindowRgnBox(form.Handle, out _));
+            Assert.NotEqual(0, GetWindowLong(form.Handle, -20) & LayeredCardForm.LayeredStyle);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                Assert.Equal(0, DwmGetWindowAttribute(form.Handle, PopupChrome.WindowCornerPreference,
+                    out int preference, sizeof(int)));
+                Assert.Equal(PopupChrome.Round, preference);
+            }
+            using var pixels = new SD.Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(pixels, form.ClientRectangle);
+            foreach (int x in new[] { 0, form.Width - 1 })
+                foreach (int y in new[] { 0, form.Height - 1 })
+                    Assert.Equal(ThemePalette.Elevated.ToArgb(), pixels.GetPixel(x, y).ToArgb());
+        }
     });
 
     [Fact]

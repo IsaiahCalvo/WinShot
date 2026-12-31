@@ -57,6 +57,26 @@ public class SelectorRenderTests
     }
 
     [Fact]
+    public void ScrollingPaneRoundsOnlyTheHoverHighlight()
+    {
+        using var frozen = FlatDesktop();
+        using var selector = Seed(frozen, new SD.Point(390, 290));
+        var pane = new SD.Rectangle(60, 60, 200, 120);
+        Set(selector, "_paneHover", true);
+        Set(selector, "_hoverPane", pane);
+        using var painted = Paint(selector);
+        foreach (int x in new[] { pane.Left, pane.Right - 1 })
+            foreach (int y in new[] { pane.Top, pane.Bottom - 1 })
+                Assert.Equal(painted.GetPixel(20, 20), painted.GetPixel(x, y));
+        Assert.Equal(Desktop.ToArgb(), painted.GetPixel(100, 90).ToArgb());
+        Assert.True(painted.GetPixel(100, pane.Top).B > Desktop.B);
+
+        Set(selector, "_elementGranularity", true);
+        using var ordinary = Paint(selector);
+        Assert.True(ordinary.GetPixel(pane.Left, pane.Top).B > Desktop.B);
+    }
+
+    [Fact]
     public void TheDesktopIsDimmedEverywhereWhileNothingIsSelected()
     {
         using SD.Bitmap frozen = FlatDesktop();

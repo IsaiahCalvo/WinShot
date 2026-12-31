@@ -108,6 +108,8 @@ public static class ScrollingCaptureService
 
     internal sealed class Controls
     {
+        internal volatile ScrollHeading Requested;
+        internal volatile ScrollHeading Detected;
         internal volatile bool Paused;
         internal volatile int MaxNotches = 8;
         internal Action<int>? AdvanceTime { get; init; }
@@ -293,6 +295,7 @@ public static class ScrollingCaptureService
         /// again before declaring the end. Once a frame actually matches, _direction locks
         /// and neither field is consulted again.</summary>
         private bool _autoAxisHorizontal;
+        private ScrollHeading _lastRequest;
         private bool _probeOpposite;
         private int _unchangedPolls;
         private IDisposable? _timerResolution;
@@ -309,9 +312,22 @@ public static class ScrollingCaptureService
             ? SD.RotateFlipType.RotateNoneFlipX : SD.RotateFlipType.RotateNoneFlipY;
         private readonly Controls _controls;
         private SeamMatch _match;
-        private string SizeText => HorizontalAxis
+        private string SizeText => _direction == ScrollDirection.Horizontal
             ? $"{Math.Min(_horizontalLimit, _horizontal.Width + _runningRightBand)} × {_region.Height} px"
             : $"{_region.Width} × {Math.Min(_verticalLimit, _stitch.Height + _runningFooter)} px";
+
+        private ScrollHeading CurrentHeading => ScrollCaptureCommand.Heading(_direction,
+            _reverse ^ (_state == Track.Reviewing && _reviewBackward));
+
+        private string Progress
+        {
+            get
+            {
+                var heading = CurrentHeading;
+                if (heading == ScrollHeading.Detect) heading = _controls.Requested;
+                return heading == ScrollHeading.Detect ? $"Detecting direction  ·  {SizeText}" : $"{heading}  ·  {SizeText}";
+            }
+        }
 
         public Loop(SD.Rectangle region, ScrollDirection? presetDirection, Func<bool> autoScroll,
             Action<string> status, Action<ScrollHint> hint, Action<SD.Bitmap>? preview,
@@ -364,7 +380,7 @@ public static class ScrollingCaptureService
                 }
                 pausedMs += Clock() - pauseStart;
                 if (discard || _ct.IsCancellationRequested) return false;
-                _status($"Scrolling…  ·  {SizeText}");
+                _status(Progress);
                 return true;
             }
             bool WaitForPoll(int ms)
@@ -407,7 +423,7 @@ public static class ScrollingCaptureService
                             if (!ViewportContent.HasPendingEntry(frame)) break;
                         }
                         if (discard || (_ct.IsCancellationRequested && _lastFrame is not null)) break;
-                        _status($"Scrolling…  ·  {SizeText}");
+                        _status(Progress);
                     }
                     _match = default;
                     // A sparse probe avoids a full signature and match while paused.
@@ -874,7 +890,7 @@ public static class ScrollingCaptureService
             _prevMatchSig = sig;
             _lastFrame = frame; // owned; disposed when replaced
             PushPreview(force: true);
-            _status($"Scrolling…  ·  {SizeText}");
+            _status(Progress);
         }
 
         private void FinishVerticalFrame(SD.Bitmap frame, FrameSignature sig, FrameSignature matchSig)
@@ -1222,7 +1238,8 @@ public static class ScrollingCaptureService
                 // At the bottom of a chat or the right edge of a table,
                 // probe the opposite sign before giving up on this axis.
                 // Once anything is stitched, an end is final.
-                if (_everMoved || _stitchedFrames > 1 || _reverse ||
+                if (_controls.Requested != ScrollHeading.Detect ||
+                    _everMoved || _stitchedFrames > 1 || _reverse ||
                     (_probeOpposite && (_direction is not null || _autoAxisHorizontal)))
                     return false;
                 if (_probeOpposite)
@@ -1463,14 +1480,14 @@ public static class ScrollingCaptureService
                 {
                     if (++_identicalStreak >= EndOfContentStreak && !TryNextMethod())
                     {
-                        _status($"Reached the end — {_horizontal.Width}px wide");
+                        _status($"Reached the {(_reverse ? "left" : "right")} edge — {_horizontal.Width}px wide");
                         return false;
                     }
                 }
                 else if (++_noEffectStreak >= (_everMoved ? 2 : 1) && !TryNextMethod())
                 {
                     _status(_everMoved
-                        ? $"Reached the end — {_horizontal.Width}px wide"
+                        ? $"Reached the {(_reverse ? "left" : "right")} edge — {_horizontal.Width}px wide"
                         : $"Nothing to scroll (or content can't be scrolled here) — {_horizontal.Width}px wide");
                     return false;
                 }
@@ -1583,8 +1600,13 @@ public static class ScrollingCaptureService
             _horizontalCanvas.Append(columns, 0, count);
             _horizontalStrip?.Append(frame, 0, count);
             _stitchedFrames = 1;
-            PushPreview(force: true);
-            _status($"Scrolling…  ·  {SizeText}");
+            // Switching axes reuses the initial frame. Wait for its signed
+            // match before announcing a direction or refreshing the preview.
+            if (_lastFrame is null)
+            {
+                PushPreview(force: true);
+                _status(Progress);
+            }
         }
 
         private void AppendHorizontal(SD.Bitmap frame, ulong[] columns, int offset, int left, int right)
@@ -1752,8 +1774,8 @@ public static class ScrollingCaptureService
         {
             var seam = _match.Offset == offset ? _match : new SeamMatch(offset, 0, 0, true);
             _controls.Seams.Add(seam);
-            string state = seam.Ambiguous ? "Uncertain join" : "Scrolling…";
-            _status($"{state}  ·  {SizeText}{warning}");
+            _controls.Detected = CurrentHeading;
+            _status((seam.Ambiguous ? "Uncertain join  ·  " : "") + Progress + warning);
         }
 
         private bool UncertainJoin()
@@ -1782,6 +1804,18 @@ public static class ScrollingCaptureService
                 : _prevSig is not null;
 
             bool wantAuto = _autoScroll() && hasFrame;
+            // Steer only the input. Keep the original first frame until a real
+            // match establishes which way the content moved, including reversals.
+            var requested = _controls.Requested;
+            if (_direction is null && requested != _lastRequest)
+            {
+                _lastRequest = requested;
+                _autoAxisHorizontal = requested is ScrollHeading.Left or ScrollHeading.Right;
+                _probeOpposite = requested is ScrollHeading.Up or ScrollHeading.Left;
+                _method = ScrollMethod.WheelInput;
+                _noEffectStreak = 0;
+                _status(Progress);
+            }
             bool active = !wantAuto && _unchangedPolls < IdleThreshold;
             if (active && _controls.AdvanceTime is null)
                 _timerResolution ??= Motion.Acquire();
@@ -1930,6 +1964,13 @@ public static class ScrollingCaptureService
 
         private void SetHint(ScrollHint hint)
         {
+            // A manual reversal inside the stitch changes where Auto resumes,
+            // even though there is no new seam to report yet.
+            if (_stitchedFrames > 1 && _state == Track.Reviewing && _controls.Detected != CurrentHeading)
+            {
+                _controls.Detected = CurrentHeading;
+                _status(Progress);
+            }
             if (hint == _lastHint) return;
             Log.Info($"Scroll: hint → {hint}");
             _lastHint = hint;

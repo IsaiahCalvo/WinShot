@@ -290,14 +290,15 @@ public sealed class ScrollControlsBar : WF.Form
     public event Action? CancelRequested;
     public event Action? DoneRequested;
     public event Action? StartRequested;
-    /// <summary>Fires with the new autopilot state. The toggle is hidden until Start(), so the
-    /// only way to turn autopilot on first is Alt+A -- which starts the capture too, and the
-    /// reveal that comes with Start puts the toggle on screen already reading "Pause Auto".</summary>
+    /// <summary>Reports a change between manual and automatic scrolling.</summary>
     public event Action<bool>? AutoScrollToggled;
 
     private readonly WF.Label _status;
     private readonly DarkButton _start;
     private readonly DarkButton _auto;
+    private readonly WF.FlowLayoutPanel _directions;
+    private readonly ScrollHeading _preset;
+    private string _progress = "Scroll to begin";
     private readonly DarkButton _done;
     private readonly DarkButton _pause;
     private readonly DarkButton _speed;
@@ -320,8 +321,9 @@ public sealed class ScrollControlsBar : WF.Form
 
     private int S(int logical) => WinShot.Recording.RecordingMonitorDpi.Px(logical, _scale);
 
-    public ScrollControlsBar(SD.Rectangle regionScreen)
+    public ScrollControlsBar(SD.Rectangle regionScreen, ScrollDirection? preset = null, bool reverse = false)
     {
+        _preset = ScrollCaptureCommand.Heading(preset, reverse);
         SD.Rectangle targetScreen = WF.Screen.FromRectangle(regionScreen).Bounds;
         _scale = WinShot.Recording.RecordingMonitorDpi.ScaleFor(targetScreen);
         // Born ON the target monitor: a window created at (0,0) on the primary and moved
@@ -347,10 +349,7 @@ public sealed class ScrollControlsBar : WF.Form
             AutoEllipsis = true,
             ForeColor = ThemePalette.TextSecondary,
             Font = ThemePalette.ScaledUiFont(ThemePalette.TextBodyPt, _scale),
-            Text = "Scroll capture ready",
-            // Before capture the bar is a single Start Capture capsule: a status line
-            // reading "ready" and a toggle for a run that hasn't begun are both answers to
-            // questions nobody has asked yet. Start() reveals them.
+            Text = _progress,
             Visible = false,
             TextAlign = SD.ContentAlignment.MiddleCenter,
             Anchor = WF.AnchorStyles.None,
@@ -367,8 +366,37 @@ public sealed class ScrollControlsBar : WF.Form
         _auto = MakeButton("Auto-Scroll", "ScrollCaptureAuto", "Toggle automatic scrolling",
             "Switch between manual and automatic scrolling. Auto-scroll runs only while the pointer is over the region. Keyboard shortcut: Alt+A.",
             ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
-        _auto.Visible = false; // revealed with the status line when capture starts
-        _auto.Click += (_, _) => PerformAction(ScrollChromeAction.ToggleAuto);
+        _directions = new WF.FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            Anchor = WF.AnchorStyles.None,
+            Margin = new WF.Padding(0, S(8), 0, 0),
+            Visible = false,
+        };
+        foreach (var (heading, arrow) in new[] { (ScrollHeading.Down, "↓"), (ScrollHeading.Up, "↑"),
+                     (ScrollHeading.Right, "→"), (ScrollHeading.Left, "←") })
+        {
+            var button = MakeButton($"{arrow} {heading}", $"ScrollCapture{heading}",
+                $"Auto-scroll {heading}", "Start automatic scrolling in this direction.",
+                ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
+            button.Click += (_, _) =>
+            {
+                if (Session.Detected != ScrollHeading.Detect) return;
+                Session.Requested = heading;
+                ToggleAuto();
+            };
+            _directions.Controls.Add(button);
+        }
+        _auto.Click += (_, _) =>
+        {
+            if (!_autoOn && _preset == ScrollHeading.Detect && Session.Detected == ScrollHeading.Detect)
+                _directions.Visible = !_directions.Visible;
+            else
+                ToggleAuto();
+        };
+        UpdateAutoLabel();
 
         // AccentDeep, not Accent: these two carry a WHITE label, and white on the raw accent is
         // 3.65:1 — under the text floor, on the only two affirmative buttons this surface has.
@@ -397,22 +425,29 @@ public sealed class ScrollControlsBar : WF.Form
         _done.Visible = false;
         _done.Click += (_, _) => PerformAction(ScrollChromeAction.Done);
 
+        // Leave room for the widest live labels (Auto-Scroll Right,
+        // Medium, Resume) even on a narrow or high-DPI display.
+        bool compact = targetScreen.Width < S(960);
         var table = new WF.TableLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
             ColumnCount = 7,
-            RowCount = 1,
+            RowCount = compact ? 3 : 2,
             Dock = WF.DockStyle.Fill,
-            BackColor = SD.Color.Transparent,
+            BackColor = ThemePalette.Elevated,
         };
         table.Controls.Add(_status, 0, 0);
-        table.Controls.Add(_auto, 1, 0);
-        table.Controls.Add(_start, 2, 0);
-        table.Controls.Add(_speed, 3, 0);
-        table.Controls.Add(_pause, 4, 0);
-        table.Controls.Add(_done, 5, 0);
-        table.Controls.Add(cancel, 6, 0);
+        if (compact) table.SetColumnSpan(_status, table.ColumnCount);
+        int row = compact ? 1 : 0;
+        table.Controls.Add(_auto, 1, row);
+        table.Controls.Add(_start, 2, row);
+        table.Controls.Add(_speed, 3, row);
+        table.Controls.Add(_pause, 4, row);
+        table.Controls.Add(_done, 5, row);
+        table.Controls.Add(cancel, 6, row);
+        table.Controls.Add(_directions, 0, row + 1);
+        table.SetColumnSpan(_directions, table.ColumnCount);
 
         Controls.Add(table);
         AutoSize = true;
@@ -423,8 +458,7 @@ public sealed class ScrollControlsBar : WF.Form
         {
             PositionNear(_region);
         };
-        // Re-round AND re-center when the bar resizes (Start swaps to Done), so it never
-        // clips the content or drifts off-center.
+        // Keep the bar on screen when the chooser opens or a label changes.
         SizeChanged += (_, _) =>
         {
             if (!_reveal.IsActive) PositionNear(_region); // the glide owns the position while it runs
@@ -476,6 +510,7 @@ public sealed class ScrollControlsBar : WF.Form
     {
         if (_started) return;
         _started = true;
+        _directions.Visible = false;
         _start.Visible = false;
         _done.Visible = _pause.Visible = _speed.Visible = true;
         RevealCaptureControls();
@@ -493,17 +528,15 @@ public sealed class ScrollControlsBar : WF.Form
         if (!IsHandleCreated)
         {
             _status.Visible = true;
-            _auto.Visible = true;
             return;
         }
 
         SD.Rectangle from = Bounds;
         AutoSize = false; // the glide sets Size itself; AutoSize would snap it back
         _status.Visible = true;
-        _auto.Visible = true;
         PerformLayout();
         SD.Size grown = PreferredSize;
-        SD.Rectangle to = new(from.X + ((from.Width - grown.Width) / 2), from.Y, grown.Width, grown.Height);
+        SD.Rectangle to = new(PositionFor(_region, grown), grown);
 
         _revealTween?.Dispose();
         _reveal.Retarget(from, to);
@@ -532,13 +565,26 @@ public sealed class ScrollControlsBar : WF.Form
         }
     }
 
+    private ScrollHeading _shownHeading;
+
+    private void UpdateAutoLabel()
+    {
+        _shownHeading = Session.Detected;
+        var heading = _shownHeading != ScrollHeading.Detect ? _shownHeading : _preset;
+        _auto.Text = _autoOn ? "Manual" : heading == ScrollHeading.Detect ? "Auto-Scroll ▾" : $"Auto-Scroll {heading}";
+        _auto.AccessibleName = _autoOn ? "Switch to manual scrolling" :
+            heading == ScrollHeading.Detect ? "Choose automatic scroll direction" : _auto.Text;
+    }
+
     private void ToggleAuto()
     {
+        _directions.Visible = false;
         _autoOn = !_autoOn;
-        _auto.Text = _autoOn ? "Manual" : "Auto-Scroll";
+        UpdateAutoLabel();
         if (_autoOn && !_started)
             Start();
         AutoScrollToggled?.Invoke(_autoOn);
+        if (!_autoOn) Session.Requested = ScrollHeading.Detect;
     }
 
     /// <summary>Runs a scoped keyboard command without activating the controls window.</summary>
@@ -575,6 +621,12 @@ public sealed class ScrollControlsBar : WF.Form
     public void SetStatus(string text)
     {
         if (IsDisposed) return;
+        _progress = text;
+        if (Session.Detected != ScrollHeading.Detect && Session.Detected != _shownHeading)
+        {
+            _directions.Visible = false;
+            UpdateAutoLabel();
+        }
         if (_hint != ScrollHint.None && !Session.Paused)
         {
             SetHint(_hint);
@@ -592,9 +644,16 @@ public sealed class ScrollControlsBar : WF.Form
     {
         if (IsDisposed) return;
         _hint = hint;
-        if (hint == ScrollHint.None || Session.Paused) return;
+        if (hint == ScrollHint.None || Session.Paused)
+        {
+            SetStatus(_progress);
+            return;
+        }
         _status.ForeColor = ScrollHintText.ColorFor(hint);
-        _status.Text = ScrollHintText.For(hint) ?? _status.Text;
+        var heading = Session.Detected == ScrollHeading.Detect ? Session.Requested : Session.Detected;
+        _status.Text = hint == ScrollHint.MoveCursorHere && heading != ScrollHeading.Detect
+            ? $"{heading}  ·  Move the pointer into the area"
+            : ScrollHintText.For(hint) ?? _status.Text;
         Announce(_status.Text);
     }
 
@@ -672,25 +731,27 @@ public sealed class ScrollControlsBar : WF.Form
         base.Dispose(disposing);
     }
 
-    private void PositionNear(SD.Rectangle region)
+    private void PositionNear(SD.Rectangle region) => Location = PositionFor(region, Size);
+
+    private SD.Point PositionFor(SD.Rectangle region, SD.Size size)
     {
         var mon = WF.Screen.FromRectangle(region).Bounds;
         int gap = S(14), pad = S(8);
-        int x = region.Left + (region.Width - Width) / 2;
+        int x = region.Left + (region.Width - size.Width) / 2;
 
         int below = region.Bottom + gap;
-        int above = region.Top - Height - gap;
+        int above = region.Top - size.Height - gap;
         int y;
-        if (below + Height <= mon.Bottom - pad)
+        if (below + size.Height <= mon.Bottom - pad)
             y = below;                                  // room below the region
         else if (above >= mon.Top + pad)
             y = above;                                  // else above the region
         else
-            y = region.Bottom - Height - gap;           // full-height region: tuck inside the bottom
+            y = region.Bottom - size.Height - gap;           // full-height region: tuck inside the bottom
 
-        x = Math.Clamp(x, mon.Left + pad, Math.Max(mon.Left + pad, mon.Right - Width - pad));
-        y = Math.Clamp(y, mon.Top + pad, Math.Max(mon.Top + pad, mon.Bottom - Height - pad));
-        Location = new SD.Point(x, y);
+        x = Math.Clamp(x, mon.Left + pad, Math.Max(mon.Left + pad, mon.Right - size.Width - pad));
+        y = Math.Clamp(y, mon.Top + pad, Math.Max(mon.Top + pad, mon.Bottom - size.Height - pad));
+        return new SD.Point(x, y);
     }
 
 }
@@ -738,6 +799,7 @@ public sealed class ScrollPreviewPanel : WF.Form
     private readonly WF.PictureBox _pic;
     private readonly WF.Label _caption;
     private bool _hintShowing;
+    private string _progress = "Ready";
     private IDisposable? _fade;
     private byte _alpha;
 
@@ -769,7 +831,7 @@ public sealed class ScrollPreviewPanel : WF.Form
             Height = S(32), // two lines, so the "slow down" warning fits
             ForeColor = ThemePalette.TextSecondary,
             Font = ThemePalette.ScaledUiFont(ThemePalette.TextCaptionPt, _scale),
-            Text = "Capturing…",
+            Text = _progress,
             TextAlign = SD.ContentAlignment.MiddleCenter,
             AccessibleName = "Scrolling capture preview status",
             AccessibleDescription = "Live capture progress and recovery guidance.",
@@ -806,6 +868,7 @@ public sealed class ScrollPreviewPanel : WF.Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        PopupChrome.TryApplyNativeCorners(Handle);
         CaptureExclusion.ApplyLayeredOpaque(Handle);
         CaptureExclusion.SetLayeredAlpha(Handle, 0); // the fade in OnShown brings it up
     }
@@ -832,20 +895,21 @@ public sealed class ScrollPreviewPanel : WF.Form
     }
 
     /// <summary>Takes ownership of <paramref name="image"/> (disposes the previous one).</summary>
-    public void SetImage(SD.Bitmap image, string caption)
+    public void SetImage(SD.Bitmap image, string? caption = null)
     {
         if (IsDisposed) { image.Dispose(); return; }
         var old = _pic.Image;
         _pic.Image = image;
         old?.Dispose();
-        if (!_hintShowing)
-            _caption.Text = caption;
+        if (caption is not null) SetCaption(caption);
     }
 
     /// <summary>Live progress text under the preview ("12 frames — 4000px").</summary>
     public void SetCaption(string text)
     {
-        if (IsDisposed || _hintShowing) return;
+        if (IsDisposed) return;
+        _progress = text;
+        if (_hintShowing) return;
         _caption.ForeColor = ThemePalette.TextSecondary;
         _caption.Text = text;
     }
@@ -858,6 +922,7 @@ public sealed class ScrollPreviewPanel : WF.Form
         _hintShowing = hint != ScrollHint.None;
         if (!_hintShowing)
         {
+            _caption.Text = _progress;
             _caption.ForeColor = ThemePalette.TextSecondary;
             return;
         }
@@ -885,6 +950,8 @@ public sealed class ScrollPreviewPanel : WF.Form
         {
             _fade?.Dispose();
             _fade = null;
+            _pic.Image?.Dispose();
+            _pic.Image = null;
         }
         base.Dispose(disposing);
     }

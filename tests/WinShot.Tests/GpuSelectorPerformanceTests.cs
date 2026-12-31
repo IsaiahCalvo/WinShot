@@ -145,6 +145,29 @@ public class GpuSelectorPerformanceTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ScrollingPaneShaderKeepsCornersDimAndEdgesInsideThePane()
+    {
+        using var scene = new Scene();
+        using var snapshot = scene.Freeze();
+        var plane = snapshot[Screens[0]];
+        using var surface = new GpuSelectorSurface(plane, 0);
+        using var rendered = new GpuDesktopSnapshot();
+        rendered.Add(Screens[0], scene, scene.Device, scene.Context, surface.Output);
+        surface.Render(plane, default);
+        using var dim = rendered.ReadBackCrop(Screens[0]);
+        foreach (int radius in new[] { 8, 10, 12, 16 })
+        {
+            surface.Render(plane, Small, borderAlpha: 255, cornerRadius: radius);
+            using var pixels = rendered.ReadBackCrop(Screens[0]);
+            foreach (int x in new[] { Small.Left, Small.Right - 1 })
+                foreach (int y in new[] { Small.Top, Small.Bottom - 1 })
+                    Assert.Equal(dim.GetPixel(x, y), pixels.GetPixel(x, y));
+            Assert.Equal(ThemePalette.Accent.ToArgb(), pixels.GetPixel(Small.Left + 30, Small.Top).ToArgb());
+            Assert.Equal(dim.GetPixel(Small.Left, Small.Bottom), pixels.GetPixel(Small.Left, Small.Bottom));
+        }
+    }
+
+    [Fact]
     public void PhysicalCropsAndShaderMatchCpu()
     {
         using var scene = new Scene();

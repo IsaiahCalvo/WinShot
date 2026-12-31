@@ -399,11 +399,11 @@ internal static unsafe class NativeDxgi
     // its lock and unbinds all pipeline references before returning it.
     internal static void DrawSelector(nint context, nint vertex, nint pixel, nint constants,
         nint image, nint overlay, nint target, int width, int height, Rect bright, Rect ink,
-        int borderAlpha, int washAlpha, int left = 0, int top = 0, nint sampler = 0)
+        int borderAlpha, int washAlpha, int left = 0, int top = 0, nint sampler = 0, int cornerRadius = 0)
     {
         if (constants != 0)
         {
-            Rect* data = stackalloc Rect[] { bright, ink, new Rect { Left = borderAlpha, Top = washAlpha } };
+            Rect* data = stackalloc Rect[] { bright, ink, new Rect { Left = borderAlpha, Top = washAlpha, Right = cornerRadius } };
             UploadPixels(context, constants, (nint)data, 0);
         }
         float* viewport = stackalloc float[] { left, top, width, height, 0, 1 };

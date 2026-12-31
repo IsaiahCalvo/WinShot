@@ -3002,19 +3002,19 @@ public partial class App : Application
         "Scrolling capture failed", "Scrolling capture failed", async () =>
         {
             SD.Rectangle? picked = null;
-            bool paneClick = false;
+            SD.Point? panePress = null;
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
             PerfLog.TrackFirstShown(selector, "scrolling selector");
             try
             {
                 if (await selector.ShowAsync(paneHover: true,
                         instruction: reverse
-                            ? "Drag over the part that scrolls, then scroll up"
-                            : "Drag over the part of the screen that scrolls") == WF.DialogResult.OK &&
+                            ? "Click a pane or drag an area, then scroll up"
+                            : "Click a scrolling pane or drag an area") == WF.DialogResult.OK &&
                     selector.SelectedRegionPx is SD.Rectangle r)
                 {
                     picked = r;
-                    paneClick = selector.SelectedByPaneClick;
+                    panePress = selector.PanePress;
                 }
             }
             finally
@@ -3030,19 +3030,19 @@ public partial class App : Application
             // so the wheel probe verifies and tightens it. A hand-drawn marquee is an
             // explicit instruction — captured exactly as drawn, no second-guessing.
             SD.Rectangle refined = region;
-            if (paneClick)
+            if (panePress is not null)
             {
                 refined = await Task.Run(() =>
                 {
-                    var center = new SD.Point(region.X + region.Width / 2, region.Y + region.Height / 2);
-                    PaneInfo? hint = ScrollPaneDetector.FromPoint(center, TimeSpan.FromMilliseconds(700));
-                    return ScrollProbe.Refine(region, hint);
+                    var target = ScrollProbe.ProbePoint(region, panePress);
+                    PaneInfo? hint = ScrollPaneDetector.FromPoint(target, TimeSpan.FromMilliseconds(700));
+                    return ScrollProbe.Refine(region, hint, pointer: target);
                 });
             }
 
             // Escape and Cancel are the user finishing the flow the way they chose to; only a
             // run that came back with nothing to show for it is a failure worth a red card.
-            var (stitched, cancelled) = await ScrollingStatusWindow.Run(refined, direction, paneScoped: paneClick, reverse: reverse);
+            var (stitched, cancelled) = await ScrollingStatusWindow.Run(refined, direction, paneScoped: panePress is not null, reverse: reverse);
             if (stitched is not null)
                 await HandleCapture(stitched, historyKind: HistoryCaptureKind.Scrolling, originScreenRect: refined);
             else if (!cancelled)
