@@ -11,6 +11,46 @@ namespace WinShot.Tests;
 public class ScrollingAdversarialTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task DividerlessInspectorWithBottomControlsAndFloatingToggle()
+    {
+        using var page = Page(false, 960);
+        void Paint(SD.Bitmap frame, int _)
+        {
+            using var g = SD.Graphics.FromImage(frame);
+            g.FillRectangle(SD.Brushes.Black, 540, 0, 180, frame.Height);
+            for (int i = 0; i < 4; i++)
+                g.FillRectangle(SD.Brushes.White, 552, 21 + 32 * i, 144 - i * 13, 13);
+            g.FillRectangle(SD.Brushes.Gray, 560, frame.Height - 50, 78, 24);
+            g.FillRectangle(SD.Brushes.Black, 416, 144, 81, 40);
+            g.FillRectangle(SD.Brushes.White, 433, 154, 44, 14);
+            g.FillRectangle(SD.Brushes.Black, 371, frame.Height - 173, 96, 39);
+            g.FillRectangle(SD.Brushes.Gray, 386, frame.Height - 166, 57, 18);
+        }
+        using var result = await Manual(page, false, [0, 120, 240, 360, 480, 600, 720, 840, 960], Paint);
+        Paint(page, 0);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
+    public void SharedSessionAcceptsIdleRepaintAndConsumesTheNativeRaster()
+    {
+        using var page = Page(false, 96);
+        using var first = Crop(page, false, 0);
+        using var blink = Crop(page, false, 0);
+        using (var g = SD.Graphics.FromImage(blink))
+            g.FillRectangle(SD.Brushes.Navy, 3, 20, 24, 18);
+        using var last = Crop(page, false, 96);
+        using var session = new RustScrollSession();
+        Assert.Equal(0, session.Track(first));
+        Assert.Equal(0, session.Track(blink));
+        Assert.Equal(96, session.Track(last));
+        using var output = new SD.Bitmap(page.Width, page.Height, PixelFormat.Format32bppArgb);
+        Assert.True(session.FinishInto(output));
+        Assert.False(session.FinishInto(output));
+        EqualPixels(page, output);
+    }
+
+    [Fact]
     public void ChatClockAndCaretAreIdleButARealScrollIsNot()
     {
         using var page = Page(false, 80);

@@ -4,7 +4,7 @@ use crate::{
     geometry::Rect,
     pixels::{IMAGE_BUDGET, Image, View},
 };
-use overlays::{Caret, Patch, Scrollbar};
+use overlays::{Caret, Patch, Rail, Scrollbar, Widgets};
 use std::collections::{HashMap, VecDeque};
 use winshot_kernels::scroll::{self as kernel, LANES, Row, SAMPLES, Strip};
 
@@ -560,20 +560,32 @@ fn exact_delta(prior: &[Row], frame: &[Row], canvas: &[Row], at: usize) -> Optio
     let a = &prior[best.saturating_sub(n)..];
     let b = &frame[n.saturating_sub(best)..];
     let mut verified = 0;
+    let mut clear = 0;
     for lane in 0..LANES {
         if lanes[best] & (1 << lane) == 0 {
             continue;
         }
-        let run = a
-            .iter()
-            .zip(b)
-            .filter(|(x, y)| x[lane].hash == y[lane].hash)
-            .count();
-        if run * 2 >= n - shift {
+        let (mut matched, mut run, mut longest) = (0, 0, 0);
+        for (x, y) in a.iter().zip(b) {
+            if x[lane].hash == y[lane].hash {
+                matched += 1;
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+        if matched * 2 >= n - shift {
             verified += 1;
         }
+        // A full-width video can occupy more than half of the overlap.
+        // Require a continuous clear strip and a strong majority of lanes
+        // with unique patches verified in the prior frame and the canvas.
+        if longest >= MIN_OVERLAP && matched * 3 >= n - shift {
+            clear += 1;
+        }
     }
-    (verified >= 2).then_some(best as i32 - n as i32)
+    (verified >= 2 || (clear >= 3 && votes >= 36)).then_some(best as i32 - n as i32)
 }
 
 struct CanvasProfile {
@@ -746,108 +758,64 @@ fn blank_tail(rows: &[Row], pinned: u8, footer: usize) -> bool {
     false
 }
 
-fn frozen_rail(prior: &[Row], next: &[Row]) -> bool {
-    let n = prior.len();
-    [0, LANES - 1].into_iter().any(|lane| {
-        let mut edges = 0;
-        for i in n / 4..n * 3 / 4 {
-            if prior[i][lane].hash != next[i][lane].hash {
-                return false;
-            }
-            if prior[i][lane].energy > ENERGY_FLOOR {
-                edges += 1;
-            }
-        }
-        edges >= 6
-    })
-}
+// Row signatures cover five wide strips. A video crossing strip boundaries
+// can change all five hashes, so also check small independent viewport samples.
+// Flat pixels count towards area but cannot establish a stationary document.
+#[derive(Default)]
+struct RestGrid(Vec<[u8; 4]>);
 
-// Keep a stationary list once. Extend only a proven flat background,
-// never the labels or icons. Require a persistent divider so a blank
-// margin beside the rail cannot erase a later, wider paragraph.
-struct Rail {
-    axis: Axis,
-    rect: Rect,
-    image: Image,
-    background: [u8; 4],
-}
+impl RestGrid {
+    fn samples(frame: View<'_>) -> impl Iterator<Item = [u8; 4]> {
+        (0..frame.height())
+            .step_by(8)
+            .flat_map(move |y| frame.row(y).as_chunks::<4>().0.iter().step_by(8).copied())
+    }
 
-impl Rail {
-    fn detect(axis: Axis, old: View<'_>, new: View<'_>) -> Result<Vec<Self>> {
-        let (length, cross) = axis.dimensions(old);
-        let mut rails = Vec::new();
-        for right in [false, true] {
-            let index = |d| if right { cross - 1 - d } else { d };
-            let background = axis.pixel(old, 0, index(0));
-            let mut texture = 0;
-            let mut width = 0;
-            let step = (length / 128).max(1);
-            let samples = length.div_ceil(step);
-            'columns: for d in 0..cross / 2 {
-                let x = index(d);
-                let mut ink = 0;
-                let mut divider = 0;
-                for y in (0..length).step_by(step) {
-                    let p = axis.pixel(old, y, x);
-                    if p != axis.pixel(new, y, x) {
-                        break 'columns;
-                    }
-                    ink += usize::from(p != background);
-                    divider += usize::from(
-                        p == background
-                            && axis.pixel(old, y, index(d + 1)) != background
-                            && axis.pixel(new, y, index(d + 1)) != background,
-                    );
+    fn remember(&mut self, frame: View<'_>) {
+        self.0.clear();
+        self.0.extend(Self::samples(frame));
+    }
+
+    fn stationary(
+        &self,
+        frame: View<'_>,
+        previous: &[Row],
+        next: &[Row],
+        bands: (usize, usize),
+    ) -> bool {
+        let mut matched = 0;
+        let mut textured = 0;
+        let mut prior = None;
+        let width = frame.width().div_ceil(8);
+        for (i, (&a, b)) in self.0.iter().zip(Self::samples(frame)).enumerate() {
+            if a == b {
+                matched += 1;
+                if i % width != 0 && prior.is_some_and(|p| p != a) {
+                    textured += 1;
                 }
-                if ink > samples / 20 {
-                    texture += 1;
-                }
-                if d >= 32 && texture >= 12 && divider * 10 >= samples * 9 {
-                    width = d + 1;
-                    break;
-                }
-            }
-            if width == 0 {
-                continue;
-            }
-            let start = if right { cross - width } else { 0 };
-            let across = if axis == Axis::Vertical {
-                Axis::Horizontal
+                prior = Some(a);
             } else {
-                Axis::Vertical
-            };
-            let rect = across.rect(old, start, width);
-            let view = old.subview(rect)?;
-            if !same_pixels(view, new.subview(rect)?) {
-                continue;
+                prior = None;
             }
-            rails.push(Self {
-                axis,
-                rect,
-                image: old.crop(rect)?,
-                background,
-            });
         }
-        Ok(rails)
-    }
-
-    fn unchanged(&self, frame: View<'_>) -> bool {
-        let Ok(current) = frame.subview(self.rect) else {
+        if matched * 5 < self.0.len() * 3 || textured < 16 {
             return false;
-        };
-        let original = self.image.view();
-        (0..current.height()).all(|y| current.row(y) == original.row(y))
-    }
-
-    fn paint(self, output: &mut Image) {
-        let mut area = self.rect;
-        if self.axis == Axis::Horizontal {
-            area.width = output.view().bounds().width;
-        } else {
-            area.height = output.view().bounds().height;
         }
-        output.fill(area, self.background);
-        output.blit(self.image.view(), self.rect.x, self.rect.y);
+        // Count distinct aligned patches, not identical blank margins or
+        // the same few horizontal rules repeated down an otherwise blank page.
+        let mut evidence = std::collections::HashSet::new();
+        for y in bands.0 + 3..previous.len() - bands.1 {
+            for lane in 0..LANES {
+                let pair = |r: &[Row]| (r[y][lane].hash, r[y - 3][lane].hash);
+                if previous[y][lane].energy > ENERGY_FLOOR && pair(previous) == pair(next) {
+                    evidence.insert(pair(previous));
+                    if evidence.len() >= 16 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -871,6 +839,8 @@ pub struct Session {
     mask: StaticMask,
     pinned: u8,
     rails: Vec<Rail>,
+    widgets: Widgets,
+    rest: RestGrid,
     axis: Axis,
     budget: usize,
     bounds: Rect,
@@ -911,7 +881,11 @@ impl Session {
         };
         let mut last = Vec::new();
         profile(first, axis, &mut last);
+        let mut rest = RestGrid::default();
+        rest.remember(first);
         Ok(Self {
+            rest,
+            widgets: Widgets::default(),
             scrollbar: Scrollbar::default(),
             caret: None,
             excursion: None,
@@ -1098,24 +1072,13 @@ impl Session {
             .iter()
             .zip(incoming)
             .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash));
-        if self.low == self.high
-            && self.axis == Axis::Vertical
-            && self.last[..length / 2]
-                .iter()
-                .zip(incoming)
-                .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash))
-            && self.last[..length / 2]
-                .iter()
-                .flatten()
-                .filter(|s| s.energy > ENERGY_FLOOR)
-                .take(32)
-                .count()
-                == 32
-            && overlays::prompt_repaint(self.tiles[0].view(), frame)
-            && !repeated_view(frame, self.axis, (0, length - length / 2))
-        {
-            return Ok(Match::default());
-        }
+        let stationary = || {
+            self.rest
+                .stationary(frame, &self.last, incoming, self.bands)
+                && !repeated_view(frame, self.axis, self.bands)
+                && (self.low != self.high
+                    || !repeated_view(self.tiles[0].view(), self.axis, self.bands))
+        };
         let mut dense = None;
         if sampled_pause {
             if repeated_view(frame, self.axis, self.bands) {
@@ -1126,7 +1089,7 @@ impl Session {
             }
             dense = self.resolve_repetition(frame, at, true);
             if dense.is_none() {
-                return if self.low == self.high {
+                return if self.low == self.high && !stationary() {
                     Err(Error::Ambiguous)
                 } else {
                     Ok(Match::default())
@@ -1135,9 +1098,9 @@ impl Session {
         }
 
         // An Electron overlay can alter a few pixels after the final wheel
-        // event. Only ignore sparse changes after proven movement, and require
+        // event. At startup and after movement, require
         // substantial unchanged texture, so a blank page is never a match.
-        if !sampled_pause && self.low != self.high {
+        if !sampled_pause && !self.pending_tail {
             let mut differences = 0;
             let mut stable = 0;
             let allowance = (length * LANES / 100).max(2);
@@ -1171,7 +1134,11 @@ impl Session {
                     stable += 1;
                 }
             }
-            if differences <= allowance && stable > 8 * differences && stable >= 32 {
+            if differences <= allowance
+                && stable > 8 * differences
+                && stable >= 32
+                && (self.low != self.high || stationary())
+            {
                 return Ok(Match::default());
             }
         }
@@ -1190,6 +1157,7 @@ impl Session {
             {
                 self.replace_end(frame, true, 0)?;
                 self.pending_tail = false;
+                self.rest.remember(frame);
                 std::mem::swap(&mut self.last, &mut self.incoming);
                 return Ok(Match::default());
             }
@@ -1238,6 +1206,7 @@ impl Session {
             .or(checked)
             .or(candidate)
             .or_else(|| self.resolve_repetition(frame, at, false))
+            .or_else(|| stationary().then_some(self.offset))
             .ok_or(Error::Ambiguous)?;
         let delta = position - self.offset;
         if delta == 0 {
@@ -1325,7 +1294,6 @@ impl Session {
                 }
                 let thumb = Patch::thumb(self.axis, first);
                 self.scrollbar.observe(self.axis, thumb, self.offset);
-                self.tiles[0].thumb = thumb;
                 for lane in 0..LANES {
                     if strip_is_static(&self.last, incoming, lane) {
                         self.pinned |= 1 << lane;
@@ -1334,16 +1302,11 @@ impl Session {
                 if self.pinned.count_ones() as usize == LANES {
                     self.pinned = 0;
                 }
-                if frozen_rail(&self.last, incoming) {
-                    self.rails = Rail::detect(self.axis, self.tiles[0].view(), frame)?;
-                    self.fixed_rail = self.rails.is_empty();
+                self.rails = Rail::detect(self.axis, first, frame, delta)?;
+                if self.axis == Axis::Vertical {
+                    self.widgets = Widgets::detect(first, frame, bands, &self.rails)?;
                 }
-            }
-            // A collapsed sidebar or a later full-width image invalidates
-            // the initial boundary. Keep the observed pixels for review.
-            if self.rails.iter().any(|r| !r.unchanged(frame)) {
-                self.rails.clear();
-                self.fixed_rail = true;
+                self.tiles[0].thumb = thumb;
             }
             let (old, new) = if forward {
                 (&self.last[growth..], &incoming[..overlap])
@@ -1374,7 +1337,7 @@ impl Session {
             let band = if forward { bands.1 } else { bands.0 };
             // Stay inside the verified body even on a 24-line overlap. Use
             // the interior for rounded corners and drop shadows on both sides.
-            let guard = (length / 16).min(64).min((overlap - bands.0 - bands.1) / 2);
+            let guard = (length / 10).min(64).min((overlap - bands.0 - bands.1) / 2);
             let mut replace = band + guard;
             // Refresh a trailing placeholder once real pixels enter the
             // overlap. Stop short of the opposite sticky band.
@@ -1456,6 +1419,14 @@ impl Session {
             self.low = low;
             self.high = high;
         }
+        // Revisits are evidence too, even when no new rows were appended.
+        self.rails.retain_mut(|rail| {
+            let keep = rail.observe(frame);
+            self.fixed_rail |= !keep;
+            keep
+        });
+        self.widgets.observe(frame, position);
+        self.rest.remember(frame);
         self.inset = inset;
         self.mask.observe(&self.last, &self.incoming);
         std::mem::swap(&mut self.last, &mut self.incoming);
@@ -1508,6 +1479,7 @@ impl Session {
                 );
             }
             let mut output = Image::from_bgra(w as u32, (h + extra) as u32, bytes)?;
+            self.widgets.paint(&mut output, self.low, self.high);
             if let Some(caret) = self.caret {
                 caret.paint(&mut output, extra);
             }

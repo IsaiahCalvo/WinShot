@@ -292,12 +292,15 @@ void CheckScrollLateTile() {
         return frame;
     };
     ScrollSession session(view(0,false));
+    int32_t offset{};
+    auto hovering=view(0,false);
+    paint(hovering,8,18,16,16,144);
+    if (session.Feed(CoreImage(hovering),ScrollWay::Down,false,offset)!=WINSHOT_OK ||
+        offset || session.Locked()) Check(E_FAIL);
     for (unsigned at=120;at<=travel;at+=120) {
-        int32_t offset{};
         if (session.Feed(CoreImage(view(at,false)),ScrollWay::Down,true,offset)!=WINSHOT_OK ||
             offset!=120) Check(E_FAIL);
     }
-    int32_t offset{};
     if (session.Feed(CoreImage(view(travel,true)),ScrollWay::Down,true,offset)!=WINSHOT_OK ||
         offset) Check(E_FAIL);
     FixtureRaster output;

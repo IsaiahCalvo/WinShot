@@ -283,40 +283,426 @@ pub(super) fn inset_footer(axis: Axis, old: View<'_>, new: View<'_>) -> usize {
     }
 }
 
-/// Before the first scroll there is no verified mask. Accept only a small
-/// caret/badge repaint in the lower half, checking even the unsampled pixels.
-pub(super) fn prompt_repaint(old: View<'_>, new: View<'_>) -> bool {
-    let mut spans = 0;
-    let mut start = 0;
-    let mut end = 0;
-    let mut last = None;
-    let mut changed = 0;
-    for y in 0..old.height() {
-        if old.row(y) == new.row(y) {
-            continue;
-        }
-        if y < old.height() / 2 {
-            return false;
-        }
-        if last != y.checked_sub(1) {
-            spans += 1;
-            if spans > 2 {
-                return false;
+// A rail is a prefix/suffix which has never changed on a matched move.
+// Retain its original pixels. Later wide paragraphs can only shrink it.
+pub(super) struct Rail {
+    axis: Axis,
+    right: bool,
+    rect: Rect,
+    original: Image,
+    split: usize,
+    background_row: usize,
+}
+
+impl Rail {
+    fn extent(axis: Axis, old: View<'_>, new: View<'_>, right: bool, mut width: usize) -> usize {
+        let (length, cross) = axis.dimensions(new);
+        let original = axis.dimensions(old).1;
+        for y in 0..length {
+            if width < 12 {
+                return 0;
             }
-            start = old.width();
-            end = 0;
-        }
-        last = Some(y);
-        for x in 0..old.width() {
-            if old.pixel(x, y) != new.pixel(x, y) {
-                start = start.min(x);
-                end = end.max(x);
-                changed += 1;
-                if end - start >= 16 || changed > 512 {
-                    return false;
-                }
+            let a = if right { original - width } else { 0 };
+            let b = if right { cross - width } else { 0 };
+            if axis == Axis::Vertical
+                && old.row(y)[4 * a..4 * (a + width)] == new.row(y)[4 * b..4 * (b + width)]
+            {
+                continue;
             }
+            width = (0..width)
+                .find(|&i| {
+                    let d = if right { width - 1 - i } else { i };
+                    axis.pixel(old, y, a + d) != axis.pixel(new, y, b + d)
+                })
+                .unwrap_or(width);
+        }
+        width
+    }
+
+    // Extend a real background scanline. A long empty gap before a bottom
+    // control separates it from the top list. A full list stays intact.
+    fn background(axis: Axis, view: View<'_>) -> Option<(usize, usize)> {
+        let (n, w) = axis.dimensions(view);
+        let mut counts = std::collections::HashMap::new();
+        let mut hashes = Vec::with_capacity(n);
+        for y in 0..n {
+            let mut previous = axis.pixel(view, y, 0);
+            let mut edges = 0;
+            let hash = (0..w).fold(0u64, |h, x| {
+                let pixel = axis.pixel(view, y, x);
+                edges += usize::from(pixel != previous);
+                previous = pixel;
+                (h ^ u32::from_le_bytes(pixel) as u64).wrapping_mul(super::PRIME)
+            });
+            hashes.push(hash);
+            // An icon or the stems of list labels can occur more frequently
+            // than the background. Exclude them, and the outer toolbar rows.
+            if edges <= 2 && (n / 10..n - n / 10).contains(&y) {
+                *counts.entry((edges, hash)).or_insert(0usize) += 1;
+            }
+        }
+        let (&(_, bg), &count) = counts
+            .iter()
+            .filter(|&(_, count)| *count >= 4)
+            .max_by_key(|&(&(edges, hash), &count)| (std::cmp::Reverse(edges), count, hash))?;
+        if count < 4 || hashes.iter().filter(|&&h| h != bg).count() < 6 {
+            return None;
+        }
+        let mut changes = 0;
+        let mut start = 0;
+        let mut best = 0;
+        let mut split = 0;
+        let mut gap = None;
+        for (i, &hash) in hashes.iter().enumerate() {
+            if i > 0 && hashes[i - 1] != hash {
+                changes += 1;
+            }
+            if hash != bg {
+                start = i + 1;
+                continue;
+            }
+            split = i;
+            if i + 1 >= 2 * n / 3 && i + 1 - start >= n / 12 && i + 1 - start > best {
+                best = i + 1 - start;
+                gap = Some(i);
+            }
+        }
+        if changes < 4 {
+            return None;
+        }
+        Some((gap.unwrap_or(n), split))
+    }
+    fn across(axis: Axis) -> Axis {
+        if axis == Axis::Vertical {
+            Axis::Horizontal
+        } else {
+            Axis::Vertical
         }
     }
-    changed > 0
+    pub(super) fn detect(
+        axis: Axis,
+        old: View<'_>,
+        new: View<'_>,
+        delta: i32,
+    ) -> crate::Result<Vec<Self>> {
+        let mut rails = Vec::new();
+        let cross = axis.dimensions(old).1;
+        for right in [false, true] {
+            let width = Self::extent(axis, old, new, right, cross / 2);
+            if width < 12 {
+                continue;
+            }
+            let rect = Self::across(axis).rect(old, if right { cross - width } else { 0 }, width);
+            let view = old.subview(rect)?;
+            // Repeated list avatars can be invariant at exactly one line
+            // pitch. They also match the document displacement, unlike a rail.
+            let shift = delta.unsigned_abs() as usize;
+            let n = axis.dimensions(view).0;
+            let aligned =
+                |y| (0..width).all(|x| axis.pixel(view, y, x) == axis.pixel(view, y - shift, x));
+            // Pinned headers can disagree even when the repeated body
+            // (for example, a column of "Row" labels) matches perfectly.
+            // A blank middle is not evidence against a top-only inspector.
+            let margin = n / 6;
+            let interior = margin + shift..n - margin;
+            if (shift..n).all(aligned)
+                || (interior.len() >= super::MIN_OVERLAP
+                    && interior.clone().all(aligned)
+                    && interior
+                        .filter(|&y| {
+                            (0..width).any(|x| axis.pixel(view, y, x) != axis.pixel(view, y - 1, x))
+                        })
+                        .take(4)
+                        .count()
+                        == 4)
+            {
+                continue;
+            }
+            if let Some((split, background_row)) = Self::background(axis, view) {
+                rails.push(Self {
+                    axis,
+                    right,
+                    rect,
+                    original: old.crop(rect)?,
+                    split,
+                    background_row,
+                });
+            }
+        }
+        Ok(rails)
+    }
+    pub(super) fn observe(&mut self, frame: View<'_>) -> bool {
+        let axis = self.axis;
+        let old = self.original.view();
+        let width = Self::extent(axis, old, frame, self.right, axis.dimensions(old).1);
+        if width == axis.dimensions(old).1 {
+            return true;
+        }
+        if width < 12 {
+            return false;
+        }
+        let start = |v| {
+            if self.right {
+                axis.dimensions(v).1 - width
+            } else {
+                0
+            }
+        };
+        let slice = Self::across(axis).rect(old, start(old), width);
+        let Some((split, background_row)) = Self::background(axis, old.subview(slice).unwrap())
+        else {
+            return false;
+        };
+        self.rect = Self::across(axis).rect(frame, start(frame), width);
+        self.original = old.crop(slice).unwrap();
+        self.split = split;
+        self.background_row = background_row;
+        true
+    }
+    pub(super) fn paint(self, out: &mut Image) {
+        let v = self.original.view();
+        let n = self.axis.dimensions(v).0;
+        let extra = self.axis.dimensions(out.view()).0 - n;
+        let (x, y) = (self.rect.x, self.rect.y);
+        out.blit(v, x, y);
+        let line = v
+            .subview(self.axis.rect(v, self.background_row, 1))
+            .unwrap();
+        let at = |i: usize| {
+            if self.axis == Axis::Vertical {
+                (x, i as i32)
+            } else {
+                (i as i32, y)
+            }
+        };
+        for i in self.split..self.split + extra {
+            let (x, y) = at(i);
+            out.blit(line, x, y);
+        }
+        if self.split == n {
+            return;
+        }
+        let (x, y) = at(self.split + extra);
+        out.blit(
+            v.subview(self.axis.rect(v, self.split, n - self.split))
+                .unwrap(),
+            x,
+            y,
+        );
+    }
+}
+
+// Only invariant 8x8 cells can seed a component. Refine its boundary to
+// individual pixels, then discard it permanently on any subsequent change.
+// This stores narrow strips of actual document pixels, never whole frames.
+#[derive(Default)]
+pub(super) struct Widgets {
+    items: Vec<Widget>,
+    bands: (usize, usize),
+    positions: Vec<i32>,
+}
+
+struct Widget {
+    rect: Rect,
+    ink: Image,
+    clean: std::collections::VecDeque<Option<Vec<u8>>>,
+    first: i32,
+}
+
+impl Widgets {
+    pub(super) fn detect(
+        a: View<'_>,
+        b: View<'_>,
+        bands: (usize, usize),
+        rails: &[Rail],
+    ) -> crate::Result<Self> {
+        const CELL: usize = 8;
+        let (w, h) = (a.width(), a.height());
+        let (cols, rows) = (w / CELL, h / CELL);
+        let mut map = vec![false; cols * rows];
+        let left = rails
+            .iter()
+            .find(|r| !r.right)
+            .map_or(0, |r| r.rect.width as usize);
+        let right = rails
+            .iter()
+            .find(|r| r.right)
+            .map_or(w, |r| r.rect.x as usize);
+        let equal =
+            |y: usize, x: usize, end: usize| a.row(y)[4 * x..4 * end] == b.row(y)[4 * x..4 * end];
+        for y in bands.0.div_ceil(CELL)..(h - bands.1) / CELL {
+            for x in left.div_ceil(CELL)..right / CELL {
+                map[y * cols + x] =
+                    (y * CELL..(y + 1) * CELL).all(|i| equal(i, x * CELL, (x + 1) * CELL));
+            }
+        }
+        let mut result = Self {
+            bands,
+            ..Self::default()
+        };
+        let mut stack = Vec::new();
+        for seed in 0..map.len() {
+            if !std::mem::take(&mut map[seed]) {
+                continue;
+            }
+            let (mut x, mut y) = (seed % cols, seed / cols);
+            let (mut end, mut bottom) = (x + 1, y + 1);
+            stack.push(seed);
+            while let Some(i) = stack.pop() {
+                let (u, v) = (i % cols, i / cols);
+                x = x.min(u);
+                y = y.min(v);
+                end = end.max(u + 1);
+                bottom = bottom.max(v + 1);
+                for j in [i.saturating_sub(cols), i + cols, i.saturating_sub(1), i + 1] {
+                    if j < map.len() && (j % cols).abs_diff(u) <= 1 && std::mem::take(&mut map[j]) {
+                        stack.push(j);
+                    }
+                }
+            }
+            // A blank run beside a button can touch one row of the
+            // component. Keep its rectangular core and refine all edges
+            // against actual pixels, including non-cell-aligned borders.
+            let column_fixed =
+                |u: usize| (y * CELL..bottom * CELL).all(|i| equal(i, u * CELL, (u + 1) * CELL));
+            while x < end && !column_fixed(x) {
+                x += 1;
+            }
+            while x < end && !column_fixed(end - 1) {
+                end -= 1;
+            }
+            if x == end {
+                continue;
+            }
+            x *= CELL;
+            y *= CELL;
+            end *= CELL;
+            bottom *= CELL;
+            if end - x > w / 3
+                || bottom - y > h / 4
+                || x <= left
+                || end >= right
+                || y <= bands.0
+                || bottom >= h - bands.1
+                || !(y..bottom).all(|i| equal(i, x, end))
+            {
+                continue;
+            }
+            while x > left && (y..bottom).all(|i| equal(i, x - 1, x)) {
+                x -= 1;
+            }
+            while end < right && (y..bottom).all(|i| equal(i, end, end + 1)) {
+                end += 1;
+            }
+            while y > bands.0 && equal(y - 1, x, end) {
+                y -= 1;
+            }
+            while bottom < h - bands.1 && equal(bottom, x, end) {
+                bottom += 1;
+            }
+            if end - x > w / 3
+                || bottom - y > h / 4
+                || end - x < 12
+                || bottom - y < 10
+                || !(y..bottom).any(|i| {
+                    a.row(i)[4 * x..4 * end]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|&p| p != a.pixel(x, y))
+                })
+            {
+                continue;
+            }
+            let rect = Rect {
+                x: x as i32,
+                y: y as i32,
+                width: (end - x) as i32,
+                height: (bottom - y) as i32,
+            };
+            result.items.push(Widget {
+                rect,
+                ink: a.crop(rect)?,
+                clean: Default::default(),
+                first: 0,
+            });
+            if result.items.len() == 16 {
+                break;
+            }
+        }
+        result.observe(a, 0);
+        Ok(result)
+    }
+
+    pub(super) fn observe(&mut self, frame: View<'_>, pos: i32) {
+        self.items
+            .retain(|item| super::same_pixels(item.ink.view(), frame.subview(item.rect).unwrap()));
+        if self.items.is_empty() {
+            return;
+        }
+        let height = frame.height();
+        let regions: Vec<_> = self.items.iter().map(|item| item.rect).collect();
+        // Bound auxiliary storage even on very long high-resolution captures.
+        let budget = (16 << 20) / self.items.len();
+        self.positions.push(pos);
+        self.items.retain_mut(|item| {
+            let r = item.rect;
+            let prefix = (item.first - pos).max(0) as usize;
+            let count =
+                (item.clean.len() + prefix).max((pos - item.first.min(pos)) as usize + height);
+            if count * (4 * r.width as usize + 32) > budget {
+                return false;
+            }
+            for _ in 0..prefix {
+                item.clean.push_front(None);
+            }
+            item.first = item.first.min(pos);
+            item.clean.resize_with(count, || None);
+            for y in self.bands.0..height - self.bands.1 {
+                let row = &mut item.clean[(pos - item.first) as usize + y];
+                if row.is_some()
+                    || regions.iter().any(|other| {
+                        r.x < other.x + other.width
+                            && other.x < r.x + r.width
+                            && (other.y..other.y + other.height).contains(&(y as i32))
+                    })
+                {
+                    continue;
+                }
+                row.replace(frame.row(y)[4 * r.x as usize..4 * (r.x + r.width) as usize].to_vec());
+            }
+            true
+        });
+    }
+
+    pub(super) fn paint(self, out: &mut Image, low: i32, high: i32) {
+        let height = out.view().height() as i32 - (high - low);
+        for item in self.items {
+            let r = item.rect;
+            let x = 4 * r.x as usize..4 * (r.x + r.width) as usize;
+            let anchor = if 2 * r.y + r.height < height {
+                low
+            } else {
+                high
+            };
+            for &pos in &self.positions {
+                if pos == anchor {
+                    continue;
+                }
+                for i in 0..r.height {
+                    let y = pos + r.y + i;
+                    if y < low || y >= high + height {
+                        continue;
+                    }
+                    if let Some(clean) = &item.clean[(y - item.first) as usize] {
+                        let row = &mut out.row_mut((y - low) as usize)[x.clone()];
+                        if row == item.ink.view().row(i as usize) {
+                            row.copy_from_slice(clean);
+                        }
+                    }
+                }
+            }
+            out.blit(item.ink.view(), r.x, r.y + anchor - low);
+        }
+    }
 }

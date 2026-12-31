@@ -58,8 +58,8 @@ internal static class ScrollingCaptureLimits
 /// (or one wide image for <see cref="ScrollDirection.Horizontal"/>). The user scrolls the
 /// content themselves; when <paramref name="autoScroll"/> reads true the service also injects
 /// wheel input (only while the cursor is inside the region, mirroring CleanShot's Auto-Scroll).
-/// Matching runs exact row hashing first and falls back to gradient-profile correlation
-/// (<see cref="ScrollMatcher"/>), so browsers that re-rasterize text on scroll still align.
+/// Rust tracks displacement and renders the final image. The managed matcher supplies
+/// independent seam confidence, incremental previews and a recovery canvas.
 /// When alignment is lost, the frame is re-located against the WHOLE stitched canvas — so
 /// scrolling back up re-syncs the capture instead of silently dropping the span, and scrolling
 /// over already-captured content never duplicates rows. Sticky footers are detected and
@@ -222,6 +222,17 @@ public static class ScrollingCaptureService
 
         private ScrollDirection? _direction;
         private readonly StitchBuffer _stitch;
+        // Keep the managed canvas for incremental previews and recovery.
+        // Never export a native session that missed an accepted frame.
+        private RustScrollSession? _rust = new();
+
+
+        private void UseManagedCanvas()
+        {
+            _rust?.Dispose();
+            _rust = null;
+        }
+
         private readonly CanvasProfile _canvas = new();
         private readonly PreviewStrip? _strip;
         private readonly HorizontalStitchBuffer _horizontal;
@@ -465,11 +476,13 @@ public static class ScrollingCaptureService
             var result = horizontal ? _horizontal.Take() : _stitch.Take();
             try
             {
+                bool shared = result is not null && _stitchedFrames > 1 &&
+                    _rust?.FinishInto(result, _lastFrame, horizontal) == true;
                 Unflip(result);
                 if (result is not null)
                 {
                     Unflip(_firstFrameKeep);
-                    DeduplicateStaticRails(result, horizontal);
+                    if (!shared) DeduplicateStaticRails(result, horizontal);
                 }
                 return result;
             }
@@ -482,6 +495,7 @@ public static class ScrollingCaptureService
 
         public void Dispose()
         {
+            UseManagedCanvas();
             _timerResolution?.Dispose();
             _lastFrame?.Dispose();
             _firstFrameKeep?.Dispose();
@@ -530,6 +544,7 @@ public static class ScrollingCaptureService
 
             if (_prevSig is null)
             {
+                if (_rust?.Track(frame) is null) UseManagedCanvas();
                 AdoptFirstFrame(frame, sig);
                 return true;
             }
@@ -542,10 +557,21 @@ public static class ScrollingCaptureService
                 _state = Track.Tracking;
                 SetHint(ScrollHint.None);
             }
+            int? sharedDelta = _rust?.Track(frame);
+            if (!sharedDelta.HasValue) UseManagedCanvas();
             if (!identical)
                 _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
+            // Keep real per-lane confidence for calibration and prefer a
+            // measured adjacent seam to a distant alias in a repeated list.
+            if (_match.Offset > 0 && sharedDelta != _match.Offset)
+                UseManagedCanvas();
+            if (sharedDelta > 0 && _match.Offset == 0 && _state == Track.Tracking)
+            {
+                identical = false;
+                _match = new SeamMatch(sharedDelta.Value, 1, 1, false);
+            }
             bool local = !identical && _state == Track.Tracking && _match.Offset == 0 &&
-                ViewportContent.LocalChange(_lastFrame!, frame);
+                (sharedDelta == 0 || ViewportContent.LocalChange(_lastFrame!, frame));
             if (!identical && _match.Offset == 0 && (_state != Track.Lost || _direction is null))
             {
                 var back = MeasureSeam(frame, false, _runningHeader, _runningFooter, backward: true);
@@ -596,6 +622,7 @@ public static class ScrollingCaptureService
             {
                 if (!identical)
                 {
+                    if (_stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
                     var refreshed = _verticalLeftMatchInset > 0 || _verticalRightMatchInset > 0
                         ? FrameSignature.Build(frame, _verticalLeftMatchInset, _verticalRightMatchInset) : sig;
                     int rows = Math.Min(_stitch.Height, sig.Height - _runningFooter - _runningHeader);
@@ -865,6 +892,8 @@ public static class ScrollingCaptureService
             var movement = HorizontalMovement(frame, bands.Leading, bands.Trailing);
             if (movement.Offset == 0)
                 return false;
+            UseManagedCanvas();
+            _rust = new();
             _direction = ScrollDirection.Horizontal;
             _state = Track.Tracking;
             AdoptFirstHorizontalFrame(_lastFrame!);
@@ -1457,12 +1486,19 @@ public static class ScrollingCaptureService
             }
 
             bool identical = ImageStitcher.FramesIdentical(_lastFrame!, frame);
+            int? sharedDelta = _rust?.Track(frame, horizontal: true);
+            if (!sharedDelta.HasValue) UseManagedCanvas();
             if (!identical) _match = initial ?? HorizontalMovement(frame, _runningLeftBand, _runningRightBand);
+            if (_match.Offset != 0 && sharedDelta != _match.Offset)
+                UseManagedCanvas();
+            if (sharedDelta > 0 && _match.Offset == 0 && _state == Track.Tracking)
+                _match = new SeamMatch(sharedDelta.Value, 1, 1, false);
             if (identical || (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
-                ViewportContent.LocalChange(_lastFrame!, frame)))
+                (sharedDelta == 0 || ViewportContent.LocalChange(_lastFrame!, frame))))
             {
                 if (!identical)
                 {
+                    if (_stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
                     // A late tile can replace its placeholder after the
                     // last wheel tick. Refresh pixels and hashes together.
                     int count = Math.Min(_horizontal.Width, frame.Width - _runningLeftBand - _runningRightBand);
@@ -1593,6 +1629,7 @@ public static class ScrollingCaptureService
 
         private void AdoptFirstHorizontalFrame(SD.Bitmap frame, ulong[]? columns = null)
         {
+            if (_rust?.Track(frame, horizontal: true) is null) UseManagedCanvas();
             if (!_paneScoped) _firstFrameKeep ??= (SD.Bitmap)frame.Clone();
             columns ??= ImageStitcher.ComputeColumnHashes(frame);
             int count = Math.Min(frame.Width, _horizontalLimit);
@@ -1704,6 +1741,7 @@ public static class ScrollingCaptureService
         // chrome. Rebuild the profile because gradient energy is directional.
         private void ReverseCanvas(SD.Bitmap frame)
         {
+            UseManagedCanvas();
             AttachTrailingBandOnce();
             _reverse = !_reverse;
             _probeOpposite = false;
