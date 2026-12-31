@@ -225,7 +225,7 @@ final class WaveDParityTests: XCTestCase {
         let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: try makeImage(width: 600, height: 400))
         var prefs = SelectorPreferences.standard
         prefs.adjustSelection = true
-        for cmd in [Command.scrolling, .scrollUp, .scrollHorizontal, .record, .gif] {
+        for cmd in [Command.scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown, .record, .gif] {
             let view = SelectorView(frame: CGRect(x: 0, y: 0, width: 600, height: 400), display: display,
                                     color: false, measure: false, windows: [], windowOnly: false,
                                     preferences: prefs, command: cmd) { _ in }

@@ -324,6 +324,21 @@ public final class RustScroll: @unchecked Sendable {
         }
     }
 
+    public struct Review: OptionSet {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let loading = Review(rawValue: 1)
+        public static let fixedColumn = Review(rawValue: 2)
+    }
+
+    public var review: Review {
+        lock.withLock { Review(rawValue: handle.map { winshot_scroll_review_flags($0) } ?? 0) }
+    }
+
+    public var retractedRows: Int {
+        lock.withLock { handle.map { Int(winshot_scroll_retracted_rows($0)) } ?? 0 }
+    }
+
     public var replacedRows: Int {
         lock.withLock { handle.map { winshot_scroll_replaced_rows($0) } ?? 0 }
     }

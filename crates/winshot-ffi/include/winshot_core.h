@@ -194,6 +194,10 @@ WINSHOT_API int32_t winshot_pixels_decode(const uint8_t *data, size_t len, uint3
 WINSHOT_API int32_t winshot_scroll_begin(winshot_bgra first, uint32_t axis, size_t budget, winshot_scroll_handle **out);
 WINSHOT_API int32_t winshot_scroll_feed(winshot_scroll_handle *session, winshot_bgra next, int32_t *offset);
 /* Rows overwritten at the advancing edge by the last successful feed. */
+/* Bit 0: trailing content still loading. Bit 1: stationary side rail. */
+WINSHOT_API uint32_t winshot_scroll_review_flags(const winshot_scroll_handle *session);
+/* Positive for a retraction at the high edge, negative for the low edge. */
+WINSHOT_API int32_t winshot_scroll_retracted_rows(const winshot_scroll_handle *session);
 WINSHOT_API size_t winshot_scroll_replaced_rows(const winshot_scroll_handle *session);
 /* Consumes the session when session and out are valid pointers.
    An unresolved ambiguous match or size limit returns an error and leaves out untouched. */

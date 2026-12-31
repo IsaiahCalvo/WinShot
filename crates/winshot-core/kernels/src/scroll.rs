@@ -14,6 +14,21 @@ pub struct Strip {
 }
 pub type Row = [Strip; LANES];
 
+/// Ask the CPU for the next sampled runs while it computes this row.
+/// Retina rows are far enough apart to defeat sequential prefetching.
+#[cfg(target_arch = "aarch64")]
+#[inline(never)]
+pub fn prefetch_wide(pixels: &[[u8; 4]], starts: &[[usize; 4]; LANES]) {
+    for &x in starts.as_flattened() {
+        let pixel = &pixels[x];
+        // SAFETY: PRFM only hints a load from an in-bounds, live pixel.
+        unsafe {
+            std::arch::asm!("prfm pldl1keep, [{p}]", p = in(reg) pixel,
+                options(nostack, readonly, preserves_flags));
+        }
+    }
+}
+
 /// Wide viewports use a handful of short contiguous runs per lane. This
 /// keeps the working set to about 20 cache lines per row on a 4K screen.
 #[inline(never)]

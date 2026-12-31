@@ -126,11 +126,11 @@ final class WaveAScrollingTests: XCTestCase {
         scrolling.start()
         XCTAssertFalse(hud.pill.isHidden)
         XCTAssertEqual(panel.frame.height, ScrollCapsule.height)
-        XCTAssertEqual(panel.frame.width, ScrollCapsule.width(parts: [310, 96, 70, 70, 100, 96]), accuracy: 1)
+        XCTAssertEqual(panel.frame.width, ScrollCapsule.width(parts: [310, 140, 96, 70, 70, 100, 96]), accuracy: 1)
         XCTAssertEqual(panel.frame.width, hud.fittedWidth, accuracy: 1)
         XCTAssertEqual(scrolling.buttons.filter { !$0.value.isHidden }.keys.sorted(),
                        ["auto", "cancel", "done", "pause", "speed"])
-        XCTAssertEqual(scrolling.status.stringValue, "Scroll slowly within the selected area.")
+        XCTAssertEqual(scrolling.status.stringValue, "Scroll manually or choose an arrow and Auto-Scroll.")
     }
 
     func testStartExpandsTheCapsuleOverTheSwapDuration() async throws {
@@ -139,7 +139,7 @@ final class WaveAScrollingTests: XCTestCase {
         scrolling.buildChrome()
         let panel = try XCTUnwrap(scrolling.panel)
         let collapsed = panel.frame.width
-        let final = ScrollCapsule.width(parts: [310, 96, 70, 70, 100, 96])
+        let final = ScrollCapsule.width(parts: [310, 140, 96, 70, 70, 100, 96])
         scrolling.start()
         var widths: [CGFloat] = []
         let deadline = ContinuousClock.now + .seconds(2)
@@ -233,7 +233,7 @@ final class WaveAScrollingTests: XCTestCase {
 
     func testHintCopyAndColorsMatchWindows() throws {
         XCTAssertEqual(ScrollHintText.text(for: .slowDown), "Uncertain join · Scroll back a little")
-        XCTAssertEqual(ScrollHintText.text(for: .alreadyCaptured), "Already captured — scroll down to continue")
+        XCTAssertEqual(ScrollHintText.text(for: .alreadyCaptured), "Already captured · Scroll past either end")
         XCTAssertNil(ScrollHintText.text(for: .none))
         XCTAssertEqual(try rgb(ScrollHintText.warn), [0xFF, 0x9F, 0x0A], "ThemePalette.Warn")
         XCTAssertEqual(try rgb(ScrollHintText.secondary), [0xBE, 0xBE, 0xBF], "ThemePalette.TextSecondary")

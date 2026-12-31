@@ -315,7 +315,7 @@ final class Round18CaptureTests: Round18LiveCase {
         XCTAssertNotNil(button("Auto-Scroll"))
         XCTAssertNotNil(button("Cancel · Esc"))
         try await click("Start capture")
-        XCTAssertEqual(status(), "Scroll slowly within the selected area.")
+        XCTAssertEqual(status(), "Scroll manually or choose an arrow and Auto-Scroll.")
         // The first frame is grabbed after Start. Scroll only once it is held.
         try await wait("the first frame") {
             NSApp.windows.compactMap(\.contentView)

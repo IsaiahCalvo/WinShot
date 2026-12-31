@@ -46,18 +46,73 @@ enum ScrollCorners {
 
 /// Copy only the selected backing pixels before returning the IOSurface to
 /// ScreenCaptureKit. Holding sample buffers while matching can stall the stream.
-private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let crop: CGRect
     private let lock = NSLock()
     private var pending: [CGImage] = []
     private var last: CGImage?
-    private var dropIndex = 1
     private var failed = false
+    private var overflow = false
+    private var paused = false
+    private var ticket: UInt64 = 0
+    private var waiting: CheckedContinuation<Void, Never>?
 
     init(_ crop: CGRect) { self.crop = crop }
 
+    // Single producer (SCStream's serial callback), single consumer. Never
+    // hold the lock while comparing pixels or running the stitcher.
+    func enqueue(_ image: CGImage) {
+        let prior = lock.withLock { pending.last ?? last }
+        if let prior, ScrollFrameProbe.identical(prior, image) { return }
+        lock.withLock {
+            guard !paused, !overflow else { return }
+            let capacity = min(32, max(2, (192 << 20) / max(1, image.bytesPerRow * image.height)))
+            if pending.count >= capacity {
+                // Never silently skip a distinct frame. End the run explicitly
+                // if a stalled consumer exhausts the memory budget.
+                overflow = true
+            } else {
+                pending.append(image)
+            }
+            wake()
+        }
+    }
+
+    var hasPendingFrames: Bool { lock.withLock { !pending.isEmpty } }
+
+    func setPaused(_ value: Bool) {
+        lock.withLock {
+            paused = value
+            if value { pending.removeAll() }
+            wake()
+        }
+    }
+
+    private func wake() {
+        waiting?.resume()
+        waiting = nil
+    }
+
+    func waitForFrame(milliseconds: Int) async {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                guard pending.isEmpty, !failed, !overflow, !paused else { continuation.resume(); return }
+                ticket &+= 1
+                let id = ticket
+                waiting = continuation
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(milliseconds)) { [weak self] in
+                    guard let self else { return }
+                    self.lock.withLock { if self.ticket == id { self.wake() } }
+                }
+            }
+        }
+    }
+
+    enum QueueError: Error { case overflow }
+
     func read(latest: Bool) throws -> CGImage? {
         try lock.withLock {
+            if overflow { throw QueueError.overflow }
             guard !failed else { throw WinShotError.message("The scroll stream stopped.") }
             if latest {
                 last = pending.last ?? last
@@ -70,7 +125,7 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        lock.withLock { failed = true }
+        lock.withLock { failed = true; wake() }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -84,7 +139,7 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @u
               CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)).contains(crop),
               CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
               CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
-            lock.withLock { failed = true }
+            lock.withLock { failed = true; wake() }
             return
         }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -102,17 +157,7 @@ private final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @u
                                   bytesPerRow: row, space: space,
                                   bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.first.rawValue)],
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-        lock.withLock {
-            // Keep a short ordered backlog for manual momentum, bounded in bytes as well as frames.
-            let capacity = min(4, max(1, (48 << 20) / pixels.count))
-            if pending.count >= capacity {
-                // Preserve the oldest unprocessed frame across a slow match
-                // and thin intermediate samples instead of losing overlap.
-                pending.remove(at: min(dropIndex, capacity - 1))
-                dropIndex = dropIndex >= capacity - 1 ? 1 : dropIndex + 1
-            }
-            pending.append(image)
-        }
+        enqueue(image)
     }
 }
 
@@ -147,7 +192,9 @@ final class ScrollStream {
         // Rounded transparent corners must never turn into black wedges
         // when a strip is converted from premultiplied to straight BGRA.
         config.shouldBeOpaque = true
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        // Let WindowServer deliver each changed frame. A 60 Hz throttle
+        // can skip an early refresh and lose a fast flick's only overlap.
+        config.minimumFrameInterval = .zero
         config.queueDepth = 4
         let source = SCStream(filter: filter, configuration: config, delegate: frames)
         try source.addStreamOutput(frames, type: .screen,
@@ -156,15 +203,23 @@ final class ScrollStream {
         try await source.startCapture()
     }
 
-    func image(latest: Bool) async throws -> CGImage {
+    var hasPendingFrames: Bool { !usingFallback && frames.hasPendingFrames }
+
+    func setPaused(_ value: Bool) { frames.setPaused(value) }
+
+    func image(latest: Bool, timeout: Int = 80) async throws -> CGImage {
         if !usingFallback {
             do {
-                if stream == nil { try await start() }
-                let deadline = ContinuousClock.now + .milliseconds(500)
-                repeat {
-                    if let image = try frames.read(latest: latest) { return image }
-                    try await Task.sleep(for: .milliseconds(5))
-                } while ContinuousClock.now < deadline
+                if stream == nil {
+                    try await start()
+                    await frames.waitForFrame(milliseconds: 500)
+                } else if !latest {
+                    await frames.waitForFrame(milliseconds: timeout)
+                }
+                try Task.checkCancellation()
+                if let image = try frames.read(latest: latest) { return image }
+            } catch ScrollFrames.QueueError.overflow {
+                throw ScrollFrames.QueueError.overflow
             } catch is CancellationError { throw CancellationError() }
             catch { /* A stopped stream can still be captured by the screenshot API. */ }
             await stop()

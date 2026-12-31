@@ -422,3 +422,224 @@ fn one_pixel_steps_under_sticky_bars_on_both_edges() {
     expected.fill(rect(424, 384, 12, 12), [80, 91, 55, 255]);
     verify(result, &expected);
 }
+
+#[test]
+fn lazy_rows_can_finish_rendering_after_the_last_scroll() {
+    let page = pattern(420, 870, 537);
+    let frame = |p, loading| {
+        let mut image = page.view().crop(rect(0, p, 420, 420)).unwrap();
+        if loading {
+            image.fill(rect(0, 330, 420, 90), [221, 221, 221, 255]);
+        }
+        image
+    };
+    let mut session = Session::begin(Vertical, frame(0, true).view(), IMAGE_BUDGET).unwrap();
+    for p in [90, 180, 270, 360, 450] {
+        assert_eq!(session.feed(frame(p, true).view()).unwrap().offset, 90);
+        assert_eq!(session.review_flags(), 1);
+    }
+    assert_eq!(session.feed(frame(450, false).view()).unwrap().offset, 0);
+    assert_eq!(session.review_flags(), 0);
+    verify(session.finish_complete().unwrap(), &page);
+}
+
+#[test]
+fn reverse_through_a_mid_view_placeholder_keeps_known_pixels() {
+    let page = pattern(420, 1020, 733);
+    let output = run(
+        Vertical,
+        &[600, 520, 440, 360, 280, 200, 120, 40, 0],
+        |p, i| {
+            let mut image = page.view().crop(rect(0, p, 420, 420)).unwrap();
+            if i >= 3 {
+                image.fill(rect(0, 85, 420, 110), [200, 200, 200, 255]);
+            }
+            image
+        },
+    );
+    verify(output, &page);
+}
+
+#[test]
+fn sparse_caret_and_compositor_dither_do_not_advance_the_canvas() {
+    let page = pattern(640, 700, 924);
+    let frame = |p| page.view().crop(rect(0, p, 640, 480)).unwrap();
+    let mut session = Session::begin(Vertical, frame(0).view(), IMAGE_BUDGET).unwrap();
+    session.feed(frame(220).view()).unwrap();
+    let mut last = frame(220);
+    for p in last.as_bytes_mut().chunks_exact_mut(4) {
+        p[0] = p[0].saturating_add(2);
+    }
+    last.fill(rect(100, 150, 2, 18), [20, 20, 20, 255]);
+    assert_eq!(session.feed(last.view()).unwrap().offset, 0);
+    verify(session.finish_complete().unwrap(), &page);
+}
+
+#[test]
+fn fixed_lists_are_kept_once_with_their_own_background() {
+    for axis in [Vertical, Horizontal] {
+        let (w, h) = if axis == Vertical {
+            (640, 960)
+        } else {
+            (960, 640)
+        };
+        let mut page = pattern(w, h, 418);
+        let panel = |x, y, width, height| match axis {
+            Vertical => rect(x, y, width, height),
+            Horizontal => rect(y, x, height, width),
+        };
+        for x in [0, 460] {
+            page.fill(panel(x, 0, 180, 960), [16, 24, 33, 255]);
+            for y in (16..450).step_by(31) {
+                page.fill(panel(x + 10, y, 100 + y % 45, 12), [125, 129, 131, 255]);
+            }
+        }
+        let result = run(axis, &[240, 120, 0, 120, 240, 360, 480], |p, _| {
+            let mut frame = page.view().crop(panel(0, p, 640, 480)).unwrap();
+            for x in [0, 460] {
+                let r = panel(x, 0, 180, 480);
+                frame.blit(page.view().subview(r).unwrap(), r.x, r.y);
+            }
+            frame
+        });
+        verify(result, &page);
+    }
+}
+
+#[test]
+fn repeated_rows_with_unique_pixels_between_sampled_columns() {
+    let mut page = Image::new(2000, 1200).unwrap();
+    let tile = pattern(2000, 40, 17);
+    for y in (0..1200).step_by(40) {
+        page.blit(tile.view(), 0, y);
+    }
+    // Narrow gutter outside the sampled area. Every other pixel repeats.
+    for y in 0..1200 {
+        page.fill(
+            rect(23, y, 2, 1),
+            [(y % 256) as u8, (y / 256) as u8, 99, 255],
+        );
+    }
+    let output = run(
+        Vertical,
+        &[0, 120, 240, 367, 494, 600, 473, 346, 226],
+        |y, _| page.view().crop(rect(0, y, 2000, 600)).unwrap(),
+    );
+    verify(output, &page);
+}
+
+#[test]
+fn steady_past_motion_cannot_resolve_a_later_perfect_repeat() {
+    let mut page = pattern(640, 1400, 19);
+    let tile = pattern(640, 40, 15);
+    for y in (400..1400).step_by(40) {
+        page.blit(tile.view(), 0, y);
+    }
+    let view = |y| page.view().subview(rect(0, y, 640, 480)).unwrap();
+    let mut session = Session::begin(Vertical, view(0), IMAGE_BUDGET).unwrap();
+    for y in [100, 200, 300] {
+        assert_eq!(session.feed(view(y)).unwrap().offset, 100);
+    }
+    assert_eq!(session.feed(view(400)), Err(Error::Ambiguous));
+}
+
+#[test]
+fn retina_window_corners_do_not_repeat_at_interior_seams() {
+    let mut page = pattern(320, 2048, 12);
+    let corners = |image: &mut Image| {
+        let height = image.view().height() as i32;
+        for y in 0..48 {
+            let inset = 48 - ((48 * 48 - (48 - y) * (48 - y)) as f64).sqrt() as i32;
+            for x in [0, 320 - inset] {
+                for row in [y, height - 1 - y] {
+                    image.fill(rect(x, row, inset, 1), [30, 30, 30, 255]);
+                }
+            }
+        }
+    };
+    corners(&mut page);
+    for steps in [[0, 256, 512, 768, 1024], [1024, 768, 512, 256, 0]] {
+        let output = run(Vertical, &steps, |p, _| {
+            let mut frame = page.view().crop(rect(0, p, 320, 1024)).unwrap();
+            corners(&mut frame);
+            frame
+        });
+        verify(output, &page);
+    }
+}
+
+#[test]
+fn split_export_preserves_one_list_and_removes_caret_and_fading_thumb() {
+    let mut page = pattern(800, 1440, 28);
+    let bg = [225, 235, 245, 255];
+    let rail = [40, 31, 28, 255];
+    page.fill(rect(768, 0, 32, 1440), bg);
+    page.fill(rect(0, 0, 200, 1440), rail);
+    for y in (18..450).step_by(31) {
+        page.fill(rect(12, y, 110 + y % 38, 11), [133, 145, 151, 255]);
+    }
+    let mut expected = page.view().crop(page.view().bounds()).unwrap();
+    expected.fill(rect(200, 0, 600, 42), [30, 34, 38, 255]);
+    expected.fill(rect(200, 1392, 600, 48), [60, 64, 68, 255]);
+    for reverse in [false, true] {
+        let mut steps: Vec<_> = (0..=8).map(|i| i * 120).collect();
+        if reverse {
+            steps.reverse();
+        }
+        let result = run(Vertical, &steps, |p, i| {
+            let mut frame = page.view().crop(rect(0, p, 800, 480)).unwrap();
+            frame.blit(expected.view().subview(rect(0, 0, 200, 480)).unwrap(), 0, 0);
+            frame.blit(
+                expected.view().subview(rect(200, 0, 600, 42)).unwrap(),
+                200,
+                0,
+            );
+            frame.blit(
+                expected.view().subview(rect(200, 1392, 600, 48)).unwrap(),
+                200,
+                432,
+            );
+            if i % 2 == 0 {
+                frame.fill(rect(410, 448, 3, 21), [255; 4]);
+            }
+            if i % 4 != 1 {
+                frame.fill(rect(782, 58 + p / 4, 9, 82), [80 + i as u8 * 13; 4]);
+            }
+            frame
+        });
+        verify(result, &expected);
+    }
+}
+
+#[test]
+fn edge_marker_that_moves_with_the_document_survives() {
+    let mut page = pattern(640, 960, 247);
+    page.fill(rect(608, 0, 32, 960), [255; 4]);
+    page.fill(rect(620, 280, 8, 88), [72, 75, 77, 255]);
+    let output = run(Vertical, &[0, 90, 180, 270, 360, 450, 480], |p, _| {
+        page.view().crop(rect(0, p, 640, 480)).unwrap()
+    });
+    verify(output, &page);
+}
+
+#[test]
+fn jump_button_beyond_the_normal_seam_guard_does_not_repeat() {
+    let page = pattern(800, 1440, 92);
+    for reverse in [false, true] {
+        let mut steps: Vec<_> = (0..=8).map(|i| i * 120).collect();
+        if reverse {
+            steps.reverse();
+        }
+        let output = run(Vertical, &steps, |p, i| {
+            let mut frame = page.view().crop(rect(0, p, 800, 480)).unwrap();
+            if (1..=6).contains(&i) {
+                frame.fill(
+                    rect(340, if reverse { 78 } else { 368 }, 120, 34),
+                    [19, 45, 188, 255],
+                );
+            }
+            frame
+        });
+        verify(output, &page);
+    }
+}
